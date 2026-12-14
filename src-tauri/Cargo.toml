@@ -3,15 +3,16 @@ name = "AION-Agents-Desktop"
 version = "0.1.0"
 description = "AION Agents Desktop"
 authors = ["AION by ASA Computer srl"]
-license = ""
-repository = ""
+repository = "https://github.com/AION-by-ASA-Computer/AION_Desktop"
 edition = "2024"
 rust-version = "1.92"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+# Closed-source product: no license field and never published to crates.io.
+publish = false
 
 [lib]
-name = "app_lib"
+# Library crate holding all shell logic; main.rs only calls run(). The lib/bin split is
+# what Tauri needs to share the same code with mobile entry points.
+name = "aion_agents_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
