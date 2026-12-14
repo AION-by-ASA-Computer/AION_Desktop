@@ -1,0 +1,28 @@
+# Node / UI
+node_modules/
+ui/dist/
+*.log
+
+# Rust / Tauri
+target/
+src-tauri/gen/
+
+# pi: official binaries are downloaded and hash-checked, never committed
+pi/bin/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets and local config
+.env
+.env.*
+*.pem
+*.key
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

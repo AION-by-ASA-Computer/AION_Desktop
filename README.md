@@ -1,0 +1,34 @@
+# AION Desktop
+
+App desktop privata (Windows, poi macOS e Linux) che fa girare un assistente AION in locale, senza server.
+Shell **Tauri 2** in Rust, **pi** come unico backend (`pi --mode rpc`) e UI **React + Vite** costruita con i componenti di chat-ui di AION_Agents.
+
+Architettura completa: [docs/architettura.md](docs/architettura.md).
+
+## Struttura
+
+```
+vendor/aion-agent/   AION_Agents come submodule, fissato a v1.7.1 (solo lettura)
+ui/                  app React + Vite (shims, backend, screens)
+pi/                  version.json, mcp.json, estensioni e skill di AION
+python/              server MCP aion_extract e ambiente di fine-tuning
+src-tauri/           shell Rust
+build/               packaging e firma
+patches/             patch di ultima risorsa
+docs/                documentazione del progetto
+.github/workflows/   CI privata
+```
+
+## Prerequisiti
+
+- Node.js 22 (`.nvmrc`) e pnpm
+- Rust stable (`rust-toolchain.toml`) via rustup
+- uv
+
+## Primo clone
+
+```bash
+git clone --recurse-submodules https://github.com/AION-by-ASA-Computer/AION_Desktop.git
+```
+
+Se il repo è già clonato: `git submodule update --init`.

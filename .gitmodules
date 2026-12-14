@@ -1,0 +1,3 @@
+[submodule "vendor/aion-agent"]
+	path = vendor/aion-agent
+	url = https://github.com/AION-by-ASA-Computer/AION_Agents.git
