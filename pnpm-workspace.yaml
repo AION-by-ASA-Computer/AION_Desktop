@@ -1,0 +1,7 @@
+# pnpm workspace for AION Desktop.
+# - ui: React + Vite app rendered by the Tauri WebView.
+# pi extensions (pi/extensions/*) will join here once the first one is written.
+# vendor/aion-agent is deliberately NOT a workspace package: chat-ui sources are
+# compiled through Vite aliases, never installed or modified.
+packages:
+  - ui
