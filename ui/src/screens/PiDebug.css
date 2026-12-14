@@ -1,0 +1,114 @@
+/* Styles of the pi debug page (screens/PiDebug.tsx). Deliberately plain: it is a
+   diagnostics tool, not product UI, which will come from chat-ui. */
+
+.pi-debug {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 24px;
+  height: 100vh;
+  box-sizing: border-box;
+}
+
+.pi-debug header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pi-debug h1 {
+  font-size: 20px;
+  margin: 0;
+}
+
+.pi-debug h2 {
+  font-size: 14px;
+  margin: 0 0 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+}
+
+.pi-debug .status {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+}
+.pi-debug .status.idle { color: #2e7d32; }
+.pi-debug .status.busy { color: #b26a00; }
+.pi-debug .status.down { color: #c62828; }
+
+.pi-debug .controls,
+.pi-debug .prompt {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.pi-debug .prompt textarea {
+  flex: 1;
+  font: inherit;
+  padding: 8px;
+  resize: vertical;
+}
+
+.pi-debug button {
+  font: inherit;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.pi-debug pre {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pi-debug .answer pre {
+  font-family: var(--sans);
+  font-size: 14px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-height: 3em;
+  max-height: 25vh;
+  overflow: auto;
+}
+
+/* The log takes the remaining height and scrolls on its own. */
+.pi-debug .log {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pi-debug .log ol {
+  flex: 1;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.pi-debug .log li {
+  border-bottom: 1px solid var(--border);
+  padding: 4px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.pi-debug .log li.out { background: rgba(25, 118, 210, 0.08); }
+.pi-debug .log li.error { background: rgba(198, 40, 40, 0.12); }
+
+.pi-debug .log summary {
+  display: flex;
+  gap: 10px;
+  cursor: pointer;
+}
+.pi-debug .log .dir { width: 1em; text-align: center; }
+.pi-debug .log .at { opacity: 0.6; }

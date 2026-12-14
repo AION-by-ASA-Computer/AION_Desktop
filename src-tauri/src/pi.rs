@@ -1,0 +1,388 @@
+//! pi child process owned by the shell.
+//!
+//! Spawns the official pi binary in RPC mode (`pi --mode rpc`), writes JSONL commands to its
+//! stdin and forwards every record pi prints on stdout to the UI as the Tauri event
+//! `pi://record`. The UI never talks to pi directly: it goes through the `pi_send` command.
+//!
+//! Phase 0 (prototype) scope: a single pi process for the whole app, without a session file.
+//! One process per conversation, idle shutdown, restarts and Windows Job Objects come later
+//! (architecture doc, "Ciclo di vita di pi"). Protocol reference: `pi/bin/pi/docs/rpc.md`.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Event carrying one stdout record of pi (response, session event or extension UI request).
+pub const RECORD_EVENT: &str = "pi://record";
+/// Event emitted once when pi's stdout closes, i.e. the process exited or is exiting.
+pub const EXIT_EVENT: &str = "pi://exit";
+
+/// How long pi gets to finish pending work after stdin is closed before it is killed.
+/// pi waits for in-flight work on shutdown (rpc.md "Shutdown"), so this must not be too short.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// Tools declared to the model. Only `read`: AION Desktop is for non-developers, so `bash`,
+/// `edit` and `write` stay off (architecture doc, "Tool attivi").
+const PI_TOOLS: &str = "read";
+
+/// Managed Tauri state: the running pi process, or the reason it could not be started.
+/// Keeping the error lets `pi_send` report it to the UI instead of failing silently.
+pub struct PiState(Result<PiProcess, String>);
+
+/// A running `pi --mode rpc` child and the write end of its stdin.
+pub struct PiProcess {
+  child: Mutex<Child>,
+  /// `None` once shutdown has started: dropping stdin is how pi is asked to exit.
+  stdin: Mutex<Option<ChildStdin>>,
+}
+
+/// Payload of [`EXIT_EVENT`]. `code` is `None` when the exit status is not known yet
+/// or the process was ended by a signal.
+#[derive(Clone, Serialize)]
+struct ExitPayload {
+  code: Option<i32>,
+}
+
+impl PiState {
+  /// Starts pi for the app. Never fails: a start error is stored and surfaced on first use.
+  /// Called once from the Tauri `setup` hook.
+  pub fn start(app: &AppHandle) -> Self {
+    let result = PiProcess::start(app);
+    if let Err(err) = &result {
+      log::error!("pi failed to start: {err}");
+    }
+    Self(result)
+  }
+
+  /// Sends one RPC command to pi. See [`PiProcess::send`].
+  pub fn send(&self, command: &Value) -> Result<(), String> {
+    match &self.0 {
+      Ok(process) => process.send(command),
+      Err(err) => Err(format!("pi failed to start: {err}")),
+    }
+  }
+
+  /// Stops pi if it is running. Called when the app exits.
+  pub fn shutdown(&self) {
+    if let Ok(process) = &self.0 {
+      process.shutdown();
+    }
+  }
+}
+
+impl PiProcess {
+  /// Spawns pi and starts the threads that read its stdout and stderr.
+  fn start(app: &AppHandle) -> Result<Self, String> {
+    let bin = resolve_binary()?;
+    let data_dir = app
+      .path()
+      .app_data_dir()
+      .map_err(|e| format!("cannot resolve the app data folder: {e}"))?;
+
+    let mut child = rpc_command(&bin, &data_dir)
+      .map_err(|e| format!("cannot prepare pi folders in {}: {e}", data_dir.display()))?
+      .spawn()
+      .map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
+
+    // All three streams are piped by `rpc_command`, so they are always present here.
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take().expect("pi stdout is piped");
+    let stderr = child.stderr.take().expect("pi stderr is piped");
+    spawn_stdout_reader(app.clone(), stdout);
+    spawn_stderr_logger(stderr);
+
+    log::info!("pi started (pid {}) from {}", child.id(), bin.display());
+    Ok(Self {
+      child: Mutex::new(child),
+      stdin: Mutex::new(stdin),
+    })
+  }
+
+  /// Writes `command` to pi's stdin as one JSONL record.
+  ///
+  /// Only the write is checked here: pi answers asynchronously with a `response` record
+  /// (matched by the command's `id`) that arrives through [`RECORD_EVENT`].
+  fn send(&self, command: &Value) -> Result<(), String> {
+    // serde_json escapes control characters inside strings, so a serialized value never
+    // contains a raw LF: one value is always exactly one record.
+    let mut line = serde_json::to_vec(command).map_err(|e| format!("invalid command: {e}"))?;
+    line.push(b'\n');
+
+    let mut guard = self.stdin.lock().map_err(|_| "pi stdin lock poisoned".to_string())?;
+    let stdin = guard.as_mut().ok_or_else(|| "pi is shutting down".to_string())?;
+    stdin
+      .write_all(&line)
+      .and_then(|()| stdin.flush())
+      .map_err(|e| format!("cannot write to pi (has it exited?): {e}"))
+  }
+
+  /// Asks pi to exit by closing its stdin, then kills it if it is still alive after
+  /// [`SHUTDOWN_GRACE`]. Blocks the caller for at most that long.
+  fn shutdown(&self) {
+    // Closing stdin requests an orderly shutdown (rpc.md "Shutdown").
+    if let Ok(mut stdin) = self.stdin.lock() {
+      stdin.take();
+    }
+    let Ok(mut child) = self.child.lock() else { return };
+
+    let deadline = Instant::now() + SHUTDOWN_GRACE;
+    loop {
+      match child.try_wait() {
+        Ok(Some(status)) => {
+          log::info!("pi exited: {status}");
+          return;
+        }
+        Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+        _ => {
+          log::warn!("pi did not exit within {SHUTDOWN_GRACE:?}, killing it");
+          let _ = child.kill();
+          let _ = child.wait();
+          return;
+        }
+      }
+    }
+  }
+}
+
+/// Finds the pi executable.
+///
+/// `AION_PI_BIN` overrides everything (useful to try another pi build). In debug builds the
+/// default is the copy downloaded into `pi/bin/pi/` of the repository. Release builds will
+/// use the binary bundled with the app, which is not wired yet.
+fn resolve_binary() -> Result<PathBuf, String> {
+  if let Some(path) = std::env::var_os("AION_PI_BIN") {
+    return Ok(PathBuf::from(path));
+  }
+  if cfg!(debug_assertions) {
+    let exe = if cfg!(windows) { "pi.exe" } else { "pi" };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pi/bin/pi").join(exe);
+    return if path.is_file() {
+      Ok(path)
+    } else {
+      Err(format!(
+        "pi not found at {} (download it as described in pi/version.json, or set AION_PI_BIN)",
+        path.display()
+      ))
+    };
+  }
+  Err("the bundled pi binary is not wired into release builds yet".to_string())
+}
+
+/// Builds the command that starts pi in RPC mode, creating the folders it needs.
+///
+/// `data_dir` is the app data folder: pi's config, sessions and working folder all live
+/// under it, so pi never reads or writes the user's own `~/.pi`. The parent environment is
+/// inherited on purpose, so a provider key exported in the terminal reaches pi during
+/// development (the OS keychain replaces this later in phase 0).
+pub fn rpc_command(bin: &Path, data_dir: &Path) -> std::io::Result<Command> {
+  let agent_dir = data_dir.join("pi");
+  let session_dir = data_dir.join("sessions");
+  // Working folder for the debug page; real chats get `files/<conversation>/`.
+  let work_dir = data_dir.join("files").join("_debug");
+  for dir in [&agent_dir, &session_dir, &work_dir] {
+    std::fs::create_dir_all(dir)?;
+  }
+
+  let mut cmd = Command::new(bin);
+  cmd
+    .args(["--mode", "rpc", "--no-session", "--tools", PI_TOOLS])
+    .current_dir(&work_dir)
+    // Never contact pi.dev at startup (version checks, model catalog): see CLAUDE.md.
+    .env("PI_OFFLINE", "1")
+    .env("PI_CODING_AGENT_DIR", &agent_dir)
+    .env("PI_CODING_AGENT_SESSION_DIR", &session_dir)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+  Ok(cmd)
+}
+
+/// Turns one raw stdout line into record text: drops the trailing LF and an optional CR
+/// (rpc.md "Framing"). Returns `Ok(None)` for blank lines.
+pub fn decode_record(raw: &[u8]) -> Result<Option<&str>, std::str::Utf8Error> {
+  let raw = raw.strip_suffix(b"\n").unwrap_or(raw);
+  let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+  let text = std::str::from_utf8(raw)?;
+  Ok((!text.trim().is_empty()).then_some(text))
+}
+
+/// Reads pi's stdout until it closes and emits each record to the UI.
+///
+/// Records are split with `read_until(b'\n')`, i.e. on the LF byte only. A generic line
+/// reader would be wrong: rpc.md warns that U+2028/U+2029 are valid inside JSON strings.
+/// stdout must be read continuously, otherwise pi stalls on backpressure.
+fn spawn_stdout_reader(app: AppHandle, stdout: impl Read + Send + 'static) {
+  thread::spawn(move || {
+    let mut reader = BufReader::new(stdout);
+    let mut buf = Vec::new();
+    loop {
+      buf.clear();
+      match reader.read_until(b'\n', &mut buf) {
+        Ok(0) => break,
+        Ok(_) => forward_record(&app, &buf),
+        Err(err) => {
+          log::error!("reading pi stdout failed: {err}");
+          break;
+        }
+      }
+    }
+    let code = wait_exit_code(&app);
+    log::info!("pi stdout closed (exit code {code:?})");
+    let _ = app.emit(EXIT_EVENT, ExitPayload { code });
+  });
+}
+
+/// Parses one stdout line and emits it as [`RECORD_EVENT`]. Malformed lines are logged and
+/// dropped: stdout is reserved for protocol records, so they indicate a pi bug.
+fn forward_record(app: &AppHandle, raw: &[u8]) {
+  match decode_record(raw) {
+    Ok(Some(text)) => match serde_json::from_str::<Value>(text) {
+      Ok(record) => {
+        if let Err(err) = app.emit(RECORD_EVENT, record) {
+          log::warn!("cannot forward pi record to the UI: {err}");
+        }
+      }
+      Err(err) => log::warn!("pi stdout line is not JSON ({err}): {text}"),
+    },
+    Ok(None) => {}
+    Err(err) => log::warn!("pi stdout line is not UTF-8: {err}"),
+  }
+}
+
+/// Logs pi's stderr. It carries diagnostics only and is never parsed as protocol (rpc.md).
+fn spawn_stderr_logger(stderr: impl Read + Send + 'static) {
+  thread::spawn(move || {
+    let mut reader = BufReader::new(stderr);
+    let mut buf = Vec::new();
+    while matches!(reader.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
+      log::warn!("pi stderr: {}", String::from_utf8_lossy(&buf).trim_end());
+      buf.clear();
+    }
+  });
+}
+
+/// After stdout closes, waits up to ~2 s for the exit status. Locks are held only briefly so
+/// that a concurrent [`PiProcess::shutdown`] is never blocked.
+fn wait_exit_code(app: &AppHandle) -> Option<i32> {
+  let state = app.try_state::<PiState>()?;
+  let Ok(process) = &state.0 else { return None };
+  for _ in 0..40 {
+    if let Ok(mut child) = process.child.lock()
+      && let Ok(Some(status)) = child.try_wait()
+    {
+      return status.code();
+    }
+    thread::sleep(Duration::from_millis(50));
+  }
+  None
+}
+
+/// Sends one RPC command (a JSON object such as `{"id":"1","type":"get_state"}`) to pi.
+/// Invoked by the UI; the answer comes back asynchronously as a [`RECORD_EVENT`].
+#[tauri::command]
+pub fn pi_send(state: tauri::State<'_, PiState>, command: Value) -> Result<(), String> {
+  state.send(&command)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::sync::mpsc;
+
+  /// Framing: the trailing LF is removed.
+  #[test]
+  fn decode_strips_lf() {
+    assert_eq!(decode_record(b"{\"a\":1}\n").unwrap(), Some("{\"a\":1}"));
+  }
+
+  /// Framing: CRLF input is accepted, as rpc.md requires.
+  #[test]
+  fn decode_strips_crlf() {
+    assert_eq!(decode_record(b"{\"a\":1}\r\n").unwrap(), Some("{\"a\":1}"));
+  }
+
+  /// Blank lines produce no record instead of a JSON parse error.
+  #[test]
+  fn decode_skips_blank_lines() {
+    assert_eq!(decode_record(b"\n").unwrap(), None);
+    assert_eq!(decode_record(b"  \r\n").unwrap(), None);
+  }
+
+  /// U+2028/U+2029 inside a JSON string must not split a record: splitting on the LF byte
+  /// keeps them inside, and the record still parses to the original text.
+  #[test]
+  fn unicode_separators_do_not_split_records() {
+    let stream = "{\"t\":\"a\u{2028}b\u{2029}c\"}\n{\"t\":\"next\"}\n";
+    let mut reader = BufReader::new(stream.as_bytes());
+    let mut records = Vec::new();
+    let mut buf = Vec::new();
+    while reader.read_until(b'\n', &mut buf).unwrap() > 0 {
+      records.push(decode_record(&buf).unwrap().unwrap().to_string());
+      buf.clear();
+    }
+    assert_eq!(records.len(), 2);
+    let first: Value = serde_json::from_str(&records[0]).unwrap();
+    assert_eq!(first["t"], "a\u{2028}b\u{2029}c");
+  }
+
+  /// End-to-end with the real pi binary: spawn it in RPC mode, send `get_state` and expect a
+  /// successful response with the same id. Needs no API key. Skipped when pi is not downloaded.
+  #[test]
+  fn pi_answers_get_state() {
+    let Ok(bin) = resolve_binary() else {
+      eprintln!("skipped: pi binary not found");
+      return;
+    };
+    let data_dir = std::env::temp_dir().join(format!("aion-pi-test-{}", std::process::id()));
+    let mut child = rpc_command(&bin, &data_dir).unwrap().spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+
+    // Read on a separate thread so a misbehaving pi fails the test instead of hanging it.
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+      let mut reader = BufReader::new(stdout);
+      let mut buf = Vec::new();
+      while reader.read_until(b'\n', &mut buf).unwrap_or(0) > 0 {
+        if let Ok(Some(text)) = decode_record(&buf) {
+          let _ = tx.send(serde_json::from_str::<Value>(text).unwrap());
+        }
+        buf.clear();
+      }
+    });
+
+    stdin.write_all(b"{\"id\":\"test-1\",\"type\":\"get_state\"}\n").unwrap();
+    stdin.flush().unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let response = loop {
+      let left = deadline.saturating_duration_since(Instant::now());
+      let record = rx.recv_timeout(left).expect("no get_state response from pi within 20 s");
+      if record["id"] == "test-1" {
+        break record;
+      }
+    };
+    assert_eq!(response["type"], "response");
+    assert_eq!(response["command"], "get_state");
+    assert_eq!(response["success"], true, "pi answered: {response}");
+
+    // Orderly shutdown: closing stdin must make pi exit on its own.
+    drop(stdin);
+    let deadline = Instant::now() + SHUTDOWN_GRACE;
+    while child.try_wait().unwrap().is_none() {
+      if Instant::now() > deadline {
+        let _ = child.kill();
+        panic!("pi did not exit after stdin was closed");
+      }
+      thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+  }
+}

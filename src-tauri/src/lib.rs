@@ -1,8 +1,12 @@
 //! AION Desktop shell (Tauri 2).
 //!
-//! Owns the window and, as the project grows, the pi processes (`pi --mode rpc`), the chat
-//! index, automations, login, Python environment, local models and the OS keychain.
+//! Owns the window and the pi process (`pi --mode rpc`, see [`pi`]); as the project grows also
+//! the chat index, automations, login, Python environment, local models and the OS keychain.
 //! See `docs/architettura.md`, section "Shell Tauri".
+
+mod pi;
+
+use tauri::Manager;
 
 /// Builds and runs the Tauri application. Called once by `main.rs`; blocks until the app exits.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -18,8 +22,21 @@ pub fn run() {
             .build(),
         )?;
       }
+
+      // Start pi at launch so the UI can talk to it right away (phase 0: one process for
+      // the whole app). A start failure is kept in the state and reported by `pi_send`.
+      app.manage(pi::PiState::start(app.handle()));
       Ok(())
     })
-    .run(tauri::generate_context!())
-    .expect("error while building tauri application");
+    .invoke_handler(tauri::generate_handler![pi::pi_send])
+    .build(tauri::generate_context!())
+    .expect("error while building tauri application")
+    .run(|app, event| {
+      // Stop pi before the shell exits so no orphan process is left behind.
+      if let tauri::RunEvent::Exit = event
+        && let Some(state) = app.try_state::<pi::PiState>()
+      {
+        state.shutdown();
+      }
+    });
 }
