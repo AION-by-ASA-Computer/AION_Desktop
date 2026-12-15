@@ -1,0 +1,693 @@
+/* Ported from AION_Agents chat-ui `app/globals.css` (commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
+   Tailwind v4 entry: maps the tokens to utilities and holds the shared component classes.
+   Dead classes are pruned in Phase 7 once every component is ported. */
+@import "tailwindcss";
+@import "./theme-tokens.css";
+
+@variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/*
+ * End stop of the brand CTA gradients (`from-rose-500 to-brand-end`).
+ * Defaults to AION red (the desktop has no tenant branding).
+ * Not `inline`, so utilities read the variable at runtime.
+ */
+@theme {
+  --color-brand-end: var(--color-red-600);
+  --color-brand-end-hover: var(--color-red-700);
+}
+
+@theme inline {
+  --radius-lg: var(--radius);
+
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-success: hsl(var(--success));
+  --color-warning: hsl(var(--warning));
+
+  --color-sidebar: hsl(var(--sidebar-background));
+  --color-sidebar-foreground: hsl(var(--sidebar-foreground));
+  --color-sidebar-primary: hsl(var(--sidebar-primary));
+  --color-sidebar-primary-foreground: hsl(var(--sidebar-primary-foreground));
+  --color-sidebar-accent: hsl(var(--sidebar-accent));
+  --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
+  --color-sidebar-border: hsl(var(--sidebar-border));
+  --color-sidebar-ring: hsl(var(--sidebar-ring));
+
+  --color-chart-1: hsl(var(--chart-1));
+  --color-chart-2: hsl(var(--chart-2));
+  --color-chart-3: hsl(var(--chart-3));
+  --color-chart-4: hsl(var(--chart-4));
+  --color-chart-5: hsl(var(--chart-5));
+  --color-chart-6: hsl(var(--chart-6));
+  --color-chart-7: hsl(var(--chart-7));
+  --color-chart-8: hsl(var(--chart-8));
+}
+
+@layer base {
+  html {
+    font-size: var(--aion-chat-font-size, 14px);
+    --aion-chat-code-font-size: calc(var(--aion-chat-font-size, 14px) * 0.75);
+  }
+
+  * {
+    border-color: hsl(var(--border));
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  }
+
+  code {
+    font-family: var(--font-mono), monospace;
+  }
+
+  /* Custom minimal scrollbar (ChatGPT style) */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: hsl(var(--muted-foreground) / 0.2);
+    border-radius: 9999px;
+    transition: background 0.2s ease;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--muted-foreground) / 0.4);
+  }
+}
+
+/* Markdown prose (senza @tailwindcss/typography) */
+@layer components {
+  .chat-font {
+    line-height: var(--aion-chat-line-height, 1.625);
+  }
+  .prose-chat {
+    @apply text-foreground;
+    font-size: 1em;
+    line-height: var(--aion-chat-line-height, 1.625);
+  }
+  .prose-chat :where(p):not(:where([class~="not-prose"])) {
+    @apply mb-2 last:mb-0;
+  }
+  .prose-chat :where(a):not(:where([class~="not-prose"])) {
+    @apply text-primary underline-offset-2 hover:underline;
+  }
+  .prose-chat :where(code):not(:where([class~="not-prose"], .not-prose *)) {
+    @apply rounded-md bg-muted/80 px-1.5 py-0.5 font-mono text-[0.88em] text-foreground ring-1 ring-border/50;
+  }
+  .prose-chat :where(pre):not(:where([class~="not-prose"], .not-prose *)) {
+    @apply my-0 overflow-visible rounded-none border-0 bg-transparent p-0 shadow-none;
+  }
+  .prose-chat :where(pre code):not(:where([class~="not-prose"], .not-prose *)) {
+    @apply bg-transparent p-0 ring-0;
+  }
+  .prose-chat :where(ul, ol):not(:where([class~="not-prose"])) {
+    @apply my-2 ml-4 list-outside;
+  }
+  .prose-chat :where(li):not(:where([class~="not-prose"])) {
+    @apply mb-1;
+  }
+  .prose-chat :where(h1, h2, h3):not(:where([class~="not-prose"])) {
+    @apply mt-3 mb-1 font-semibold text-foreground first:mt-0;
+  }
+
+  /* Table styling */
+  .table-wrapper {
+    @apply w-full max-w-full my-4 overflow-x-auto rounded-xl border border-border bg-card/40 shadow-sm;
+  }
+  .prose-chat :where(table):not(:where([class~="not-prose"])) {
+    @apply w-full border-collapse;
+    font-size: 0.93em;
+  }
+  .prose-chat :where(thead):not(:where([class~="not-prose"])) {
+    @apply bg-muted/70 text-muted-foreground;
+  }
+  .prose-chat :where(th):not(:where([class~="not-prose"])) {
+    @apply px-4 py-3 text-left font-semibold border-b border-border;
+  }
+  .prose-chat :where(td):not(:where([class~="not-prose"])) {
+    @apply px-4 py-2.5 align-top border-b border-border/50;
+  }
+  .prose-chat :where(tbody tr:last-child td):not(:where([class~="not-prose"])) {
+    @apply border-b-0;
+  }
+  .prose-chat :where(tbody tr):not(:where([class~="not-prose"])) {
+    @apply transition-colors hover:bg-primary/5;
+  }
+
+  /*
+   * Markdown documents (project SOUL.md: editor preview and "Istruzioni" tab,
+   * components/projects/SoulMarkdown.tsx), on top of .prose-chat: heading
+   * scale, list markers, quotes, rules and code blocks, which chat messages get
+   * from their own ReactMarkdown components. Single line breaks stay as typed.
+   */
+  .prose-doc {
+    line-height: 1.7;
+  }
+  .prose-doc p {
+    @apply mb-3;
+    white-space: pre-line;
+  }
+  .prose-doc h1 {
+    @apply mt-7 mb-3 text-[1.5em] font-semibold leading-tight tracking-tight;
+  }
+  .prose-doc h2 {
+    @apply mt-6 mb-2 text-[1.25em] font-semibold leading-snug tracking-tight;
+  }
+  .prose-doc h3 {
+    @apply mt-5 mb-2 text-[1.08em] font-semibold;
+  }
+  .prose-doc h4,
+  .prose-doc h5,
+  .prose-doc h6 {
+    @apply mt-4 mb-1.5 font-semibold;
+  }
+  .prose-doc > :first-child {
+    @apply mt-0;
+  }
+  .prose-doc ul {
+    @apply my-3 ml-0 list-disc pl-5;
+  }
+  .prose-doc ol {
+    @apply my-3 ml-0 list-decimal pl-5;
+  }
+  .prose-doc li {
+    @apply mb-1.5 pl-1;
+  }
+  .prose-doc li::marker {
+    color: hsl(var(--muted-foreground));
+  }
+  .prose-doc li > ul,
+  .prose-doc li > ol {
+    @apply my-1.5;
+  }
+  .prose-doc li > p {
+    @apply mb-1.5;
+  }
+  .prose-doc blockquote {
+    @apply my-4 border-l-2 border-border pl-4 text-muted-foreground;
+  }
+  .prose-doc hr {
+    @apply my-6 border-border;
+  }
+  .prose-doc pre {
+    @apply my-4 overflow-x-auto rounded-xl bg-muted/60 p-4 text-[0.88em] ring-1 ring-border/50;
+  }
+  .prose-doc strong {
+    @apply font-semibold text-foreground;
+  }
+  .prose-doc input[type="checkbox"] {
+    @apply mr-1.5 align-middle;
+  }
+
+  /*
+   * Settings pages are drawn on the admin-ui scale (16px root) while chat-ui's root
+   * follows the chat text size (14px default). Re-basing Tailwind's size tokens by 16/14
+   * gives admin's exact sizes at the default and keeps them following the text-size slider.
+   */
+  .settings-scope {
+    --settings-k: calc(16 / 14);
+    --spacing: calc(0.25rem * var(--settings-k));
+    --text-xs: calc(0.75rem * var(--settings-k));
+    --text-sm: calc(0.875rem * var(--settings-k));
+    --text-base: calc(1rem * var(--settings-k));
+    --text-lg: calc(1.125rem * var(--settings-k));
+    --text-xl: calc(1.25rem * var(--settings-k));
+    --text-2xl: calc(1.5rem * var(--settings-k));
+    --text-3xl: calc(1.875rem * var(--settings-k));
+    --radius-md: calc(0.375rem * var(--settings-k));
+    --radius-xl: calc(0.75rem * var(--settings-k));
+    --radius-2xl: calc(1rem * var(--settings-k));
+    --radius-3xl: calc(1.5rem * var(--settings-k));
+  }
+  .settings-scope ::selection {
+    background: hsl(var(--primary) / 0.28);
+    color: hsl(var(--foreground));
+  }
+
+  .focus-ring {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .rounded-aion {
+    border-radius: var(--radius);
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Apple-style text size slider (Settings → Appearance) */
+  .font-size-slider {
+    height: 28px;
+    margin: 0;
+  }
+  .font-size-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    background: transparent;
+  }
+  .font-size-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    margin-top: -9px;
+    border-radius: 9999px;
+    border: 0.5px solid hsl(var(--border) / 0.65);
+    background: hsl(var(--background));
+    box-shadow:
+      0 1px 2px hsl(var(--foreground) / 0.08),
+      0 2px 6px hsl(var(--foreground) / 0.12);
+  }
+  .font-size-slider::-moz-range-track {
+    height: 4px;
+    background: transparent;
+    border: none;
+  }
+  .font-size-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 9999px;
+    border: 0.5px solid hsl(var(--border) / 0.65);
+    background: hsl(var(--background));
+    box-shadow:
+      0 1px 2px hsl(var(--foreground) / 0.08),
+      0 2px 6px hsl(var(--foreground) / 0.12);
+  }
+}
+
+/* Fuori da @layer: gradient text shimmer (web.dev / background-clip: text) */
+@keyframes agent-text-shimmer {
+  0% {
+    background-position: 200% center;
+  }
+  100% {
+    background-position: -200% center;
+  }
+}
+
+.agent-shimmer-text {
+  display: inline-block;
+  background: linear-gradient(
+    90deg,
+    hsl(var(--muted-foreground) / 0.45) 0%,
+    hsl(var(--muted-foreground) / 0.45) 38%,
+    hsl(var(--foreground) / 0.92) 50%,
+    hsl(var(--muted-foreground) / 0.45) 62%,
+    hsl(var(--muted-foreground) / 0.45) 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: agent-text-shimmer 2.4s linear infinite;
+}
+
+html[data-theme="light"] .agent-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    hsl(var(--muted-foreground) / 0.55) 0%,
+    hsl(var(--muted-foreground) / 0.55) 38%,
+    hsl(var(--foreground)) 50%,
+    hsl(var(--muted-foreground) / 0.55) 62%,
+    hsl(var(--muted-foreground) / 0.55) 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-shimmer-text {
+    animation: none;
+    -webkit-text-fill-color: unset;
+    color: hsl(var(--muted-foreground));
+    background: none;
+  }
+}
+
+/* OpenWebUI-compatible alias */
+.shimmer,
+.agent-shimmer-text {
+  text-wrap: pretty;
+}
+
+/* KaTeX block formula responsive scrolling and styling */
+.katex-display {
+  width: 100%;
+  margin: 1.2em 0;
+  padding: 0.25em 0.5em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+/* Custom micro-animation for rating clicks */
+@keyframes pop-bounce {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.4) rotate(12deg); }
+  50% { transform: scale(0.9) rotate(-10deg); }
+  75% { transform: scale(1.1) rotate(5deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+.animate-pop-bounce {
+  animation: pop-bounce 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+/* Sparkle Animations for feedback button clicks */
+@keyframes sparkle-1 {
+  0% { transform: translate(-50%, -50%) scale(0); opacity: 0; }
+  50% { opacity: 1; }
+  100% { transform: translate(-18px, -18px) scale(0.6) rotate(45deg); opacity: 0; }
+}
+@keyframes sparkle-2 {
+  0% { transform: translate(-50%, -50%) scale(0); opacity: 0; }
+  50% { opacity: 1; }
+  100% { transform: translate(18px, -18px) scale(0.6) rotate(-45deg); opacity: 0; }
+}
+@keyframes sparkle-3 {
+  0% { transform: translate(-50%, -50%) scale(0); opacity: 0; }
+  50% { opacity: 1; }
+  100% { transform: translate(-18px, 18px) scale(0.6) rotate(-45deg); opacity: 0; }
+}
+@keyframes sparkle-4 {
+  0% { transform: translate(-50%, -50%) scale(0); opacity: 0; }
+  50% { opacity: 1; }
+  100% { transform: translate(18px, 18px) scale(0.6) rotate(45deg); opacity: 0; }
+}
+
+.animate-sparkle-1 { animation: sparkle-1 0.45s ease-out forwards; }
+.animate-sparkle-2 { animation: sparkle-2 0.45s ease-out forwards; }
+.animate-sparkle-3 { animation: sparkle-3 0.45s ease-out forwards; }
+.animate-sparkle-4 { animation: sparkle-4 0.45s ease-out forwards; }
+
+
+
+/* Side threads: the ::highlight(side-thread*) rules are injected at runtime by
+   lib/side-thread/use-side-thread-highlights.ts (Lightning CSS rejects ::highlight()). */
+[data-thread-hover] {
+  cursor: pointer;
+}
+/* Selection is the entry point to side threads: tint it from the brand instead of the OS blue. */
+#chat-pane ::selection {
+  background-color: hsl(var(--primary) / 0.22);
+}
+@keyframes side-thread-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .side-thread-pop {
+    animation: side-thread-pop 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+/*
+ * Conversation branch just created by editing a message (sidebar row,
+ * ThreadSidebar `ConversationRowInner`): the row unfolds downward out of its
+ * parent chat while the corner arrow draws its stroke, then the arrowhead.
+ * Played once, only for a branch created seconds ago. Reduced motion: none.
+ */
+@keyframes chat-branch-in {
+  from {
+    opacity: 0.001;
+    clip-path: inset(0 0 100% 0 round 12px);
+    transform: translateY(-6px);
+  }
+  to {
+    clip-path: inset(0 0 0 0 round 12px);
+  }
+}
+@keyframes chat-branch-stroke {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-branch-in {
+    /* backwards, not both: a clip-path left on the row would cut its "⋯" menu. */
+    animation: chat-branch-in 520ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+  /* lucide CornerDownRight: path 1 = arrowhead, path 2 = the corner line. */
+  .chat-branch-arrow path {
+    stroke-dasharray: 28;
+    stroke-dashoffset: 28;
+  }
+  .chat-branch-arrow path:nth-of-type(2) {
+    animation: chat-branch-stroke 420ms cubic-bezier(0.65, 0, 0.35, 1) 120ms forwards;
+  }
+  .chat-branch-arrow path:nth-of-type(1) {
+    animation: chat-branch-stroke 260ms cubic-bezier(0.16, 1, 0.3, 1) 480ms forwards;
+  }
+}
+
+/*
+ * Sub-agent card (components/chat/SubagentCard.tsx).
+ * `.subagent-orbit`: thin brand arc circling the avatar while the delegated run
+ * is live — the card's only running cue. Under reduced motion it stays as a
+ * static partial ring so the "live" state is still distinguishable.
+ * `.subagent-reveal`: short settle-in for the details panel and the brief.
+ */
+.subagent-orbit {
+  border: 1.5px solid transparent;
+  border-top-color: hsl(var(--primary) / 0.85);
+  border-right-color: hsl(var(--primary) / 0.25);
+}
+@keyframes subagent-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes subagent-reveal {
+  from {
+    opacity: 0.001;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .subagent-orbit {
+    animation: subagent-orbit 1.4s linear infinite;
+  }
+  .subagent-reveal {
+    animation: subagent-reveal 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+/*
+ * Sidebar chat row while its chat processes a turn (ConversationRow in
+ * components/layout/ThreadSidebar.tsx, state from lib/stream-activity.ts).
+ * `.chat-live-dot`: 6px brand dot with a halo that breathes outwards, the
+ * row's "working" signal. `.chat-row-sweep`: a faint band of brand light that
+ * crosses the row, then rests, so a long turn reads as alive without
+ * flickering. Both use --primary, so they follow the theme and the tenant
+ * brand colour. Reduced motion: no sweep, the dot stays as a static beacon.
+ */
+.chat-live-dot {
+  position: relative;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: hsl(var(--primary));
+}
+.chat-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: hsl(var(--primary) / 0.45);
+  opacity: 0;
+}
+.chat-row-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 25%,
+    hsl(var(--primary) / var(--chat-sweep-alpha, 0.14)) 50%,
+    transparent 75%
+  );
+  transform: translateX(-100%);
+}
+html[data-theme="light"] .chat-row-sweep::after {
+  --chat-sweep-alpha: 0.09;
+}
+@keyframes chat-live-halo {
+  0% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  70%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+@keyframes chat-row-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  /* Cross in ~1.8s, then rest off-row for the remaining ~1s. */
+  65%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-live-dot::after {
+    animation: chat-live-halo 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  .chat-row-sweep::after {
+    animation: chat-row-sweep 2.8s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-row-sweep {
+    display: none;
+  }
+}
+
+/*
+ * Project page -> new chat hand-off (ChatWorkspace launcher mode): the sent
+ * text drops out of the composer as a user bubble (`launch-drop` inside a
+ * `launch-reveal` row that opens without a jump), then the new chat shows it
+ * at its place (`pending-turn-in`) with a status line (`launch-status`) until
+ * the real turn starts. Reduced motion keeps only the fades.
+ */
+@keyframes launch-reveal {
+  from {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes launch-drop {
+  from {
+    opacity: 0.001;
+    transform: translateY(-36px) scale(0.98);
+  }
+}
+@keyframes pending-turn-in {
+  from {
+    opacity: 0.001;
+    transform: translateY(-14px);
+  }
+}
+@keyframes launch-fade {
+  from {
+    opacity: 0.001;
+  }
+}
+.launch-reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .launch-reveal {
+    animation: launch-reveal 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .launch-drop {
+    animation: launch-drop 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .pending-turn-in {
+    animation: pending-turn-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .launch-status {
+    animation: launch-fade 300ms ease-out 260ms both;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .launch-drop,
+  .pending-turn-in,
+  .launch-status {
+    animation: launch-fade 200ms ease-out both;
+  }
+}
+
+/* Auth screens (login, 2FA, change-password, SSO): one entrance, from an already-visible state. */
+@keyframes auth-enter {
+  from {
+    opacity: 0.001;
+    transform: translateY(8px);
+    filter: blur(4px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .auth-enter {
+    animation: auth-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+}
+
+/*
+ * Inline chat charts (components/chat/SessionCharts.tsx).
+ * The chat column is an inline-size container; assistant messages sit inside it
+ * left-aligned with a 1.25rem (px-5) gutter and a narrower max-width. Charts
+ * break out of the message width to span the whole column minus the same
+ * gutter on both sides, so they are centered on the chat column and follow its
+ * width when side panels open/close. Outside the column (task view, previews)
+ * the container is absent and the chart keeps `w-full`.
+ * Unlayered on purpose: must win over the Tailwind `w-full` utility.
+ */
+.aion-chat-column {
+  container: aion-chat-column / inline-size;
+}
+
+@container aion-chat-column (min-width: 1px) {
+  .aion-chart-block {
+    width: calc(100cqw - 2.5rem);
+    max-width: none;
+  }
+}
+
+/*
+ * Theme-aware code surfaces (components/chat/CodeArtifactBlock.tsx).
+ * Shiki renders with dual themes (github-light-default / github-dark-default)
+ * and `defaultColor: false`, so every token carries --shiki-light/--shiki-dark;
+ * pick the one matching the active theme (dark is the default when
+ * data-theme is unset, see styles/theme-tokens.css).
+ */
+.aion-code-surface .shiki,
+.aion-code-surface .shiki span {
+  color: var(--shiki-light);
+}
+
+html[data-theme="dark"] .aion-code-surface .shiki,
+html[data-theme="dark"] .aion-code-surface .shiki span,
+:root:not([data-theme]) .aion-code-surface .shiki,
+:root:not([data-theme]) .aion-code-surface .shiki span {
+  color: var(--shiki-dark);
+}

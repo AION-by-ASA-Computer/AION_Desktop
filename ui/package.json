@@ -18,6 +18,7 @@
     "katex": "^0.18.10",
     "lucide-react": "^1.91.0",
     "mermaid": "^11.17.2",
+    "pdfjs-dist": "5.4.296",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

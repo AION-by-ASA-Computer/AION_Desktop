@@ -1,74 +1,55 @@
 /**
- * Root component of the AION Desktop UI: picks the screen for the current path.
+ * Root component: composition root of the data ports, the app frame and the route table.
  *
- * Routes:
- *  - `/`                      vendor `app/page.tsx`: redirects to a fresh `/c/<uuid>`.
- *  - `/c/:conversationId`     our `DesktopMainShell` (a copy of the vendor `MainShell` plus a
- *                             Desktop navigation bar under the sidebar) + vendor `ChatWorkspace`:
- *                             the whole chat screen (sidebar, composer, timeline, plans...) as in
- *                             the AION web app. Data comes from the local backend.
- *  - `/models`                models pi can use, in the same `DesktopMainShell`.
- *  - `/settings[/providers]`  provider API keys (desktop-only screen; the vendor's sidebar links
- *                             its "Settings" entry to `/settings`).
- *  - `/debug`                 pi diagnostics.
- *
- * The path comes from the small History-API router in `./router` (the same one that backs the
- * `next/navigation` shim used by the vendor components). Unknown paths fall back to `/`.
+ * Routes: `/` redirects to a fresh `/c/<uuid>` (a new, empty conversation); `/c/:id` is the chat
+ * (`ChatView`); `/models`, `/settings`, `/settings/providers` and `/debug` are the
+ * desktop screens. Everything renders inside `MainShell` so the conversation sidebar is always
+ * there. Unknown paths fall back to a new chat, like the web app.
  */
-import { lazy, Suspense } from 'react'
-import { usePathname } from 'next/navigation'
-import HomePage from '@/app/page'
-import { ChatWorkspace } from '@/components/chat/ChatWorkspace'
-import { DesktopMainShell } from './screens/DesktopMainShell'
-import { DesktopShell } from './screens/DesktopShell'
+import { useEffect } from 'react'
+import { DataProvider } from '@/data/DataProvider'
+import { MainShell } from '@/shell/MainShell'
+import { ChatView } from '@/chat/ChatView'
+import Models from '@/screens/Models'
+import PiDebug from '@/screens/PiDebug'
+import ProviderKeys from '@/screens/ProviderKeys'
+import Settings from '@/screens/Settings'
+import { useConversationIdFromPath } from '@/shell/use-conversation-threads'
+import { usePathname, useRouter } from '@/router'
+import { randomUUID } from '@/lib/uuid'
 
-// Secondary screens are loaded on demand to keep the first load small.
-const ProviderKeys = lazy(() => import('./screens/ProviderKeys'))
-const Models = lazy(() => import('./screens/Models'))
-const PiDebug = lazy(() => import('./screens/PiDebug'))
+/** Replace the current URL with a new conversation id (replace, so Back does not loop to `/`). */
+function RedirectToNewChat() {
+  const router = useRouter()
+  useEffect(() => {
+    router.replace(`/c/${randomUUID()}`)
+  }, [router])
+  return null
+}
 
-/** Matches `/c/<id>` and captures the (URL-encoded) conversation id. */
-const CONVERSATION_PATH = /^\/c\/([^/]+)\/?$/
+/** The chat of the id in the URL; `key` remounts it per chat so no state leaks between chats. */
+function ChatRoute() {
+  const id = useConversationIdFromPath()
+  return id ? <ChatView key={id} conversationId={id} /> : null
+}
 
-/** Renders the screen for the current path. */
+/** Pick the screen for a pathname. */
+function Routes() {
+  const pathname = usePathname()
+  if (pathname.startsWith('/c/')) return <ChatRoute />
+  if (pathname === '/settings/providers') return <ProviderKeys />
+  if (pathname === '/settings') return <Settings />
+  if (pathname === '/models') return <Models />
+  if (pathname === '/debug') return <PiDebug />
+  return <RedirectToNewChat />
+}
+
 export default function App() {
-  const path = usePathname()
-
-  const conversation = CONVERSATION_PATH.exec(path)
-  if (conversation) {
-    return (
-      <DesktopMainShell>
-        <ChatWorkspace conversationId={decodeURIComponent(conversation[1])} />
-      </DesktopMainShell>
-    )
-  }
-  if (path === '/models') {
-    // Same frame as the chat, so the conversation list stays on the left.
-    return (
-      <DesktopMainShell>
-        <Suspense fallback={null}>
-          <Models />
-        </Suspense>
-      </DesktopMainShell>
-    )
-  }
-  if (path === '/settings' || path === '/settings/providers') {
-    return (
-      <Suspense fallback={null}>
-        <ProviderKeys />
-      </Suspense>
-    )
-  }
-  if (path === '/debug') {
-    return (
-      <Suspense fallback={null}>
-        <DesktopShell>
-          <div className="h-full overflow-y-auto">
-            <PiDebug />
-          </div>
-        </DesktopShell>
-      </Suspense>
-    )
-  }
-  return <HomePage />
+  return (
+    <DataProvider>
+      <MainShell>
+        <Routes />
+      </MainShell>
+    </DataProvider>
+  )
 }

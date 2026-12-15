@@ -1,0 +1,332 @@
+/**
+ * `chat` port implemented on pi: runs one chat turn and streams it as `ChatChunk`s.
+ *
+ * Role: the heart of the data layer. It sends the prompt to pi, translates every pi record into
+ * chunks with the pure translator (`translate.ts`) and hands them to the UI as an
+ * `AsyncIterable<ChatChunk>` that feeds `reduceChunk` directly: no HTTP, no SSE frames. When pi
+ * settles it stores the assistant message in the conversation store, so the post-turn history
+ * re-read of the chat view finds it (same contract as the AION server's turn persistence).
+ * Ported from `ui/legacy/backend/local/chatStream.ts`, minus the Response/SSE serialization.
+ *
+ * Why the adapter persists (and not the UI): the turn must be stored even when the consumer has
+ * walked away (stop button, navigation); the partial answer still arrives when pi settles.
+ *
+ * Used by: the app composition root (Phase 3+), through the `ChatPort` interface.
+ */
+import { newTurn, reduceChunk, segmentsForPersist } from '@/domain/sse/reducer'
+import type { ChatChunk, TurnSegment, TurnState } from '@/domain/sse/types'
+import type { ChatPort, ElicitationAnswer, RunTurnInput } from '@/data/chat'
+import type { ConversationsPort } from '@/data/conversations'
+import type { MemoryFilesAdapter } from '@/data/adapters/store/files'
+import type { ModelsPort } from '@/data/models'
+import { t as defaultTranslate } from '@/i18n/i18n-store'
+import { createChannel } from './channel'
+import type { PiRecord } from './client'
+import { buildUiResponse, createTranslator, parseChoice, type Translator } from './translate'
+import type { SessionSync, SessionTurn } from './session-sync'
+import type { PiTransport } from './transport'
+
+/** Model slug the UI sends for an explicit "default model" pick (no model switch needed). */
+export const DEFAULT_MODEL_SLUG = '__default__'
+
+/** Dependencies of {@link createPiChat}. */
+export interface PiChatDeps {
+  /** The pi client (the real singleton, or a simulated pi in tests). */
+  client: PiTransport
+  /** Where user and assistant messages are written. */
+  conversations: Pick<ConversationsPort, 'upsertMessage'>
+  /** Applies the model/reasoning level chosen for a turn. */
+  models: Pick<ModelsPort, 'select' | 'setThinkingLevel'>
+  /** Translates `desktop.chat.*` messages; defaults to the app's i18n store. */
+  translate?: (key: string, vars?: Record<string, string | number>) => string
+  /** Id generator for messages the UI did not name itself. */
+  newId?: () => string
+  /**
+   * Files adapter: when it has `recordUpload` (the memory adapter), the turn's upload bytes are
+   * mirrored into it so the right dock can list and preview them (docs/piano-fase-5-dock.md T2).
+   * The shell adapter has no such method: its bytes are already on disk. `images[i]` pairs by
+   * index with `attachments[i]` (`toTurnAttachments` builds both from the same `ready` list).
+   */
+  files?: Partial<Pick<MemoryFilesAdapter, 'recordUpload'>>
+  /**
+   * pi session per conversation (Phase 6): switches pi to the chat's session file before every
+   * prompt and realigns it with the transcript. Provided only inside the Tauri shell; without it
+   * (browser preview, tests with the memory store) pi keeps one throwaway session and the adapter
+   * starts a `new_session` whenever the conversation changes, as before Phase 6.
+   */
+  session?: SessionSync
+}
+
+/** State of the one turn that may run at a time (pi processes a single prompt stream). */
+interface ActiveTurn {
+  conversationId: string
+  translator: Translator
+  /** Local timeout timers of the approval cards still open. */
+  timers: Set<ReturnType<typeof setTimeout>>
+  /** Emit a chunk that does not come from a pi record (card resolutions). */
+  emit: (chunk: ChatChunk) => void
+}
+
+/** Plain text of a timeline: the `content` column of the stored assistant message. */
+function plainText(segments: TurnSegment[]): string {
+  return segments
+    .map((s) => (s.kind === 'text' ? s.content : ''))
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** Decode a base64 payload (no data-URL prefix) to bytes; returns null on malformed input. */
+function base64ToBytes(b64: string): Uint8Array | null {
+  try {
+    const bin = atob(b64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
+    return bytes
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Absolute path of an upload, from the chat folder (`sessions/<root>`) and the stored relative
+ * path (`uploads/<uuid>/<name>`, always written with `/`). The separator of `sessionRoot` is kept
+ * so a Windows path does not end up half with backslashes and half with slashes.
+ */
+export function uploadAbsolutePath(sessionRoot: string, relativePath: string): string {
+  const sep = sessionRoot.includes('\\') && !sessionRoot.includes('/') ? '\\' : '/'
+  const base = sessionRoot.replace(/[\\/]+$/, '')
+  return `${base}${sep}${sep === '/' ? relativePath : relativePath.replace(/\//g, sep)}`
+}
+
+/**
+ * Prompt sent to pi: the user's text plus the paths of the attached files pi cannot take inline
+ * (everything but images). pi's tools run in `sessions/<root>/workspace/` (the cwd the shell writes
+ * in the session header) while uploads live NEXT to it, in `sessions/<root>/uploads/<uuid>/<name>`,
+ * so the stored relative path (`uploads/...`) is no longer valid from the cwd. When the chat
+ * folder is known (`sessionRoot`, from the session sync) the ABSOLUTE path is cited: it does not
+ * depend on how pi resolves `../`. Without a session (memory/test mode, no files on disk) the
+ * stored relative path is cited as before. Paths are quoted because names may contain spaces.
+ * The stored user message keeps the original text: the chips come from `attachments`.
+ *
+ * To confirm by hand with a real provider key: that pi's `read` accepts an absolute path outside
+ * its cwd (the T0 spike did not finish).
+ */
+export function promptWithAttachments(prompt: string, attachments: RunTurnInput['attachments'], sessionRoot?: string): string {
+  const files = (attachments ?? []).filter((a) => !a.mime?.toLowerCase().startsWith('image/'))
+  if (files.length === 0) return prompt
+  const list = files.map((a) => `- "${sessionRoot ? uploadAbsolutePath(sessionRoot, a.relative_path) : a.relative_path}"`).join('\n')
+  return `${prompt}\n\nAttached files (read them with the read tool):\n${list}`
+}
+
+/** Create the `chat` port on top of pi. One instance per app (it owns the single-turn lock). */
+export function createPiChat(deps: PiChatDeps): ChatPort {
+  const { client, conversations, models, files, session } = deps
+  const translate = deps.translate ?? defaultTranslate
+  const newId = deps.newId ?? (() => crypto.randomUUID())
+
+  let active: ActiveTurn | null = null
+  // Without `session`: conversation pi currently holds; a different one needs `new_session` first.
+  let piConversationId: string | null = null
+  // With `session`: the pending write of the last turn's pi entry id. The next turn waits for it,
+  // otherwise its realignment could read a transcript that does not know the previous prompt yet
+  // and rewind a perfectly valid exchange.
+  let recording: Promise<void> = Promise.resolve()
+
+  /**
+   * Abort the running turn. `clear_queue` goes first so a queued follow-up does not start right
+   * after the abort; the turn then ends by itself when pi reports `agent_settled`.
+   */
+  async function stop(): Promise<void> {
+    if (!active) return
+    await client.request({ type: 'clear_queue' }).catch(() => {})
+    await client.request({ type: 'abort' }).catch(() => {})
+  }
+
+  /**
+   * Apply the model and reasoning level chosen for the turn. Failures are ignored on purpose: pi
+   * then runs with its current settings and any real problem (no key) surfaces as the normal
+   * provider error of the turn.
+   */
+  async function applyRuntimeSettings(input: RunTurnInput): Promise<void> {
+    if (input.model && input.model !== DEFAULT_MODEL_SLUG) await models.select(input.model).catch(() => {})
+    if (input.thinking) await models.setThinkingLevel(input.thinking).catch(() => {})
+  }
+
+  return {
+    runTurn(input, signal) {
+      const channel = createChannel<ChatChunk>()
+      const userMessageId = input.userMessageId ?? newId()
+      const assistantMessageId = input.assistantMessageId ?? newId()
+      const { conversationId } = input
+
+      // Only one turn at a time: pi has a single session (the turn is refused, not queued).
+      if (active) {
+        channel.push({ type: 'error', content: translate('desktop.chat.busy') })
+        channel.push({ type: 'final' })
+        channel.close()
+        return channel.iterable()
+      }
+
+      const translator = createTranslator()
+      const turn: ActiveTurn = { conversationId, translator, timers: new Set(), emit: () => {} }
+      active = turn
+      let state: TurnState = newTurn()
+      let unsubscribe = () => {}
+      let unsubscribeExit = () => {}
+      // Set once pi is on this conversation's session (only with the `session` dependency).
+      let sessionTurn: SessionTurn | null = null
+
+      /** Fold a chunk into the persisted-turn state and send it to the consumer. */
+      const emit = (chunk: ChatChunk) => {
+        state = reduceChunk(state, chunk)
+        channel.push(chunk)
+      }
+      turn.emit = emit
+
+      /** End of turn: release the single-turn lock, persist what was produced, then close the stream. */
+      const finish = async () => {
+        if (active !== turn) return
+        turn.timers.forEach(clearTimeout)
+        unsubscribe()
+        unsubscribeExit()
+        active = null
+        // Remember which pi entry this turn's prompt became (before the stream closes, and awaited
+        // by the next turn through `recording`).
+        recording = sessionTurn ? sessionTurn.recordEntry() : Promise.resolve()
+        const segments = segmentsForPersist(state.segments)
+        if (segments.length > 0) {
+          // Await the write BEFORE closing the stream: the chat view re-reads the history when the
+          // stream ends, and with the shell adapter the write is an IPC round trip. A failed write
+          // must not leave the stream open, so it is only swallowed here (the turn text was shown).
+          await conversations
+            .upsertMessage(conversationId, {
+              id: assistantMessageId,
+              role: 'assistant',
+              content: plainText(segments),
+              timeline: segments,
+            })
+            .catch(() => {})
+        }
+        await recording
+        channel.close()
+      }
+
+      // The consumer left early or the caller aborted: stop pi; the turn finishes when pi settles.
+      const iterable = channel.iterable(() => void stop())
+      signal?.addEventListener('abort', () => void stop(), { once: true })
+
+      // From now on pi records belong to this turn (the prompt is sent below).
+      unsubscribe = client.subscribe((record: PiRecord) => {
+        const result = translator.push(record)
+        result.chunks.forEach(emit)
+        for (const reply of result.replies) void client.send(reply).catch(() => {})
+        // pi does not announce a dialog timeout, so each approval card gets a local timer.
+        for (const chunk of result.chunks) {
+          const ev = chunk.type === 'tool_event' ? (chunk.event as Record<string, unknown> | undefined) : undefined
+          if (ev?.type === 'mcp_elicitation' && typeof ev.expires_at === 'number') {
+            const id = String(ev.id)
+            const timer = setTimeout(
+              () => {
+                turn.timers.delete(timer)
+                const expired = translator.expire(id)
+                if (expired) emit(expired)
+              },
+              Math.max(0, ev.expires_at * 1000 - Date.now()),
+            )
+            turn.timers.add(timer)
+          }
+        }
+        if (result.settled) void finish()
+      })
+
+      // pi died mid-turn: end with whatever arrived so the UI does not wait forever.
+      unsubscribeExit = client.onProcessExit(() => {
+        piConversationId = null
+        emit({ type: 'error', content: translate('desktop.chat.piStopped') })
+        emit({ type: 'final' })
+        void finish()
+      })
+
+      void (async () => {
+        emit({ type: 'turn_started', user_message_id: userMessageId, assistant_message_id: assistantMessageId })
+        // Not awaited (the turn must start now); the shell queue keeps it ahead of the assistant write.
+        const userWrite = conversations
+          .upsertMessage(conversationId, {
+            id: userMessageId,
+            role: 'user',
+            content: input.prompt,
+            ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+          })
+          .catch(() => {})
+        // Mirror upload bytes into the files adapter (index-aligned with `images`) so the dock can
+        // preview/download them this session (docs/piano-fase-5-dock.md T2).
+        const recordUpload = files?.recordUpload
+        if (recordUpload && input.attachments?.length) {
+          input.attachments.forEach((ref, i) => {
+            const img = input.images?.[i]
+            if (!img) return
+            const bytes = base64ToBytes(img.data)
+            if (bytes) recordUpload(conversationId, ref, bytes)
+          })
+        }
+        try {
+          if (session) {
+            // The shell must know the prompt before the sync reads the transcript, and the last
+            // turn's entry id must be stored.
+            await userWrite
+            await recording
+            sessionTurn = await session.ensureSession(conversationId, userMessageId)
+          } else if (piConversationId !== conversationId) {
+            // pi holds one session: start a fresh one when the user moved to another conversation.
+            await client.request({ type: 'new_session' })
+            piConversationId = conversationId
+          }
+          await applyRuntimeSettings(input)
+          const data = await client.request<{ disposition?: string }>({
+            type: 'prompt',
+            message: promptWithAttachments(input.prompt, input.attachments, sessionTurn?.sessionRoot),
+            // pi's inline attachments are images only (see `RunTurnInput.images`).
+            ...(input.images?.length ? { images: input.images.map((i) => ({ type: 'image', ...i })) } : {}),
+          })
+          // "handled": an extension consumed the prompt, so no run starts and no agent_settled comes.
+          if (data?.disposition === 'handled') {
+            emit({ type: 'final' })
+            void finish()
+          }
+        } catch (err) {
+          // Rejected before the run started (no model, pi gone): show it as a provider-style error.
+          emit({
+            type: 'llm_error',
+            message: translate('desktop.chat.sendFailed', { error: String(err instanceof Error ? err.message : err) }),
+          })
+          emit({ type: 'final' })
+          void finish()
+        }
+      })()
+
+      return iterable
+    },
+
+    stop,
+
+    async answerElicitation(_conversationId: string, elicitationId: string, answer: ElicitationAnswer) {
+      // The option value was produced by the translator, so it says which dialog method it answers.
+      const decoded = answer.action === 'accept' ? parseChoice(answer.choice) : null
+      try {
+        await client.send(buildUiResponse(elicitationId, decoded))
+      } catch (err) {
+        throw new Error('elicitation_expired', { cause: err })
+      }
+      // Let the running turn close the card as "answered" instead of sweeping it as "expired" at
+      // the end of the turn (pi never confirms a dialog by itself).
+      if (answer.action === 'accept' && active) {
+        const resolved = active.translator.answer(elicitationId, answer.choice)
+        if (resolved) active.emit(resolved)
+      }
+    },
+
+    isStreaming: (conversationId) => active?.conversationId === conversationId,
+
+    activeConversationIds: () => (active ? [active.conversationId] : []),
+  }
+}

@@ -1,0 +1,185 @@
+/**
+ * Module-level store of the turns that are running (or just finished) per conversation.
+ *
+ * Role: on the web, a turn lives on the server and the chat re-attaches to its Redis stream after a
+ * reload ("stream recovery"). On the desktop pi runs in-process and there is no server stream to
+ * re-attach to, so the equivalent guarantee is this store: the `AsyncIterable` of a turn is consumed
+ * HERE, outside React, and the live `TurnState` is kept per conversation. A view that unmounts
+ * (the user opens another chat) loses nothing; when it mounts again it reads the record and keeps
+ * rendering the running turn. Only an explicit stop aborts a turn.
+ * The pi adapter persists both messages of the turn itself, so this store never writes history:
+ * views re-read it when a record turns `done`.
+ * Also owns the sidebar spinner contract: `markConversationStreaming(id, true)` when a turn starts
+ * and `false` in a `finally` (otherwise the spinner would stick after an error).
+ * Used by: `useChatTurn` (start/stop/subscribe) and, through it, `ChatView`.
+ */
+import { useSyncExternalStore } from 'react'
+
+import type { ChatPort, RunTurnInput } from '@/data/chat'
+import { newTurn, reduceChunk } from '@/domain/sse/reducer'
+import type { ChatChunk, TurnState } from '@/domain/sse/types'
+import { markConversationStreaming } from '@/lib/stream-activity'
+
+/** A turn tracked by the store. */
+export type TurnRecord = {
+  conversationId: string
+  /** `running` while chunks arrive; `done` until a view has re-read the history and released it. */
+  status: 'running' | 'done'
+  userMessageId: string
+  assistantMessageId: string
+  /** The prompt, kept so the view can show the user bubble even when it mounts mid-turn. */
+  prompt: string
+  attachments: NonNullable<RunTurnInput['attachments']>
+  /** Live reduction of the chunks received so far. */
+  state: TurnState
+  /** Thinking was requested for this turn. */
+  thinkingRequested: boolean
+  startedAt: number
+  /** Set when the turn ended; `durationMs = finishedAt - startedAt`. */
+  finishedAt?: number
+  /** Bumped when a new turn replaces the previous one, to remount the live timeline. */
+  epoch: number
+  /** Transport-level failure (the iterable threw); stream errors are segments in `state`. */
+  failure?: string
+}
+
+/** Per-assistant-message facts that the stored message does not carry (kept for the session). */
+export type TurnMeta = { durationMs: number; reasoningUnavailable: boolean }
+
+const records = new Map<string, TurnRecord>()
+const metaByAssistantId = new Map<string, TurnMeta>()
+const listeners = new Set<() => void>()
+let epochCounter = 0
+
+/** Notify every subscriber (records are replaced immutably, so selectors see new objects). */
+function emit(): void {
+  listeners.forEach((l) => l())
+}
+
+/** Subscribe to any change of any record (the hook then selects its conversation). */
+export function subscribeTurns(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+/** Current record of a conversation, if a turn is running or waiting to be released. */
+export function getTurn(conversationId: string): TurnRecord | undefined {
+  return records.get(conversationId)
+}
+
+/** Facts about a finished turn (duration, reasoning hint), looked up by assistant message id. */
+export function getTurnMeta(assistantMessageId: string): TurnMeta | undefined {
+  return metaByAssistantId.get(assistantMessageId)
+}
+
+/** Ids of the conversations with a running turn. */
+export function runningConversationIds(): string[] {
+  return [...records.values()].filter((r) => r.status === 'running').map((r) => r.conversationId)
+}
+
+/**
+ * Drop a finished record once its view has re-read the stored history (no-op for a running turn,
+ * so a late release can never hide a turn that started after it).
+ */
+export function releaseTurn(conversationId: string, assistantMessageId?: string): void {
+  const rec = records.get(conversationId)
+  if (!rec || rec.status !== 'done') return
+  if (assistantMessageId && rec.assistantMessageId !== assistantMessageId) return
+  records.delete(conversationId)
+  emit()
+}
+
+/** Replace a record immutably so subscribers see a new object. */
+function patch(conversationId: string, change: Partial<TurnRecord>): void {
+  const rec = records.get(conversationId)
+  if (!rec) return
+  records.set(conversationId, { ...rec, ...change })
+  emit()
+}
+
+/**
+ * Run a turn to completion, mirroring it into the store.
+ *
+ * Side effects: marks the conversation as streaming (sidebar spinner), consumes `chat.runTurn`,
+ * and leaves a `done` record behind. Never throws: a transport failure is stored in `failure`.
+ * The returned promise resolves when the turn is over (useful for tests and for the caller that
+ * wants to chain a follow-up).
+ *
+ * @param input everything `ChatPort.runTurn` needs; `userMessageId`/`assistantMessageId` must be set
+ * @param onChunk optional observer called with every chunk before it is reduced (the chat's
+ *   `useDockState.notifyArtifactActivity` uses it for the dock auto-open gate, Phase 5)
+ */
+export async function runStoredTurn(
+  chat: ChatPort,
+  input: RunTurnInput & { userMessageId: string; assistantMessageId: string },
+  onChunk?: (chunk: ChatChunk) => void,
+): Promise<void> {
+  const { conversationId } = input
+  // The record starts before the first chunk so the view shows the user bubble at once. If a turn
+  // is already running the adapter answers with its "busy" error chunk and `final`.
+  epochCounter += 1
+  records.set(conversationId, {
+    conversationId,
+    status: 'running',
+    userMessageId: input.userMessageId,
+    assistantMessageId: input.assistantMessageId,
+    prompt: input.prompt,
+    attachments: input.attachments ?? [],
+    state: newTurn(),
+    thinkingRequested: Boolean(input.thinking && input.thinking !== 'off'),
+    startedAt: Date.now(),
+    epoch: epochCounter,
+  })
+  markConversationStreaming(conversationId, true)
+  emit()
+  try {
+    for await (const chunk of chat.runTurn(input)) {
+      // Observe first: the dock gate must see the chunk even if the record was already released.
+      onChunk?.(chunk)
+      const rec = records.get(conversationId)
+      if (!rec) continue
+      // Reduce here (not in the view) so the state is complete whoever is watching.
+      patch(conversationId, { state: reduceChunk(rec.state, chunk) })
+    }
+  } catch (err) {
+    patch(conversationId, { failure: err instanceof Error ? err.message : String(err) })
+  } finally {
+    const rec = records.get(conversationId)
+    const finishedAt = Date.now()
+    if (rec) {
+      const sawText = rec.state.segments.some((s) => s.kind === 'text' && s.content.trim())
+      const sawReasoning = rec.state.segments.some((s) => s.kind === 'reasoning')
+      metaByAssistantId.set(rec.assistantMessageId, {
+        durationMs: finishedAt - rec.startedAt,
+        // Same rule as the web chat: thinking requested, an answer arrived, but no reasoning did.
+        reasoningUnavailable: rec.thinkingRequested && sawText && !sawReasoning && !rec.failure,
+      })
+      patch(conversationId, { status: 'done', finishedAt })
+    }
+    // Always clear the sidebar spinner, whatever happened above.
+    markConversationStreaming(conversationId, false)
+  }
+}
+
+/** Stop the running turn of a conversation (the adapter ends the stream when pi settles). */
+export async function stopStoredTurn(chat: ChatPort, conversationId: string): Promise<void> {
+  if (records.get(conversationId)?.status !== 'running') return
+  await chat.stop()
+}
+
+/** React binding: the record of `conversationId`, re-rendering on every change of it. */
+export function useTurn(conversationId: string): TurnRecord | undefined {
+  return useSyncExternalStore(
+    subscribeTurns,
+    () => records.get(conversationId),
+    () => undefined,
+  )
+}
+
+/** Test helper: forget everything (records, meta, listeners keep their subscriptions). */
+export function resetTurnStore(): void {
+  records.clear()
+  metaByAssistantId.clear()
+  epochCounter = 0
+  emit()
+}

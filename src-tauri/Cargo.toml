@@ -22,8 +22,11 @@ tauri-build = { version = "2.8.1", features = [] }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.13.1", features = [] }
+# protocol-asset: lets the WebView preview chat files via convertFileSrc (scope in tauri.conf.json).
+tauri = { version = "2.13.1", features = ["protocol-asset"] }
 tauri-plugin-log = "2"
 # OS keychain for provider API keys (MIT/Apache-2.0). The platform features are mandatory:
 # without one, keyring falls back to a non-persistent mock store.
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+uuid = { version = "1.29.3", features = ["v4"] }

@@ -1,0 +1,508 @@
+/**
+ * The message composer: auto-growing textarea, "+" options menu, attachments, model chip, agent
+ * (profile) selector, context gauge and send/stop button.
+ *
+ * Role: desktop counterpart of the vendor `renderComposer` (same container classes, single-line
+ * pill that grows into a multi-line box, Enter sends / Shift+Enter newline). Differences, all
+ * because of what pi offers: attachments are images only (base64 in the prompt), the model is
+ * picked with the ported `ModelSelectChip` (the web "+" menu submenu is replaced by the chip because
+ * on the desktop the model is the main per-turn choice), there is no agent-mode / web-restrict /
+ * PII / voice control, and the agent selector only appears when there is more than one profile.
+ * The component owns the draft text; everything else is controlled by `ChatView`.
+ * Used by: `ChatView`.
+ */
+import { Brain, Check, ChevronRight, Paperclip, Plus, Send, Square, Wrench } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+
+import { CircularUploadProgress } from '@/chat/components/CircularUploadProgress'
+import { ContextBudgetBar, ContextBudgetGauge } from '@/chat/components/ContextBudgetBar'
+import { ModelSelectChip } from '@/chat/components/ModelSelectChip'
+import { ProfileSelectorDropdown } from '@/chat/components/ProfileSelectorDropdown'
+import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
+import type { ComposerAttachments } from '@/chat/useComposerAttachments'
+import type { ComposerSettings, ReasoningEffort } from '@/chat/lib/composer-settings'
+import type { ModelOption, ProfileRow } from '@/domain/entities'
+import type { ContextBudgetState } from '@/domain/sse/types'
+import { useT } from '@/i18n/use-t'
+import { cn } from '@/lib/cn'
+import { useAutoResizeTextarea } from '@/lib/hooks/use-auto-resize-textarea'
+
+type Props = {
+  streaming: boolean
+  settings: ComposerSettings
+  onSettingsChange: (patch: Partial<ComposerSettings>) => void
+  models: ModelOption[]
+  modelsLoading: boolean
+  /** Selectable agents; the selector is hidden with one or none. */
+  profiles: ProfileRow[]
+  profileSlug: string
+  onProfileChange: (slug: string) => void
+  /** Context usage of the last turn (null before the first one). */
+  contextBudget: ContextBudgetState | null
+  attachments: ComposerAttachments
+  /** Send the text (with the ready attachments, read from `attachments.forTurn()` by the parent). */
+  onSend: (text: string) => void
+  onStop: () => void
+}
+
+/** One entry of the "+" menu that opens a submenu on hover/click. */
+function MenuEntry({
+  icon,
+  label,
+  open,
+  onToggle,
+  children,
+}: {
+  icon: ReactNode
+  label: string
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={onToggle}
+        className={cn(
+          'flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition-colors text-left',
+          open
+            ? 'bg-primary/10 text-foreground dark:bg-white/10'
+            : 'text-muted-foreground hover:bg-primary/10 hover:text-foreground dark:hover:bg-white/10',
+        )}
+      >
+        <div className="flex items-center gap-2.5">
+          {icon}
+          <span className="truncate">{label}</span>
+        </div>
+        <ChevronRight size={13} className="shrink-0 opacity-60" aria-hidden />
+      </button>
+      {open ? (
+        <div className="absolute bottom-full left-0 z-50 pb-1.5 w-56 sm:bottom-0 sm:left-full sm:pb-0 sm:pl-1.5">
+          <div className="w-full rounded-2xl border border-border bg-card p-1.5 shadow-2xl animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-2 duration-200 sm:slide-in-from-left-2">
+            {children}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** A selectable row inside a submenu. */
+function Choice({
+  selected,
+  label,
+  description,
+  onClick,
+}: {
+  selected: boolean
+  label: string
+  description?: string
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors text-left',
+        selected ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+      )}
+    >
+      <div className="flex flex-col">
+        <span>{label}</span>
+        {description ? <span className="text-[0.68rem] text-muted-foreground/75 font-normal">{description}</span> : null}
+      </div>
+      {selected ? <Check size={12} className="shrink-0 text-primary ml-2" /> : null}
+    </button>
+  )
+}
+
+/**
+ * File picker filter: images pi takes inline plus the text/code types the agent reads from the
+ * chat folder. The authoritative check is `partitionAttachable` (pickers and drops differ).
+ */
+const ACCEPT_ATTR = [
+  'image/png,image/jpeg,image/gif,image/webp',
+  'text/*,application/json',
+  '.md,.markdown,.csv,.tsv,.log,.yaml,.yml,.toml,.xml,.sql,.sh,.js,.jsx,.ts,.tsx,.py,.rs,.go,.java,.c,.h,.cpp,.cs,.rb,.php',
+].join(',')
+
+const TOOLS_VIEW_LABELS: { mode: ToolsViewMode; label: string; desc?: string }[] = [
+  { mode: 'compact', label: 'chat.tools.compact', desc: 'chat.tools.compact_desc' },
+  { mode: 'partial', label: 'chat.tools.partial' },
+  { mode: 'full', label: 'chat.tools.full' },
+  { mode: 'hidden', label: 'chat.tools.hide' },
+]
+
+/** Composer bar. */
+export function Composer({
+  streaming,
+  settings,
+  onSettingsChange,
+  models,
+  modelsLoading,
+  profiles,
+  profileSlug,
+  onProfileChange,
+  contextBudget,
+  attachments,
+  onSend,
+  onStop,
+}: Props) {
+  const t = useT()
+  const [input, setInput] = useState('')
+  const [isMultiLine, setIsMultiLine] = useState(false)
+  const [plusOpen, setPlusOpen] = useState(false)
+  const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | null>(null)
+  const [modelOpen, setModelOpen] = useState(false)
+  const [budgetOpen, setBudgetOpen] = useState(false)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const plusRef = useRef<HTMLDivElement>(null)
+
+  useAutoResizeTextarea(textareaRef, input, { minHeight: 28, maxHeight: 220, onMultiLineChange: setIsMultiLine })
+
+  // Close the "+" menu when clicking elsewhere.
+  useEffect(() => {
+    if (!plusOpen) return
+    const onDoc = (e: MouseEvent) => {
+      if (plusRef.current && !plusRef.current.contains(e.target as Node)) {
+        setPlusOpen(false)
+        setSubMenu(null)
+      }
+    }
+    window.addEventListener('mousedown', onDoc)
+    return () => window.removeEventListener('mousedown', onDoc)
+  }, [plusOpen])
+
+  // Back in the textarea once a turn ends, so the user can type the next message at once.
+  useEffect(() => {
+    if (!streaming) textareaRef.current?.focus()
+  }, [streaming])
+
+  const canSend = input.trim().length > 0 && !attachments.blocked && !streaming
+  const submit = useCallback(() => {
+    if (!canSend) return
+    onSend(input)
+    setInput('')
+  }, [canSend, input, onSend])
+
+  const closeMenus = () => {
+    setPlusOpen(false)
+    setSubMenu(null)
+  }
+  const setEffort = (effort: ReasoningEffort) => onSettingsChange({ thinkingEnabled: true, effort })
+
+  const plusMenu = (
+    <div ref={plusRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => {
+          setPlusOpen((p) => !p)
+          setSubMenu(null)
+        }}
+        className={cn(
+          'focus-ring inline-flex size-9 sm:size-9.5 items-center justify-center rounded-full border shadow-2xs backdrop-blur-md transition-all duration-200 active:scale-95',
+          plusOpen || settings.thinkingEnabled
+            ? 'border-primary/40 bg-primary/10 text-primary shadow-xs'
+            : 'border-black/[0.08] bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground dark:border-white/[0.12] dark:bg-card/80 dark:hover:bg-card/95',
+        )}
+        title={t('chat.tools.plus_tooltip')}
+        aria-label={t('chat.tools.plus_tooltip')}
+      >
+        <Plus size={16} className={cn('transition-transform duration-200', plusOpen && 'rotate-45')} aria-hidden />
+      </button>
+      {plusOpen ? (
+        <div className="absolute bottom-full left-0 z-50 mb-2 w-56 rounded-2xl border border-border bg-popover p-1.5 text-popover-foreground shadow-2xl ring-1 ring-border/50 animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-2 duration-200">
+          <button
+            type="button"
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-primary/10 hover:text-primary transition-colors text-left"
+            onClick={() => {
+              fileInputRef.current?.click()
+              closeMenus()
+            }}
+          >
+            <Paperclip size={14} className="shrink-0 opacity-80" aria-hidden />
+            <span>{t('chat.upload.button')}</span>
+          </button>
+          <div className="my-1 border-t border-border/45" />
+          <MenuEntry
+            icon={<Brain size={14} className="shrink-0 opacity-80" aria-hidden />}
+            label={t('chat.thinking.label')}
+            open={subMenu === 'thinking'}
+            onToggle={() => setSubMenu((s) => (s === 'thinking' ? null : 'thinking'))}
+          >
+            <div className="px-2.5 py-1 text-[0.714em] font-semibold text-muted-foreground border-b border-border/45 mb-1">
+              {t('chat.thinking.select')}
+            </div>
+            <div className="space-y-0.5">
+              <Choice
+                selected={!settings.thinkingEnabled}
+                label={t('chat.thinking.disable')}
+                description={t('chat.thinking.disable_desc')}
+                onClick={() => {
+                  onSettingsChange({ thinkingEnabled: false })
+                  closeMenus()
+                }}
+              />
+              {(
+                [
+                  ['min', 'chat.thinking.min', 'chat.thinking.min_desc'],
+                  ['medium', 'chat.thinking.med', 'chat.thinking.med_desc'],
+                  ['max', 'chat.thinking.max', 'chat.thinking.max_desc'],
+                ] as const
+              ).map(([effort, label, desc]) => (
+                <Choice
+                  key={effort}
+                  selected={settings.thinkingEnabled && settings.effort === effort}
+                  label={t(label)}
+                  description={t(desc)}
+                  onClick={() => {
+                    setEffort(effort)
+                    closeMenus()
+                  }}
+                />
+              ))}
+            </div>
+          </MenuEntry>
+          <MenuEntry
+            icon={<Wrench size={14} className="shrink-0 opacity-80" aria-hidden />}
+            label={t('chat.tools.view_label')}
+            open={subMenu === 'tools'}
+            onToggle={() => setSubMenu((s) => (s === 'tools' ? null : 'tools'))}
+          >
+            <div className="px-2.5 py-1 text-[0.714em] font-semibold text-muted-foreground border-b border-border/45 mb-1">
+              {t('chat.tools.select_view')}
+            </div>
+            <div className="space-y-0.5">
+              {TOOLS_VIEW_LABELS.map(({ mode, label, desc }) => (
+                <Choice
+                  key={mode}
+                  selected={settings.toolsView === mode}
+                  label={t(label)}
+                  description={desc ? t(desc) : undefined}
+                  onClick={() => {
+                    onSettingsChange({ toolsView: mode })
+                    closeMenus()
+                  }}
+                />
+              ))}
+            </div>
+          </MenuEntry>
+        </div>
+      ) : null}
+    </div>
+  )
+
+  const profileItems = profiles.map((p) => ({ name: p.name, slug: p.slug ?? p.name, description: p.description }))
+  const modelChip = (
+    <ModelSelectChip
+      providers={models}
+      selectedSlug={settings.model}
+      loading={modelsLoading}
+      open={modelOpen}
+      onOpenChange={setModelOpen}
+      onSelect={(slug) => onSettingsChange({ model: slug })}
+      placement="above"
+    />
+  )
+  // The agent selector is only useful with a choice to make (desktop v1 ships a single agent).
+  const profileSelector =
+    profiles.length > 1 ? (
+      <ProfileSelectorDropdown
+        profiles={profileItems}
+        value={profileSlug}
+        onChange={onProfileChange}
+        label={t('chat.profile.label')}
+      />
+    ) : null
+
+  const sendButton = (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {contextBudget ? (
+        <ContextBudgetGauge
+          pct={contextBudget.pct}
+          triggerPct={
+            contextBudget.maxPrompt > 0 ? Math.min(100, (contextBudget.trigger / contextBudget.maxPrompt) * 100) : 92
+          }
+          active={budgetOpen}
+          onClick={() => setBudgetOpen((o) => !o)}
+        />
+      ) : null}
+      {streaming ? (
+        <button
+          type="button"
+          onClick={onStop}
+          aria-label="Stop"
+          className="focus-ring inline-flex size-9 sm:size-9.5 items-center justify-center rounded-full bg-destructive/20 text-destructive transition-all duration-200 hover:scale-105 hover:bg-destructive/30 active:scale-95 cursor-pointer"
+        >
+          <Square size={13} aria-hidden fill="currentColor" />
+        </button>
+      ) : (
+        <button
+          type="submit"
+          disabled={!canSend}
+          onClick={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+          title={attachments.blocked ? t('chat.upload.send_blocked') : undefined}
+          aria-label="Send"
+          className={cn(
+            'focus-ring inline-flex size-9 sm:size-9.5 items-center justify-center rounded-full transition-all duration-300 ease-out',
+            canSend
+              ? 'bg-primary text-primary-foreground shadow-md shadow-primary/25 hover:scale-105 hover:bg-primary/95 active:scale-95 cursor-pointer'
+              : 'bg-muted text-muted-foreground/40 opacity-40 cursor-not-allowed pointer-events-none scale-95',
+          )}
+        >
+          <Send size={15} aria-hidden className={input.trim() ? 'translate-x-px' : ''} />
+        </button>
+      )}
+    </div>
+  )
+
+  const leftControls = (
+    <div className="flex items-center gap-1.5">
+      {plusMenu}
+      {modelChip}
+      {profileSelector}
+    </div>
+  )
+
+  return (
+    <div className="w-full">
+      {budgetOpen ? (
+        contextBudget ? (
+          <ContextBudgetBar budget={contextBudget} className="mb-3" />
+        ) : (
+          <div className="mb-3 rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5 text-[0.786em] text-muted-foreground">
+            {t('chat.context_budget.unavailable')}
+          </div>
+        )
+      ) : null}
+      {attachments.items.length > 0 ? (
+        <div className="mb-3 flex flex-wrap gap-2" aria-live="polite">
+          {attachments.items.map((item) => {
+            const statusLabel =
+              item.status === 'done'
+                ? t('chat.upload.done')
+                : item.status === 'error'
+                  ? item.error === 'upload'
+                    ? t('chat.attach.upload_failed')
+                    : t('chat.upload.failed')
+                  : t('chat.upload.uploading', { progress: item.progress })
+            return (
+              <span
+                key={item.id}
+                className={cn(
+                  'inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-[0.857em] font-medium backdrop-blur-sm',
+                  item.status === 'error'
+                    ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                    : 'border-border bg-muted/60 text-foreground',
+                )}
+                title={statusLabel}
+              >
+                <CircularUploadProgress
+                  value={item.progress}
+                  status={item.status === 'reading' ? 'uploading' : item.status}
+                  size={18}
+                />
+                <span className="truncate max-w-[14rem]">{item.file.name}</span>
+                {item.status === 'error' ? (
+                  <button
+                    type="button"
+                    className="focus-ring rounded-full px-1 text-[0.786em] font-semibold hover:underline"
+                    onClick={() => attachments.retry(item.id)}
+                  >
+                    {t('chat.upload.retry')}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="focus-ring rounded-full px-0.5 text-muted-foreground hover:text-destructive transition-colors"
+                  aria-label={t('chat.remove_file', { name: item.file.name })}
+                  onClick={() => attachments.remove(item.id)}
+                >
+                  ×
+                </button>
+              </span>
+            )
+          })}
+        </div>
+      ) : null}
+      {attachments.rejected.unsupported > 0 ? (
+        <p role="status" className="mb-3 text-xs text-muted-foreground">
+          {t('chat.attach.unsupported')}
+        </p>
+      ) : null}
+      {attachments.rejected.notReadable > 0 ? (
+        <p role="status" className="mb-3 text-xs text-muted-foreground">
+          {t('chat.attach.not_readable')}
+        </p>
+      ) : null}
+
+      <div
+        className={cn(
+          'relative flex min-w-0 flex-col overflow-visible border shadow-lg backdrop-blur-xl transition-[border-radius,padding,border-color,background-color,box-shadow,gap] duration-200 ease-out',
+          isMultiLine
+            ? 'rounded-[24px] px-4 pt-3 pb-2.5 gap-2'
+            : 'rounded-[30px] p-2 px-3.5 sm:px-4 min-h-[54px] sm:min-h-[56px] justify-center',
+          'border-border/80 bg-card/85 hover:border-border focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/20 focus-within:shadow-[0_4px_28px_-4px_hsl(var(--primary)/0.2)] dark:border-border/90 dark:bg-card/90 dark:hover:border-border',
+        )}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={ACCEPT_ATTR}
+          className="hidden"
+          onChange={(e) => {
+            attachments.add(Array.from(e.target.files || []))
+            e.target.value = ''
+          }}
+        />
+        <div
+          className={cn(
+            'flex min-w-0 w-full transition-all duration-200 ease-out',
+            isMultiLine ? 'flex-col gap-1.5' : 'flex-row items-center gap-2',
+          )}
+        >
+          {!isMultiLine ? <div className="shrink-0 animate-in fade-in duration-150">{leftControls}</div> : null}
+          <div className={cn('min-w-0 flex items-center', isMultiLine ? 'w-full' : 'flex-1')}>
+            <textarea
+              ref={textareaRef}
+              value={input}
+              disabled={streaming}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter sends, Shift+Enter inserts a newline (IME composition must not send).
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  submit()
+                }
+              }}
+              placeholder={t('chat.composer_placeholder')}
+              className={cn(
+                'chat-font box-border w-full resize-none break-words border-0 bg-transparent text-[0.95rem] sm:text-[1.025rem] text-foreground [overflow-wrap:anywhere] placeholder:text-muted-foreground/60 outline-none focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0',
+                isMultiLine
+                  ? 'min-h-[34px] px-1 py-1 leading-[24px] overflow-y-auto custom-scrollbar'
+                  : 'h-[32px] min-h-[32px] max-h-[32px] px-2 py-0.5 leading-[24px] overflow-hidden whitespace-nowrap',
+              )}
+              rows={1}
+            />
+          </div>
+          {!isMultiLine ? <div className="shrink-0 animate-in fade-in duration-150">{sendButton}</div> : null}
+          {isMultiLine ? (
+            <div className="flex min-w-0 items-center justify-between gap-x-2 pt-1.5 border-t border-black/[0.04] dark:border-white/[0.04] animate-in fade-in duration-200">
+              {leftControls}
+              {sendButton}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      <div className="mt-3 text-center text-[0.857em] font-medium text-muted-foreground">{t('chat.footer_hint')}</div>
+    </div>
+  )
+}
+

@@ -4,8 +4,9 @@
 //! stdin and forwards every record pi prints on stdout to the UI as the Tauri event
 //! `pi://record`. The UI never talks to pi directly: it goes through the `pi_send` command.
 //!
-//! Phase 0 (prototype) scope: a single pi process for the whole app, without a session file.
-//! It can be restarted (after a crash, or when a provider key changes). One process per
+//! Scope: a single pi process for the whole app. Each conversation has its own session file
+//! (`sessions/<chat folder>/.pi/<conversation>.jsonl`, see `session.rs`) and the UI moves pi between them with
+//! `switch_session`. It can be restarted (after a crash, or when a provider key changes). One process per
 //! conversation, idle shutdown and Windows Job Objects come later (architecture doc, "Ciclo di
 //! vita di pi"). Protocol reference: `pi/bin/pi/docs/rpc.md`.
 
@@ -21,7 +22,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::secrets;
+use crate::{layout, secrets};
 
 /// Event carrying one stdout record of pi (response, session event or extension UI request).
 pub const RECORD_EVENT: &str = "pi://record";
@@ -32,9 +33,11 @@ pub const EXIT_EVENT: &str = "pi://exit";
 /// pi waits for in-flight work on shutdown (rpc.md "Shutdown"), so this must not be too short.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
-/// Tools declared to the model. Only `read`: AION Desktop is for non-developers, so `bash`,
-/// `edit` and `write` stay off (architecture doc, "Tool attivi").
-const PI_TOOLS: &str = "read";
+/// Tools declared to the model: every built-in tool of pi (file access `read`/`edit`/`write`,
+/// search `grep`/`find`/`ls`, shell `bash`) plus `codemode` (QuickJS sandbox). Enabled wholesale
+/// for now by explicit product decision; the plan is to narrow this per profile later
+/// (architecture doc, "Tool attivi"). Extension and MCP tools are kept by `--tools` regardless.
+const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode";
 
 /// Managed Tauri state: the current pi process, or the reason it could not be started.
 /// Keeping the error lets `pi_send` report it to the UI instead of failing silently.
@@ -268,7 +271,9 @@ fn resolve_binary() -> Result<PathBuf, String> {
 /// Builds the command that starts pi in RPC mode, creating the folders it needs.
 ///
 /// `data_dir` is the app data folder: pi's config, sessions and working folder all live
-/// under it, so pi never reads or writes the user's own `~/.pi`. The parent environment is
+/// under it, so pi never reads or writes the user's own `~/.pi`. The chat folders themselves
+/// (`sessions/<chat>/{uploads,workspace,.pi}`) are created per chat by `session.rs`, not here;
+/// pi's process only needs the staging and debug folders of `layout.rs`. The parent environment is
 /// inherited on purpose, so a provider key exported in the terminal reaches pi during
 /// development. `provider_env` holds the keys read from the OS keychain; they are applied last
 /// so a key saved in the app wins over one exported in the terminal.
@@ -278,16 +283,24 @@ pub fn rpc_command(
   provider_env: &[(String, String)],
 ) -> std::io::Result<Command> {
   let agent_dir = data_dir.join("pi");
-  let session_dir = data_dir.join("sessions");
-  // Working folder for the debug page; real chats get `files/<conversation>/`.
-  let work_dir = data_dir.join("files").join("_debug");
+  // pi's own session directory is the STAGING folder `sessions/_pi/`, not `sessions/`: the files pi
+  // creates by itself (the `fork` command) land there and `conv_set_session` moves them into the
+  // chat's `.pi/` folder. Keeping them apart means pi never scatters files among the chat folders
+  // and a stray name can never collide with a chat folder (`layout::is_reserved`).
+  let session_dir = layout::staging_dir(data_dir);
+  // Working folder of the debug page; real chats get `sessions/<chat>/workspace/` as their cwd.
+  let work_dir = layout::debug_dir(data_dir);
   for dir in [&agent_dir, &session_dir, &work_dir] {
     std::fs::create_dir_all(dir)?;
   }
 
   let mut cmd = Command::new(bin);
   cmd
-    .args(["--mode", "rpc", "--no-session", "--tools", PI_TOOLS])
+    // No `--no-session`: pi persists the chat contexts as JSONL files. The shell decides where the
+    // main ones live (`session.rs`, `switch_session`); `session_dir` (staging) only receives the
+    // files pi creates itself. It creates no file at startup (spike T0), only once a conversation
+    // is switched to or prompted.
+    .args(["--mode", "rpc", "--tools", PI_TOOLS])
     .current_dir(&work_dir)
     // Never contact pi.dev at startup (version checks, model catalog): see CLAUDE.md.
     .env("PI_OFFLINE", "1")
@@ -461,6 +474,36 @@ mod tests {
     assert_eq!(records.len(), 2);
     let first: Value = serde_json::from_str(&records[0]).unwrap();
     assert_eq!(first["t"], "a\u{2028}b\u{2029}c");
+  }
+
+  /// Scenario: pi's session directory is the staging folder `sessions/_pi/` and its cwd the debug
+  /// folder `sessions/_debug/` (both created), so pi's own files never land among the chat folders.
+  #[test]
+  fn pi_runs_with_the_staging_session_dir_and_the_debug_cwd() {
+    let data_dir = std::env::temp_dir().join(format!("aion-pi-layout-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
+    let session_dir = cmd
+      .get_envs()
+      .find(|(k, _)| *k == "PI_CODING_AGENT_SESSION_DIR")
+      .and_then(|(_, v)| v)
+      .unwrap();
+    assert_eq!(Path::new(session_dir), data_dir.join("sessions/_pi"));
+    assert_eq!(cmd.get_current_dir(), Some(data_dir.join("sessions/_debug").as_path()));
+    assert!(data_dir.join("sessions/_pi").is_dir() && data_dir.join("sessions/_debug").is_dir());
+    assert!(!data_dir.join("files").exists(), "the old files/ tree is no longer created");
+    let _ = std::fs::remove_dir_all(&data_dir);
+  }
+
+  /// Scenario: the asset protocol scope exposes only `uploads/` and `workspace/` of the chat
+  /// folders (Tauri globs: `*` stays inside one path segment, `**` is recursive), never `.pi/`
+  /// (pi's JSONL contexts) or `_pi/`, so the WebView cannot read the model context.
+  #[test]
+  fn asset_scope_exposes_only_uploads_and_workspace() {
+    let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let scope = conf["app"]["security"]["assetProtocol"]["scope"].as_array().unwrap();
+    let scope: Vec<&str> = scope.iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(scope, ["$APPDATA/sessions/*/uploads/**", "$APPDATA/sessions/*/workspace/**"]);
   }
 
   /// End-to-end with the real pi binary: spawn it in RPC mode, send `get_state` and expect a
