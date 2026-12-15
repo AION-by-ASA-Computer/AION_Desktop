@@ -110,8 +110,9 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     [setDockCloseHandler, setDockToggleHandler, clearChrome],
   )
 
-  // Generated-file links (Timeline cards) resolve through the files port; null until Phase 6 for
-  // workspace files (cards then render without a download link).
+  // Generated-file links (Timeline cards) resolve through the files port; null while the shell has not
+  // primed the chat folder (nothing listed or uploaded yet) and in the browser fallback (cards then
+  // render without a download link).
   useEffect(() => {
     setSessionDownloadUrlResolver((convId, relPath) => files.downloadUrl(convId, relPath))
     return () => setSessionDownloadUrlResolver(null)

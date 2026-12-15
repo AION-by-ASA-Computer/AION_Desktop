@@ -100,7 +100,8 @@ Ordine di porting, ogni passo con la chat funzionante:
 - Gate: ogni tab confrontato con baseline; apertura automatica degli artifact durante lo stream.
 
 **Fase 6 – Persistenza (Rust, parallelizzabile con 3–5)** — piano di implementazione dettagliato: `docs/piano-fase-6-storage.md` (scope: SQLite senza FTS5, file su disco, ripresa sessione pi con un solo processo, allegati di testo generici)
-- Comandi Tauri per l'indice conversazioni/cartelle (SQLite in `index.db`) e per `files/<conversazione>/`; l'adapter `store` passa da memoria a IPC senza cambiare il porto. Riferimento: sezione "Dove stanno i dati" di `docs/architettura.md`.
+- Comandi Tauri per l'indice conversazioni/cartelle (SQLite in `index.db`) e per `files/<radice>/`; gli adapter `shell/*` implementano i porti su IPC, lo store in memoria resta come ripiego browser/test. Riferimento: sezione "Dove stanno i dati" di `docs/architettura.md`.
+- **Stato (2026-12-15)**: T0–T5 fatti su `UI` (spike sessioni pi, indice SQLite, file su disco, adapter TS, sessione pi per conversazione, allegati di testo). T6 = documentazione e pulizia (vedi sezione "Esito" del piano). Resta: verifica manuale con chiave provider di `fork` e `get_fork_messages` (T0 punti 3b e 4) e dei passi con `pnpm tauri dev`; FTS5 rimandato a una migrazione futura.
 
 **Fase 7 – Cutover e pulizia**
 - Eliminare `ui/legacy/`, `ui/vite/vendor-resolve.ts`, shim, `backend/local`, dipendenze non più usate (`knip`/`depcheck`), classi CSS morte.
@@ -117,6 +118,7 @@ Ordine di porting, ogni passo con la chat funzionante:
 ## Rischi e punti da verificare
 
 - **Piano / Side thread / Sub-agent**: dipendono da eventi (`orchestration_plan_pending`, sub-conversazioni) che il traduttore di pi non emette oggi. Verificare in Fase 2 con registrazioni reali; se non esistono, il tab resta fuori dalla v1 (non si portano stub).
+- **Chat in parallelo**: oggi un solo processo pi con lock single-turn; le chat in parallelo arrivano con il ciclo di vita multi-processo (un processo per chat, `docs/architettura.md` § "Ciclo di vita di pi"), non in Fase 6.
 - **Parità visiva**: il vendor è la fonte di verità solo fino al commit `c860fcd`; le baseline di Fase 0 evitano discussioni su "uguale".
 - **Divergenza dal vendor**: gli aggiornamenti upstream non arrivano più da soli; il manifest + il commit sorgente per file permettono un `git diff` mirato.
 - **Dimensione**: grafo attuale 146 file/45,8k righe; stima dopo la potatura 25–30k (da confermare col manifest). `ChatWorkspace` e `ThreadSidebar` sono la parte più rischiosa: portarli per estrazione incrementale, mai riscrittura totale.
@@ -126,6 +128,6 @@ Ordine di porting, ogni passo con la chat funzionante:
 
 - `pnpm --filter ui lint && pnpm --filter ui build` e `pnpm --filter ui test` (vitest: reducer, translate, adapter, store) a ogni fase.
 - Confronto visivo con le baseline di Fase 0 tramite `preview_start` `ui-dev` (adapter mock nel browser: stessa schermata, light/dark, resize mobile con `resize_window`).
-- Prova reale: `pnpm tauri dev` con pi e una chiave provider: chat con tool e approvazione, stop, riapertura app (persistenza), due chat in parallelo.
+- Prova reale: `pnpm tauri dev` con pi e una chiave provider: chat con tool e approvazione, stop, riapertura app (persistenza).
 - Controllo "niente rumore": nessun `fetch(` verso origini sentinella, nessun import da `vendor/` o `next/*` (grep in CI), nessuna route/funzione di `data/*` senza chiamante.
 - Misure finali: dimensione bundle iniziale e RAM, confrontate con la build attuale.

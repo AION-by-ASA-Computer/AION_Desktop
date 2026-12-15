@@ -243,7 +243,7 @@ export function createTranslator(): Translator {
                 artifact: { identifier, title, type: artifactTypeFor(writeCall.path) },
               })
               // `write` knows its full content (args); `edit` has none, so the artifact is born
-              // path-only and the panel renders the file once storage can serve it (Phase 6).
+              // path-only and the panel renders the file from the chat folder (shell adapter).
               if (writeCall.content !== undefined) {
                 out.chunks.push({ type: 'artifact_content', artifact_id: identifier, content: writeCall.content })
               }

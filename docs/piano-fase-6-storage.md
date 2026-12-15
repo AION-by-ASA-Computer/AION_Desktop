@@ -247,3 +247,41 @@ docs/architettura.md, PLAN.md, docs/piano-fase-6-storage.md                     
   4. eliminare la chat → spariscono riga, `sessions/<id>.jsonl` e `files/<id>/`.
 - Grep "niente rumore" di `PLAN.md` § Verifica: nessun `fetch(`, nessun comando Tauri senza
   chiamante, nessuna funzione di `@/data` senza chiamante.
+
+## Esito (T0–T6, 2026-12-15)
+
+Implementato su `UI` (commit T0–T5 + T6). Deviazioni dal piano e limiti noti, rispetto al codice reale:
+
+- **`files_upload`**: il mime arriva dall'header `x-file-mime` così com'è (il nome è percent-decodificato,
+  il mime no); Rust non lo decodifica né lo verifica, e usa `guess_mime` per estensione solo se manca.
+  `guess_mime` è una tabella piccola (testo, markdown, csv, json, html, pdf, immagini): un `.ts` nel
+  listing esce `application/octet-stream`, mentre il browser lo riporta come `video/mp2t`. Il composer
+  decide con l'estensione (`isAttachableText`), non col mime.
+- **`downloadUrl`** (sincrono) torna `null` finché l'adapter non conosce cartella dati e `files_dir` della
+  chat: li carica `listUploads`/`listFiles`/`upload` (`prime`). Prima di un listing in sessione il link
+  non c'è; un errore di `prime` è silenzioso e disabilita solo anteprima e download.
+- **Progresso upload** solo 0 → 1: `invoke` non emette eventi di avanzamento, l'intero file è una chiamata IPC.
+- **Allegati testo**: limite 1 MB (`MAX_TEXT_BYTES`), immagini 8 MB; PDF e Office rifiutati con messaggio
+  dedicato finché non esiste `aion-extract`.
+- **Ripiego di T0** (riavvio di pi per chat) non necessario: `switch_session` imposta la `cwd` dei tool.
+- **Da verificare con una chiave provider**: `fork(entryId)` e `get_fork_messages` (T0 3b e 4), da cui
+  dipendono rami, rigenera e riallineamento di `session-sync.ts`.
+- **Windows non verificato**: percorsi, `canonicalize` (prefisso `\\?\`), asset protocol e confronto dei
+  percorsi di sessione sono provati solo su macOS.
+- **Fuori scope, invariato**: FTS5, chat in parallelo (un processo, lock single-turn).
+- **Grep "niente rumore"**: un solo `fetch(` (`CodeArtifactBlock.tsx`, contenuto di un artifact, non rete
+  verso origini sentinella); ogni comando di `generate_handler!` ha un chiamante in `shell/ipc.ts`,
+  `pi/client.ts` o `pi/shell.ts`. Metodi di porto senza chiamante fuori dagli adapter: `FilesPort.toolLedger`,
+  `ConversationsPort.patchTimeline`, `ChatPort.activeConversationIds` (e `upsertMessage` solo da `pi/chat.ts`):
+  lasciati, da valutare in Fase 7.
+
+### Verifica manuale (`pnpm tauri dev`, con una chiave provider)
+
+1. Due chat (una in una cartella, una rinominata); allegare un `.md` e un'immagine; chiedere al modello
+   di citare il contenuto del `.md`.
+2. Chiudere e riaprire l'app: sidebar, cartelle, transcript, chip, anteprima e download dal dock identici;
+   "cosa ti avevo chiesto?" → il modello ricorda (chat che ricorda dopo il riavvio).
+3. Rigenera l'ultima risposta; modifica un vecchio messaggio (nuovo ramo): il navigatore dei rami funziona
+   anche dopo il riavvio e il modello non vede lo scambio scartato.
+4. Elimina la chat: spariscono la riga, `sessions/<id>.jsonl` e `files/<id>/` (se nessun ramo la usa).
+5. Allegato `.md` su una chat nuova: il file è in `files/<id>/uploads/<uuid>/` e il prompt cita il percorso.

@@ -6,8 +6,8 @@
  *  - the pdf.js worker is bundled locally (`?url` import) instead of the unpkg CDN — the desktop
  *    WebView must never reach the network for a shipped runtime dependency (CLAUDE.md licenses /
  *    offline constraints);
- *  - bytes come from the `files` port, not the AION HTTP API: workspace files have no bytes until
- *    Phase 6, so the preview shows an explicit "not available" state instead of a broken loader
+ *  - bytes come from the `files` port, not the AION HTTP API: the in-memory fallback has no bytes for
+ *    workspace files (the shell adapter reads them from disk), so the preview then shows an explicit "not available" state instead of a broken loader
  *    (docs/piano-fase-5-dock.md risk table).
  * Rendered lazily by `DockShell` so pdf.js stays out of the main bundle.
  *
@@ -68,7 +68,7 @@ export function FilePreview({ conversationId, relativePath, name }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
 
   // Load the file whenever the target changes. PDFs need bytes (only uploads have them in v1);
-  // text files stream through `readText` (workspace rows reject until Phase 6 → 'missing').
+  // text files stream through `readText` (workspace rows reject in the memory fallback → 'missing').
   // All state resets live inside the async body: setting them synchronously in the effect body
   // would trigger cascading renders (react-hooks/set-state-in-effect).
   useEffect(() => {

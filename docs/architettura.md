@@ -134,11 +134,11 @@ Tutto sta nella cartella dati dell'utente: `%APPDATA%\AION` su Windows, `~/Libra
 
 | Dato | Posizione | Formato |
 | --- | --- | --- |
-| Conversazioni | `sessions/` (`PI_CODING_AGENT_SESSION_DIR`) | File JSONL di pi, uno per conversazione |
-| Indice delle chat | `index.db` | SQLite con FTS5, gestito dalla shell: titoli, date e testo per barra laterale e ricerca |
+| Contesto del modello | `sessions/<conversazione>.jsonl` (`PI_CODING_AGENT_SESSION_DIR`) | File JSONL di pi, uno per conversazione radice; un ramo ha il suo file, creato dal `fork` di pi. Il file nasce alla prima chat, non all'avvio |
+| Indice delle chat | `index.db` | SQLite (WAL, migrazioni numerate con `PRAGMA user_version`), gestito dalla shell: tabelle `conversations`, `messages` (timeline della UI), `folders`. Nessun FTS5 per ora: la ricerca resta sui titoli lato client; FTS5 arriverà con una migrazione |
 | Configurazione di pi | `pi/` (`PI_CODING_AGENT_DIR`) | Impostazioni, `mcp.json`, skill installate, estensioni di AION |
 | Profili (agenti) | `agents/<slug>/` | `agent.json` (nome, descrizione, skill, server MCP, tool, modello) e `SOUL.md` (istruzioni) |
-| File caricati e generati | `files/<conversazione>/` | File normali, cartella di lavoro di pi per quella chat |
+| File caricati e generati | `files/<radice>/` | File normali, cartella di lavoro di pi (`cwd` scritta nell'intestazione della sessione). I rami condividono la cartella della conversazione radice. Upload in `uploads/<uuid>/<nome>`; anteprima e download via asset protocol con scope `$APPDATA/files/**` |
 | Memoria | `memory.db` | SQLite con FTS5 ed embedding: note e riassunti, per ambito personale o di progetto |
 | Skill imparate | `pi/skills/generated/` | Cartelle `SKILL.md` scritte da `aion-learning` |
 | Progetti | `projects/<slug>/` | `SOUL.md`, `docs/`, `derived/`; chat e automazioni del progetto nell'indice |
@@ -147,6 +147,8 @@ Tutto sta nella cartella dati dell'utente: `%APPDATA%\AION` su Windows, `~/Libra
 | Modelli locali | Cartella separata e configurabile | GGUF; pesi safetensors e adattatori LoRA per il fine-tuning |
 | Ambiente di fine-tuning | `python-train/` | Ambiente separato, scaricato solo se l'utente attiva il fine-tuning |
 | Chiavi API e token dell'istanza AION | Portachiavi di sistema | Windows Credential Manager, Keychain di macOS, Secret Service su Linux |
+
+**Chi possiede cosa.** Le regole dei dati stanno in Rust, dove stanno i dati: titolo dal primo messaggio, limiti sulle cartelle, informazioni sui rami, cancellazione a cascata (riga, `sessions/<id>.jsonl` e `files/<radice>/` quando nessuna chat la usa più), validazione dei percorsi (`canonicalize` sotto la cartella della chat). L'adapter TypeScript (`ui/src/data/adapters/shell/`) è un involucro sottile di `invoke`. La timeline della UI (card di approvazione, artifact, stati) sta in SQLite e non si ricostruisce dal JSONL di pi, che tiene solo il contesto del modello. Lo store in memoria (`adapters/store/`) resta come ripiego quando l'app gira fuori da Tauri (anteprima nel browser, test). All'avvio la shell rimuove le cartelle in `files/` senza conversazione e più vecchie di 24 ore (upload in chat mai inviate).
 
 ## Shell Tauri: RAM, tray, processi, installer, aggiornamenti
 
@@ -171,7 +173,8 @@ Chiudendo la finestra l'app resta nell'area di notifica, pronta a riaprirsi o a 
 
 ### Ciclo di vita di pi
 
-- La shell è l'unica proprietaria dei processi pi. Ogni conversazione con un turno in corso o aperta di recente ha il suo processo `pi --mode rpc --session <file>`. Un processo inattivo da N minuti viene chiuso, e al massimo K processi restano vivi insieme (valori da fissare dopo la misura della RAM).
+- **Oggi (Fase 6)**: un solo processo `pi --mode rpc` (senza `--no-session`), con `PI_CODING_AGENT_SESSION_DIR`. Prima di ogni prompt l'adapter chat porta pi sulla sessione della conversazione (`switch_session` sul file in `sessions/`; la `cwd` dei tool segue l'intestazione, verificato con pi 1.10.0). Un ramo parte da un `fork` di pi sulla sessione del genitore; rigenera e modifica riallineano pi con `fork` sul messaggio utente in eccesso, così il modello non vede lo scambio scartato. Resta il lock single-turn: niente chat in parallelo finché non c'è il modello multi-processo qui sotto.
+- **Obiettivo (ciclo di vita multi-processo)**: la shell è l'unica proprietaria dei processi pi. Ogni conversazione con un turno in corso o aperta di recente ha il suo processo `pi --mode rpc --session <file>`. Un processo inattivo da N minuti viene chiuso, e al massimo K processi restano vivi insieme (valori da fissare dopo la misura della RAM).
 - Il protocollo RPC è JSONL su stdin e stdout. La shell divide i record solo su LF e correla le risposte con il campo `id`, come richiede la documentazione di pi.
 - Variabili d'ambiente passate a ogni processo: `PI_OFFLINE=1` (nessuna chiamata a `pi.dev`), `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, le chiavi dei provider e il percorso dell'ambiente Python.
 - Su Windows ogni figlio entra in un **Job Object** con `KILL_ON_JOB_CLOSE`: se la shell termina o va in crash, il sistema chiude anche pi e i server MCP che ha avviato. Niente processi orfani.

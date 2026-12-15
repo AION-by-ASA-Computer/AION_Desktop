@@ -379,7 +379,7 @@ export function ArtifactsPanel({
               files.map((file, idx) => {
                 const relPath = file.relative_path || "";
                 const displayName = file.name || relPath.split("/").pop() || "file";
-                // Null until Phase 6 for workspace rows (the files port has no bytes): no link.
+                // Null when the files port cannot build a URL (memory fallback, or chat folder not primed yet): no link.
                 const downloadUrl = (conversationId ? sessionDownloadUrl(conversationId, relPath) : null) ?? undefined;
                 const iconConfig = getFileIconConfig({
                   title: displayName,

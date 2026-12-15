@@ -41,7 +41,7 @@ export function setSessionDownloadUrlResolver(resolver: DownloadUrlResolver | nu
 
 /**
  * URL to download/preview a file produced in a conversation's workspace, or null when the file has
- * no retrievable bytes (workspace files listed from the tool ledger, no storage until Phase 6).
+ * no retrievable bytes (shell adapter: chat not primed yet; memory fallback: no storage).
  * The third argument (auth token in the web app) is accepted and ignored: the desktop has no tokens.
  */
 export function sessionDownloadUrl(sessionId: string, relativePath: string, _token?: string | null): string | null {
