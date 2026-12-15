@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionInfo } from '../shell/ipc'
 import type { PiCommand } from './client'
-import { createSessionSync, type SessionStore } from './session-sync'
+import { createSessionSync, parentDir, type SessionStore } from './session-sync'
 import type { PiTransport } from './transport'
 
 /** Simulated pi with session files. `files` maps path -> user entries ({ entryId, text }). */
@@ -56,19 +56,28 @@ function fakePi(initial: Record<string, { entryId: string; text: string }[]> = {
   return { client, log, files, prompt, active: () => active, setActive: (p: string | undefined) => (active = p) }
 }
 
-/** Simulated shell store: rows of conversations with their session path and user messages. */
-function fakeStore(rows: Record<string, Partial<SessionInfo> & { userMessages?: SessionInfo['userMessages'] }>) {
+/**
+ * Simulated shell store: rows of conversations with their session path and user messages.
+ * `move` models the shell relocating a file pi wrote to the staging folder when it binds it
+ * (identity by default: the shell found the file already where it belongs).
+ */
+function fakeStore(
+  rows: Record<string, Partial<SessionInfo> & { userMessages?: SessionInfo['userMessages'] }>,
+  move: (from: string) => string = (from) => from,
+) {
   const calls: string[] = []
   const store: SessionStore = {
     async session(id, forceNew) {
       calls.push(forceNew ? `session:${id}:new` : `session:${id}`)
       const row = rows[id]!
-      if (forceNew) return { sessionPath: `/sessions/${id}.jsonl`, cwd: '/files/x', created: true, parent: null, userMessages: row.userMessages ?? [] }
-      return { sessionPath: null, cwd: '/files/x', created: false, parent: null, userMessages: [], ...row }
+      if (forceNew) return { sessionPath: `/sessions/${id}.jsonl`, cwd: '/data/sessions/root/workspace', created: true, parent: null, userMessages: row.userMessages ?? [] }
+      return { sessionPath: null, cwd: '/data/sessions/root/workspace', created: false, parent: null, userMessages: [], ...row }
     },
     async setSession(id, path) {
       calls.push(`setSession:${id}:${path}`)
-      rows[id]!.sessionPath = path
+      const finalPath = move(path)
+      rows[id]!.sessionPath = finalPath
+      return finalPath
     },
     async setPiEntry(id, messageId, entryId) {
       calls.push(`entry:${id}:${messageId}:${entryId}`)
@@ -137,6 +146,47 @@ describe('ensureSession', () => {
     expect(calls).toContain('setSession:a:/sessions/fork-1.jsonl')
     // pi now holds exactly the kept message.
     expect(pi.files.get(pi.active()!)).toEqual([{ entryId: 'e1', text: 'q1' }])
+  })
+
+  /** Scenario: the shell moved the forked file out of the staging folder: pi is switched to the final path before anything else, and the stored path is the final one. */
+  it('switches pi to the path the shell returns after binding a fork', async () => {
+    const pi = fakePi({ '/sessions/a.jsonl': [{ entryId: 'e1', text: 'q1' }, { entryId: 'e2', text: 'q2' }] })
+    const relocate = (from: string) => {
+      const to = from.replace('/sessions/', '/sessions/root/.pi/')
+      pi.files.set(to, pi.files.get(from)!)
+      pi.files.delete(from)
+      return to
+    }
+    const { store, rows } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u1', 1, 'e1'), um('u3', 3, null)] } }, relocate)
+    await createSessionSync({ client: pi.client, store }).ensureSession('a', 'u3')
+    expect(pi.active()).toBe('/sessions/root/.pi/fork-1.jsonl')
+    expect(rows.a!.sessionPath).toBe('/sessions/root/.pi/fork-1.jsonl')
+    // The switch comes right after the bind, before the entry ids are read from the new file.
+    const types = pi.log.map((c) => c.type)
+    expect(types.lastIndexOf('switch_session')).toBeGreaterThan(types.indexOf('fork'))
+  })
+
+  /** Scenario: the shell left the fork where pi wrote it: no second switch is needed. */
+  it('does not switch again when the bound path is the one pi already has', async () => {
+    const pi = fakePi({ '/sessions/a.jsonl': [{ entryId: 'e1', text: 'q1' }, { entryId: 'e2', text: 'q2' }] })
+    const { store } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u1', 1, 'e1'), um('u3', 3, null)] } })
+    await createSessionSync({ client: pi.client, store }).ensureSession('a', 'u3')
+    expect(pi.log.filter((c) => c.type === 'switch_session')).toHaveLength(1)
+  })
+
+  /** Scenario: the turn exposes the chat folder (parent of pi's cwd) so uploads can be cited by absolute path. */
+  it('exposes the session root as the parent of the cwd', async () => {
+    const pi = fakePi({ '/sessions/a.jsonl': [] })
+    const { store } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u1', 1, null)] } })
+    const turn = await createSessionSync({ client: pi.client, store }).ensureSession('a', 'u1')
+    expect(turn.sessionRoot).toBe('/data/sessions/root')
+  })
+
+  /** Scenario: parentDir handles POSIX and Windows separators and a trailing separator. */
+  it('computes the parent of a working folder on both path styles', () => {
+    expect(parentDir('/d/sessions/r/workspace')).toBe('/d/sessions/r')
+    expect(parentDir('/d/sessions/r/workspace/')).toBe('/d/sessions/r')
+    expect(parentDir('C:\\d\\sessions\\r\\workspace')).toBe('C:\\d\\sessions\\r')
   })
 
   /** Scenario: the FIRST exchange was regenerated (the transcript has no other user message): pi is rewound to an empty session. */

@@ -130,7 +130,7 @@ export interface SessionParentFork {
 export interface SessionInfo {
   /** File pi must `switch_session` to; `null` for a branch that has no session yet. */
   sessionPath: string | null
-  /** Working folder of the chat (canonical path). */
+  /** Working folder of the chat (canonical path): `sessions/<root>/workspace`, pi's tools run here. */
   cwd: string
   /** The shell created the file in this call. */
   created: boolean
@@ -141,7 +141,10 @@ export interface SessionInfo {
 
 /** Session file of a chat (created for a new root); `forceNew` gives a branch an empty session of its own. */
 export const convSession = (id: string, forceNew?: boolean) => call<SessionInfo>('conv_session', { id, forceNew: forceNew ?? false })
-/** Bind the session file pi created (after `fork`) to a chat. */
-export const convSetSession = (id: string, path: string) => call<void>('conv_set_session', { id, path })
+/**
+ * Bind the session file pi created (after `fork`) to a chat. Resolves to the FINAL path: the shell
+ * moves a file written to the staging folder into the chat's own folder, and pi must switch to it.
+ */
+export const convSetSession = (id: string, path: string) => call<string>('conv_set_session', { id, path })
 /** Record the pi entry id of a user message. */
 export const msgSetPiEntry = (id: string, messageId: string, entryId: string) => call<void>('msg_set_pi_entry', { id, messageId, entryId })

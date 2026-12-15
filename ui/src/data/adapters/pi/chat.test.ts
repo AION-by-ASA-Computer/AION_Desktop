@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatChunk } from '@/domain/sse/types'
 import { createMemoryStore } from '../store/memory'
-import { createPiChat } from './chat'
+import { createPiChat, uploadAbsolutePath } from './chat'
 import type { PiCommand, PiExit, PiRecord } from './client'
 import { createPiModels } from './models'
 import type { PiTransport } from './transport'
@@ -209,6 +209,13 @@ describe('attachments and images', () => {
     expect(history[0].attachments).toEqual(attachments)
   })
 
+  /** Scenario: absolute upload paths keep the separator style of the chat folder (Windows data dir). */
+  it('builds upload paths with the separator of the chat folder', () => {
+    expect(uploadAbsolutePath('/d/sessions/r', 'uploads/u/a b.md')).toBe('/d/sessions/r/uploads/u/a b.md')
+    expect(uploadAbsolutePath('/d/sessions/r/', 'uploads/u/a.md')).toBe('/d/sessions/r/uploads/u/a.md')
+    expect(uploadAbsolutePath('C:\\d\\sessions\\r', 'uploads/u/a.md')).toBe('C:\\d\\sessions\\r\\uploads\\u\\a.md')
+  })
+
   /** Scenario: a text-only turn sends no `images` key at all. */
   it('omits images when there are none', async () => {
     const { pi, chat } = setup({ script: helloTurn })
@@ -363,6 +370,7 @@ describe('pi session per conversation (Phase 6)', () => {
           log.push(`ensure:${conversationId}:${userMessageId}:users=${(await store.conversations.history(conversationId)).filter((m) => m.role === 'user').length}`)
           if (opts.failEnsure) throw new Error('switch failed')
           return {
+            sessionRoot: '/data/sessions/root',
             async recordEntry() {
               log.push(`record:${userMessageId}`)
             },
@@ -372,6 +380,19 @@ describe('pi session per conversation (Phase 6)', () => {
     })
     return { pi, store, chat, log }
   }
+
+  /**
+   * Scenario: with a session sync pi's cwd is `workspace/`, next to `uploads/`, so uploads are cited
+   * with their ABSOLUTE path under the chat folder instead of the stored relative one.
+   */
+  it('cites uploads by absolute path when the chat folder is known', async () => {
+    const { pi, chat } = withSession()
+    const attachments = [{ relative_path: 'uploads/u1/my notes.md', original_name: 'my notes.md', mime: 'text/markdown' }]
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'summarize', attachments }))
+    const prompt = pi.sent.find((c) => c.type === 'prompt') as unknown as { message: string }
+    expect(prompt.message).toContain('- "/data/sessions/root/uploads/u1/my notes.md"')
+    expect(prompt.message).not.toContain('- "uploads/')
+  })
 
   /** Scenario: with a session sync the adapter never sends new_session; the sync runs before the prompt and sees the stored user message, and the entry is recorded when the turn settles. */
   it('delegates the session to the sync instead of new_session', async () => {

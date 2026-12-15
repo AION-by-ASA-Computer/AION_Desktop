@@ -74,7 +74,7 @@ describe('shell files', () => {
 
   /**
    * Scenario: `downloadUrl` is null before anything was listed, then becomes an asset-protocol URL
-   * of `<data>/files/<root chat>/<rel>` — the ROOT folder for a branch, not the branch id.
+   * of `<data>/sessions/<root chat>/<rel>` — the ROOT folder for a branch, not the branch id.
    */
   it('builds asset URLs from the data dir and the root chat folder', async () => {
     mockIPC(async (cmd) => {
@@ -89,7 +89,7 @@ describe('shell files', () => {
     await files.listFiles('branch', 'uploads/')
     const url = files.downloadUrl('branch', 'uploads/u/a.pdf')!
     expect(url.startsWith('asset://localhost/')).toBe(true)
-    expect(decodeURIComponent(url.slice('asset://localhost/'.length))).toBe('/Users/x/Library/aion/files/root/uploads/u/a.pdf')
+    expect(decodeURIComponent(url.slice('asset://localhost/'.length))).toBe('/Users/x/Library/aion/sessions/root/uploads/u/a.pdf')
   })
 
   /** Scenario: a chat without an index row yet uses its own id as folder (same rule as the shell). */
@@ -98,7 +98,7 @@ describe('shell files', () => {
     mockAssetProtocol()
     const files = createShellFiles({ conversations: noHistory })
     await files.listUploads('new').catch(() => {})
-    expect(decodeURIComponent(files.downloadUrl('new', 'uploads/u/a.txt')!)).toContain('/d/files/new/uploads/u/a.txt')
+    expect(decodeURIComponent(files.downloadUrl('new', 'uploads/u/a.txt')!)).toContain('/d/sessions/new/uploads/u/a.txt')
   })
 
   /** Scenario: reads return text/bytes, and a missing file yields null bytes but real errors throw. */

@@ -88,16 +88,33 @@ function base64ToBytes(b64: string): Uint8Array | null {
 }
 
 /**
- * Prompt sent to pi: the user's text plus the relative paths of the attached files pi cannot take
- * inline (everything but images). pi's cwd is the chat folder (`session.rs` writes it in the
- * session header), and uploads live in `<cwd>/uploads/<uuid>/<name>`, so the stored relative path
- * is directly valid for pi's `read` tool. Paths are quoted because names may contain spaces.
- * The stored user message keeps the original text: the chips come from `attachments`.
+ * Absolute path of an upload, from the chat folder (`sessions/<root>`) and the stored relative
+ * path (`uploads/<uuid>/<name>`, always written with `/`). The separator of `sessionRoot` is kept
+ * so a Windows path does not end up half with backslashes and half with slashes.
  */
-export function promptWithAttachments(prompt: string, attachments: RunTurnInput['attachments']): string {
+export function uploadAbsolutePath(sessionRoot: string, relativePath: string): string {
+  const sep = sessionRoot.includes('\\') && !sessionRoot.includes('/') ? '\\' : '/'
+  const base = sessionRoot.replace(/[\\/]+$/, '')
+  return `${base}${sep}${sep === '/' ? relativePath : relativePath.replace(/\//g, sep)}`
+}
+
+/**
+ * Prompt sent to pi: the user's text plus the paths of the attached files pi cannot take inline
+ * (everything but images). pi's tools run in `sessions/<root>/workspace/` (the cwd the shell writes
+ * in the session header) while uploads live NEXT to it, in `sessions/<root>/uploads/<uuid>/<name>`,
+ * so the stored relative path (`uploads/...`) is no longer valid from the cwd. When the chat
+ * folder is known (`sessionRoot`, from the session sync) the ABSOLUTE path is cited: it does not
+ * depend on how pi resolves `../`. Without a session (memory/test mode, no files on disk) the
+ * stored relative path is cited as before. Paths are quoted because names may contain spaces.
+ * The stored user message keeps the original text: the chips come from `attachments`.
+ *
+ * To confirm by hand with a real provider key: that pi's `read` accepts an absolute path outside
+ * its cwd (the T0 spike did not finish).
+ */
+export function promptWithAttachments(prompt: string, attachments: RunTurnInput['attachments'], sessionRoot?: string): string {
   const files = (attachments ?? []).filter((a) => !a.mime?.toLowerCase().startsWith('image/'))
   if (files.length === 0) return prompt
-  const list = files.map((a) => `- "${a.relative_path}"`).join('\n')
+  const list = files.map((a) => `- "${sessionRoot ? uploadAbsolutePath(sessionRoot, a.relative_path) : a.relative_path}"`).join('\n')
   return `${prompt}\n\nAttached files (read them with the read tool):\n${list}`
 }
 
@@ -267,7 +284,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
           await applyRuntimeSettings(input)
           const data = await client.request<{ disposition?: string }>({
             type: 'prompt',
-            message: promptWithAttachments(input.prompt, input.attachments),
+            message: promptWithAttachments(input.prompt, input.attachments, sessionTurn?.sessionRoot),
             // pi's inline attachments are images only (see `RunTurnInput.images`).
             ...(input.images?.length ? { images: input.images.map((i) => ({ type: 'image', ...i })) } : {}),
           })

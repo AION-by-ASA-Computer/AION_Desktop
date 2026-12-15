@@ -2,12 +2,14 @@
  * `files` port on the Tauri shell: chat files stored on disk by `src-tauri/src/files.rs`.
  *
  * Role: uploads, listings and reads go through `ipc.ts`; previews/downloads use the asset protocol
- * (`convertFileSrc` on `<data dir>/files/<files_dir>/<relative path>`, scope `$APPDATA/files/**`),
+ * (`convertFileSrc` on `<data dir>/sessions/<session_dir>/<relative path>`, where the path starts with
+ * `uploads/` or `workspace/`; scope `$APPDATA/sessions/*\/uploads/**` and `.../workspace/**`, so the
+ * WebView never reaches the `.pi/` JSONL contexts),
  * which needs no IPC round trip and therefore fits the synchronous `downloadUrl` of the port.
  * `toolLedger` stays derived from the stored transcript (shared with the memory adapter).
  *
- * `files_dir`: branches share the working folder of their ROOT chat, so the folder name is the
- * root conversation id, not the id of the chat being viewed. It is read once per conversation
+ * `session_dir`: branches share the folder of their ROOT chat (`sessions/<root>/`), so the folder
+ * name is the root conversation id, not the id of the chat being viewed. It is read once per conversation
  * from the index (`conv_get`) and cached; async methods prime the cache, so by the time the UI
  * calls the synchronous `downloadUrl` (after listing the files) the folder is known. The data dir
  * is read once from `app_paths` at the same moment.
@@ -28,15 +30,15 @@ export interface ShellFilesDeps {
 /** Create the shell-backed files port. */
 export function createShellFiles(deps: ShellFilesDeps): FilesPort {
   let dataDir: string | null = null
-  const filesDirs = new Map<string, string>()
+  const sessionDirs = new Map<string, string>()
 
-  /** Load (once) the data dir and the `files_dir` of the conversation so `downloadUrl` can work. */
+  /** Load (once) the data dir and the `session_dir` of the conversation so `downloadUrl` can work. */
   async function prime(conversationId: string): Promise<void> {
     if (dataDir === null) dataDir = (await ipc.appPaths()).data_dir
-    if (!filesDirs.has(conversationId)) {
+    if (!sessionDirs.has(conversationId)) {
       const summary = await ipc.convGet(conversationId)
       // A chat with no row yet (upload before the first message) uses its own id, as the shell does.
-      filesDirs.set(conversationId, summary?.root_conversation_id ?? conversationId)
+      sessionDirs.set(conversationId, summary?.root_conversation_id ?? conversationId)
     }
   }
 
@@ -66,10 +68,10 @@ export function createShellFiles(deps: ShellFilesDeps): FilesPort {
     },
 
     downloadUrl(conversationId, relativePath) {
-      const dir = filesDirs.get(conversationId)
+      const dir = sessionDirs.get(conversationId)
       // Not primed yet (nothing listed/uploaded for this chat in this session): disable the action.
       if (dataDir === null || !dir) return null
-      return convertFileSrc(`${dataDir}/files/${dir}/${relativePath}`)
+      return convertFileSrc(`${dataDir}/sessions/${dir}/${relativePath}`)
     },
 
     async readText(conversationId, relativePath) {

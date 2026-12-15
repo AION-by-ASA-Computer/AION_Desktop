@@ -13,6 +13,14 @@
  * After the turn settles, {@link SessionTurn.recordEntry} stores the entry id pi gave the prompt
  * (`msg_set_pi_entry`) so the next turn can tell which pi messages the transcript still has.
  *
+ * Where the files live: pi writes the file a `fork` creates into the staging folder
+ * (`sessions/_pi/`); the shell moves it into the chat's own folder (`sessions/<root>/.pi/`) when
+ * it is bound (`conv_set_session`) and answers with the FINAL path. That path, not the one pi
+ * reported, is the session from then on, so {@link forkAndBind} switches pi to it right away,
+ * before anything else is sent to pi. pi's tools run in `sessions/<root>/workspace/` (the `cwd`
+ * of the shell's answer) and uploads sit beside it in `sessions/<root>/uploads/`, which is why
+ * the turn exposes {@link SessionTurn.sessionRoot}.
+ *
  * Why no cache of "which session pi holds": a provider-key change restarts pi without a
  * `pi://exit`, so the only reliable source is `get_state.sessionFile`, read before every prompt.
  *
@@ -35,7 +43,8 @@ import type { PiTransport } from './transport'
 /** Shell side of the sessions: the three commands of `session.rs` (a fake in tests). */
 export interface SessionStore {
   session(conversationId: string, forceNew?: boolean): Promise<SessionInfo>
-  setSession(conversationId: string, path: string): Promise<void>
+  /** Binds the file pi created; resolves to the FINAL path (the shell may have moved the file). */
+  setSession(conversationId: string, path: string): Promise<string>
   setPiEntry(conversationId: string, messageId: string, entryId: string): Promise<void>
 }
 
@@ -51,6 +60,21 @@ export interface SessionTurn {
    * the prompt never entered the session (rejected, or consumed by an extension). Never throws.
    */
   recordEntry(): Promise<void>
+  /**
+   * Folder of the chat on disk (`sessions/<root>/`): the parent of pi's cwd. Uploads live under
+   * it, so the prompt can cite them with an absolute path (see `promptWithAttachments`).
+   */
+  readonly sessionRoot: string
+}
+
+/**
+ * Parent folder of `cwd` (`.../sessions/<root>/workspace` -> `.../sessions/<root>`), keeping the
+ * separator the shell used (backslashes on Windows). A trailing separator is ignored.
+ */
+export function parentDir(cwd: string): string {
+  const trimmed = cwd.replace(/[\\/]+$/, '')
+  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  return cut > 0 ? trimmed.slice(0, cut) : trimmed
 }
 
 /** Session synchronisation used by the chat adapter. */
@@ -94,13 +118,23 @@ export function createSessionSync(deps: { client: PiTransport; store: SessionSto
     if (res?.cancelled) throw new Error('session switch was cancelled')
   }
 
-  /** `fork` pi at `entryId` (history before it becomes a new active session) and bind the new file. */
+  /**
+   * `fork` pi at `entryId` (history before it becomes a new active session), bind the new file and
+   * move pi onto the path the shell settled on.
+   *
+   * Why the extra `switch_session`: pi wrote the fork into the staging folder and the shell moves
+   * it into the chat's folder when binding it, so pi still points at the old path. Switching
+   * (a no-op when the shell did not move it) makes pi's active session the stored one before
+   * anything else reads or writes it. ASSUMPTION to confirm by hand with a provider key: pi can
+   * `switch_session` to a file that was moved after the fork.
+   */
   async function forkAndBind(conversationId: string, entryId: string): Promise<void> {
     const res = await client.request<{ cancelled?: boolean }>({ type: 'fork', entryId })
     if (res?.cancelled) throw new Error('session fork was cancelled')
     const file = await currentSessionFile()
     if (!file) throw new Error('pi reported no session file after fork')
-    await store.setSession(conversationId, file)
+    const finalPath = await store.setSession(conversationId, file)
+    await switchTo(finalPath)
   }
 
   /**
@@ -160,6 +194,7 @@ export function createSessionSync(deps: { client: PiTransport; store: SessionSto
   return {
     async ensureSession(conversationId, currentUserMessageId) {
       const info = await store.session(conversationId)
+      const sessionRoot = parentDir(info.cwd)
       const others = info.userMessages.filter((m) => m.id !== currentUserMessageId)
       if (info.sessionPath) {
         await switchTo(info.sessionPath)
@@ -171,6 +206,7 @@ export function createSessionSync(deps: { client: PiTransport; store: SessionSto
       // Entry ids pi has now: whatever shows up after the prompt belongs to this turn.
       const before = new Set((await piUserMessages()).map((m) => m.entryId))
       return {
+        sessionRoot,
         async recordEntry() {
           try {
             const entry = (await piUserMessages()).filter((m) => !before.has(m.entryId)).at(-1)
