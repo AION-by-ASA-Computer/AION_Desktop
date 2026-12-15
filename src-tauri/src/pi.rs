@@ -33,9 +33,11 @@ pub const EXIT_EVENT: &str = "pi://exit";
 /// pi waits for in-flight work on shutdown (rpc.md "Shutdown"), so this must not be too short.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
-/// Tools declared to the model. Only `read`: AION Desktop is for non-developers, so `bash`,
-/// `edit` and `write` stay off (architecture doc, "Tool attivi").
-const PI_TOOLS: &str = "read";
+/// Tools declared to the model: every built-in tool of pi (file access `read`/`edit`/`write`,
+/// search `grep`/`find`/`ls`, shell `bash`) plus `codemode` (QuickJS sandbox). Enabled wholesale
+/// for now by explicit product decision; the plan is to narrow this per profile later
+/// (architecture doc, "Tool attivi"). Extension and MCP tools are kept by `--tools` regardless.
+const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode";
 
 /// Managed Tauri state: the current pi process, or the reason it could not be started.
 /// Keeping the error lets `pi_send` report it to the UI instead of failing silently.

@@ -130,7 +130,7 @@ La UI parla solo con la shell, tramite l'IPC di Tauri. La shell controlla pi in 
 
 ### Dove stanno i dati
 
-Tutto sta nella cartella dati dell'utente: `%APPDATA%\AION` su Windows, `~/Library/Application Support/AION` su macOS.
+Tutto sta nella cartella dati dell'utente, che Tauri nomina con il bundle identifier (`identifier` in `tauri.conf.json`, oggi `com.aion-asa.desktop`): `%APPDATA%\com.aion-asa.desktop` su Windows, `~/Library/Application Support/com.aion-asa.desktop` su macOS.
 
 | Dato | Posizione | Formato |
 | --- | --- | --- |
@@ -228,7 +228,7 @@ Vantaggi:
 
 - **Leggerezza**: `pi-ai` pesa 56 MB contro i 250 di LiteLLM.
 - **Un solo eseguibile**: niente Node da installare e niente server da scrivere.
-- **Windows nativo**: gira senza WSL. Con i tool `bash` spenti non serve nemmeno Git Bash.
+- **Windows nativo**: gira senza WSL. Con `bash` attivo su Windows serve Git Bash (da verificare).
 - **Catena di fornitura curata**: dipendenze dirette fissate, lockfile verificato, installazioni con `--ignore-scripts`.
 - **Licenza MIT**: si può includere in un prodotto chiuso citando la licenza.
 
@@ -248,12 +248,12 @@ Vantaggi:
 
 ### Tool attivi
 
-pi per default dà al modello `read`, `bash`, `edit` e `write`, con i permessi dell'utente e senza conferme. AION Desktop è per tutti, non solo per sviluppatori, quindi parte con un insieme ridotto:
+pi per default dà al modello `read`, `bash`, `edit` e `write`, con i permessi dell'utente e senza conferme. Per ora, per scelta di prodotto, sono attivi tutti i tool nativi (`PI_TOOLS` in `src-tauri/src/pi.rs`); in futuro si restringeranno per profilo, perché AION Desktop è per tutti, non solo per sviluppatori:
 
-- `--tools read,…` con solo `read` e i tool delle estensioni di AION. `bash`, `edit` e `write` restano spenti.
+- `--tools read,bash,edit,write,grep,find,ls,codemode`, più i tool delle estensioni di AION.
 - La cartella di lavoro di ogni chat è `sessions/<radice>/workspace/`. L'estensione dei permessi rifiuta letture e scritture fuori da lì, salvo i file che l'utente ha trascinato nella chat (`sessions/<radice>/uploads/`, citati a pi con il percorso assoluto).
 - I tool MCP sono visibili secondo la loro `exposure`. Le azioni con effetti esterni chiedono conferma.
-- `codemode` (esecuzione di JavaScript in QuickJS, senza file system né rete) resta spento nella prima versione.
+- `codemode` (esecuzione di JavaScript in QuickJS, senza file system né rete) è attivo insieme agli altri.
 
 ### Rischi da gestire
 
