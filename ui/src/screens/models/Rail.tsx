@@ -9,10 +9,10 @@
  */
 import { Cpu, RefreshCw, TerminalSquare } from 'lucide-react'
 import { formatBytes, type EngineInfo, type Hardware, type LiveResources, type RuntimeStatus } from '../../backend/models/api'
-import { useDesktopT } from '../../i18n/desktop'
+import { useT } from '@/i18n/use-t'
 import { Badge, Btn, Dot, Eyebrow, Meter, type Tone } from './ui'
 
-type T = ReturnType<typeof useDesktopT>
+type T = ReturnType<typeof useT>
 
 /** Memory meter: engine (accent), other apps (grey), free (empty track). */
 function memoryMeter(t: T, label: string, total: number, available: number, engine: number | null) {

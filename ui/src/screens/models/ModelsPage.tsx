@@ -9,9 +9,9 @@
  */
 import { useState } from 'react'
 import { ArrowLeft, Cpu } from 'lucide-react'
-import Link from 'next/link'
+import { Link } from '@/router'
 import { cn } from '@/lib/cn'
-import { useDesktopT } from '../../i18n/desktop'
+import { useT } from '@/i18n/use-t'
 import { ApiTab } from './ApiTab'
 import { CloudTab } from './CloudTab'
 import { EnginesTab } from './EnginesTab'
@@ -23,7 +23,7 @@ import { useModels } from './useModels'
 type Tab = 'ready' | 'discover' | 'engines' | 'api' | 'cloud'
 
 export default function ModelsPage() {
-  const t = useDesktopT()
+  const t = useT()
   const data = useModels()
   const [tab, setTab] = useState<Tab>('ready')
 

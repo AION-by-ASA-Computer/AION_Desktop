@@ -16,14 +16,14 @@ import { cn } from '@/lib/cn'
 import {
   ENGINE_NAME, errorCode, formatBytes, formatContext, formatCount, modelsApi, type BrowsePage, type Fit, type HfAssessment, type HfCard, type Listing, type SortKey,
 } from '../../backend/models/api'
-import { useDesktopT } from '../../i18n/desktop'
+import { useT } from '@/i18n/use-t'
 import { Progress } from './DiscoverTab'
 import type { ModelsData } from './useModels'
 import { DataTable } from './DataTable'
 import type { Column } from './tableSort'
 import { Badge, Btn, EngineBadge, type Tone } from './ui'
 
-type T = ReturnType<typeof useDesktopT>
+type T = ReturnType<typeof useT>
 const FIT_TONE: Record<Fit, Tone> = { good: 'good', slow: 'warn', not_suitable: 'bad' }
 const SORTS: SortKey[] = ['trending', 'downloads', 'likes', 'recent']
 const LISTINGS: Listing[] = ['gguf', 'mlx', 'strata']

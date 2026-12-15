@@ -10,10 +10,10 @@
 import { useState } from 'react'
 import { Loader2, Search, X } from 'lucide-react'
 import { errorCode, formatBytes, modelsApi, type HfHit, type HfRepo } from '../../backend/models/api'
-import { useDesktopT } from '../../i18n/desktop'
+import { useT } from '@/i18n/use-t'
 import { Badge, Btn } from './ui'
 
-type T = ReturnType<typeof useDesktopT>
+type T = ReturnType<typeof useT>
 
 export function AddModel({ t, onClose, onAdded }: { t: T; onClose: () => void; onAdded: () => void }) {
   const [tab, setTab] = useState<'hf' | 'local'>('hf')

@@ -13,7 +13,7 @@ import { cn } from '@/lib/cn'
 import {
   formatBytes, formatContext, modelsApi, type CatalogEntry, type DownloadProgress, type Fit, type QuantAssessment,
 } from '../../backend/models/api'
-import { useDesktopT } from '../../i18n/desktop'
+import { useT } from '@/i18n/use-t'
 import { AddModel } from './AddModel'
 import { HfBrowser } from './HfBrowser'
 import type { ModelsData } from './useModels'
@@ -21,7 +21,7 @@ import { DataTable } from './DataTable'
 import type { Column } from './tableSort'
 import { Badge, Btn, EngineBadge, type Tone } from './ui'
 
-type T = ReturnType<typeof useDesktopT>
+type T = ReturnType<typeof useT>
 
 const FIT_TONE: Record<Fit, Tone> = { good: 'good', slow: 'warn', not_suitable: 'bad' }
 type Filter = 'all' | 'fits' | 'installed' | 'tools' | 'reasoning'

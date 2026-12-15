@@ -15,12 +15,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Check, Copy, Eye, EyeOff, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { errorCode, formatContext, modelsApi, type ApiKeyInfo, type GatewayInfo, type RuntimeStatus } from '../../backend/models/api'
-import { useDesktopT } from '../../i18n/desktop'
+import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 import { HERMES_MIN_CONTEXT, SNIPPETS, type SnippetKind } from './endpointSnippets'
 import { Badge, Btn, Dot } from './ui'
 
-type T = ReturnType<typeof useDesktopT>
+type T = ReturnType<typeof useT>
 
 const KINDS: SnippetKind[] = ['hermes', 'curl', 'env']
 /** Same look as the other inputs of the Models screens. */

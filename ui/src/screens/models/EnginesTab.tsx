@@ -13,11 +13,11 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, Copy, Download, ExternalLink, Loader2, PlugZap, RefreshCw } from 'lucide-react'
 import { errorCode, formatBytes, modelsApi, type EnginePlan, type EngineStatus, type ExternalEngine, type InstallProgress } from '../../backend/models/api'
-import { useDesktopT } from '../../i18n/desktop'
+import { useT } from '@/i18n/use-t'
 import type { ModelsData } from './useModels'
 import { Badge, Btn, Dot } from './ui'
 
-type T = ReturnType<typeof useDesktopT>
+type T = ReturnType<typeof useT>
 
 const BUSY = new Set(['resolving', 'downloading', 'verifying', 'extracting'])
 

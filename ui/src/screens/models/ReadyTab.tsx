@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Activity, AlertTriangle, CheckCircle2, Gauge, Loader2, Play, Plug, ScrollText, Search, SlidersHorizontal, Square, XCircle } from 'lucide-react'
 import { ENGINE_NAME, errorCode, formatBytes, formatContext, modelsApi, type Benchmark, type Engine, type LaunchOptions, type ReadyModel, type ResourceCheck } from '../../backend/models/api'
-import { useDesktopT } from '../../i18n/desktop'
+import { useT } from '@/i18n/use-t'
 import type { ModelsData } from './useModels'
 import { cn } from '@/lib/cn'
 import { AdvancedDialog } from './AdvancedDialog'
@@ -21,7 +21,7 @@ import type { Column } from './tableSort'
 import { hasCustomOptions, loadOptions } from './launchOptions'
 import { Badge, Btn, Dot, EngineBadge, type Tone } from './ui'
 
-type T = ReturnType<typeof useDesktopT>
+type T = ReturnType<typeof useT>
 
 const LEVEL: Record<ResourceCheck['level'], { tone: Tone; Icon: typeof CheckCircle2 }> = {
   ok: { tone: 'good', Icon: CheckCircle2 },

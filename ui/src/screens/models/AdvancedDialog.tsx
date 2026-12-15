@@ -16,11 +16,11 @@ import {
   errorCode, formatContext, modelsApi,
   type Drafting, type Effort, type KvCache, type LaunchOptions, type ReadyModel, type Speculative, type StrataPlan, type Switch,
 } from '../../backend/models/api'
-import { useDesktopT } from '../../i18n/desktop'
+import { useT } from '@/i18n/use-t'
 import { cleanOptions, loadOptions, saveOptions } from './launchOptions'
 import { Badge, Btn, EngineBadge } from './ui'
 
-type T = ReturnType<typeof useDesktopT>
+type T = ReturnType<typeof useT>
 
 const keyOf = (m: ReadyModel) => `${m.model_id}/${m.quant_id}`
 const SWITCHES: Switch[] = ['auto', 'on', 'off']
