@@ -103,3 +103,45 @@ export async function filesRead(conversationId: string, relativePath: string): P
 
 /** App data folder, used to build asset-protocol URLs. */
 export const appPaths = () => call<{ data_dir: string }>('app_paths')
+
+// --- pi sessions -------------------------------------------------------------------------------
+// Used only by the pi chat adapter (`pi/session-sync.ts`); not part of any UI port.
+// Commands live in `src-tauri/src/session.rs`.
+
+/** One user message of a transcript with the pi entry it was sent as (`null` when unknown). */
+export interface SessionUserMessage {
+  id: string
+  seq: number
+  piEntryId: string | null
+}
+
+/** Where a branch forks from its parent, in pi terms (see `ParentFork` in Rust). */
+export interface SessionParentFork {
+  id: string
+  /** Parent's pi session file; `null` when the parent never ran a turn. */
+  sessionPath: string | null
+  /** pi entry id of the parent's user message at the fork point, if recorded. */
+  forkEntryId: string | null
+  /** Zero-based index of that message among the parent's user messages. */
+  forkOrdinal: number
+}
+
+/** Answer of `conv_session`. */
+export interface SessionInfo {
+  /** File pi must `switch_session` to; `null` for a branch that has no session yet. */
+  sessionPath: string | null
+  /** Working folder of the chat (canonical path). */
+  cwd: string
+  /** The shell created the file in this call. */
+  created: boolean
+  /** Fork point of a branch without session; `null` for roots or when it cannot be resolved. */
+  parent: SessionParentFork | null
+  userMessages: SessionUserMessage[]
+}
+
+/** Session file of a chat (created for a new root); `forceNew` gives a branch an empty session of its own. */
+export const convSession = (id: string, forceNew?: boolean) => call<SessionInfo>('conv_session', { id, forceNew: forceNew ?? false })
+/** Bind the session file pi created (after `fork`) to a chat. */
+export const convSetSession = (id: string, path: string) => call<void>('conv_set_session', { id, path })
+/** Record the pi entry id of a user message. */
+export const msgSetPiEntry = (id: string, messageId: string, entryId: string) => call<void>('msg_set_pi_entry', { id, messageId, entryId })

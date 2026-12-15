@@ -323,3 +323,65 @@ describe('approval cards (extension_ui_request)', () => {
     expect(statuses).toContain('expired')
   })
 })
+
+describe('pi session per conversation (Phase 6)', () => {
+  /** Wire a chat port that has a session sync; `log` records the order of sync calls and pi commands. */
+  function withSession(opts: { failEnsure?: boolean; piOpts?: Parameters<typeof fakePi>[0] } = {}) {
+    const pi = fakePi(opts.piOpts ?? { script: helloTurn })
+    const store = createMemoryStore()
+    const log: string[] = []
+    let n = 0
+    const chat = createPiChat({
+      client: pi.client,
+      conversations: store.conversations,
+      models: createPiModels(pi.client),
+      translate: (key, vars) => (vars ? `${key} ${JSON.stringify(vars)}` : key),
+      newId: () => `gen${++n}`,
+      session: {
+        async ensureSession(conversationId, userMessageId) {
+          log.push(`ensure:${conversationId}:${userMessageId}:users=${(await store.conversations.history(conversationId)).filter((m) => m.role === 'user').length}`)
+          if (opts.failEnsure) throw new Error('switch failed')
+          return {
+            async recordEntry() {
+              log.push(`record:${userMessageId}`)
+            },
+          }
+        },
+      },
+    })
+    return { pi, store, chat, log }
+  }
+
+  /** Scenario: with a session sync the adapter never sends new_session; the sync runs before the prompt and sees the stored user message, and the entry is recorded when the turn settles. */
+  it('delegates the session to the sync instead of new_session', async () => {
+    const { pi, chat, log } = withSession()
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' }))
+    expect(pi.sent.map((c) => c.type)).toEqual(['prompt'])
+    // The sync ran after the user message was written (users=1) and the entry was recorded for it.
+    expect(log).toEqual(['ensure:c1:gen1:users=1', 'record:gen1'])
+  })
+
+  /** Scenario: switching to another chat and back only calls the sync each time; pi commands carry no new_session. */
+  it('calls the sync on every turn, whichever conversation ran last', async () => {
+    const { pi, chat, log } = withSession()
+    for (const c of ['c1', 'c2', 'c1']) await drain(chat.runTurn({ conversationId: c, prompt: 'x' }))
+    expect(log.filter((l) => l.startsWith('ensure:')).map((l) => l.split(':')[1])).toEqual(['c1', 'c2', 'c1'])
+    expect(pi.sent.some((c) => c.type === 'new_session')).toBe(false)
+  })
+
+  /** Scenario: the sync fails (pi refused to switch): the turn ends with a send-failure error and the lock is released. */
+  it('reports a sync failure as a send error and releases the lock', async () => {
+    const { pi, chat } = withSession({ failEnsure: true })
+    const chunks = await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' }))
+    expect(chunks.map((c) => c.type)).toEqual(['turn_started', 'llm_error', 'final'])
+    expect(pi.sent.some((c) => c.type === 'prompt')).toBe(false)
+    expect(chat.isStreaming('c1')).toBe(false)
+  })
+
+  /** Scenario: a prompt consumed by an extension ("handled") still goes through the sync and records nothing harmful. */
+  it('works with handled prompts', async () => {
+    const { chat, log } = withSession({ piOpts: { disposition: 'handled' } })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: '/cmd' }))
+    expect(log[0]).toMatch(/^ensure:c1/)
+  })
+})

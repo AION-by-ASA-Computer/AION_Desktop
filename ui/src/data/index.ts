@@ -26,6 +26,7 @@ import { createWriteQueue } from './adapters/shell/write-queue'
 import { piClient } from './adapters/pi/client'
 import { createPiModels } from './adapters/pi/models'
 import { createPiChat } from './adapters/pi/chat'
+import { createSessionSync, createShellSessionStore } from './adapters/pi/session-sync'
 
 /** The ports the shell and the screens consume. */
 export interface AppData {
@@ -63,7 +64,8 @@ export function createAppData(): AppData {
       models,
       files: createShellFiles({ conversations }),
       // No `files` dep: upload bytes are already on disk, nothing to mirror for the dock.
-      chat: createPiChat({ client: pi, conversations, models }),
+      // `session`: one pi session file per chat, switched and realigned before every prompt.
+      chat: createPiChat({ client: pi, conversations, models, session: createSessionSync({ client: pi, store: createShellSessionStore() }) }),
     }
   }
   const store = createMemoryStore()

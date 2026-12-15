@@ -4,8 +4,9 @@
 //! stdin and forwards every record pi prints on stdout to the UI as the Tauri event
 //! `pi://record`. The UI never talks to pi directly: it goes through the `pi_send` command.
 //!
-//! Phase 0 (prototype) scope: a single pi process for the whole app, without a session file.
-//! It can be restarted (after a crash, or when a provider key changes). One process per
+//! Scope: a single pi process for the whole app. Each conversation has its own session file
+//! (`sessions/<conversation>.jsonl`, see `session.rs`) and the UI moves pi between them with
+//! `switch_session`. It can be restarted (after a crash, or when a provider key changes). One process per
 //! conversation, idle shutdown and Windows Job Objects come later (architecture doc, "Ciclo di
 //! vita di pi"). Protocol reference: `pi/bin/pi/docs/rpc.md`.
 
@@ -287,7 +288,9 @@ pub fn rpc_command(
 
   let mut cmd = Command::new(bin);
   cmd
-    .args(["--mode", "rpc", "--no-session", "--tools", PI_TOOLS])
+    // No `--no-session`: pi persists the chat contexts as JSONL files in `session_dir`. It creates
+    // no file at startup (spike T0), only once a conversation is switched to or prompted.
+    .args(["--mode", "rpc", "--tools", PI_TOOLS])
     .current_dir(&work_dir)
     // Never contact pi.dev at startup (version checks, model catalog): see CLAUDE.md.
     .env("PI_OFFLINE", "1")

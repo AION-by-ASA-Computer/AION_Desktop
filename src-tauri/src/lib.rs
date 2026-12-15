@@ -8,6 +8,7 @@
 mod files;
 mod pi;
 mod secrets;
+mod session;
 mod store;
 
 use tauri::Manager;
@@ -64,6 +65,9 @@ pub fn run() {
       store::commands::folder_update,
       store::commands::folder_delete,
       store::commands::folder_move,
+      session::conv_session,
+      session::conv_set_session,
+      session::msg_set_pi_entry,
       files::files_upload,
       files::files_list,
       files::files_read,

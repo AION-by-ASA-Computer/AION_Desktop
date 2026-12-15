@@ -23,6 +23,7 @@ import { t as defaultTranslate } from '@/i18n/i18n-store'
 import { createChannel } from './channel'
 import type { PiRecord } from './client'
 import { buildUiResponse, createTranslator, parseChoice, type Translator } from './translate'
+import type { SessionSync, SessionTurn } from './session-sync'
 import type { PiTransport } from './transport'
 
 /** Model slug the UI sends for an explicit "default model" pick (no model switch needed). */
@@ -47,6 +48,13 @@ export interface PiChatDeps {
    * index with `attachments[i]` (`toTurnAttachments` builds both from the same `ready` list).
    */
   files?: Partial<Pick<MemoryFilesAdapter, 'recordUpload'>>
+  /**
+   * pi session per conversation (Phase 6): switches pi to the chat's session file before every
+   * prompt and realigns it with the transcript. Provided only inside the Tauri shell; without it
+   * (browser preview, tests with the memory store) pi keeps one throwaway session and the adapter
+   * starts a `new_session` whenever the conversation changes, as before Phase 6.
+   */
+  session?: SessionSync
 }
 
 /** State of the one turn that may run at a time (pi processes a single prompt stream). */
@@ -81,13 +89,17 @@ function base64ToBytes(b64: string): Uint8Array | null {
 
 /** Create the `chat` port on top of pi. One instance per app (it owns the single-turn lock). */
 export function createPiChat(deps: PiChatDeps): ChatPort {
-  const { client, conversations, models, files } = deps
+  const { client, conversations, models, files, session } = deps
   const translate = deps.translate ?? defaultTranslate
   const newId = deps.newId ?? (() => crypto.randomUUID())
 
   let active: ActiveTurn | null = null
-  // Conversation pi currently holds in its session; a different one needs `new_session` first.
+  // Without `session`: conversation pi currently holds; a different one needs `new_session` first.
   let piConversationId: string | null = null
+  // With `session`: the pending write of the last turn's pi entry id. The next turn waits for it,
+  // otherwise its realignment could read a transcript that does not know the previous prompt yet
+  // and rewind a perfectly valid exchange.
+  let recording: Promise<void> = Promise.resolve()
 
   /**
    * Abort the running turn. `clear_queue` goes first so a queued follow-up does not start right
@@ -130,6 +142,8 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
       let state: TurnState = newTurn()
       let unsubscribe = () => {}
       let unsubscribeExit = () => {}
+      // Set once pi is on this conversation's session (only with the `session` dependency).
+      let sessionTurn: SessionTurn | null = null
 
       /** Fold a chunk into the persisted-turn state and send it to the consumer. */
       const emit = (chunk: ChatChunk) => {
@@ -145,6 +159,9 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
         unsubscribe()
         unsubscribeExit()
         active = null
+        // Remember which pi entry this turn's prompt became (before the stream closes, and awaited
+        // by the next turn through `recording`).
+        recording = sessionTurn ? sessionTurn.recordEntry() : Promise.resolve()
         const segments = segmentsForPersist(state.segments)
         if (segments.length > 0) {
           // Await the write BEFORE closing the stream: the chat view re-reads the history when the
@@ -159,6 +176,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
             })
             .catch(() => {})
         }
+        await recording
         channel.close()
       }
 
@@ -201,7 +219,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
       void (async () => {
         emit({ type: 'turn_started', user_message_id: userMessageId, assistant_message_id: assistantMessageId })
         // Not awaited (the turn must start now); the shell queue keeps it ahead of the assistant write.
-        void conversations
+        const userWrite = conversations
           .upsertMessage(conversationId, {
             id: userMessageId,
             role: 'user',
@@ -221,8 +239,14 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
           })
         }
         try {
-          // pi holds one session: start a fresh one when the user moved to another conversation.
-          if (piConversationId !== conversationId) {
+          if (session) {
+            // The shell must know the prompt before the sync reads the transcript, and the last
+            // turn's entry id must be stored.
+            await userWrite
+            await recording
+            sessionTurn = await session.ensureSession(conversationId, userMessageId)
+          } else if (piConversationId !== conversationId) {
+            // pi holds one session: start a fresh one when the user moved to another conversation.
             await client.request({ type: 'new_session' })
             piConversationId = conversationId
           }

@@ -1,0 +1,185 @@
+/**
+ * Keeps pi's session in step with the conversation the user is looking at (Phase 6, T4).
+ *
+ * Role: pi runs as ONE process but keeps one JSONL session file per conversation (the model's
+ * context, persisted by pi; the shell owns where the files live: `src-tauri/src/session.rs`).
+ * Before every prompt the chat adapter calls {@link SessionSync.ensureSession}, which
+ *  1. puts pi on the conversation's session (`switch_session`), creating a branch's session with
+ *     pi's `fork` the first time it runs;
+ *  2. realigns pi with the transcript: INVARIANT: the user messages of pi's active branch are the
+ *     user messages of the stored transcript. "Regenerate" and message deletion remove an exchange
+ *     from the transcript; pi still holds it, so pi is rewound with `fork(entryId)` of the first
+ *     surplus user message. Without this the discarded exchange would stay in the model's context.
+ * After the turn settles, {@link SessionTurn.recordEntry} stores the entry id pi gave the prompt
+ * (`msg_set_pi_entry`) so the next turn can tell which pi messages the transcript still has.
+ *
+ * Why no cache of "which session pi holds": a provider-key change restarts pi without a
+ * `pi://exit`, so the only reliable source is `get_state.sessionFile`, read before every prompt.
+ *
+ * pi semantics relied on (pi/bin/pi/docs/rpc-commands.md): `fork(entryId)` creates a new session
+ * file from the history BEFORE that user message and makes it active (same cwd); `get_fork_messages`
+ * lists the user messages of the active branch in order. `switch_session`, `get_state` and the
+ * header-only session were verified against the real pi (docs/piano-fase-6-storage.md, T0);
+ * `fork`/`get_fork_messages` after a real turn still need a manual check with a provider key.
+ *
+ * Legacy / degraded chats: a chat whose user messages have no recorded entry id (created before
+ * Phase 6, or its turns were rejected before running) cannot be realigned: pi simply continues on
+ * its session. Nothing crashes; at worst a regenerated exchange stays in the model's context.
+ *
+ * Used only by `chat.ts` (injected by the composition root when running inside the Tauri shell).
+ */
+import * as ipc from '../shell/ipc'
+import type { SessionInfo } from '../shell/ipc'
+import type { PiTransport } from './transport'
+
+/** Shell side of the sessions: the three commands of `session.rs` (a fake in tests). */
+export interface SessionStore {
+  session(conversationId: string, forceNew?: boolean): Promise<SessionInfo>
+  setSession(conversationId: string, path: string): Promise<void>
+  setPiEntry(conversationId: string, messageId: string, entryId: string): Promise<void>
+}
+
+/** The store backed by the Tauri commands. */
+export function createShellSessionStore(): SessionStore {
+  return { session: ipc.convSession, setSession: ipc.convSetSession, setPiEntry: ipc.msgSetPiEntry }
+}
+
+/** Handle of the turn being started; used after pi settles. */
+export interface SessionTurn {
+  /**
+   * Store the entry id pi gave this turn's user prompt on the stored user message. A no-op when
+   * the prompt never entered the session (rejected, or consumed by an extension). Never throws.
+   */
+  recordEntry(): Promise<void>
+}
+
+/** Session synchronisation used by the chat adapter. */
+export interface SessionSync {
+  /**
+   * Make pi's active session the one of `conversationId`, realigned with the stored transcript.
+   * `currentUserMessageId` is the prompt about to be sent: it is in the transcript already but not
+   * in pi yet, so it is left out of the comparison.
+   *
+   * @throws when pi refuses to switch or fork (the turn is then reported as a send failure)
+   */
+  ensureSession(conversationId: string, currentUserMessageId: string): Promise<SessionTurn>
+}
+
+/** User message of pi's active branch, as `get_fork_messages` lists it. */
+interface PiUserMessage {
+  entryId: string
+  text: string
+}
+
+/** Create the session sync over a pi transport and the shell's session commands. */
+export function createSessionSync(deps: { client: PiTransport; store: SessionStore }): SessionSync {
+  const { client, store } = deps
+
+  /** User messages of pi's active branch, oldest first. */
+  async function piUserMessages(): Promise<PiUserMessage[]> {
+    const data = await client.request<{ messages?: PiUserMessage[] }>({ type: 'get_fork_messages' })
+    return data?.messages ?? []
+  }
+
+  /** File of the session pi currently has open (`undefined` before pi has any). */
+  async function currentSessionFile(): Promise<string | undefined> {
+    const data = await client.request<{ sessionFile?: string }>({ type: 'get_state' })
+    return data?.sessionFile
+  }
+
+  /** Switch pi to `path` unless it is already there. */
+  async function switchTo(path: string): Promise<void> {
+    if ((await currentSessionFile()) === path) return
+    const res = await client.request<{ cancelled?: boolean }>({ type: 'switch_session', sessionPath: path })
+    if (res?.cancelled) throw new Error('session switch was cancelled')
+  }
+
+  /** `fork` pi at `entryId` (history before it becomes a new active session) and bind the new file. */
+  async function forkAndBind(conversationId: string, entryId: string): Promise<void> {
+    const res = await client.request<{ cancelled?: boolean }>({ type: 'fork', entryId })
+    if (res?.cancelled) throw new Error('session fork was cancelled')
+    const file = await currentSessionFile()
+    if (!file) throw new Error('pi reported no session file after fork')
+    await store.setSession(conversationId, file)
+  }
+
+  /**
+   * After a fork pi may give the kept messages new entry ids. When pi and the transcript hold the
+   * same number of user messages, pair them by position and store the ids; this also gives a new
+   * branch's inherited messages their ids. With different counts (rejected turns in the
+   * transcript) positions are ambiguous, so nothing is stored.
+   */
+  async function adoptEntryIds(conversationId: string, transcript: SessionInfo['userMessages']): Promise<void> {
+    const pi = await piUserMessages()
+    if (pi.length !== transcript.length) return
+    for (const [i, msg] of transcript.entries()) {
+      const entryId = pi[i]!.entryId
+      if (msg.piEntryId !== entryId) await store.setPiEntry(conversationId, msg.id, entryId).catch(() => {})
+    }
+  }
+
+  /** A branch whose parent cannot be forked starts with an empty session of its own. */
+  async function startEmpty(conversationId: string): Promise<void> {
+    const info = await store.session(conversationId, true)
+    if (!info.sessionPath) throw new Error('the shell returned no session file')
+    await switchTo(info.sessionPath)
+  }
+
+  /** Create a branch's session with pi's `fork` on the parent's session (see module header). */
+  async function createBranchSession(conversationId: string, info: SessionInfo, others: SessionInfo['userMessages']): Promise<void> {
+    const parent = info.parent
+    if (!parent?.sessionPath) return startEmpty(conversationId)
+    await switchTo(parent.sessionPath)
+    const parentMessages = await piUserMessages()
+    // Prefer the recorded entry id; fall back to the position among the parent's user messages.
+    const entry = parentMessages.find((m) => m.entryId === parent.forkEntryId) ?? parentMessages[parent.forkOrdinal]
+    if (!entry) return startEmpty(conversationId)
+    await forkAndBind(conversationId, entry.entryId)
+    await adoptEntryIds(conversationId, others)
+  }
+
+  /**
+   * Rewind pi when it holds user messages the transcript no longer has: those after the last
+   * transcript message whose entry id is known, or ALL of them when the transcript has no other
+   * user message (the first exchange was regenerated). When the transcript has user messages but
+   * none with an entry id there is nothing to anchor on (legacy chat, rejected turns): do nothing.
+   */
+  async function realign(conversationId: string, others: SessionInfo['userMessages']): Promise<void> {
+    const lastKnown = [...others].reverse().find((m) => m.piEntryId)
+    if (!lastKnown && others.length > 0) return
+    const pi = await piUserMessages()
+    const keep = lastKnown ? pi.findIndex((m) => m.entryId === lastKnown.piEntryId) + 1 : 0
+    // `keep === 0` with a known anchor means pi does not hold it at all: unknown state, leave it.
+    if (lastKnown && keep === 0) return
+    const surplus = pi[keep]
+    if (!surplus) return
+    await forkAndBind(conversationId, surplus.entryId)
+    await adoptEntryIds(conversationId, others)
+  }
+
+  return {
+    async ensureSession(conversationId, currentUserMessageId) {
+      const info = await store.session(conversationId)
+      const others = info.userMessages.filter((m) => m.id !== currentUserMessageId)
+      if (info.sessionPath) {
+        await switchTo(info.sessionPath)
+        await realign(conversationId, others)
+      } else {
+        await createBranchSession(conversationId, info, others)
+      }
+
+      // Entry ids pi has now: whatever shows up after the prompt belongs to this turn.
+      const before = new Set((await piUserMessages()).map((m) => m.entryId))
+      return {
+        async recordEntry() {
+          try {
+            const entry = (await piUserMessages()).filter((m) => !before.has(m.entryId)).at(-1)
+            if (entry) await store.setPiEntry(conversationId, currentUserMessageId, entry.entryId)
+          } catch {
+            // Only the next realignment is affected (it will find no anchor); the turn itself is fine.
+          }
+        },
+      }
+    },
+  }
+}

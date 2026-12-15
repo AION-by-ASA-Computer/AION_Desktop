@@ -9,7 +9,7 @@
 //! stays as the browser/test fallback; `*_tests` in each module mirror `memory.test.ts`.
 //!
 //! Layout: [`schema`] (migrations), [`conversations`] (chats and messages), [`branches`]
-//! (fork and navigator data), [`folders`], [`commands`] (Tauri glue). Every function takes a plain
+//! (fork and navigator data), [`sessions`] (pi session bookkeeping, T4), [`folders`], [`commands`] (Tauri glue). Every function takes a plain
 //! `&Connection` so tests run against an in-memory database without Tauri.
 //! Architecture reference: `docs/architettura.md` ("Dove stanno i dati"), plan:
 //! `docs/piano-fase-6-storage.md` (T1).
@@ -19,6 +19,7 @@ pub mod commands;
 pub mod conversations;
 pub mod folders;
 pub mod schema;
+pub mod sessions;
 
 use std::path::Path;
 use std::sync::Mutex;
