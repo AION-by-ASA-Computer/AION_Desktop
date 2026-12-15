@@ -66,11 +66,7 @@ fn invalid_id(what: &str) -> StoreError {
 /// `is_safe_id` alone would accept `_pi` and `_debug` (underscores are allowed in ids), which
 /// would make a chat share the staging or debug folder.
 fn check_dir_id(dir: &str) -> Result<()> {
-  if is_safe_id(dir) && !is_reserved(dir) {
-    Ok(())
-  } else {
-    Err(invalid_id("conversation folder"))
-  }
+  if is_safe_id(dir) && !is_reserved(dir) { Ok(()) } else { Err(invalid_id("conversation folder")) }
 }
 
 /// `<data>/sessions`: parent of every chat folder.
@@ -137,8 +133,10 @@ pub fn is_within(root: &Path, path: &Path) -> bool {
 /// caught even though its lexical path looked fine. Both paths must exist; returns the canonical
 /// candidate. Errors: `not_found` when either path is missing, `invalid_input` when it escapes.
 pub fn resolve_inside(root: &Path, candidate: &Path) -> Result<PathBuf> {
-  let real_root = root.canonicalize().map_err(|_| StoreError::new("not_found", "folder not found"))?;
-  let real = candidate.canonicalize().map_err(|_| StoreError::new("not_found", "path not found"))?;
+  let real_root =
+    root.canonicalize().map_err(|_| StoreError::new("not_found", "folder not found"))?;
+  let real =
+    candidate.canonicalize().map_err(|_| StoreError::new("not_found", "path not found"))?;
   if real.starts_with(&real_root) {
     Ok(real)
   } else {
@@ -175,8 +173,14 @@ mod tests {
   #[test]
   fn context_file_is_named_after_the_chat_inside_the_root_folder() {
     let d = Path::new("/data");
-    assert_eq!(context_file(d, "root1", "branch2").unwrap(), Path::new("/data/sessions/root1/.pi/branch2.jsonl"));
-    assert_eq!(context_file(d, "root1", "root1").unwrap(), Path::new("/data/sessions/root1/.pi/root1.jsonl"));
+    assert_eq!(
+      context_file(d, "root1", "branch2").unwrap(),
+      Path::new("/data/sessions/root1/.pi/branch2.jsonl")
+    );
+    assert_eq!(
+      context_file(d, "root1", "root1").unwrap(),
+      Path::new("/data/sessions/root1/.pi/root1.jsonl")
+    );
   }
 
   /// Scenario: ids that could leave the folder (or are empty/too long) never produce a path.
@@ -249,7 +253,10 @@ mod tests {
     std::fs::write(&secret, "s").unwrap();
     symlink(&secret, ws.join("link.txt")).unwrap();
     assert_eq!(resolve_inside(&ws, &ws.join("link.txt")).unwrap_err().code, "invalid_input");
-    assert_eq!(resolve_inside(&ws, &ws.join("../../../secret.txt")).unwrap_err().code, "invalid_input");
+    assert_eq!(
+      resolve_inside(&ws, &ws.join("../../../secret.txt")).unwrap_err().code,
+      "invalid_input"
+    );
     let _ = std::fs::remove_dir_all(&data);
   }
 }

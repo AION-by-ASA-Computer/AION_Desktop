@@ -78,7 +78,8 @@ fn summary_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
       },
     )
     .optional()?;
-  let Some((id, profile, title, metadata, updated, created, folder, forked, root, count)) = row else {
+  let Some((id, profile, title, metadata, updated, created, folder, forked, root, count)) = row
+  else {
     return Ok(None);
   };
   Ok(Some(json!({
@@ -105,7 +106,9 @@ pub fn list(conn: &Connection, folder_id: Option<&str>) -> Result<Vec<Value>> {
        AND (?1 IS NULL OR c.folder_id = ?1)
      ORDER BY c.updated_at DESC, c.rowid DESC",
   )?;
-  let ids = stmt.query_map([folder_id], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+  let ids = stmt
+    .query_map([folder_id], |r| r.get::<_, String>(0))?
+    .collect::<std::result::Result<Vec<_>, _>>()?;
   let mut out = Vec::with_capacity(ids.len());
   for id in ids {
     if let Some(summary) = summary_of(conn, &id)? {
@@ -133,19 +136,26 @@ pub fn update_metadata(conn: &Connection, id: &str, patch: &Value) -> Result<()>
   let Some(patch) = patch.as_object() else {
     return Err(StoreError::new("invalid_input", "metadata patch must be an object"));
   };
-  let current: String = conn.query_row("SELECT metadata FROM conversations WHERE id = ?1", [id], |r| r.get(0))?;
+  let current: String =
+    conn.query_row("SELECT metadata FROM conversations WHERE id = ?1", [id], |r| r.get(0))?;
   let mut merged: Map<String, Value> = serde_json::from_str(&current)?;
   for (key, value) in patch {
     merged.insert(key.clone(), value.clone());
   }
-  conn.execute("UPDATE conversations SET metadata = ?2 WHERE id = ?1", params![id, Value::Object(merged).to_string()])?;
+  conn.execute(
+    "UPDATE conversations SET metadata = ?2 WHERE id = ?1",
+    params![id, Value::Object(merged).to_string()],
+  )?;
   Ok(())
 }
 
 /// Sets the agent profile of the chat (creating it when needed, like [`update_metadata`]).
 pub fn set_profile(conn: &Connection, id: &str, profile_slug: &str) -> Result<()> {
   ensure(conn, id)?;
-  conn.execute("UPDATE conversations SET profile_slug = ?2 WHERE id = ?1", params![id, profile_slug])?;
+  conn.execute(
+    "UPDATE conversations SET profile_slug = ?2 WHERE id = ?1",
+    params![id, profile_slug],
+  )?;
   Ok(())
 }
 
@@ -163,7 +173,9 @@ pub fn delete(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
      SELECT c.id, c.pi_session, c.session_dir FROM tree t JOIN conversations c ON c.id = t.id ORDER BY t.depth, c.rowid",
   )?;
   let rows = stmt
-    .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?
+    .query_map([id], |r| {
+      Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?))
+    })?
     .collect::<std::result::Result<Vec<_>, _>>()?;
   drop(stmt);
 
@@ -178,7 +190,10 @@ pub fn delete(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
   // A chat folder is orphaned only if no surviving conversation shares it: deleting a branch keeps
   // the folder (its root still uses it), deleting a root removes it together with its branches.
   for dir in dirs {
-    let used: i64 = tx.query_row("SELECT count(*) FROM conversations WHERE session_dir = ?1", [&dir], |r| r.get(0))?;
+    let used: i64 =
+      tx.query_row("SELECT count(*) FROM conversations WHERE session_dir = ?1", [&dir], |r| {
+        r.get(0)
+      })?;
     if used == 0 {
       outcome.orphan_dirs.push(dir);
     }
@@ -188,7 +203,14 @@ pub fn delete(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
 }
 
 /// Rebuilds the UI message object from a stored row.
-fn message_from_row(id: String, role: String, content: String, seq: i64, created_at: String, body: String) -> Result<Value> {
+fn message_from_row(
+  id: String,
+  role: String,
+  content: String,
+  seq: i64,
+  created_at: String,
+  body: String,
+) -> Result<Value> {
   let mut msg: Map<String, Value> = serde_json::from_str(&body)?;
   msg.insert("id".into(), Value::String(id));
   msg.insert("role".into(), Value::String(role));
@@ -224,7 +246,11 @@ pub fn history(conn: &Connection, id: &str) -> Result<Vec<Value>> {
 
 /// Splits a UI message into the `body` JSON (everything that is not a column).
 fn body_of(message: &Map<String, Value>) -> Map<String, Value> {
-  message.iter().filter(|(k, _)| !COLUMN_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
+  message
+    .iter()
+    .filter(|(k, _)| !COLUMN_FIELDS.contains(&k.as_str()))
+    .map(|(k, v)| (k.clone(), v.clone()))
+    .collect()
 }
 
 /// Inserts a message at the end of the chat, or updates it in place when its id already exists.
@@ -247,7 +273,11 @@ pub fn upsert_message(conn: &Connection, conversation_id: &str, message: &Value)
   let tx = conn.unchecked_transaction()?;
   let stamp = now(&tx)?;
   let existing: Option<String> = tx
-    .query_row("SELECT body FROM messages WHERE conversation_id = ?1 AND id = ?2", params![conversation_id, id], |r| r.get(0))
+    .query_row(
+      "SELECT body FROM messages WHERE conversation_id = ?1 AND id = ?2",
+      params![conversation_id, id],
+      |r| r.get(0),
+    )
     .optional()?;
   match existing {
     Some(prev_body) => {
@@ -259,7 +289,11 @@ pub fn upsert_message(conn: &Connection, conversation_id: &str, message: &Value)
       )?;
     }
     None => {
-      let seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE conversation_id = ?1", [conversation_id], |r| r.get(0))?;
+      let seq: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE conversation_id = ?1",
+        [conversation_id],
+        |r| r.get(0),
+      )?;
       let created = field("created_at").unwrap_or_else(|| stamp.clone());
       tx.execute(
         "INSERT INTO messages (conversation_id, id, seq, role, content, created_at, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -269,10 +303,22 @@ pub fn upsert_message(conn: &Connection, conversation_id: &str, message: &Value)
   }
   if role == "user" && !content.trim().is_empty() {
     // Collapse whitespace and cut by characters (not bytes) so multibyte text is never split.
-    let title: String = content.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(TITLE_MAX_CHARS).collect();
-    tx.execute("UPDATE conversations SET title = ?2 WHERE id = ?1 AND (title IS NULL OR title = '')", params![conversation_id, title])?;
+    let title: String = content
+      .split_whitespace()
+      .collect::<Vec<_>>()
+      .join(" ")
+      .chars()
+      .take(TITLE_MAX_CHARS)
+      .collect();
+    tx.execute(
+      "UPDATE conversations SET title = ?2 WHERE id = ?1 AND (title IS NULL OR title = '')",
+      params![conversation_id, title],
+    )?;
   }
-  tx.execute("UPDATE conversations SET updated_at = ?2 WHERE id = ?1", params![conversation_id, stamp])?;
+  tx.execute(
+    "UPDATE conversations SET updated_at = ?2 WHERE id = ?1",
+    params![conversation_id, stamp],
+  )?;
   tx.commit()?;
   Ok(())
 }
@@ -281,12 +327,20 @@ pub fn upsert_message(conn: &Connection, conversation_id: &str, message: &Value)
 /// bookkeeping of `fork_seq` relies on it). `seq` is not UNIQUE, so renumbering row by row is safe.
 pub fn delete_message(conn: &Connection, conversation_id: &str, message_id: &str) -> Result<()> {
   let tx = conn.unchecked_transaction()?;
-  tx.execute("DELETE FROM messages WHERE conversation_id = ?1 AND id = ?2", params![conversation_id, message_id])?;
+  tx.execute(
+    "DELETE FROM messages WHERE conversation_id = ?1 AND id = ?2",
+    params![conversation_id, message_id],
+  )?;
   let mut stmt = tx.prepare("SELECT id FROM messages WHERE conversation_id = ?1 ORDER BY seq")?;
-  let ids = stmt.query_map([conversation_id], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+  let ids = stmt
+    .query_map([conversation_id], |r| r.get::<_, String>(0))?
+    .collect::<std::result::Result<Vec<_>, _>>()?;
   drop(stmt);
   for (index, id) in ids.iter().enumerate() {
-    tx.execute("UPDATE messages SET seq = ?3 WHERE conversation_id = ?1 AND id = ?2", params![conversation_id, id, index as i64 + 1])?;
+    tx.execute(
+      "UPDATE messages SET seq = ?3 WHERE conversation_id = ?1 AND id = ?2",
+      params![conversation_id, id, index as i64 + 1],
+    )?;
   }
   tx.commit()?;
   Ok(())
@@ -294,9 +348,18 @@ pub fn delete_message(conn: &Connection, conversation_id: &str, message_id: &str
 
 /// Replaces the display timeline of one message (used when the UI reorders or completes segments
 /// after the turn). No-op for unknown messages.
-pub fn patch_timeline(conn: &Connection, conversation_id: &str, message_id: &str, timeline: &Value) -> Result<()> {
+pub fn patch_timeline(
+  conn: &Connection,
+  conversation_id: &str,
+  message_id: &str,
+  timeline: &Value,
+) -> Result<()> {
   let body: Option<String> = conn
-    .query_row("SELECT body FROM messages WHERE conversation_id = ?1 AND id = ?2", params![conversation_id, message_id], |r| r.get(0))
+    .query_row(
+      "SELECT body FROM messages WHERE conversation_id = ?1 AND id = ?2",
+      params![conversation_id, message_id],
+      |r| r.get(0),
+    )
     .optional()?;
   let Some(body) = body else { return Ok(()) };
   let mut body: Map<String, Value> = serde_json::from_str(&body)?;
@@ -322,7 +385,8 @@ mod tests {
   #[test]
   fn derives_the_title_from_the_first_user_message_and_keeps_a_manual_rename() {
     let conn = open_in_memory().unwrap();
-    upsert_message(&conn, "a", &msg("m1", "user", &format!("  hello   {}", "x".repeat(100)))).unwrap();
+    upsert_message(&conn, "a", &msg("m1", "user", &format!("  hello   {}", "x".repeat(100))))
+      .unwrap();
     let title = get(&conn, "a").unwrap().unwrap()["title"].as_str().unwrap().to_string();
     assert_eq!(title.chars().count(), TITLE_MAX_CHARS);
     assert!(title.starts_with("hello xxx"));
@@ -339,7 +403,8 @@ mod tests {
     ensure(&conn, "empty").unwrap();
     upsert_message(&conn, "old", &msg("m1", "user", "first")).unwrap();
     upsert_message(&conn, "new", &msg("m2", "user", "second")).unwrap();
-    let ids: Vec<_> = list(&conn, None).unwrap().iter().map(|c| c["id"].as_str().unwrap().to_string()).collect();
+    let ids: Vec<_> =
+      list(&conn, None).unwrap().iter().map(|c| c["id"].as_str().unwrap().to_string()).collect();
     assert_eq!(ids, ["new", "old"]);
   }
 
@@ -348,7 +413,12 @@ mod tests {
   fn updates_a_message_in_place() {
     let conn = open_in_memory().unwrap();
     upsert_message(&conn, "a", &msg("m1", "user", "q")).unwrap();
-    upsert_message(&conn, "a", &json!({ "id": "m2", "role": "assistant", "content": "partial", "reasoning": "think" })).unwrap();
+    upsert_message(
+      &conn,
+      "a",
+      &json!({ "id": "m2", "role": "assistant", "content": "partial", "reasoning": "think" }),
+    )
+    .unwrap();
     let before = history(&conn, "a").unwrap();
     upsert_message(&conn, "a", &msg("m2", "assistant", "final")).unwrap();
     let after = history(&conn, "a").unwrap();
@@ -365,10 +435,15 @@ mod tests {
   fn renumbers_seq_after_delete_message() {
     let conn = open_in_memory().unwrap();
     for (i, id) in ["m1", "m2", "m3"].iter().enumerate() {
-      upsert_message(&conn, "a", &msg(id, if i % 2 == 0 { "user" } else { "assistant" }, "x")).unwrap();
+      upsert_message(&conn, "a", &msg(id, if i % 2 == 0 { "user" } else { "assistant" }, "x"))
+        .unwrap();
     }
     delete_message(&conn, "a", "m2").unwrap();
-    let seqs: Vec<_> = history(&conn, "a").unwrap().iter().map(|m| (m["id"].as_str().unwrap().to_string(), m["seq"].as_i64().unwrap())).collect();
+    let seqs: Vec<_> = history(&conn, "a")
+      .unwrap()
+      .iter()
+      .map(|m| (m["id"].as_str().unwrap().to_string(), m["seq"].as_i64().unwrap()))
+      .collect();
     assert_eq!(seqs, [("m1".to_string(), 1), ("m3".to_string(), 2)]);
   }
 
@@ -386,7 +461,12 @@ mod tests {
   #[test]
   fn patches_the_timeline() {
     let conn = open_in_memory().unwrap();
-    upsert_message(&conn, "a", &json!({ "id": "m1", "role": "assistant", "content": "x", "timeline": [{ "type": "text" }] })).unwrap();
+    upsert_message(
+      &conn,
+      "a",
+      &json!({ "id": "m1", "role": "assistant", "content": "x", "timeline": [{ "type": "text" }] }),
+    )
+    .unwrap();
     patch_timeline(&conn, "a", "m1", &json!([{ "type": "reasoning" }])).unwrap();
     assert_eq!(history(&conn, "a").unwrap()[0]["timeline"], json!([{ "type": "reasoning" }]));
   }

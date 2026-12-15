@@ -78,11 +78,14 @@ pub(crate) fn is_context_location(sessions_root: &Path, path: &Path) -> bool {
     return false;
   }
   let Ok(rel) = path.strip_prefix(sessions_root) else { return false };
-  let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+  let parts: Vec<String> =
+    rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
   let is_jsonl = |file: &str| file.ends_with(".jsonl") && file.len() > ".jsonl".len();
   match parts.as_slice() {
     [stage, file] => stage.eq_ignore_ascii_case(layout::STAGING_DIR) && is_jsonl(file),
-    [dir, ctx, file] => ctx == layout::CONTEXT_DIR && is_safe_id(dir) && !layout::is_reserved(dir) && is_jsonl(file),
+    [dir, ctx, file] => {
+      ctx == layout::CONTEXT_DIR && is_safe_id(dir) && !layout::is_reserved(dir) && is_jsonl(file)
+    }
     _ => false,
   }
 }
@@ -114,7 +117,13 @@ fn write_header(path: &Path, cwd: &Path, stamp: &str) -> Result<()> {
 /// Creates a fresh header-only session for `conversation_id` in the `.pi/` folder of the root
 /// chat `session_dir` and returns its canonical path. The name is `<id>.jsonl`, with a random
 /// suffix when that file is taken.
-fn create_session_file(data_dir: &Path, session_dir: &str, conversation_id: &str, cwd: &Path, stamp: &str) -> Result<PathBuf> {
+fn create_session_file(
+  data_dir: &Path,
+  session_dir: &str,
+  conversation_id: &str,
+  cwd: &Path,
+  stamp: &str,
+) -> Result<PathBuf> {
   // `context_file` validates the chat id (the folder id was validated by the caller's `workspace_dir`).
   layout::context_file(data_dir, session_dir, conversation_id)?;
   let ctx_dir = layout::context_dir(data_dir, session_dir)?;
@@ -135,10 +144,16 @@ fn create_session_file(data_dir: &Path, session_dir: &str, conversation_id: &str
 /// `force_new` is the fallback for a branch whose parent cannot be forked (parent never ran, its
 /// message is gone): the branch simply starts with an empty context of its own, in the `.pi/`
 /// folder of its root chat like every other file of the group.
-pub fn session_info(conn: &Connection, data_dir: &Path, conversation_id: &str, force_new: bool) -> Result<SessionInfo> {
+pub fn session_info(
+  conn: &Connection,
+  data_dir: &Path,
+  conversation_id: &str,
+  force_new: bool,
+) -> Result<SessionInfo> {
   // An unsent chat has no row yet (the user message is written in parallel): create it like an upsert would.
   conversations::ensure(conn, conversation_id)?;
-  let row = sessions::get_row(conn, conversation_id)?.ok_or_else(|| StoreError::new("not_found", "conversation vanished"))?;
+  let row = sessions::get_row(conn, conversation_id)?
+    .ok_or_else(|| StoreError::new("not_found", "conversation vanished"))?;
   // Validates the folder name (and refuses the reserved `_pi` / `_debug`) before anything is created.
   let workspace = layout::workspace_dir(data_dir, &row.session_dir)?;
   std::fs::create_dir_all(&workspace)?;
@@ -149,18 +164,22 @@ pub fn session_info(conn: &Connection, data_dir: &Path, conversation_id: &str, f
   let sessions_root = canon(&sessions_dir);
   let user_messages = sessions::user_messages(conn, conversation_id)?;
   let stamp = conversations::now(conn)?;
-  let respond = |session_path: Option<PathBuf>, created: bool, parent: Option<ParentFork>| SessionInfo {
-    session_path: session_path.map(|p| p.display().to_string()),
-    cwd: cwd.display().to_string(),
-    created,
-    parent,
-    user_messages: user_messages.clone(),
-  };
+  let respond =
+    |session_path: Option<PathBuf>, created: bool, parent: Option<ParentFork>| SessionInfo {
+      session_path: session_path.map(|p| p.display().to_string()),
+      cwd: cwd.display().to_string(),
+      created,
+      parent,
+      user_messages: user_messages.clone(),
+    };
 
   if let Some(stored) = &row.pi_session {
     let path = PathBuf::from(stored);
     if !is_context_location(&sessions_root, &path) {
-      return Err(StoreError::new("invalid_input", "stored pi session is outside the chat's .pi folder"));
+      return Err(StoreError::new(
+        "invalid_input",
+        "stored pi session is outside the chat's .pi folder",
+      ));
     }
     if path.is_file() {
       return Ok(respond(Some(canon(&path)), false, None));
@@ -207,11 +226,18 @@ fn move_file(from: &Path, to: &Path) -> Result<()> {
 /// A superseded file of the same chat is deleted when it sits in some `.pi/` or in `_pi/` and
 /// nobody else uses it: rewinding a chat replaces its file, and keeping the old ones would only
 /// leak disk space. Paths anywhere else are never deleted.
-pub fn set_session(conn: &Connection, data_dir: &Path, conversation_id: &str, path: &str) -> Result<String> {
+pub fn set_session(
+  conn: &Connection,
+  data_dir: &Path,
+  conversation_id: &str,
+  path: &str,
+) -> Result<String> {
   if !is_safe_id(conversation_id) {
     return Err(StoreError::new("invalid_id", "invalid conversation id"));
   }
-  let row = sessions::get_row(conn, conversation_id)?.ok_or_else(|| StoreError::new("not_found", format!("unknown conversation {conversation_id}")))?;
+  let row = sessions::get_row(conn, conversation_id)?.ok_or_else(|| {
+    StoreError::new("not_found", format!("unknown conversation {conversation_id}"))
+  })?;
   // Validates the chat folder name; the canonical locations are rebuilt below from the canonical root.
   layout::context_dir(data_dir, &row.session_dir)?;
   let sessions_dir = layout::sessions_root(data_dir);
@@ -220,17 +246,27 @@ pub fn set_session(conn: &Connection, data_dir: &Path, conversation_id: &str, pa
   let own_context = sessions_root.join(&row.session_dir).join(layout::CONTEXT_DIR);
   let staging = sessions_root.join(layout::STAGING_DIR);
 
-  let canonical = std::fs::canonicalize(path).map_err(|_| StoreError::new("invalid_input", "pi session file does not exist"))?;
+  let canonical = std::fs::canonicalize(path)
+    .map_err(|_| StoreError::new("invalid_input", "pi session file does not exist"))?;
   let parent = canonical.parent().map(Path::to_path_buf).unwrap_or_default();
   let in_staging = parent == staging;
-  if !canonical.is_file() || !is_context_location(&sessions_root, &canonical) || !(in_staging || parent == own_context) {
-    return Err(StoreError::new("invalid_input", "pi session must be a .jsonl in this chat's .pi folder or in the staging folder"));
+  if !canonical.is_file()
+    || !is_context_location(&sessions_root, &canonical)
+    || !(in_staging || parent == own_context)
+  {
+    return Err(StoreError::new(
+      "invalid_input",
+      "pi session must be a .jsonl in this chat's .pi folder or in the staging folder",
+    ));
   }
 
   // A file pi wrote in staging is adopted: moved next to the other contexts of the chat group.
   let final_path = if in_staging {
     std::fs::create_dir_all(&own_context)?;
-    let stem = canonical.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| conversation_id.to_string());
+    let stem = canonical
+      .file_stem()
+      .map(|s| s.to_string_lossy().into_owned())
+      .unwrap_or_else(|| conversation_id.to_string());
     let target = unique_jsonl(&own_context, &stem);
     move_file(&canonical, &target)?;
     canon(&target)
@@ -245,7 +281,9 @@ pub fn set_session(conn: &Connection, data_dir: &Path, conversation_id: &str, pa
     && old != final_text
   {
     let old_path = canon(Path::new(&old));
-    if is_context_location(&sessions_root, &old_path) && !sessions::session_in_use(conn, &old, conversation_id)? {
+    if is_context_location(&sessions_root, &old_path)
+      && !sessions::session_in_use(conn, &old, conversation_id)?
+    {
       let _ = std::fs::remove_file(&old_path);
     }
   }
@@ -254,13 +292,21 @@ pub fn set_session(conn: &Connection, data_dir: &Path, conversation_id: &str, pa
 
 /// `<app data>` of the running app.
 fn data_dir(app: &AppHandle) -> Result<PathBuf> {
-  app.path().app_data_dir().map_err(|e| StoreError::new("internal", format!("cannot resolve the app data folder: {e}")))
+  app
+    .path()
+    .app_data_dir()
+    .map_err(|e| StoreError::new("internal", format!("cannot resolve the app data folder: {e}")))
 }
 
 /// Which pi session file a conversation uses (creating it for a new root chat). Called by the pi
 /// chat adapter before every prompt. `force_new` is explained on [`session_info`].
 #[tauri::command]
-pub async fn conv_session(app: AppHandle, state: State<'_, IndexState>, id: String, force_new: Option<bool>) -> Result<SessionInfo> {
+pub async fn conv_session(
+  app: AppHandle,
+  state: State<'_, IndexState>,
+  id: String,
+  force_new: Option<bool>,
+) -> Result<SessionInfo> {
   let data = data_dir(&app)?;
   state.with(|c| session_info(c, &data, &id, force_new.unwrap_or(false)))
 }
@@ -269,14 +315,24 @@ pub async fn conv_session(app: AppHandle, state: State<'_, IndexState>, id: Stri
 /// path of that file: when pi wrote it in the staging folder the shell moves it into the chat's
 /// `.pi/` folder, so the caller must `switch_session` pi to the returned path (see [`set_session`]).
 #[tauri::command]
-pub async fn conv_set_session(app: AppHandle, state: State<'_, IndexState>, id: String, path: String) -> Result<String> {
+pub async fn conv_set_session(
+  app: AppHandle,
+  state: State<'_, IndexState>,
+  id: String,
+  path: String,
+) -> Result<String> {
   let data = data_dir(&app)?;
   state.with(|c| set_session(c, &data, &id, &path))
 }
 
 /// Records the pi entry id a user message became, so a later turn can rewind pi to before it.
 #[tauri::command]
-pub async fn msg_set_pi_entry(state: State<'_, IndexState>, id: String, message_id: String, entry_id: String) -> Result<()> {
+pub async fn msg_set_pi_entry(
+  state: State<'_, IndexState>,
+  id: String,
+  message_id: String,
+  entry_id: String,
+) -> Result<()> {
   state.with(|c| sessions::set_pi_entry(c, &id, &message_id, &entry_id))
 }
 
@@ -314,7 +370,8 @@ mod tests {
     assert_eq!(path, root.join("c1/.pi/c1.jsonl"));
     assert!(Path::new(&first.cwd).ends_with("sessions/c1/workspace"));
     assert!(Path::new(&first.cwd).is_dir());
-    let lines: Vec<_> = std::fs::read_to_string(&path).unwrap().lines().map(str::to_string).collect();
+    let lines: Vec<_> =
+      std::fs::read_to_string(&path).unwrap().lines().map(str::to_string).collect();
     assert_eq!(lines.len(), 1);
     let header: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
     assert_eq!((header["type"].as_str(), header["version"].as_i64()), (Some("session"), Some(3)));
@@ -332,7 +389,11 @@ mod tests {
     let conn = open_in_memory().unwrap();
     write_session(&data.join("sessions/c1/.pi/c1.jsonl"));
     let info = session_info(&conn, &data, "c1", false).unwrap();
-    let name = Path::new(info.session_path.as_ref().unwrap()).file_name().unwrap().to_string_lossy().into_owned();
+    let name = Path::new(info.session_path.as_ref().unwrap())
+      .file_name()
+      .unwrap()
+      .to_string_lossy()
+      .into_owned();
     assert!(name.starts_with("c1-") && name.ends_with(".jsonl"), "{name}");
     assert_eq!(std::fs::read_to_string(data.join("sessions/c1/.pi/c1.jsonl")).unwrap(), "{}\n");
     let _ = std::fs::remove_dir_all(&data);
@@ -371,9 +432,19 @@ mod tests {
     let conn = open_in_memory().unwrap();
     session_info(&conn, &data, "c1", false).unwrap();
     let root = canon(&data.join("sessions"));
-    for bad in [root.join("c1.jsonl"), root.join("c1/workspace/x.jsonl"), root.join("c1/.pi/sub/x.jsonl"), data.join("outside.jsonl"), root.join("c1/.pi/../../x.jsonl")] {
+    for bad in [
+      root.join("c1.jsonl"),
+      root.join("c1/workspace/x.jsonl"),
+      root.join("c1/.pi/sub/x.jsonl"),
+      data.join("outside.jsonl"),
+      root.join("c1/.pi/../../x.jsonl"),
+    ] {
       sessions::set_pi_session(&conn, "c1", Some(&bad.display().to_string())).unwrap();
-      assert_eq!(session_info(&conn, &data, "c1", false).unwrap_err().code, "invalid_input", "{bad:?}");
+      assert_eq!(
+        session_info(&conn, &data, "c1", false).unwrap_err().code,
+        "invalid_input",
+        "{bad:?}"
+      );
     }
     let _ = std::fs::remove_dir_all(&data);
   }
@@ -384,18 +455,23 @@ mod tests {
     let data = data_dir("branch");
     let conn = open_in_memory().unwrap();
     for (id, role) in [("m1", "user"), ("m2", "assistant")] {
-      upsert_message(&conn, "a", &serde_json::json!({ "id": id, "role": role, "content": id })).unwrap();
+      upsert_message(&conn, "a", &serde_json::json!({ "id": id, "role": role, "content": id }))
+        .unwrap();
     }
     let root = session_info(&conn, &data, "a", false).unwrap();
     sessions::set_pi_entry(&conn, "a", "m1", "e1").unwrap();
-    let branch = fork(&conn, "a", "m1", "edited").unwrap()["conversation_id"].as_str().unwrap().to_string();
+    let branch =
+      fork(&conn, "a", "m1", "edited").unwrap()["conversation_id"].as_str().unwrap().to_string();
 
     let info = session_info(&conn, &data, &branch, false).unwrap();
     assert_eq!(info.session_path, None);
     assert!(!info.created);
     assert_eq!(info.cwd, root.cwd, "branches share the root's workspace");
     let parent = info.parent.unwrap();
-    assert_eq!((parent.id.as_str(), parent.fork_entry_id.as_deref(), parent.fork_ordinal), ("a", Some("e1"), 0));
+    assert_eq!(
+      (parent.id.as_str(), parent.fork_entry_id.as_deref(), parent.fork_ordinal),
+      ("a", Some("e1"), 0)
+    );
     assert_eq!(parent.session_path, root.session_path);
 
     let fresh = session_info(&conn, &data, &branch, true).unwrap();
@@ -455,11 +531,23 @@ mod tests {
     let other_chat = write_session(&data.join("sessions/c2/.pi/x.jsonl"));
     let in_workspace = write_session(&data.join("sessions/c1/workspace/x.jsonl"));
     let not_jsonl = write_session(&data.join("sessions/_pi/notes.txt"));
-    for bad in [&outside, &other_chat, &in_workspace, &not_jsonl, &data.join("sessions/_pi/missing.jsonl")] {
-      assert_eq!(set_session(&conn, &data, "c1", &bad.display().to_string()).unwrap_err().code, "invalid_input", "{bad:?}");
+    for bad in
+      [&outside, &other_chat, &in_workspace, &not_jsonl, &data.join("sessions/_pi/missing.jsonl")]
+    {
+      assert_eq!(
+        set_session(&conn, &data, "c1", &bad.display().to_string()).unwrap_err().code,
+        "invalid_input",
+        "{bad:?}"
+      );
     }
-    assert_eq!(set_session(&conn, &data, "../x", &outside.display().to_string()).unwrap_err().code, "invalid_id");
-    assert_eq!(set_session(&conn, &data, "ghost", &outside.display().to_string()).unwrap_err().code, "not_found");
+    assert_eq!(
+      set_session(&conn, &data, "../x", &outside.display().to_string()).unwrap_err().code,
+      "invalid_id"
+    );
+    assert_eq!(
+      set_session(&conn, &data, "ghost", &outside.display().to_string()).unwrap_err().code,
+      "not_found"
+    );
     assert!(outside.exists() && other_chat.exists() && in_workspace.exists() && not_jsonl.exists());
     let _ = std::fs::remove_dir_all(&data);
   }
@@ -475,7 +563,10 @@ mod tests {
     std::fs::create_dir_all(data.join("sessions/_pi")).unwrap();
     let link = data.join("sessions/_pi/link.jsonl");
     std::os::unix::fs::symlink(&outside, &link).unwrap();
-    assert_eq!(set_session(&conn, &data, "c1", &link.display().to_string()).unwrap_err().code, "invalid_input");
+    assert_eq!(
+      set_session(&conn, &data, "c1", &link.display().to_string()).unwrap_err().code,
+      "invalid_input"
+    );
     assert!(outside.exists());
     let _ = std::fs::remove_dir_all(&data);
   }

@@ -15,12 +15,24 @@ use super::{Result, StoreError};
 
 /// `(forked_from_id, fork_seq)` of a conversation, or `None` when it does not exist.
 fn fork_point(conn: &Connection, id: &str) -> Result<Option<(Option<String>, Option<i64>)>> {
-  Ok(conn.query_row("SELECT forked_from_id, fork_seq FROM conversations WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+  Ok(
+    conn
+      .query_row("SELECT forked_from_id, fork_seq FROM conversations WHERE id = ?1", [id], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+      })
+      .optional()?,
+  )
 }
 
 /// Id of the message at position `seq` of a chat, or "" when there is none.
 fn message_id_at(conn: &Connection, id: &str, seq: i64) -> Result<String> {
-  let found: Option<String> = conn.query_row("SELECT id FROM messages WHERE conversation_id = ?1 AND seq = ?2", params![id, seq], |r| r.get(0)).optional()?;
+  let found: Option<String> = conn
+    .query_row(
+      "SELECT id FROM messages WHERE conversation_id = ?1 AND seq = ?2",
+      params![id, seq],
+      |r| r.get(0),
+    )
+    .optional()?;
   Ok(found.unwrap_or_default())
 }
 
@@ -50,7 +62,9 @@ pub fn branch_info(conn: &Connection, id: &str, seq: i64) -> Result<Option<Value
     _ => author_id.clone(),
   };
   let mut stmt = conn.prepare("SELECT id FROM conversations WHERE forked_from_id = ?1 AND fork_seq = ?2 ORDER BY created_at, rowid")?;
-  let children = stmt.query_map(params![group, seq], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+  let children = stmt
+    .query_map(params![group, seq], |r| r.get::<_, String>(0))?
+    .collect::<std::result::Result<Vec<_>, _>>()?;
   let mut variants = vec![group];
   variants.extend(children);
   if variants.len() < 2 {
@@ -59,7 +73,9 @@ pub fn branch_info(conn: &Connection, id: &str, seq: i64) -> Result<Option<Value
   let current = variants.iter().position(|v| *v == author_id).unwrap_or(0);
   let mut list = Vec::with_capacity(variants.len());
   for (index, v) in variants.iter().enumerate() {
-    list.push(json!({ "conversation_id": v, "message_id": message_id_at(conn, v, seq)?, "index": index }));
+    list.push(
+      json!({ "conversation_id": v, "message_id": message_id_at(conn, v, seq)?, "index": index }),
+    );
   }
   Ok(Some(json!({
     "total": variants.len(),
@@ -76,7 +92,12 @@ pub fn branch_info(conn: &Connection, id: &str, seq: i64) -> Result<Option<Value
 ///
 /// The branch copies title, profile, metadata and folder of the source and starts without a pi
 /// session or `pi_entry_id`s: pi's own `fork` creates the session the first time the branch runs.
-pub fn fork(conn: &Connection, conversation_id: &str, source_message_id: &str, new_content: &str) -> Result<Value> {
+pub fn fork(
+  conn: &Connection,
+  conversation_id: &str,
+  source_message_id: &str,
+  new_content: &str,
+) -> Result<Value> {
   let tx = conn.unchecked_transaction()?;
   let source = tx
     .query_row(
@@ -92,8 +113,13 @@ pub fn fork(conn: &Connection, conversation_id: &str, source_message_id: &str, n
       |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
     )
     .optional()?;
-  let (Some((title, profile, metadata, folder, root, session_dir)), Some((at_seq, role, body))) = (source, at) else {
-    return Err(StoreError::new("not_found", format!("cannot fork {conversation_id}: message {source_message_id} not found")));
+  let (Some((title, profile, metadata, folder, root, session_dir)), Some((at_seq, role, body))) =
+    (source, at)
+  else {
+    return Err(StoreError::new(
+      "not_found",
+      format!("cannot fork {conversation_id}: message {source_message_id} not found"),
+    ));
   };
 
   let branch_id = uuid::Uuid::new_v4().to_string();
@@ -119,7 +145,9 @@ pub fn fork(conn: &Connection, conversation_id: &str, source_message_id: &str, n
     params![branch_id, edited_id, at_seq, role, new_content, stamp, Value::Object(edited_body).to_string()],
   )?;
   tx.commit()?;
-  Ok(json!({ "conversation_id": branch_id, "message_id": edited_id, "root_conversation_id": root_id, "fork_seq": at_seq }))
+  Ok(
+    json!({ "conversation_id": branch_id, "message_id": edited_id, "root_conversation_id": root_id, "fork_seq": at_seq }),
+  )
 }
 
 #[cfg(test)]
@@ -130,8 +158,18 @@ mod tests {
 
   /// Seeds chat `a` with user q1 / assistant a1 / user q2 / assistant a2.
   fn seed(conn: &Connection) {
-    for (id, role, text) in [("m1", "user", "q1"), ("m2", "assistant", "a1"), ("m3", "user", "q2"), ("m4", "assistant", "a2")] {
-      upsert_message(conn, "a", &json!({ "id": id, "role": role, "content": text, "timeline": [{ "type": "text" }] })).unwrap();
+    for (id, role, text) in [
+      ("m1", "user", "q1"),
+      ("m2", "assistant", "a1"),
+      ("m3", "user", "q2"),
+      ("m4", "assistant", "a2"),
+    ] {
+      upsert_message(
+        conn,
+        "a",
+        &json!({ "id": id, "role": role, "content": text, "timeline": [{ "type": "text" }] }),
+      )
+      .unwrap();
     }
   }
 
@@ -151,7 +189,9 @@ mod tests {
     assert_ne!(msgs[2]["id"], "m3");
     assert!(msgs[2]["timeline"].is_null());
     // The branch shares the root's working folder.
-    let dir: String = conn.query_row("SELECT session_dir FROM conversations WHERE id = ?1", [branch], |r| r.get(0)).unwrap();
+    let dir: String = conn
+      .query_row("SELECT session_dir FROM conversations WHERE id = ?1", [branch], |r| r.get(0))
+      .unwrap();
     assert_eq!(dir, "a");
   }
 
@@ -185,7 +225,8 @@ mod tests {
     seed(&conn);
     let b1 = fork(&conn, "a", "m3", "x").unwrap()["conversation_id"].as_str().unwrap().to_string();
     let b1_msg = history(&conn, &b1).unwrap()[0]["id"].as_str().unwrap().to_string();
-    let b2 = fork(&conn, &b1, &b1_msg, "y").unwrap()["conversation_id"].as_str().unwrap().to_string();
+    let b2 =
+      fork(&conn, &b1, &b1_msg, "y").unwrap()["conversation_id"].as_str().unwrap().to_string();
     let outcome = delete(&conn, "a").unwrap();
     assert_eq!(outcome.ids[0], "a");
     assert_eq!(outcome.ids.len(), 3);

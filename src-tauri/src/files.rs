@@ -23,7 +23,10 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State, ipc::{InvokeBody, Request, Response}};
+use tauri::{
+  AppHandle, Manager, State,
+  ipc::{InvokeBody, Request, Response},
+};
 
 use crate::layout::{self, UPLOADS_DIR, WORKSPACE_DIR};
 use crate::store::{IndexState, Result, StoreError, is_safe_id};
@@ -97,10 +100,8 @@ pub fn validate_relative(relative: &str) -> Result<PathBuf> {
 /// and reserved characters, strips leading/trailing dots and spaces (Windows) and caps the length.
 pub fn sanitize_file_name(name: &str) -> String {
   let last = name.rsplit(['/', '\\']).next().unwrap_or("");
-  let cleaned: String = last
-    .chars()
-    .map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c })
-    .collect();
+  let cleaned: String =
+    last.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
   let trimmed = cleaned.trim_matches(|c| c == '.' || c == ' ');
   // Truncate on a char boundary so the result stays valid UTF-8.
   let mut end = trimmed.len().min(MAX_NAME_BYTES);
@@ -121,7 +122,9 @@ fn lookup_session_dir(index: &IndexState, conversation_id: &str) -> Result<Strin
   }
   index.with(|conn| {
     let dir: Option<String> = conn
-      .query_row("SELECT session_dir FROM conversations WHERE id = ?1", [conversation_id], |r| r.get(0))
+      .query_row("SELECT session_dir FROM conversations WHERE id = ?1", [conversation_id], |r| {
+        r.get(0)
+      })
       .map(Some)
       .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e) })?;
     Ok(dir.unwrap_or_else(|| conversation_id.to_string()))
@@ -136,7 +139,14 @@ fn lookup_session_dir(index: &IndexState, conversation_id: &str) -> Result<Strin
 ///
 /// The upload id is validated like any id (it becomes a folder name). `create_new` refuses to
 /// overwrite or follow an existing file/symlink at the destination.
-fn store_upload(data: &Path, session_dir: &str, upload_id: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<AttachmentRef> {
+fn store_upload(
+  data: &Path,
+  session_dir: &str,
+  upload_id: &str,
+  name: &str,
+  mime: &str,
+  bytes: &[u8],
+) -> Result<AttachmentRef> {
   if !is_safe_id(upload_id) {
     return Err(StoreError::new("invalid_id", "invalid upload id"));
   }
@@ -150,7 +160,8 @@ fn store_upload(data: &Path, session_dir: &str, upload_id: &str, name: &str, mim
   let target_dir = real_uploads.join(upload_id);
   fs::create_dir_all(&target_dir)?;
   let real_dir = layout::resolve_inside(&root, &target_dir)?;
-  let mut file = fs::OpenOptions::new().write(true).create_new(true).open(real_dir.join(&safe_name))?;
+  let mut file =
+    fs::OpenOptions::new().write(true).create_new(true).open(real_dir.join(&safe_name))?;
   file.write_all(bytes)?;
   Ok(AttachmentRef {
     relative_path: format!("{UPLOADS_DIR}/{upload_id}/{safe_name}"),
@@ -168,13 +179,18 @@ fn read_file(data: &Path, session_dir: &str, relative: &str) -> Result<Vec<u8>> 
   let rel = validate_relative(relative)?;
   // First component decides the area; allow-list instead of a deny-list so new folders stay private.
   let area = match rel.components().next() {
-    Some(Component::Normal(first)) if first == UPLOADS_DIR || first == WORKSPACE_DIR => first.to_owned(),
+    Some(Component::Normal(first)) if first == UPLOADS_DIR || first == WORKSPACE_DIR => {
+      first.to_owned()
+    }
     _ => return Err(invalid("path outside uploads/ and workspace/")),
   };
   let real = layout::resolve_inside(&root, &root.join(&rel))?;
   // The area folder itself may be a symlink to elsewhere in the chat folder (e.g. `workspace` ->
   // `.pi`): require the resolved file to sit below the canonical area folder under the real root.
-  let real_area = root.canonicalize().map_err(|_| StoreError::new("not_found", "chat folder not found"))?.join(&area);
+  let real_area = root
+    .canonicalize()
+    .map_err(|_| StoreError::new("not_found", "chat folder not found"))?
+    .join(&area);
   if !real.starts_with(&real_area) {
     return Err(invalid("path outside uploads/ and workspace/"));
   }
@@ -227,7 +243,12 @@ fn walk(dir: &Path, prefix: &str, hide_dots: bool, depth: usize, rows: &mut Vec<
     if meta.is_dir() {
       walk(&entry.path(), &rel, hide_dots, depth + 1, rows);
     } else if meta.is_file() {
-      rows.push(SessionFileRow { mime: guess_mime(&name), name, relative_path: rel, size_bytes: meta.len() });
+      rows.push(SessionFileRow {
+        mime: guess_mime(&name),
+        name,
+        relative_path: rel,
+        size_bytes: meta.len(),
+      });
     }
   }
 }
@@ -258,17 +279,26 @@ fn guess_mime(name: &str) -> String {
 /// Why: uploads can land in a chat that is never sent. Reserved folders (`_pi`, `_debug`) and non-id
 /// names are never touched.
 /// Returns the removed folder names. `has_conversation` answers from the index.
-fn cleanup_orphans(sessions_root: &Path, grace: Duration, has_conversation: impl Fn(&str) -> bool) -> Vec<String> {
+fn cleanup_orphans(
+  sessions_root: &Path,
+  grace: Duration,
+  has_conversation: impl Fn(&str) -> bool,
+) -> Vec<String> {
   let mut removed = Vec::new();
   let Ok(entries) = fs::read_dir(sessions_root) else { return removed };
   for entry in entries.flatten() {
     let name = entry.file_name().to_string_lossy().into_owned();
     let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
     // Only real directories with safe names; never follow a symlink into somewhere else.
-    if !meta.is_dir() || layout::is_reserved(&name) || !is_safe_id(&name) || has_conversation(&name) {
+    if !meta.is_dir() || layout::is_reserved(&name) || !is_safe_id(&name) || has_conversation(&name)
+    {
       continue;
     }
-    let old = meta.modified().ok().and_then(|m| SystemTime::now().duration_since(m).ok()).is_some_and(|age| age >= grace);
+    let old = meta
+      .modified()
+      .ok()
+      .and_then(|m| SystemTime::now().duration_since(m).ok())
+      .is_some_and(|age| age >= grace);
     if old && fs::remove_dir_all(entry.path()).is_ok() {
       removed.push(name);
     }
@@ -282,7 +312,11 @@ pub fn cleanup_at_startup(data_dir: &Path, index: &IndexState) {
     // On index errors answer "has a conversation" so nothing is deleted by mistake.
     index
       .with(|conn| {
-        let n: i64 = conn.query_row("SELECT count(*) FROM conversations WHERE session_dir = ?1 OR id = ?1", [dir], |r| r.get(0))?;
+        let n: i64 = conn.query_row(
+          "SELECT count(*) FROM conversations WHERE session_dir = ?1 OR id = ?1",
+          [dir],
+          |r| r.get(0),
+        )?;
         Ok(n > 0)
       })
       .unwrap_or(true)
@@ -348,7 +382,11 @@ fn percent_decode(value: &str) -> String {
   let mut out = Vec::with_capacity(bytes.len());
   let mut i = 0;
   while i < bytes.len() {
-    let hex = if bytes[i] == b'%' && i + 2 < bytes.len() { std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) } else { None };
+    let hex = if bytes[i] == b'%' && i + 2 < bytes.len() {
+      std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok())
+    } else {
+      None
+    };
     match hex {
       Some(b) => {
         out.push(b);
@@ -372,14 +410,20 @@ fn header(request: &Request<'_>, key: &str) -> String {
 /// `x-file-name` (percent-encoded), `x-file-mime`, optional `x-upload-id` (the composer's item id,
 /// so the path matches `toTurnAttachments`; a UUID is generated when absent).
 #[tauri::command]
-pub async fn files_upload(app: AppHandle, index: State<'_, IndexState>, request: Request<'_>) -> Result<AttachmentRef> {
+pub async fn files_upload(
+  app: AppHandle,
+  index: State<'_, IndexState>,
+  request: Request<'_>,
+) -> Result<AttachmentRef> {
   let InvokeBody::Raw(bytes) = request.body() else {
     return Err(invalid("upload body must be raw bytes"));
   };
   let conversation_id = header(&request, "x-conversation-id");
   let name = percent_decode(&header(&request, "x-file-name"));
   let mime = header(&request, "x-file-mime");
-  let upload_id = Some(header(&request, "x-upload-id")).filter(|s| !s.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+  let upload_id = Some(header(&request, "x-upload-id"))
+    .filter(|s| !s.is_empty())
+    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
   let session_dir = lookup_session_dir(&index, &conversation_id)?;
   let mime = if mime.is_empty() { guess_mime(&name) } else { mime };
   store_upload(&data_dir(&app)?, &session_dir, &upload_id, &name, &mime, bytes)
@@ -387,14 +431,24 @@ pub async fn files_upload(app: AppHandle, index: State<'_, IndexState>, request:
 
 /// Lists files of a chat: `uploads`, `workspace` or empty (both). See [`list_files`].
 #[tauri::command]
-pub async fn files_list(app: AppHandle, index: State<'_, IndexState>, conversation_id: String, subdir: Option<String>) -> Result<Vec<SessionFileRow>> {
+pub async fn files_list(
+  app: AppHandle,
+  index: State<'_, IndexState>,
+  conversation_id: String,
+  subdir: Option<String>,
+) -> Result<Vec<SessionFileRow>> {
   let session_dir = lookup_session_dir(&index, &conversation_id)?;
   list_files(&data_dir(&app)?, &session_dir, subdir.as_deref().unwrap_or(""))
 }
 
 /// Returns the bytes of one file of the chat (binary IPC response, no JSON/base64 overhead).
 #[tauri::command]
-pub async fn files_read(app: AppHandle, index: State<'_, IndexState>, conversation_id: String, relative_path: String) -> Result<Response> {
+pub async fn files_read(
+  app: AppHandle,
+  index: State<'_, IndexState>,
+  conversation_id: String,
+  relative_path: String,
+) -> Result<Response> {
   let session_dir = lookup_session_dir(&index, &conversation_id)?;
   Ok(Response::new(read_file(&data_dir(&app)?, &session_dir, &relative_path)?))
 }
@@ -421,7 +475,9 @@ mod tests {
   /// Scenario: lexical validation refuses absolute paths, `..`, `.`, backslashes, NUL and empty.
   #[test]
   fn validate_relative_rejects_anomalous_paths() {
-    for bad in ["", "/etc/passwd", "../x", "a/../../x", "a/./b", "./a", "a\\b", "C:\\x", "a\0b", "."] {
+    for bad in
+      ["", "/etc/passwd", "../x", "a/../../x", "a/./b", "./a", "a\\b", "C:\\x", "a\0b", "."]
+    {
       assert!(validate_relative(bad).is_err(), "{bad:?} should be refused");
     }
     assert_eq!(validate_relative("uploads//u1/a.txt").unwrap(), PathBuf::from("uploads/u1/a.txt"));
@@ -456,9 +512,15 @@ mod tests {
     fs::write(r.join("sessions/chat1/.pi/chat1.jsonl"), "{}").unwrap();
 
     let uploads = list_files(&r, "chat1", "uploads/").unwrap();
-    assert_eq!(uploads.iter().map(|f| f.relative_path.as_str()).collect::<Vec<_>>(), ["uploads/u1/notes.md"]);
+    assert_eq!(
+      uploads.iter().map(|f| f.relative_path.as_str()).collect::<Vec<_>>(),
+      ["uploads/u1/notes.md"]
+    );
     let ws = list_files(&r, "chat1", "workspace").unwrap();
-    assert_eq!(ws.iter().map(|f| f.relative_path.as_str()).collect::<Vec<_>>(), ["workspace/out/plot.png", "workspace/report.csv"]);
+    assert_eq!(
+      ws.iter().map(|f| f.relative_path.as_str()).collect::<Vec<_>>(),
+      ["workspace/out/plot.png", "workspace/report.csv"]
+    );
     assert_eq!(ws[0].mime, "image/png");
     assert_eq!(list_files(&r, "chat1", "").unwrap().len(), 3);
     assert!(list_files(&r, "chat1", "other").unwrap().is_empty());
@@ -544,7 +606,12 @@ mod tests {
     }
     let removed = cleanup_orphans(&r, ORPHAN_GRACE, |dir| dir == "kept_old");
     assert_eq!(removed, ["orphan_old"]);
-    assert!(r.join("orphan_new").exists() && r.join("kept_old").exists() && r.join("_debug").exists() && r.join("_pi").exists());
+    assert!(
+      r.join("orphan_new").exists()
+        && r.join("kept_old").exists()
+        && r.join("_debug").exists()
+        && r.join("_pi").exists()
+    );
     let _ = fs::remove_dir_all(&r);
   }
 

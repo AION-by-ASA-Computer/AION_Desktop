@@ -37,17 +37,31 @@ pub struct UserMessage {
 
 /// Reads the session columns of a conversation; `None` when it does not exist.
 pub fn get_row(conn: &Connection, conversation_id: &str) -> Result<Option<SessionRow>> {
-  Ok(conn
-    .query_row("SELECT pi_session, session_dir, forked_from_id, fork_seq FROM conversations WHERE id = ?1", [conversation_id], |r| {
-      Ok(SessionRow { pi_session: r.get(0)?, session_dir: r.get(1)?, forked_from_id: r.get(2)?, fork_seq: r.get(3)? })
-    })
-    .optional()?)
+  Ok(
+    conn
+      .query_row(
+        "SELECT pi_session, session_dir, forked_from_id, fork_seq FROM conversations WHERE id = ?1",
+        [conversation_id],
+        |r| {
+          Ok(SessionRow {
+            pi_session: r.get(0)?,
+            session_dir: r.get(1)?,
+            forked_from_id: r.get(2)?,
+            fork_seq: r.get(3)?,
+          })
+        },
+      )
+      .optional()?,
+  )
 }
 
 /// Binds a conversation to a pi session file (or clears it with `None`). Path validation is the
 /// caller's job: this layer only stores. Errors with `not_found` for an unknown chat.
 pub fn set_pi_session(conn: &Connection, conversation_id: &str, path: Option<&str>) -> Result<()> {
-  let n = conn.execute("UPDATE conversations SET pi_session = ?2 WHERE id = ?1", params![conversation_id, path])?;
+  let n = conn.execute(
+    "UPDATE conversations SET pi_session = ?2 WHERE id = ?1",
+    params![conversation_id, path],
+  )?;
   if n == 0 {
     return Err(StoreError::new("not_found", format!("unknown conversation {conversation_id}")));
   }
@@ -56,13 +70,22 @@ pub fn set_pi_session(conn: &Connection, conversation_id: &str, path: Option<&st
 
 /// True when another conversation than `except` is bound to `path` (used before deleting a file).
 pub fn session_in_use(conn: &Connection, path: &str, except: &str) -> Result<bool> {
-  let n: i64 = conn.query_row("SELECT count(*) FROM conversations WHERE pi_session = ?1 AND id <> ?2", params![path, except], |r| r.get(0))?;
+  let n: i64 = conn.query_row(
+    "SELECT count(*) FROM conversations WHERE pi_session = ?1 AND id <> ?2",
+    params![path, except],
+    |r| r.get(0),
+  )?;
   Ok(n > 0)
 }
 
 /// Records the pi entry id of a user message. `not_found` when the message is not stored (for
 /// example its write failed): the caller logs it and moves on, the next turn just cannot realign.
-pub fn set_pi_entry(conn: &Connection, conversation_id: &str, message_id: &str, entry_id: &str) -> Result<()> {
+pub fn set_pi_entry(
+  conn: &Connection,
+  conversation_id: &str,
+  message_id: &str,
+  entry_id: &str,
+) -> Result<()> {
   if entry_id.is_empty() || entry_id.len() > 128 {
     return Err(StoreError::new("invalid_input", "invalid pi entry id"));
   }
@@ -71,7 +94,10 @@ pub fn set_pi_entry(conn: &Connection, conversation_id: &str, message_id: &str, 
     params![conversation_id, message_id, entry_id],
   )?;
   if n == 0 {
-    return Err(StoreError::new("not_found", format!("message {message_id} not found in {conversation_id}")));
+    return Err(StoreError::new(
+      "not_found",
+      format!("message {message_id} not found in {conversation_id}"),
+    ));
   }
   Ok(())
 }
@@ -80,7 +106,9 @@ pub fn set_pi_entry(conn: &Connection, conversation_id: &str, message_id: &str, 
 pub fn user_messages(conn: &Connection, conversation_id: &str) -> Result<Vec<UserMessage>> {
   let mut stmt = conn.prepare("SELECT id, seq, pi_entry_id FROM messages WHERE conversation_id = ?1 AND role = 'user' ORDER BY seq")?;
   let rows = stmt
-    .query_map([conversation_id], |r| Ok(UserMessage { id: r.get(0)?, seq: r.get(1)?, pi_entry_id: r.get(2)? }))?
+    .query_map([conversation_id], |r| {
+      Ok(UserMessage { id: r.get(0)?, seq: r.get(1)?, pi_entry_id: r.get(2)? })
+    })?
     .collect::<std::result::Result<Vec<_>, _>>()?;
   Ok(rows)
 }
@@ -101,7 +129,11 @@ pub struct ParentFork {
 
 /// Fork point of a branch (`forked_from_id` + `fork_seq`); `None` when the parent or its message
 /// at `fork_seq` is gone, in which case the branch must start a fresh session.
-pub fn parent_fork(conn: &Connection, parent_id: &str, fork_seq: i64) -> Result<Option<ParentFork>> {
+pub fn parent_fork(
+  conn: &Connection,
+  parent_id: &str,
+  fork_seq: i64,
+) -> Result<Option<ParentFork>> {
   let Some(parent) = get_row(conn, parent_id)? else { return Ok(None) };
   let users = user_messages(conn, parent_id)?;
   // The edited message is always a user message of the parent at exactly `fork_seq`.
@@ -135,9 +167,13 @@ mod tests {
     let conn = open_in_memory().unwrap();
     seed(&conn);
     set_pi_entry(&conn, "a", "m1", "e1").unwrap();
-    upsert_message(&conn, "a", &json!({ "id": "m1", "role": "user", "content": "edited text" })).unwrap();
+    upsert_message(&conn, "a", &json!({ "id": "m1", "role": "user", "content": "edited text" }))
+      .unwrap();
     let users = user_messages(&conn, "a").unwrap();
-    assert_eq!(users.iter().map(|m| m.pi_entry_id.as_deref()).collect::<Vec<_>>(), [Some("e1"), None]);
+    assert_eq!(
+      users.iter().map(|m| m.pi_entry_id.as_deref()).collect::<Vec<_>>(),
+      [Some("e1"), None]
+    );
     assert_eq!(set_pi_entry(&conn, "a", "nope", "e").unwrap_err().code, "not_found");
     assert_eq!(set_pi_entry(&conn, "a", "m1", "").unwrap_err().code, "invalid_input");
   }
@@ -167,9 +203,20 @@ mod tests {
     let r = fork(&conn, "a", "m3", "edited").unwrap();
     let branch = r["conversation_id"].as_str().unwrap();
     let row = get_row(&conn, branch).unwrap().unwrap();
-    assert_eq!((row.forked_from_id.as_deref(), row.fork_seq, row.pi_session.as_deref()), (Some("a"), Some(3), None));
+    assert_eq!(
+      (row.forked_from_id.as_deref(), row.fork_seq, row.pi_session.as_deref()),
+      (Some("a"), Some(3), None)
+    );
     let p = parent_fork(&conn, "a", 3).unwrap().unwrap();
-    assert_eq!(p, ParentFork { id: "a".into(), session_path: Some("/s/a.jsonl".into()), fork_entry_id: Some("e3".into()), fork_ordinal: 1 });
+    assert_eq!(
+      p,
+      ParentFork {
+        id: "a".into(),
+        session_path: Some("/s/a.jsonl".into()),
+        fork_entry_id: Some("e3".into()),
+        fork_ordinal: 1
+      }
+    );
     assert!(user_messages(&conn, branch).unwrap().iter().all(|m| m.pi_entry_id.is_none()));
     // A fork point that is not a user message of the parent resolves to nothing.
     assert_eq!(parent_fork(&conn, "a", 2).unwrap(), None);

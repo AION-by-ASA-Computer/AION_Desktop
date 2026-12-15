@@ -22,11 +22,9 @@ pub fn run() {
       // Log plugin only in debug builds: release logging will go to the exportable
       // diagnostics folder instead (see "Ciclo di vita di pi" in the architecture doc).
       if cfg!(debug_assertions) {
-        app.handle().plugin(
-          tauri_plugin_log::Builder::default()
-            .level(log::LevelFilter::Info)
-            .build(),
-        )?;
+        app
+          .handle()
+          .plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
       }
 
       // Start pi at launch so the UI can talk to it right away (phase 0: one process for

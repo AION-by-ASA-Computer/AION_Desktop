@@ -78,7 +78,9 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 /// 1–64 characters of `[A-Za-z0-9_-]`. The UI chooses conversation ids itself, and the id
 /// becomes a directory name, so anything else (`..`, separators, drive letters) is refused.
 pub fn is_safe_id(id: &str) -> bool {
-  !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+  !id.is_empty()
+    && id.len() <= 64
+    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Opens (creating if needed) the database at `path` and brings it to the latest schema.
@@ -145,7 +147,10 @@ impl IndexState {
 
   /// Runs `f` with exclusive access to the connection.
   pub fn with<R>(&self, f: impl FnOnce(&Connection) -> Result<R>) -> Result<R> {
-    let conn = self.slot.as_ref().map_err(|e| StoreError::new("internal", format!("index unavailable: {e}")))?;
+    let conn = self
+      .slot
+      .as_ref()
+      .map_err(|e| StoreError::new("internal", format!("index unavailable: {e}")))?;
     let guard = conn.lock().map_err(|_| StoreError::new("internal", "index lock poisoned"))?;
     f(&guard)
   }

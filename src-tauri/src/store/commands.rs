@@ -18,7 +18,10 @@ use crate::session::is_context_location;
 
 /// Sidebar list (chats with messages, newest first), optionally for one folder.
 #[tauri::command]
-pub async fn conv_list(state: State<'_, IndexState>, folder_id: Option<String>) -> Result<Vec<Value>> {
+pub async fn conv_list(
+  state: State<'_, IndexState>,
+  folder_id: Option<String>,
+) -> Result<Vec<Value>> {
   state.with(|c| conversations::list(c, folder_id.as_deref()))
 }
 
@@ -36,20 +39,32 @@ pub async fn conv_rename(state: State<'_, IndexState>, id: String, title: String
 
 /// Shallow-merges per-chat settings.
 #[tauri::command]
-pub async fn conv_update_metadata(state: State<'_, IndexState>, id: String, metadata: Value) -> Result<()> {
+pub async fn conv_update_metadata(
+  state: State<'_, IndexState>,
+  id: String,
+  metadata: Value,
+) -> Result<()> {
   state.with(|c| conversations::update_metadata(c, &id, &metadata))
 }
 
 /// Changes the agent profile of a chat.
 #[tauri::command]
-pub async fn conv_set_profile(state: State<'_, IndexState>, id: String, profile_slug: String) -> Result<()> {
+pub async fn conv_set_profile(
+  state: State<'_, IndexState>,
+  id: String,
+  profile_slug: String,
+) -> Result<()> {
   state.with(|c| conversations::set_profile(c, &id, &profile_slug))
 }
 
 /// Deletes a chat with its branches and, because the user asked for a definitive deletion, the
 /// pi session files and chat folders (`sessions/<dir>/`) they leave unused. Returns the deleted ids.
 #[tauri::command]
-pub async fn conv_delete(app: AppHandle, state: State<'_, IndexState>, id: String) -> Result<Vec<String>> {
+pub async fn conv_delete(
+  app: AppHandle,
+  state: State<'_, IndexState>,
+  id: String,
+) -> Result<Vec<String>> {
   let outcome = state.with(|c| conversations::delete(c, &id))?;
   // The database is already consistent; a disk failure here only leaves garbage, so it is logged, not raised.
   if let Ok(data_dir) = app.path().app_data_dir() {
@@ -66,25 +81,43 @@ pub async fn conv_history(state: State<'_, IndexState>, id: String) -> Result<Ve
 
 /// Inserts or updates one message.
 #[tauri::command]
-pub async fn conv_upsert_message(state: State<'_, IndexState>, id: String, message: Value) -> Result<()> {
+pub async fn conv_upsert_message(
+  state: State<'_, IndexState>,
+  id: String,
+  message: Value,
+) -> Result<()> {
   state.with(|c| conversations::upsert_message(c, &id, &message))
 }
 
 /// Removes one message and renumbers the rest.
 #[tauri::command]
-pub async fn conv_delete_message(state: State<'_, IndexState>, id: String, message_id: String) -> Result<()> {
+pub async fn conv_delete_message(
+  state: State<'_, IndexState>,
+  id: String,
+  message_id: String,
+) -> Result<()> {
   state.with(|c| conversations::delete_message(c, &id, &message_id))
 }
 
 /// Replaces the display timeline of a message.
 #[tauri::command]
-pub async fn conv_patch_timeline(state: State<'_, IndexState>, id: String, message_id: String, timeline: Value) -> Result<()> {
+pub async fn conv_patch_timeline(
+  state: State<'_, IndexState>,
+  id: String,
+  message_id: String,
+  timeline: Value,
+) -> Result<()> {
   state.with(|c| conversations::patch_timeline(c, &id, &message_id, &timeline))
 }
 
 /// Forks a chat at an edited message.
 #[tauri::command]
-pub async fn conv_fork(state: State<'_, IndexState>, id: String, source_message_id: String, new_content: String) -> Result<Value> {
+pub async fn conv_fork(
+  state: State<'_, IndexState>,
+  id: String,
+  source_message_id: String,
+  new_content: String,
+) -> Result<Value> {
   state.with(|c| branches::fork(c, &id, &source_message_id, &new_content))
 }
 
@@ -102,7 +135,12 @@ pub async fn folder_create(state: State<'_, IndexState>, name: String) -> Result
 
 /// Renames and/or repositions a folder.
 #[tauri::command]
-pub async fn folder_update(state: State<'_, IndexState>, folder_id: String, name: Option<String>, position: Option<i64>) -> Result<Value> {
+pub async fn folder_update(
+  state: State<'_, IndexState>,
+  folder_id: String,
+  name: Option<String>,
+  position: Option<i64>,
+) -> Result<Value> {
   state.with(|c| folders::update(c, &folder_id, name.as_deref(), position))
 }
 
@@ -114,7 +152,11 @@ pub async fn folder_delete(state: State<'_, IndexState>, folder_id: String) -> R
 
 /// Moves a chat into a folder or, with `null`, back to "Recent".
 #[tauri::command]
-pub async fn folder_move(state: State<'_, IndexState>, conversation_id: String, folder_id: Option<String>) -> Result<()> {
+pub async fn folder_move(
+  state: State<'_, IndexState>,
+  conversation_id: String,
+  folder_id: Option<String>,
+) -> Result<()> {
   state.with(|c| folders::move_conversation(c, &conversation_id, folder_id.as_deref()))
 }
 
@@ -150,10 +192,15 @@ fn remove_artifacts(data_dir: &Path, outcome: &DeleteOutcome) {
     let Ok(real_parent) = parent.canonicalize() else { continue };
     let real = real_parent.join(name);
     if !is_context_location(&real_root, &real) {
-      log::warn!("refusing to remove pi session outside the chat context folders: {}", path.display());
+      log::warn!(
+        "refusing to remove pi session outside the chat context folders: {}",
+        path.display()
+      );
       continue;
     }
-    if let Err(err) = std::fs::remove_file(&real) && err.kind() != std::io::ErrorKind::NotFound {
+    if let Err(err) = std::fs::remove_file(&real)
+      && err.kind() != std::io::ErrorKind::NotFound
+    {
       log::warn!("cannot remove pi session {}: {err}", real.display());
     }
   }
@@ -243,7 +290,10 @@ mod tests {
     seed_chat_folder(&data, "other", &["other"]);
     remove_artifacts(&data, &outcome(&[files[0].as_path(), files[1].as_path()], &["root"]));
     assert!(!layout::session_root(&data, "root").unwrap().exists());
-    assert!(layout::context_file(&data, "other", "other").unwrap().exists(), "another chat's folder is untouched");
+    assert!(
+      layout::context_file(&data, "other", "other").unwrap().exists(),
+      "another chat's folder is untouched"
+    );
     let _ = std::fs::remove_dir_all(&data);
   }
 
@@ -254,9 +304,11 @@ mod tests {
     let data = data_dir("e2e");
     let conn = open_in_memory().unwrap();
     for (id, role) in [("m1", "user"), ("m2", "assistant"), ("m3", "user")] {
-      upsert_message(&conn, "a", &serde_json::json!({ "id": id, "role": role, "content": id })).unwrap();
+      upsert_message(&conn, "a", &serde_json::json!({ "id": id, "role": role, "content": id }))
+        .unwrap();
     }
-    let branch = fork(&conn, "a", "m3", "x").unwrap()["conversation_id"].as_str().unwrap().to_string();
+    let branch =
+      fork(&conn, "a", "m3", "x").unwrap()["conversation_id"].as_str().unwrap().to_string();
     let files = seed_chat_folder(&data, "a", &["a", &branch]);
     // Deleting the branch: only its file; deleting the root afterwards: the folder.
     let out = conversations::delete(&conn, &branch).unwrap();
@@ -325,8 +377,14 @@ mod tests {
     symlink(&target, data.join("sessions/b/.pi")).unwrap();
     let via_link = data.join("sessions/b/.pi/a.jsonl");
     remove_artifacts(&data, &outcome(&[&via_link], &["linked"]));
-    assert!(target.join("precious.txt").exists() && target.join("a.jsonl").exists(), "the link target is untouched");
-    assert!(std::fs::symlink_metadata(data.join("sessions/linked")).is_err(), "the link itself is removed");
+    assert!(
+      target.join("precious.txt").exists() && target.join("a.jsonl").exists(),
+      "the link target is untouched"
+    );
+    assert!(
+      std::fs::symlink_metadata(data.join("sessions/linked")).is_err(),
+      "the link itself is removed"
+    );
     let _ = std::fs::remove_dir_all(&data);
   }
 

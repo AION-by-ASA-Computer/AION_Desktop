@@ -121,7 +121,9 @@ impl PiState {
         },
         Err(err) => PiStatus { running: false, busy: false, error: Some(err.clone()) },
       },
-      Err(_) => PiStatus { running: false, busy: false, error: Some("pi state lock poisoned".into()) },
+      Err(_) => {
+        PiStatus { running: false, busy: false, error: Some("pi state lock poisoned".into()) }
+      }
     }
   }
 
@@ -161,10 +163,8 @@ impl PiProcess {
   /// Spawns pi and starts the threads that read its stdout and stderr.
   fn start(app: &AppHandle) -> Result<Self, String> {
     let bin = resolve_binary()?;
-    let data_dir = app
-      .path()
-      .app_data_dir()
-      .map_err(|e| format!("cannot resolve the app data folder: {e}"))?;
+    let data_dir =
+      app.path().app_data_dir().map_err(|e| format!("cannot resolve the app data folder: {e}"))?;
 
     // Provider keys come from the OS keychain and reach pi only as environment variables.
     let provider_env = secrets::load_env(&secrets::Keychain);
@@ -483,7 +483,11 @@ mod tests {
     let data_dir = std::env::temp_dir().join(format!("aion-pi-layout-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
-    let session_dir = cmd.get_envs().find(|(k, _)| *k == "PI_CODING_AGENT_SESSION_DIR").and_then(|(_, v)| v).unwrap();
+    let session_dir = cmd
+      .get_envs()
+      .find(|(k, _)| *k == "PI_CODING_AGENT_SESSION_DIR")
+      .and_then(|(_, v)| v)
+      .unwrap();
     assert_eq!(Path::new(session_dir), data_dir.join("sessions/_pi"));
     assert_eq!(cmd.get_current_dir(), Some(data_dir.join("sessions/_debug").as_path()));
     assert!(data_dir.join("sessions/_pi").is_dir() && data_dir.join("sessions/_debug").is_dir());

@@ -103,7 +103,10 @@ pub fn migrate(conn: &Connection) -> Result<i64> {
   if current > latest_version() {
     return Err(super::StoreError::new(
       "internal",
-      format!("index.db has schema v{current}, newer than this app understands (v{})", latest_version()),
+      format!(
+        "index.db has schema v{current}, newer than this app understands (v{})",
+        latest_version()
+      ),
     ));
   }
   for (index, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
@@ -158,7 +161,9 @@ mod tests {
 
     assert_eq!(migrate(&conn).unwrap(), 1);
 
-    let count = |table: &str| -> i64 { conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap() };
+    let count = |table: &str| -> i64 {
+      conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+    };
     assert_eq!((count("conversations"), count("messages"), count("folders")), (0, 0, 1));
     conn.execute("INSERT INTO conversations (id, profile_slug, created_at, updated_at, session_dir) VALUES ('c2','p','t','t','c2')", []).unwrap();
 

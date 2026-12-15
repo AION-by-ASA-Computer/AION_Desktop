@@ -28,7 +28,11 @@ fn clean_name(conn: &Connection, raw: &str, exclude_id: Option<&str>) -> Result<
   }
   let key = name.to_lowercase();
   // Case-insensitive uniqueness, checked here for a precise error code (the UNIQUE index is the backstop).
-  let taken: i64 = conn.query_row("SELECT count(*) FROM folders WHERE name_key = ?1 AND (?2 IS NULL OR id <> ?2)", params![key, exclude_id], |r| r.get(0))?;
+  let taken: i64 = conn.query_row(
+    "SELECT count(*) FROM folders WHERE name_key = ?1 AND (?2 IS NULL OR id <> ?2)",
+    params![key, exclude_id],
+    |r| r.get(0),
+  )?;
   if taken > 0 {
     return Err(StoreError::folder("folder_name_taken"));
   }
@@ -45,7 +49,16 @@ fn folder_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
                   AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id))
        FROM folders f WHERE f.id = ?1",
       [id],
-      |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?)),
+      |r| {
+        Ok((
+          r.get::<_, String>(0)?,
+          r.get::<_, String>(1)?,
+          r.get::<_, i64>(2)?,
+          r.get::<_, String>(3)?,
+          r.get::<_, String>(4)?,
+          r.get::<_, i64>(5)?,
+        ))
+      },
     )
     .optional()?;
   Ok(row.map(|(id, name, position, created, updated, count)| {
@@ -56,7 +69,8 @@ fn folder_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
 /// All folders in sidebar order.
 pub fn list(conn: &Connection) -> Result<Vec<Value>> {
   let mut stmt = conn.prepare("SELECT id FROM folders ORDER BY position, rowid")?;
-  let ids = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+  let ids =
+    stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
   let mut out = Vec::with_capacity(ids.len());
   for id in ids {
     out.extend(folder_of(conn, &id)?);
@@ -82,18 +96,27 @@ pub fn create(conn: &Connection, name: &str) -> Result<Value> {
 }
 
 /// Renames and/or repositions a folder.
-pub fn update(conn: &Connection, folder_id: &str, name: Option<&str>, position: Option<i64>) -> Result<Value> {
+pub fn update(
+  conn: &Connection,
+  folder_id: &str,
+  name: Option<&str>,
+  position: Option<i64>,
+) -> Result<Value> {
   if folder_of(conn, folder_id)?.is_none() {
     return Err(StoreError::folder("folder_not_found"));
   }
   if let Some(raw) = name {
     let (name, key) = clean_name(conn, raw, Some(folder_id))?;
-    conn.execute("UPDATE folders SET name = ?2, name_key = ?3 WHERE id = ?1", params![folder_id, name, key])?;
+    conn.execute(
+      "UPDATE folders SET name = ?2, name_key = ?3 WHERE id = ?1",
+      params![folder_id, name, key],
+    )?;
   }
   if let Some(position) = position {
     conn.execute("UPDATE folders SET position = ?2 WHERE id = ?1", params![folder_id, position])?;
   }
-  conn.execute("UPDATE folders SET updated_at = ?2 WHERE id = ?1", params![folder_id, now(conn)?])?;
+  conn
+    .execute("UPDATE folders SET updated_at = ?2 WHERE id = ?1", params![folder_id, now(conn)?])?;
   folder_of(conn, folder_id)?.ok_or_else(|| StoreError::folder("folder_not_found"))
 }
 
@@ -105,13 +128,20 @@ pub fn delete(conn: &Connection, folder_id: &str) -> Result<()> {
 
 /// Moves a chat into a folder, or back to "Recent" with `None`. Does not touch `updated_at`
 /// (organising chats must not reorder the recency list).
-pub fn move_conversation(conn: &Connection, conversation_id: &str, folder_id: Option<&str>) -> Result<()> {
+pub fn move_conversation(
+  conn: &Connection,
+  conversation_id: &str,
+  folder_id: Option<&str>,
+) -> Result<()> {
   if let Some(folder_id) = folder_id
     && folder_of(conn, folder_id)?.is_none()
   {
     return Err(StoreError::folder("folder_not_found"));
   }
-  conn.execute("UPDATE conversations SET folder_id = ?2 WHERE id = ?1", params![conversation_id, folder_id])?;
+  conn.execute(
+    "UPDATE conversations SET folder_id = ?2 WHERE id = ?1",
+    params![conversation_id, folder_id],
+  )?;
   Ok(())
 }
 
@@ -128,7 +158,10 @@ mod tests {
     assert_eq!(create(&conn, "  Work   stuff ").unwrap()["name"], "Work stuff");
     assert_eq!(create(&conn, "WORK stuff").unwrap_err().code, "folder_name_taken");
     assert_eq!(create(&conn, "   ").unwrap_err().code, "folder_name_required");
-    assert_eq!(create(&conn, &"x".repeat(FOLDER_NAME_MAX + 1)).unwrap_err().code, "folder_name_too_long");
+    assert_eq!(
+      create(&conn, &"x".repeat(FOLDER_NAME_MAX + 1)).unwrap_err().code,
+      "folder_name_too_long"
+    );
   }
 
   /// Scenario: no more than 200 folders.
@@ -178,7 +211,8 @@ mod tests {
     let b = create(&conn, "B").unwrap();
     assert_eq!((a["position"].as_i64(), b["position"].as_i64()), (Some(0), Some(1)));
     update(&conn, a["id"].as_str().unwrap(), Some("a"), Some(5)).unwrap();
-    let names: Vec<_> = list(&conn).unwrap().iter().map(|f| f["name"].as_str().unwrap().to_string()).collect();
+    let names: Vec<_> =
+      list(&conn).unwrap().iter().map(|f| f["name"].as_str().unwrap().to_string()).collect();
     assert_eq!(names, ["B", "a"]);
   }
 }
