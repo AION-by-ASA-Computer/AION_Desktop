@@ -13,11 +13,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Loader2, Play, RotateCcw, X } from 'lucide-react'
 import {
-  errorCode, formatContext, modelsApi,
-  type Drafting, type Effort, type KvCache, type LaunchOptions, type ReadyModel, type Speculative, type StrataPlan, type Switch,
+  errorCode, formatBytes, formatContext, modelsApi,
+  type Drafting, type DownloadProgress, type Effort, type KvCache, type LaunchOptions, type ReadyModel, type Speculative, type StrataPlan, type Switch,
 } from '../../backend/models/api'
 import { useT } from '@/i18n/use-t'
 import { cleanOptions, loadOptions, saveOptions } from './launchOptions'
+import { sameFamily, suggestDrafter } from './drafters'
 import { Badge, Btn, EngineBadge } from './ui'
 
 type T = ReturnType<typeof useT>
@@ -60,9 +61,13 @@ function numberOrUndefined(v: string): number | undefined {
   return v.trim() === '' || !Number.isFinite(n) ? undefined : Math.round(n)
 }
 
-export function AdvancedDialog({ models, initial, onClose, onStart, t }: {
+export function AdvancedDialog({ models, initial, onClose, onStart, t, downloads, reload }: {
   models: ReadyModel[]
   initial: ReadyModel
+  /** Live download progress by `model/quant`, to show the drafter's progress. */
+  downloads: Record<string, DownloadProgress>
+  /** Re-reads the ready list (after a drafter finished downloading). */
+  reload: () => void
   onClose: () => void
   /** Starts the model with these settings; the dialog stays open until the start is accepted. */
   onStart: (m: ReadyModel, context: number, options: LaunchOptions) => Promise<void>
@@ -113,7 +118,45 @@ export function AdvancedDialog({ models, initial, onClose, onStart, t }: {
   }, [onClose])
 
   const mode = opts.speculative ?? (opts.draft_model ? 'draft_simple' : 'none')
-  const drafters = models.filter((x) => x.engine === 'llama_cpp' && x.model_id !== m.model_id)
+  // Installed GGUF models other than the main one, same-family first (compatible vocabulary), then
+  // smallest first: a drafter must be much smaller than the model it speeds up.
+  const drafters = models
+    .filter((x) => x.engine === 'llama_cpp' && x.model_id !== m.model_id)
+    .sort((a, b) => Number(sameFamily(m, b)) - Number(sameFamily(m, a)) || a.size_bytes - b.size_bytes)
+  const suggestion = suggestDrafter(m)
+  // The suggested drafter, when it is already installed (matched by repository name in its id).
+  const suggestedRepoTail = suggestion?.repo.split('/')[1]?.toLowerCase().replace(/-gguf$/, '')
+  const suggestedInstalled = suggestion
+    ? drafters.find((x) => x.model_id.toLowerCase().includes(suggestedRepoTail ?? '\0'))
+    : undefined
+  // Download of the suggested drafter: idle -> working (assess, register, download) -> auto-select.
+  const [drafterJob, setDrafterJob] = useState<{ key: string | null; error: string | null; working: boolean }>({ key: null, error: null, working: false })
+  const drafterProgress = drafterJob.key ? downloads[drafterJob.key] : undefined
+  const fetchDrafter = () => {
+    if (!suggestion) return
+    setDrafterJob({ key: null, error: null, working: true })
+    modelsApi
+      .hfAssess(suggestion.repo)
+      .then(async (a) => {
+        const file = a.files.find((f) => f.quant_id === suggestion.quant) ?? a.files[0]
+        if (!file) throw new Error('no GGUF file in the drafter repository')
+        const modelId = await modelsApi.customAddHf(suggestion.repo, [file.path])
+        await modelsApi.downloadStart(modelId, file.quant_id, false)
+        setDrafterJob({ key: `${modelId}/${file.quant_id}`, error: null, working: true })
+      })
+      .catch((e) => setDrafterJob({ key: null, error: errorCode(e).text, working: false }))
+  }
+  // When the drafter finished: refresh the ready list and select it as the draft model.
+  useEffect(() => {
+    if (!drafterJob.key || drafterProgress?.state !== 'done') return
+    const [model_id, quant_id] = [drafterJob.key.slice(0, drafterJob.key.lastIndexOf('/')), drafterJob.key.slice(drafterJob.key.lastIndexOf('/') + 1)]
+    reload()
+    setOpts((o) => ({ ...o, speculative: o.speculative ?? 'draft_simple', draft_model: { model_id, quant_id } }))
+    setDrafterJob({ key: null, error: null, working: false })
+  }, [drafterProgress?.state]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (drafterProgress?.state === 'failed') setDrafterJob({ key: null, error: drafterProgress.error ?? 'download failed', working: false })
+  }, [drafterProgress?.state]) // eslint-disable-line react-hooks/exhaustive-deps
   const draftKey = opts.draft_model ? `${opts.draft_model.model_id}/${opts.draft_model.quant_id}` : ''
 
   const start = () => {
@@ -202,6 +245,7 @@ export function AdvancedDialog({ models, initial, onClose, onStart, t }: {
                   </select>
                 </Field>
                 {NEEDS_DRAFT_MODEL.includes(mode) ? (
+                  <>
                   <Field label={t('desktop.models.adv.draftModel')} hint={drafters.length ? t('desktop.models.adv.draftHint') : t('desktop.models.adv.noDrafters')}>
                     <select
                       className={CONTROL}
@@ -212,9 +256,33 @@ export function AdvancedDialog({ models, initial, onClose, onStart, t }: {
                       }}
                     >
                       <option value="">{t('desktop.models.adv.chooseDraft')}</option>
-                      {drafters.map((x) => <option key={keyOf(x)} value={keyOf(x)}>{x.name} · {x.quant_id}</option>)}
+                      {drafters.map((x) => (
+                        <option key={keyOf(x)} value={keyOf(x)}>
+                          {x.name} · {x.quant_id} · {formatBytes(x.size_bytes)}{sameFamily(m, x) ? ` · ${t('desktop.models.adv.sameFamily')}` : ''}
+                        </option>
+                      ))}
                     </select>
                   </Field>
+                  <div className="flex flex-col gap-1 text-xs sm:col-span-2">
+                    {suggestion && !suggestedInstalled ? (
+                      <>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Btn size="sm" onClick={fetchDrafter} disabled={drafterJob.working}>
+                            {drafterJob.working ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+                            {t('desktop.models.adv.downloadDrafter', { name: suggestion.name })}
+                          </Btn>
+                          {drafterProgress && drafterProgress.total_bytes > 0 ? (
+                            <span className="tabular-nums text-muted-foreground">{Math.round((100 * drafterProgress.downloaded_bytes) / drafterProgress.total_bytes)}%</span>
+                          ) : null}
+                        </div>
+                        <span className="text-[11px] text-muted-foreground">{t('desktop.models.adv.downloadDrafterHint', { family: suggestion.family })}</span>
+                      </>
+                    ) : !suggestion ? (
+                      <span className="text-[11px] text-muted-foreground">{t('desktop.models.adv.noDrafterKnown')}</span>
+                    ) : null}
+                    {drafterJob.error ? <span role="alert" className="text-destructive">{drafterJob.error}</span> : null}
+                  </div>
+                  </>
                 ) : null}
                 {mode !== 'none' ? (
                   <Field label={t('desktop.models.adv.draftMax')} hint={t('desktop.models.adv.draftMaxHint')}>

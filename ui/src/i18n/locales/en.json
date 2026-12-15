@@ -2201,7 +2201,11 @@
         "reset": "Reset",
         "cancel": "Cancel",
         "start": "Start",
-        "restart": "Restarts the running model"
+        "restart": "Restarts the running model",
+        "sameFamily": "same family",
+        "downloadDrafter": "Download compatible drafter: {{name}}",
+        "downloadDrafterHint": "A small {{family}} model with the same vocabulary: it is fetched from Hugging Face and selected automatically.",
+        "noDrafterKnown": "No known drafter for this family: pick one of the downloaded GGUF models or look for one in Discover."
       },
       "checkShort": {
         "ok": "OK",

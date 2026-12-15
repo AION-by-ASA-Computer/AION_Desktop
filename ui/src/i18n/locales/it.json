@@ -2201,7 +2201,11 @@
         "reset": "Ripristina",
         "cancel": "Annulla",
         "start": "Avvia",
-        "restart": "Riavvia il modello in esecuzione"
+        "restart": "Riavvia il modello in esecuzione",
+        "sameFamily": "stessa famiglia",
+        "downloadDrafter": "Scarica drafter compatibile: {{name}}",
+        "downloadDrafterHint": "Un piccolo modello {{family}} con lo stesso vocabolario: si scarica da Hugging Face e viene selezionato da solo.",
+        "noDrafterKnown": "Per questa famiglia non c'è un drafter noto: scegline uno tra i GGUF scaricati o cercalo in Scopri."
       },
       "checkShort": {
         "ok": "OK",

@@ -341,6 +341,8 @@ export function ReadyTab({ data, t, goDiscover, goApi }: { data: ModelsData; t: 
       {advanced && ready ? (
         <AdvancedDialog
           models={ready}
+          downloads={data.downloads}
+          reload={data.reload}
           initial={advanced}
           t={t}
           onClose={() => setAdvanced(null)}
