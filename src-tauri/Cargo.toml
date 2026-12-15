@@ -24,3 +24,6 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-log = "2"
+# OS keychain for provider API keys (MIT/Apache-2.0). The platform features are mandatory:
+# without one, keyring falls back to a non-persistent mock store.
+keyring = { version = "3", features = ["apple-native", "windows-native"] }

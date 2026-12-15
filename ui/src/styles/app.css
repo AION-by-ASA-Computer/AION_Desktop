@@ -1,0 +1,29 @@
+/* Global stylesheet of the AION Desktop UI.
+   Role: pulls in chat-ui's design tokens and Tailwind setup (read from the submodule), KaTeX styles
+   and the Inter font; scanned by Tailwind so utility classes used by vendor components are generated.
+   Imported once by src/main.tsx. */
+
+@import '@/app/globals.css';
+@import 'katex/dist/katex.min.css';
+@import '@fontsource-variable/inter';
+
+/* Tailwind must also scan the vendored components, which live outside this package. */
+@source '../../../vendor/aion-agent/chat-ui/components';
+@source '../../../vendor/aion-agent/chat-ui/lib';
+@source '../../../vendor/aion-agent/chat-ui/app';
+@source '../';
+
+:root {
+  --font-sans: 'Inter Variable', system-ui, 'Segoe UI', Roboto, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+}

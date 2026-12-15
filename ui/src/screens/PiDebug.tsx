@@ -95,6 +95,23 @@ export default function PiDebug() {
     }
   }
 
+  /**
+   * Copies the pi records seen so far (only what pi wrote, not our commands) to the clipboard as
+   * JSONL. Pasted into `src/backend/pi/fixtures/` it becomes a real-pi fixture for translator tests.
+   */
+  const copyJsonl = async () => {
+    const jsonl = log
+      .filter((entry) => entry.direction === 'in')
+      .map((entry) => JSON.stringify(entry.body))
+      .join('\n')
+    try {
+      await navigator.clipboard.writeText(jsonl)
+      append('out', 'copied JSONL', { records: jsonl ? jsonl.split('\n').length : 0 })
+    } catch (err) {
+      append('error', 'clipboard failed', String(err))
+    }
+  }
+
   /** Starts a new prompt and clears the previous answer. */
   const sendPrompt = () => {
     const message = prompt.trim()
@@ -118,6 +135,7 @@ export default function PiDebug() {
         <button onClick={() => void send({ type: 'abort' })} disabled={!running}>
           abort
         </button>
+        <button onClick={() => void copyJsonl()}>Copia registrazione JSONL</button>
         <button onClick={() => setLog([])}>Pulisci log</button>
       </section>
 

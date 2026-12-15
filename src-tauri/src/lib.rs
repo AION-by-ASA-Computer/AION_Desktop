@@ -1,10 +1,12 @@
 //! AION Desktop shell (Tauri 2).
 //!
-//! Owns the window and the pi process (`pi --mode rpc`, see [`pi`]); as the project grows also
-//! the chat index, automations, login, Python environment, local models and the OS keychain.
+//! Owns the window, the pi process (`pi --mode rpc`, see [`pi`]) and the provider keys in the OS
+//! keychain (see [`secrets`]); as the project grows also the chat index, automations, login,
+//! Python environment and local models.
 //! See `docs/architettura.md`, section "Shell Tauri".
 
 mod pi;
+mod secrets;
 
 use tauri::Manager;
 
@@ -28,7 +30,14 @@ pub fn run() {
       app.manage(pi::PiState::start(app.handle()));
       Ok(())
     })
-    .invoke_handler(tauri::generate_handler![pi::pi_send])
+    .invoke_handler(tauri::generate_handler![
+      pi::pi_send,
+      pi::pi_status,
+      pi::pi_restart,
+      secrets::provider_keys_status,
+      secrets::provider_key_set,
+      secrets::provider_key_delete
+    ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
     .run(|app, event| {

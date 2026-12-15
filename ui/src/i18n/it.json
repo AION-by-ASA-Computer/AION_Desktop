@@ -1,0 +1,44 @@
+{
+  "desktop": {
+    "nav": {
+      "newChat": "Nuova chat",
+      "providers": "Chiavi dei provider",
+      "models": "Modelli",
+      "desktopSection": "Funzioni di AION Desktop",
+      "debug": "Diagnostica",
+      "language": "Lingua",
+      "theme": "Tema"
+    },
+    "chat": {
+      "you": "Tu",
+      "noModel": "Nessun modello disponibile. Aggiungi la chiave di un provider.",
+      "configureKeys": "Configura le chiavi",
+      "piStopped": "pi si è fermato.",
+      "restart": "Riavvia",
+      "restarting": "Riavvio…",
+      "sendFailed": "Impossibile inviare il messaggio: {{error}}",
+      "busy": "Una risposta è già in corso."
+    },
+    "models": {
+      "title": "Modelli",
+      "intro": "I modelli che AION può usare adesso, in base ai provider con una chiave configurata.",
+      "manageKeys": "Gestisci le chiavi",
+      "back": "Chat",
+      "loading": "Caricamento dei modelli…",
+      "error": "Impossibile leggere i modelli: {{error}}"
+    },
+    "providers": {
+      "title": "Chiavi dei provider",
+      "intro": "Le chiavi restano nel portachiavi del sistema operativo. Non vengono mai mostrate né scritte su file.",
+      "configured": "Configurata",
+      "notConfigured": "Non configurata",
+      "keyPlaceholder": "Incolla la chiave API",
+      "save": "Salva",
+      "delete": "Elimina",
+      "savedRestarted": "Chiave salvata. pi è stato riavviato.",
+      "savedPending": "Chiave salvata. Si applicherà al prossimo riavvio, perché c'è una risposta in corso.",
+      "deleted": "Chiave eliminata.",
+      "error": "Errore: {{error}}"
+    }
+  }
+}

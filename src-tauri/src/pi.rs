@@ -5,19 +5,23 @@
 //! `pi://record`. The UI never talks to pi directly: it goes through the `pi_send` command.
 //!
 //! Phase 0 (prototype) scope: a single pi process for the whole app, without a session file.
-//! One process per conversation, idle shutdown, restarts and Windows Job Objects come later
-//! (architecture doc, "Ciclo di vita di pi"). Protocol reference: `pi/bin/pi/docs/rpc.md`.
+//! It can be restarted (after a crash, or when a provider key changes). One process per
+//! conversation, idle shutdown and Windows Job Objects come later (architecture doc, "Ciclo di
+//! vita di pi"). Protocol reference: `pi/bin/pi/docs/rpc.md`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
+
+use crate::secrets;
 
 /// Event carrying one stdout record of pi (response, session event or extension UI request).
 pub const RECORD_EVENT: &str = "pi://record";
@@ -32,15 +36,26 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// `edit` and `write` stay off (architecture doc, "Tool attivi").
 const PI_TOOLS: &str = "read";
 
-/// Managed Tauri state: the running pi process, or the reason it could not be started.
+/// Managed Tauri state: the current pi process, or the reason it could not be started.
 /// Keeping the error lets `pi_send` report it to the UI instead of failing silently.
-pub struct PiState(Result<PiProcess, String>);
+/// The slot is behind a mutex because [`PiState::restart`] swaps the process.
+pub struct PiState {
+  app: AppHandle,
+  slot: Mutex<Result<Arc<PiProcess>, String>>,
+}
 
 /// A running `pi --mode rpc` child and the write end of its stdin.
 pub struct PiProcess {
-  child: Mutex<Child>,
+  /// Shared with the stdout reader thread, which collects the exit status.
+  child: Arc<Mutex<Child>>,
   /// `None` once shutdown has started: dropping stdin is how pi is asked to exit.
   stdin: Mutex<Option<ChildStdin>>,
+  /// True while an agent run is in progress (between `agent_start` and `agent_settled`).
+  /// Used to avoid restarting pi under a running turn.
+  busy: Arc<AtomicBool>,
+  /// Set when the shell itself ends this process (restart or app exit). The reader thread then
+  /// stays silent: the UI must not show a "pi stopped" banner for a planned stop.
+  retired: Arc<AtomicBool>,
 }
 
 /// Payload of [`EXIT_EVENT`]. `code` is `None` when the exit status is not known yet
@@ -50,28 +65,90 @@ struct ExitPayload {
   code: Option<i32>,
 }
 
+/// Answer of the `pi_status` command.
+#[derive(Serialize)]
+pub struct PiStatus {
+  /// A pi process was started and its stdin is still open.
+  running: bool,
+  /// An agent run is in progress.
+  busy: bool,
+  /// Why pi could not be started, if that is the case.
+  error: Option<String>,
+}
+
 impl PiState {
   /// Starts pi for the app. Never fails: a start error is stored and surfaced on first use.
   /// Called once from the Tauri `setup` hook.
   pub fn start(app: &AppHandle) -> Self {
-    let result = PiProcess::start(app);
+    let slot = Self::spawn(app);
+    Self { app: app.clone(), slot: Mutex::new(slot) }
+  }
+
+  /// Starts a process and logs a failure; shared by [`PiState::start`] and [`PiState::restart`].
+  fn spawn(app: &AppHandle) -> Result<Arc<PiProcess>, String> {
+    let result = PiProcess::start(app).map(Arc::new);
     if let Err(err) = &result {
       log::error!("pi failed to start: {err}");
     }
-    Self(result)
+    result
   }
 
-  /// Sends one RPC command to pi. See [`PiProcess::send`].
-  pub fn send(&self, command: &Value) -> Result<(), String> {
-    match &self.0 {
-      Ok(process) => process.send(command),
+  /// Clones the current process handle so the slot lock is not held while writing.
+  fn current(&self) -> Result<Arc<PiProcess>, String> {
+    let slot = self.slot.lock().map_err(|_| "pi state lock poisoned".to_string())?;
+    match &*slot {
+      Ok(process) => Ok(process.clone()),
       Err(err) => Err(format!("pi failed to start: {err}")),
     }
   }
 
+  /// Sends one RPC command to pi. See [`PiProcess::send`].
+  pub fn send(&self, command: &Value) -> Result<(), String> {
+    self.current()?.send(command)
+  }
+
+  /// Reports whether pi is running and whether a turn is in progress.
+  pub fn status(&self) -> PiStatus {
+    match self.slot.lock() {
+      Ok(slot) => match &*slot {
+        Ok(process) => PiStatus {
+          running: process.is_running(),
+          busy: process.busy.load(Ordering::SeqCst),
+          error: None,
+        },
+        Err(err) => PiStatus { running: false, busy: false, error: Some(err.clone()) },
+      },
+      Err(_) => PiStatus { running: false, busy: false, error: Some("pi state lock poisoned".into()) },
+    }
+  }
+
+  /// Stops the current pi (if any) and starts a new one with the keys now in the keychain.
+  /// The slot lock is held throughout so no command reaches a half-stopped process.
+  pub fn restart(&self) -> Result<(), String> {
+    let mut slot = self.slot.lock().map_err(|_| "pi state lock poisoned".to_string())?;
+    if let Ok(old) = &*slot {
+      old.shutdown();
+    }
+    *slot = Self::spawn(&self.app);
+    slot.as_ref().map(|_| ()).map_err(|e| e.clone())
+  }
+
+  /// Restarts pi only when no turn is running; returns whether it restarted. Used after a
+  /// provider key change: an in-flight turn must not be killed for a settings edit, and the
+  /// new key then applies at the next restart.
+  pub fn restart_if_idle(&self) -> Result<bool, String> {
+    if self.status().busy {
+      return Ok(false);
+    }
+    self.restart()?;
+    Ok(true)
+  }
+
   /// Stops pi if it is running. Called when the app exits.
   pub fn shutdown(&self) {
-    if let Ok(process) = &self.0 {
+    if let Ok(slot) = self.slot.lock()
+      && let Ok(process) = &*slot
+    {
       process.shutdown();
     }
   }
@@ -86,7 +163,9 @@ impl PiProcess {
       .app_data_dir()
       .map_err(|e| format!("cannot resolve the app data folder: {e}"))?;
 
-    let mut child = rpc_command(&bin, &data_dir)
+    // Provider keys come from the OS keychain and reach pi only as environment variables.
+    let provider_env = secrets::load_env(&secrets::Keychain);
+    let mut child = rpc_command(&bin, &data_dir, &provider_env)
       .map_err(|e| format!("cannot prepare pi folders in {}: {e}", data_dir.display()))?
       .spawn()
       .map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
@@ -95,14 +174,23 @@ impl PiProcess {
     let stdin = child.stdin.take();
     let stdout = child.stdout.take().expect("pi stdout is piped");
     let stderr = child.stderr.take().expect("pi stderr is piped");
-    spawn_stdout_reader(app.clone(), stdout);
+    let pid = child.id();
+    let child = Arc::new(Mutex::new(child));
+    let busy = Arc::new(AtomicBool::new(false));
+    let retired = Arc::new(AtomicBool::new(false));
+    spawn_stdout_reader(app.clone(), stdout, child.clone(), busy.clone(), retired.clone());
     spawn_stderr_logger(stderr);
 
-    log::info!("pi started (pid {}) from {}", child.id(), bin.display());
-    Ok(Self {
-      child: Mutex::new(child),
-      stdin: Mutex::new(stdin),
-    })
+    log::info!("pi started (pid {pid}) from {}", bin.display());
+    Ok(Self { child, stdin: Mutex::new(stdin), busy, retired })
+  }
+
+  /// True while the OS process is alive (it has not been reaped yet).
+  fn is_running(&self) -> bool {
+    match self.child.lock() {
+      Ok(mut child) => matches!(child.try_wait(), Ok(None)),
+      Err(_) => false,
+    }
   }
 
   /// Writes `command` to pi's stdin as one JSONL record.
@@ -126,6 +214,8 @@ impl PiProcess {
   /// Asks pi to exit by closing its stdin, then kills it if it is still alive after
   /// [`SHUTDOWN_GRACE`]. Blocks the caller for at most that long.
   fn shutdown(&self) {
+    // Mark the stop as planned before anything else, so the reader thread does not report it.
+    self.retired.store(true, Ordering::SeqCst);
     // Closing stdin requests an orderly shutdown (rpc.md "Shutdown").
     if let Ok(mut stdin) = self.stdin.lock() {
       stdin.take();
@@ -180,8 +270,13 @@ fn resolve_binary() -> Result<PathBuf, String> {
 /// `data_dir` is the app data folder: pi's config, sessions and working folder all live
 /// under it, so pi never reads or writes the user's own `~/.pi`. The parent environment is
 /// inherited on purpose, so a provider key exported in the terminal reaches pi during
-/// development (the OS keychain replaces this later in phase 0).
-pub fn rpc_command(bin: &Path, data_dir: &Path) -> std::io::Result<Command> {
+/// development. `provider_env` holds the keys read from the OS keychain; they are applied last
+/// so a key saved in the app wins over one exported in the terminal.
+pub fn rpc_command(
+  bin: &Path,
+  data_dir: &Path,
+  provider_env: &[(String, String)],
+) -> std::io::Result<Command> {
   let agent_dir = data_dir.join("pi");
   let session_dir = data_dir.join("sessions");
   // Working folder for the debug page; real chats get `files/<conversation>/`.
@@ -198,6 +293,7 @@ pub fn rpc_command(bin: &Path, data_dir: &Path) -> std::io::Result<Command> {
     .env("PI_OFFLINE", "1")
     .env("PI_CODING_AGENT_DIR", &agent_dir)
     .env("PI_CODING_AGENT_SESSION_DIR", &session_dir)
+    .envs(provider_env.iter().map(|(k, v)| (k, v)))
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
@@ -218,7 +314,13 @@ pub fn decode_record(raw: &[u8]) -> Result<Option<&str>, std::str::Utf8Error> {
 /// Records are split with `read_until(b'\n')`, i.e. on the LF byte only. A generic line
 /// reader would be wrong: rpc.md warns that U+2028/U+2029 are valid inside JSON strings.
 /// stdout must be read continuously, otherwise pi stalls on backpressure.
-fn spawn_stdout_reader(app: AppHandle, stdout: impl Read + Send + 'static) {
+fn spawn_stdout_reader(
+  app: AppHandle,
+  stdout: impl Read + Send + 'static,
+  child: Arc<Mutex<Child>>,
+  busy: Arc<AtomicBool>,
+  retired: Arc<AtomicBool>,
+) {
   thread::spawn(move || {
     let mut reader = BufReader::new(stdout);
     let mut buf = Vec::new();
@@ -226,25 +328,43 @@ fn spawn_stdout_reader(app: AppHandle, stdout: impl Read + Send + 'static) {
       buf.clear();
       match reader.read_until(b'\n', &mut buf) {
         Ok(0) => break,
-        Ok(_) => forward_record(&app, &buf),
+        Ok(_) => {
+          // After a planned stop nothing more may reach the UI: a new process may already
+          // be running and its records must not be mixed with the old one's.
+          if !retired.load(Ordering::SeqCst) {
+            forward_record(&app, &buf, &busy);
+          }
+        }
         Err(err) => {
           log::error!("reading pi stdout failed: {err}");
           break;
         }
       }
     }
-    let code = wait_exit_code(&app);
+    busy.store(false, Ordering::SeqCst);
+    let code = wait_exit_code(&child);
     log::info!("pi stdout closed (exit code {code:?})");
-    let _ = app.emit(EXIT_EVENT, ExitPayload { code });
+    // A planned stop (restart, app exit) is not a crash: no banner in the UI.
+    if !retired.load(Ordering::SeqCst) {
+      let _ = app.emit(EXIT_EVENT, ExitPayload { code });
+    }
   });
 }
 
 /// Parses one stdout line and emits it as [`RECORD_EVENT`]. Malformed lines are logged and
 /// dropped: stdout is reserved for protocol records, so they indicate a pi bug.
-fn forward_record(app: &AppHandle, raw: &[u8]) {
+/// Also tracks `busy` from the run lifecycle events.
+fn forward_record(app: &AppHandle, raw: &[u8], busy: &AtomicBool) {
   match decode_record(raw) {
     Ok(Some(text)) => match serde_json::from_str::<Value>(text) {
       Ok(record) => {
+        match record["type"].as_str() {
+          Some("agent_start") => busy.store(true, Ordering::SeqCst),
+          // `agent_settled` (not `agent_end`) is the reliable end: retries and compaction
+          // can still follow an `agent_end` (rpc.md).
+          Some("agent_settled") => busy.store(false, Ordering::SeqCst),
+          _ => {}
+        }
         if let Err(err) = app.emit(RECORD_EVENT, record) {
           log::warn!("cannot forward pi record to the UI: {err}");
         }
@@ -270,11 +390,9 @@ fn spawn_stderr_logger(stderr: impl Read + Send + 'static) {
 
 /// After stdout closes, waits up to ~2 s for the exit status. Locks are held only briefly so
 /// that a concurrent [`PiProcess::shutdown`] is never blocked.
-fn wait_exit_code(app: &AppHandle) -> Option<i32> {
-  let state = app.try_state::<PiState>()?;
-  let Ok(process) = &state.0 else { return None };
+fn wait_exit_code(child: &Mutex<Child>) -> Option<i32> {
   for _ in 0..40 {
-    if let Ok(mut child) = process.child.lock()
+    if let Ok(mut child) = child.lock()
       && let Ok(Some(status)) = child.try_wait()
     {
       return status.code();
@@ -289,6 +407,19 @@ fn wait_exit_code(app: &AppHandle) -> Option<i32> {
 #[tauri::command]
 pub fn pi_send(state: tauri::State<'_, PiState>, command: Value) -> Result<(), String> {
   state.send(&command)
+}
+
+/// Reports whether pi is running and whether a turn is in progress.
+#[tauri::command]
+pub fn pi_status(state: tauri::State<'_, PiState>) -> PiStatus {
+  state.status()
+}
+
+/// Restarts pi (stop, then start again with the keychain keys). Invoked by the "Restart"
+/// button of the UI after pi stopped; a successful return means the new process is spawned.
+#[tauri::command]
+pub fn pi_restart(state: tauri::State<'_, PiState>) -> Result<(), String> {
+  state.restart()
 }
 
 #[cfg(test)]
@@ -341,7 +472,7 @@ mod tests {
       return;
     };
     let data_dir = std::env::temp_dir().join(format!("aion-pi-test-{}", std::process::id()));
-    let mut child = rpc_command(&bin, &data_dir).unwrap().spawn().unwrap();
+    let mut child = rpc_command(&bin, &data_dir, &[]).unwrap().spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
 

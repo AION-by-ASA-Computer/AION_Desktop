@@ -91,7 +91,7 @@ Il backend Python attuale pesa **371 MB di RAM solo per gli import**, e da solo 
 
 La RAM del processo `pi --mode rpc` completo non è stata misurata, perché richiede Node 22.19 o più recente. È la prima misura del prototipo.
 
-### Frontend chat-ui (AION\_Agents v1.7.1)
+### Frontend chat-ui (AION\_Agents, commit `c860fcd` di main)
 
 - Next 16.4.5 e React 19.2.4. Circa 60k righe: `lib/` 20.586, `components/chat/` 12.788.
 - `ChatWorkspace.tsx` ha **6.653 righe** e importa direttamente `next/navigation`, `next/link`, `next/dynamic` e `rehype-katex`.
@@ -483,7 +483,7 @@ La UI desktop è un'app **React + Vite** che riusa i componenti di chat-ui di un
 
 ### Come si riusano i componenti senza modificare il pubblico
 
-AION\_Agents sta in `vendor/aion-agent/` come submodule fissato a un tag (ad esempio `v1.7.1`) e non si modifica mai. Vite compila i componenti direttamente da lì, con alias che sostituiscono le dipendenze del web:
+AION\_Agents sta in `vendor/aion-agent/` come submodule fissato a un commit di `main` (oggi `c860fcd`, 85 commit dopo `v1.7.1`) e non si modifica mai. Alcuni componenti citati in questo documento (profili, progetti) esistono solo su `main`, non nel tag `v1.7.1`. Si passa al primo tag `v1.8.x` appena esce, con una PR dedicata. Vite compila i componenti direttamente da lì, con alias che sostituiscono le dipendenze del web:
 
 | Import nei componenti | Sostituito con | Perché |
 | --- | --- | --- |
@@ -533,7 +533,7 @@ Tutto sta in un **repository privato**, `aion-desktop`. AION\_Agents si legge co
 ```
 aion-desktop/                      (PRIVATO)
 ├── vendor/
-│   └── aion-agent/                submodule di AION_Agents a un tag (es. v1.7.1), mai modificato
+│   └── aion-agent/                submodule di AION_Agents a un commit di main (c860fcd), mai modificato
 │       └── chat-ui/               unica parte usata: componenti e lib/sse
 ├── ui/                            app React + Vite
 │   ├── src/shims/                 sostituti di next/link, next/navigation, next/dynamic
@@ -736,7 +736,7 @@ Rischio di perimetro: con memoria, automazioni, modelli locali e fine-tuning la 
 | Decisione | Opzioni | Proposta | Da decidere entro |
 | --- | --- | --- | --- |
 | Integrazione di pi | Eseguibile ufficiale in modalità RPC, controllato dalla shell; SDK dentro un server TypeScript scritto da noi | RPC: pi resta l'unico backend, nessun server da scrivere né porta da aprire | Inizio fase 0 |
-| Pagina di chat | Riusare `ChatWorkspace.tsx` con gli stub; comporre una pagina propria con i componenti più piccoli | Decidere nel prototipo, contando gli stub necessari | Fine fase 0 |
+| Pagina di chat | Riusare `ChatWorkspace.tsx` con gli stub; comporre una pagina propria con i componenti più piccoli | **Chiusa (rivista)**: si monta `ChatWorkspace` intero, con `MainShell` e `app/page.tsx` del vendor, senza modificarli. La pagina propria era stata scelta perché `ChatWorkspace` (6.662 righe) richiede circa 93 export in 9 moduli `@/lib/api`, 6 `fetch` dirette e `pushState`; ma comporla a mano significava copiare composer, bolla e lista messaggi, che non seguono più gli aggiornamenti del vendor. Soluzione: un **backend locale nella WebView** (`ui/src/backend/local/`): `apiBase()` restituisce un'origine sentinella e un wrapper di `window.fetch` risponde a quelle richieste con una tabella di route (pi + indice in memoria). Il client HTTP originale (`lib/api/*`) resta quindi quello del vendor e non servono stub funzione per funzione; una route sconosciuta risponde 404 JSON. Si rivaluta a ogni aggiornamento di chat-ui | Chiusa |
 | Processi pi | Uno per conversazione attiva; uno solo che cambia sessione | Uno per conversazione, con limite K e chiusura dopo N minuti | Fine fase 0, dopo la misura della RAM |
 | Server MCP per profilo | File di progetto di pi con fiducia concessa dalla shell; estensione che registra solo i server scelti | Decidere nel prototipo | Fine fase 0 |
 | Cosa offre il login | Spazio Azienda con chat e agenti dell'istanza; solo identità, con gli agenti aziendali eseguiti da pi in locale | Spazio Azienda con il client originale: niente da riscrivere e permessi già applicati dal server. La seconda opzione ha già un supporto nel server, aperto: `/v1/client/bootstrap` (PR #136) e il proxy LLM (PR #135), la strada di AION Cowork | Inizio fase 2 |

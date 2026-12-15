@@ -1,0 +1,44 @@
+{
+  "desktop": {
+    "nav": {
+      "newChat": "New chat",
+      "providers": "Provider keys",
+      "models": "Models",
+      "desktopSection": "AION Desktop features",
+      "debug": "Diagnostics",
+      "language": "Language",
+      "theme": "Theme"
+    },
+    "chat": {
+      "you": "You",
+      "noModel": "No model available. Add a provider key.",
+      "configureKeys": "Configure keys",
+      "piStopped": "pi has stopped.",
+      "restart": "Restart",
+      "restarting": "Restarting…",
+      "sendFailed": "Could not send the message: {{error}}",
+      "busy": "A reply is already in progress."
+    },
+    "models": {
+      "title": "Models",
+      "intro": "The models AION can use right now, based on the providers that have a key configured.",
+      "manageKeys": "Manage keys",
+      "back": "Chat",
+      "loading": "Loading models…",
+      "error": "Could not read the models: {{error}}"
+    },
+    "providers": {
+      "title": "Provider keys",
+      "intro": "Keys stay in the operating system keychain. They are never shown or written to files.",
+      "configured": "Configured",
+      "notConfigured": "Not configured",
+      "keyPlaceholder": "Paste the API key",
+      "save": "Save",
+      "delete": "Delete",
+      "savedRestarted": "Key saved. pi was restarted.",
+      "savedPending": "Key saved. It applies at the next restart, because a reply is in progress.",
+      "deleted": "Key deleted.",
+      "error": "Error: {{error}}"
+    }
+  }
+}

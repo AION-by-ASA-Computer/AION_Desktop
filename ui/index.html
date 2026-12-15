@@ -6,6 +6,44 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AION Agents Desktop</title>
+    <!-- Pre-paint init scripts, ported from chat-ui's app/layout.tsx (which Next renders but Vite does not):
+         they set theme, language and font size before the first paint to avoid a flash.
+         Branding init is left out: it is tied to the AION server (phase 2+). -->
+    <script>
+      try {
+        var t = localStorage.getItem('aion-chat-theme');
+        document.documentElement.setAttribute('data-theme', t === 'light' || t === 'dark' ? t : 'dark');
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    </script>
+    <script>
+      try {
+        var supported = ['it', 'en', 'es', 'fr', 'de'];
+        var l = localStorage.getItem('aion_chat_language');
+        var nav = (navigator.language || 'en').split('-')[0];
+        document.documentElement.lang = l && supported.indexOf(l) !== -1 ? l : supported.indexOf(nav) !== -1 ? nav : 'en';
+      } catch (e) {
+        document.documentElement.lang = 'en';
+      }
+    </script>
+    <script>
+      try {
+        var stored = localStorage.getItem('aion-chat-font-size');
+        var px = 14;
+        if (stored) {
+          var n = parseInt(stored, 10);
+          if (!isNaN(n)) px = Math.min(18, Math.max(12, n));
+        }
+        var root = document.documentElement;
+        root.style.setProperty('--aion-chat-font-size', px + 'px');
+        root.style.setProperty('--aion-chat-code-font-size', Math.round(px * 0.75 * 10) / 10 + 'px');
+        root.setAttribute('data-chat-font-size', String(px));
+      } catch (e) {
+        document.documentElement.style.setProperty('--aion-chat-font-size', '14px');
+        document.documentElement.style.setProperty('--aion-chat-code-font-size', '10.5px');
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
