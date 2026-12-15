@@ -32,3 +32,9 @@ git clone --recurse-submodules https://github.com/AION-by-ASA-Computer/AION_Desk
 ```
 
 Se il repo è già clonato: `git submodule update --init`.
+
+## Contribuire
+
+Regole delle PR, controlli in locale e convenzioni sui commit: [CONTRIBUTING.md](CONTRIBUTING.md).
+CI e regole del branch: [docs/ci.md](docs/ci.md) e [.github/BRANCH_PROTECTION.md](.github/BRANCH_PROTECTION.md).
+Vulnerabilità: [SECURITY.md](SECURITY.md).

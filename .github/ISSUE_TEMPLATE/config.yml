@@ -1,0 +1,7 @@
+# Issue chooser: blank issues are disabled so every report uses a template, and
+# security problems are routed to the private channel instead of a public issue.
+blank_issues_enabled: false
+contact_links:
+  - name: Vulnerabilità di sicurezza
+    url: https://github.com/AION-by-ASA-Computer/AION_Desktop/security/advisories/new
+    about: Non aprire una issue. Usa la segnalazione privata (vedi SECURITY.md).
