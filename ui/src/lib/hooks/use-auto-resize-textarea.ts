@@ -1,6 +1,7 @@
 /**
  * Ported from AION_Agents chat-ui (`lib/hooks/use-auto-resize-textarea.ts`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
- * Copied as is apart from the removal of the Next.js-only "use client" directive.
+ * Copied apart from (1) the removal of the Next.js-only "use client" directive and (2) a fix for an
+ * infinite expand/collapse loop in narrow viewports (see `multiSinceLenRef`).
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -21,6 +22,12 @@ export function useAutoResizeTextarea(
   { minHeight = 28, maxHeight = 220, onMultiLineChange }: Options = {}
 ) {
   const isMultiRef = useRef(false);
+  // Text length at the moment we switched to multi-line. Needed because in a narrow composer (phone)
+  // a short text can overflow the single-line pill (so we expand), yet once expanded it "fits" the
+  // wider multi-line box, so the plain `length <= 30` rule would collapse it again, overflow again,
+  // and loop forever ("Maximum update depth exceeded"). Collapsing requires the text to have shrunk
+  // below the length that forced the expansion.
+  const multiSinceLenRef = useRef(Number.POSITIVE_INFINITY);
   // Mirrors isMultiRef as state so a mode flip re-runs the layout effect: the
   // parent swaps classes (e.g. drops whitespace-nowrap, widens the textarea),
   // and the height measured under the old layout is stale.
@@ -51,12 +58,13 @@ export function useAutoResizeTextarea(
       nextIsMulti = isOverflowing;
     } else {
       // In multi-line mode: only collapse back if text is short enough to safely fit in single-line mode
-      const isShortEnough = value.length <= 30 && scrollH <= 34;
+      const isShortEnough = value.length <= 30 && value.length < multiSinceLenRef.current && scrollH <= 34;
       nextIsMulti = !isShortEnough;
     }
 
     if (nextIsMulti !== isMultiRef.current) {
       isMultiRef.current = nextIsMulti;
+      multiSinceLenRef.current = nextIsMulti ? value.length : Number.POSITIVE_INFINITY;
       setIsMulti(nextIsMulti);
       onMultiLineChange?.(nextIsMulti);
     }

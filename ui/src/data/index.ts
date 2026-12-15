@@ -20,7 +20,6 @@ import { createLocalIdentity } from './adapters/store/identity'
 import { piClient } from './adapters/pi/client'
 import { createPiModels } from './adapters/pi/models'
 import { createPiChat } from './adapters/pi/chat'
-import { createDevMockPi } from './adapters/pi/dev-mock-pi.TEMP' // TEMP-MOCK
 
 /** The ports the shell and the screens consume. */
 export interface AppData {
@@ -40,8 +39,7 @@ export interface AppData {
  */
 export function createAppData(): AppData {
   const store = createMemoryStore()
-  // TEMP-MOCK: dev-only simulated pi for the visual check (`?mock=1`); removed before the phase ends.
-  const pi = import.meta.env.DEV && new URLSearchParams(location.search).has('mock') ? createDevMockPi() : piClient // TEMP-MOCK
+  const pi = piClient
   const models = createPiModels(pi)
   return {
     conversations: store.conversations,
