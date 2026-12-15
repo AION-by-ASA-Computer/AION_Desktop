@@ -52,6 +52,22 @@ const RULES = [
   { re: /^components\/brand\/(WhatsApp|Telegram)Icon/, d: 'drop', why: 'WhatsApp/Telegram are excluded for good' },
   { re: /^components\/brand\/BrandingSync/, d: 'drop', why: 'tenant branding is fetched from a server' },
   { re: /^components\/dock\/PromptDebugPanel/, d: 'drop', why: 'prompt debug is not in v1' },
+  // Dock (right panel), Phase 5 (docs/piano-fase-5-dock.md T0): `why` records the desktop target.
+  { re: /^components\/dock\/ArtifactsPanel/, d: 'prune', why: 'artifact tab: pruned copy → ui/src/dock/ArtifactsPanel.tsx (token/project/agent/toolLedger props dropped: no callers in the kept copy, verified by grep)' },
+  // Orphan verified by grep in the vendor tree: nothing imports ToolResultsPanel, and the kept
+  // ArtifactsPanel never renders its `toolLedgerEntries` prop (docs/piano-fase-5-dock.md T0).
+  { re: /^components\/dock\/ToolResultsPanel/, d: 'drop', why: 'orphan in the vendor: no importer (grep); the kept ArtifactsPanel never renders toolLedgerEntries' },
+  // Plan/sub-agent tabs are out of v1: pi emits no plan events and has no sub-agents
+  // (docs/ui-dock-feasibility.md). The Track B (side threads) panels stay `prune` until decision D-B.
+  { re: /^components\/dock\/(PlanDockPanel|TaskPlanManagerV4|SubagentPanel|SideThreadPanel)/, d: 'drop', why: 'plan/sub-agent/side-thread tabs out of v1: pi emits no plan events, has no sub-agents; side threads (Track B) not approved (D-B)' },
+  { re: /^hooks\/use-plan-dock-state/, d: 'drop', why: 'plan tab out of v1 (no plan events from pi)' },
+  { re: /^components\/chat\/SubagentCard/, d: 'drop', why: 'sub-agent tab out of v1' },
+  { re: /^lib\/subagent\/panel-context/, d: 'drop', why: 'sub-agent tab out of v1' },
+  // Auth / Knowledge Hub / projects dependencies: the chat-files sections cover the desktop case
+  // (dead props once the desktop ArtifactsPanel copy stops accepting them).
+  { re: /^components\/(dock\/(AgentFilesSection|ProjectFilesSection)|projects\/(DocumentsSection|project-ui))/, d: 'drop', why: 'auth/projects dependency: chat-files sections cover the desktop use case (dead props in the kept copy)' },
+  { re: /^components\/dock\/StreamingContentPreview/, d: 'prune', why: 'artifact tab preview pane: pruned copy → ui/src/dock/StreamingContentPreview.tsx (imports unchanged: local api-shim/reducer/types)' },
+  { re: /^components\/chat\/KhubPdfViewer/, d: 'prune', why: 'file tab preview: ported → ui/src/dock/FilePreview.tsx (local pdfjs worker instead of unpkg CDN; AION api deps replaced by the files port)' },
   { re: /^components\/chat\/PiiReviewArtifactBlock/, d: 'drop', why: 'PII review is a server feature' },
   { re: /^lib\/api\/(research|project-memory|query-memory|user-memory|plan-execution|telegram|whatsapp|api-keys|feature-errors)/, d: 'drop', why: 'API of a dropped feature' },
   { re: /^hooks\/use-plan-execution-/, d: 'drop', why: 'plan execution needs the server orchestrator (re-evaluate with the Plan tab)' },

@@ -1109,44 +1109,6 @@
     },
     "no_profiles_title": "No agents available",
     "no_profiles_body": "Your account has no agents assigned yet. Contact your administrator to get access.",
-    "subagent": {
-      "label": "Sub-agent",
-      "unknown_agent": "agent",
-      "starting": "Starting sub-agent…",
-      "running_step": "Running {{name}}…",
-      "steps": "{{count}} steps",
-      "activity": "Activity",
-      "earlier_steps": "…and {{count}} earlier steps",
-      "result": "Result",
-      "files": "Files produced",
-      "open_transcript": "Open transcript",
-      "show_brief": "Show instructions sent",
-      "hide_brief": "Hide instructions",
-      "transcript_aria": "Sub-agent origin",
-      "back_to_parent": "Back to “{{title}}”",
-      "read_only_banner": "Transcript of sub-agent {{profile}} (read-only)",
-      "status": {
-        "running": "Running",
-        "done": "Done",
-        "error": "Error",
-        "denied": "Not allowed",
-        "timeout": "Timed out",
-        "cancelled": "Stopped"
-      },
-      "panel": {
-        "tab": "Sub-agent",
-        "aria": "Sub-agent transcript: {{name}}",
-        "open_full": "Open full page",
-        "brief": "Instructions from the main agent",
-        "brief_more": "Show all",
-        "brief_less": "Show less",
-        "loading": "Loading transcript…",
-        "working": "Working…",
-        "empty": "No answer recorded for this run.",
-        "error": "Could not load the transcript: {{msg}}",
-        "read_only": "Read-only · written by the main agent"
-      }
-    },
     "pending_first_turn": "Preparing the chat and connecting the tools…",
     "elicitation": {
       "heading": "{{server}} asks for your permission",
@@ -1320,8 +1282,6 @@
     "email": "Email"
   },
   "artifacts": {
-    "title": "Files",
-    "no_artifacts": "No files or artifacts generated in this session.",
     "empty_folder": "No files in this folder.",
     "source": {
       "live": "streaming",
@@ -1339,24 +1299,7 @@
     "uploads_hint": "Files you attached to the chat",
     "output": "Output",
     "output_hint": "Files the agent produced for you: Word, Excel, PDF, images…",
-    "tool_results_folder": "Tool results (offload)",
-    "refresh": "Refresh",
-    "tool_results": {
-      "title": "Tool activity",
-      "col_tool": "Tool",
-      "col_target": "Target",
-      "col_size": "Size",
-      "view": "View",
-      "hint": "Select View on a row to read the offloaded tool response.",
-      "loading": "Loading tool output…",
-      "empty_file": "File is empty.",
-      "inline_only": "This call was kept inline in context (below offload threshold) — no separate file was saved."
-    },
-    "project_files": "Project files",
-    "agent_files": "Agent files",
-    "agent_files_hint": "Knowledge documents of the agent, uploaded by an administrator. Read-only.",
-    "project_files_upload": "Upload",
-    "project_files_empty_owner": "No project documents. Drop files here or click Upload."
+    "refresh": "Refresh"
   },
   "research": {
     "title": "Research",
@@ -1773,7 +1716,19 @@
     "empty": "No document selected."
   },
   "dock": {
-    "none_hint": "Select a tab (Plan / Artifacts / Agent DB / Memory / Prompt)."
+    "none_hint": "Select a tab (Artifacts, File).",
+    "tab_artifacts": "Artifacts",
+    "tab_file": "File",
+    "close": "Close panel",
+    "file_unavailable": "File not stored on disk yet: preview and download come with local file storage.",
+    "file": {
+      "prev_page": "Previous page",
+      "next_page": "Next page",
+      "page_number": "Page number",
+      "zoom_in": "Zoom in (Ctrl +)",
+      "zoom_out": "Zoom out (Ctrl −)",
+      "zoom_reset": "Reset zoom (Ctrl 0)"
+    }
   },
   "prompt_debug": {
     "title": "Prompt",

@@ -46,6 +46,11 @@ type Props = {
   : never;
   formatTextWithCitations?: (text: string, messageId?: string) => string;
   messageId?: string;
+  /**
+   * Desktop addition (Phase 5, docs/piano-fase-5-dock.md T4): clicking a generated-file card opens
+   * the file in the right dock's file tab. Threaded from `ChatView` (dockState.openFilePreview).
+   */
+  onOpenFile?: (conversationId: string, relativePath: string) => void;
 };
 
 export function TurnTimeline({
@@ -57,6 +62,7 @@ export function TurnTimeline({
   renderMarkdownLink,
   formatTextWithCitations = (t) => t,
   messageId,
+  onOpenFile,
 }: Props) {
   const t = useT();
   const displaySegments = coalesceTurnSegments(segments);
@@ -100,8 +106,13 @@ export function TurnTimeline({
                   <GeneratedFileCard
                     filename={seg.title || seg.savedPath || "document"}
                     downloadUrl={
-                      seg.savedPath && conversationId
+                      (seg.savedPath && conversationId
                         ? sessionDownloadUrl(conversationId, seg.savedPath)
+                        : undefined) ?? undefined
+                    }
+                    onOpen={
+                      seg.savedPath && conversationId && onOpenFile
+                        ? () => onOpenFile(conversationId, seg.savedPath as string)
                         : undefined
                     }
                   />
@@ -118,9 +129,9 @@ export function TurnTimeline({
                 code={seg.buffer}
                 savedPath={seg.savedPath}
                 downloadUrl={
-                  seg.savedPath && conversationId
+                  (seg.savedPath && conversationId
                     ? sessionDownloadUrl(conversationId, seg.savedPath)
-                    : undefined
+                    : undefined) ?? undefined
                 }
                 execution={seg.execution}
                 defaultOpen={!planCheck && !seg.savedPath}
@@ -325,8 +336,13 @@ export function TurnTimeline({
                 <GeneratedFileCard
                   filename={seg.title || seg.savedPath || "document"}
                   downloadUrl={
-                    seg.savedPath && conversationId
+                    (seg.savedPath && conversationId
                       ? sessionDownloadUrl(conversationId, seg.savedPath)
+                      : undefined) ?? undefined
+                  }
+                  onOpen={
+                    seg.savedPath && conversationId && onOpenFile
+                      ? () => onOpenFile(conversationId, seg.savedPath as string)
                       : undefined
                   }
                 />
@@ -344,9 +360,9 @@ export function TurnTimeline({
               code={seg.buffer}
               savedPath={seg.savedPath}
               downloadUrl={
-                seg.savedPath && conversationId
+                (seg.savedPath && conversationId
                   ? sessionDownloadUrl(conversationId, seg.savedPath)
-                  : undefined
+                  : undefined) ?? undefined
               }
               execution={seg.execution}
               defaultOpen={!planCheck && !seg.savedPath}

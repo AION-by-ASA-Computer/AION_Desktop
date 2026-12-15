@@ -1109,44 +1109,6 @@
     },
     "no_profiles_title": "Nessun agente disponibile",
     "no_profiles_body": "Il tuo account non ha ancora agenti assegnati. Contatta l'amministratore per ottenere l'accesso.",
-    "subagent": {
-      "label": "Sub-agent",
-      "unknown_agent": "agente",
-      "starting": "Avvio del sub-agent…",
-      "running_step": "Sta eseguendo {{name}}…",
-      "steps": "{{count}} passaggi",
-      "activity": "Attività",
-      "earlier_steps": "…e altri {{count}} passaggi precedenti",
-      "result": "Risultato",
-      "files": "File prodotti",
-      "open_transcript": "Apri trascrizione",
-      "show_brief": "Mostra istruzioni inviate",
-      "hide_brief": "Nascondi istruzioni",
-      "transcript_aria": "Origine del sub-agent",
-      "back_to_parent": "Torna a «{{title}}»",
-      "read_only_banner": "Trascrizione del sub-agent {{profile}} (sola lettura)",
-      "status": {
-        "running": "In corso",
-        "done": "Completato",
-        "error": "Errore",
-        "denied": "Non consentito",
-        "timeout": "Tempo scaduto",
-        "cancelled": "Interrotto"
-      },
-      "panel": {
-        "tab": "Sub-agent",
-        "aria": "Trascrizione del sub-agent: {{name}}",
-        "open_full": "Apri a pagina intera",
-        "brief": "Istruzioni dall'agente principale",
-        "brief_more": "Mostra tutto",
-        "brief_less": "Mostra meno",
-        "loading": "Caricamento trascrizione…",
-        "working": "Al lavoro…",
-        "empty": "Nessuna risposta registrata per questa esecuzione.",
-        "error": "Impossibile caricare la trascrizione: {{msg}}",
-        "read_only": "Sola lettura · scritta dall'agente principale"
-      }
-    },
     "pending_first_turn": "Preparo la chat e collego gli strumenti…",
     "elicitation": {
       "heading": "{{server}} chiede la tua autorizzazione",
@@ -1320,8 +1282,6 @@
     "email": "Email"
   },
   "artifacts": {
-    "title": "File",
-    "no_artifacts": "Nessun file o artefatto generato in questa sessione.",
     "empty_folder": "Nessun file presente.",
     "source": {
       "live": "streaming",
@@ -1339,24 +1299,7 @@
     "uploads_hint": "I file che hai allegato alla chat",
     "output": "Output",
     "output_hint": "I file prodotti dall'agente per te: Word, Excel, PDF, immagini…",
-    "tool_results_folder": "Risultati tool (offload)",
-    "refresh": "Aggiorna",
-    "tool_results": {
-      "title": "Attività tool",
-      "col_tool": "Tool",
-      "col_target": "Target",
-      "col_size": "Dimensione",
-      "view": "Apri",
-      "hint": "Seleziona Apri su una riga per leggere la risposta offloaded del tool.",
-      "loading": "Caricamento output tool…",
-      "empty_file": "File vuoto.",
-      "inline_only": "Questa chiamata è rimasta inline nel contesto (sotto la soglia di offload) — nessun file separato salvato."
-    },
-    "project_files": "File di progetto",
-    "agent_files": "File dell'agente",
-    "agent_files_hint": "Documenti di conoscenza dell'agente, caricati dall'amministratore. Solo lettura.",
-    "project_files_upload": "Carica",
-    "project_files_empty_owner": "Nessun documento di progetto. Trascina qui i file o clicca Carica."
+    "refresh": "Aggiorna"
   },
   "research": {
     "title": "Ricerca",
@@ -1773,7 +1716,19 @@
     "empty": "Nessun documento selezionato."
   },
   "dock": {
-    "none_hint": "Seleziona una tab (Piano / Artefatti / Agent DB / Memoria / Prompt)."
+    "none_hint": "Seleziona una tab (Artifacts, File).",
+    "tab_artifacts": "Artifacts",
+    "tab_file": "File",
+    "close": "Chiudi pannello",
+    "file_unavailable": "File non ancora salvato su disco: anteprima e download arrivano con lo storage locale.",
+    "file": {
+      "prev_page": "Pagina precedente",
+      "next_page": "Pagina successiva",
+      "page_number": "Numero pagina",
+      "zoom_in": "Aumenta zoom (Ctrl +)",
+      "zoom_out": "Riduci zoom (Ctrl −)",
+      "zoom_reset": "Reimposta zoom (Ctrl 0)"
+    }
   },
   "prompt_debug": {
     "title": "Prompt",

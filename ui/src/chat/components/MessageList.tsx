@@ -35,6 +35,8 @@ type Props = {
   onNavigateBranch: (conversationId: string) => void
   onRate: (messageId: string, rating: MessageRating | null) => void
   onRegenerate: () => void
+  /** Opens a generated file in the right dock (Phase 5; forwarded to the timelines). */
+  onOpenFile: (conversationId: string, relativePath: string) => void
 }
 
 /** Scroll container + message column. */
@@ -52,6 +54,7 @@ export function MessageList({
   onNavigateBranch,
   onRate,
   onRegenerate,
+  onOpenFile,
 }: Props) {
   const t = useT()
   const renderMarkdownLink = useMarkdownLink()
@@ -113,6 +116,7 @@ export function MessageList({
                   renderMarkdownLink={renderMarkdownLink}
                   onRate={onRate}
                   onRegenerate={onRegenerate}
+                  onOpenFile={onOpenFile}
                 />
               )}
             </div>
@@ -124,6 +128,7 @@ export function MessageList({
             conversationId={conversationId}
             toolsView={toolsView}
             renderMarkdownLink={renderMarkdownLink}
+            onOpenFile={onOpenFile}
           />
         ) : null}
         <div className="h-4 w-full shrink-0" aria-hidden="true" />

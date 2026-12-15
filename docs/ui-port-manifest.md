@@ -8,10 +8,10 @@
 | Disposizione | File | Righe |
 | --- | ---: | ---: |
 | identical | 12 | 2664 |
-| prune | 105 | 26867 |
-| rewrite | 7 | 11105 |
-| drop | 15 | 3534 |
-| **da portare (senza drop)** | **124** | **40636** |
+| prune | 94 | 22500 |
+| rewrite | 6 | 11056 |
+| drop | 23 | 5522 |
+| **da portare (senza drop)** | **112** | **36220** |
 
 Le righe contano i file così come sono nel vendor: dopo la potatura il totale scende (stima 25–30k).
 
@@ -19,9 +19,8 @@ Le righe contano i file così come sono nel vendor: dopo la potatura il totale s
 
 Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compare qui non va implementato.
 
-- `lib/api/agent-documents.ts` (3): `AgentDocument`, `downloadAgentDocument`, `listAgentDocuments`
 - `lib/api/aion.ts` (59): `ChatExportEmptyError`, `ChatFolder`, `ChatFolderError`, `ChatHistoryArtifact`, `ChatHistoryMessage`, `ChatHistoryStep`, `ChatPrepareMcpError`, `ConversationHistoryResult`, `ConversationSummary`, `DEFAULT_LLM_PROVIDER`, `MessageBranchInfo`, `ProfileRow`, `SessionFileRow`, `SideThreadAnchor`, `SideThreadSummary`, `ToolLedgerEntry`, `VoiceTranscribeError`, `answerElicitation`, `baseUserHeaders`, `chatStop`, `consumeChatStream`, `createChatFolder`, `createSideThread`, `deleteChatFolder`, `deleteConversation`, `drainSessionEventsLoop`, `exportConversationPdf`, `fetchActiveStreamConversations`, `fetchConversationDetails`, `fetchConversationHistory`, `fetchKhubFileContent`, `fetchProfiles`, `fetchPromptSnapshots`, `fetchStreamStatus`, `fetchToolLedger`, `fetchVoiceStatus`, `forkConversation`, `getChatStreamReconnect`, `jsonHeaders`, `listChatFolders`, `listChatUiConversations`, `listSessionFilesSubdir`, `listSessionUploads`, `listSideThreads`, `moveConversationToFolder`, `openSessionEventsStream`, `patchMessageTimeline`, `postChatStream`, `rateMessage`, `saveAssistantMessage`, `saveChatMessage`, `sessionDownloadUrl`, `transcribeVoice`, `updateChatFolder`, `updateConversationMetadata`, `updateConversationProfile`, `updateConversationTitle`, `uploadSessionFileWithProgress`, `waitForChatPrepare`
-- `lib/api/projects.ts` (20): `PROJECTS_CHANGED_EVENT`, `Project`, `ProjectDocument`, `ProjectDocumentsList`, `ProjectsError`, `check`, `createProjectConversation`, `createProjectFolder`, `deleteProjectDocument`, `deleteProjectFolder`, `downloadProjectDocument`, `getProject`, `listProjectConversations`, `listProjectDocuments`, `listProjectFolders`, `listProjects`, `moveProjectConversation`, `renameProjectFolder`, `retryProjectDocument`, `uploadProjectDocument`
+- `lib/api/projects.ts` (11): `PROJECTS_CHANGED_EVENT`, `Project`, `ProjectsError`, `createProjectConversation`, `createProjectFolder`, `deleteProjectFolder`, `listProjectConversations`, `listProjectFolders`, `listProjects`, `moveProjectConversation`, `renameProjectFolder`
 - `lib/api/user-preferences.ts` (6): `fetchCurrentUser`, `readDefaultProfileSlug`, `readStoredDefaultProfileSlug`, `resolveDefaultProfileSlug`, `syncDefaultProfileSlug`, `writeStoredDefaultProfileSlug`
 
 ## File
@@ -47,7 +46,7 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `components/chat/ElicitationCard.tsx` | 226 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
 | `components/chat/ExportChatDialog.tsx` | 163 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/ThreadSidebar.tsx` |
 | `components/chat/GeneratedFileCard.tsx` | 237 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
-| `components/chat/KhubPdfViewer.tsx` | 249 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
+| `components/chat/KhubPdfViewer.tsx` | 249 | prune | file tab preview: ported → ui/src/dock/FilePreview.tsx (local pdfjs worker instead of unpkg CDN; AION api deps replaced by the files port) | `components/chat/ChatWorkspace.tsx` |
 | `components/chat/MarkdownCodeBlock.tsx` | 144 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `lib/markdown/markdownCodeComponents.tsx` |
 | `components/chat/MermaidBlock.tsx` | 323 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `lib/markdown/markdownCodeComponents.tsx` |
 | `components/chat/MessageActions.tsx` | 207 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
@@ -57,19 +56,18 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `components/chat/ShimmerText.tsx` | 32 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/StatusProgressCard.tsx` |
 | `components/chat/side-thread/SelectionThreadPopover.tsx` | 78 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
 | `components/chat/StatusProgressCard.tsx` | 39 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
-| `components/chat/SubagentCard.tsx` | 431 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
+| `components/chat/SubagentCard.tsx` | 431 | drop | sub-agent tab out of v1 | `components/chat/TurnTimeline.tsx` |
 | `components/chat/TurnTimeline.tsx` | 481 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
 | `components/chat/VoiceInputButton.tsx` | 98 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
 | `components/chat/WebResearchViews.tsx` | 475 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
-| `components/dock/AgentFilesSection.tsx` | 177 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
-| `components/dock/ArtifactsPanel.tsx` | 591 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/projects/DocumentsSection.tsx` |
-| `components/dock/PlanDockPanel.tsx` | 99 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/plan/PlanPanel.tsx` |
-| `components/dock/ProjectFilesSection.tsx` | 408 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
+| `components/dock/AgentFilesSection.tsx` | 177 | drop | auth/projects dependency: chat-files sections cover the desktop use case (dead props in the kept copy) | `components/chat/ChatWorkspace.tsx` |
+| `components/dock/ArtifactsPanel.tsx` | 591 | prune | artifact tab: pruned copy → ui/src/dock/ArtifactsPanel.tsx (token/project/agent/toolLedger props dropped: no callers in the kept copy, verified by grep) | `components/chat/ChatWorkspace.tsx` |
+| `components/dock/PlanDockPanel.tsx` | 99 | drop | plan/sub-agent/side-thread tabs out of v1: pi emits no plan events, has no sub-agents; side threads (Track B) not approved (D-B) | `components/plan/PlanPanel.tsx` |
+| `components/dock/ProjectFilesSection.tsx` | 408 | drop | auth/projects dependency: chat-files sections cover the desktop use case (dead props in the kept copy) | `components/chat/ChatWorkspace.tsx` |
 | `components/dock/PromptDebugPanel.tsx` | 371 | drop | prompt debug is not in v1 | `components/chat/ChatWorkspace.tsx` |
-| `components/dock/SideThreadPanel.tsx` | 338 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
-| `components/dock/StreamingContentPreview.tsx` | 56 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/dock/ArtifactsPanel.tsx` |
-| `components/dock/SubagentPanel.tsx` | 287 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
-| `components/dock/TaskPlanManagerV4.jsx` | 1785 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/dock/PlanDockPanel.tsx` |
+| `components/dock/SideThreadPanel.tsx` | 338 | drop | plan/sub-agent/side-thread tabs out of v1: pi emits no plan events, has no sub-agents; side threads (Track B) not approved (D-B) | `components/chat/ChatWorkspace.tsx` |
+| `components/dock/StreamingContentPreview.tsx` | 56 | prune | artifact tab preview pane: pruned copy → ui/src/dock/StreamingContentPreview.tsx (imports unchanged: local api-shim/reducer/types) | `components/dock/ArtifactsPanel.tsx` |
+| `components/dock/SubagentPanel.tsx` | 287 | drop | plan/sub-agent/side-thread tabs out of v1: pi emits no plan events, has no sub-agents; side threads (Track B) not approved (D-B) | `components/chat/ChatWorkspace.tsx` |
 | `components/layout/AppShell.tsx` | 209 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/MainShell.tsx` |
 | `components/layout/CapabilitiesChip.tsx` | 95 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ContextBudgetBar.tsx` |
 | `components/layout/ChatHeader.tsx` | 206 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `(entry)` |
@@ -84,18 +82,15 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `components/plan/PlanPanel.tsx` | 291 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
 | `components/plan/TaskActivityFeed.tsx` | 227 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/plan/TaskChatView.tsx` |
 | `components/plan/TaskChatView.tsx` | 247 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
-| `components/projects/DocumentsSection.tsx` | 443 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/dock/AgentFilesSection.tsx` |
-| `components/projects/project-ui.tsx` | 151 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/projects/DocumentsSection.tsx` |
 | `components/research/DeepResearchPanel.tsx` | 977 | drop | dock panel / page without pi support (memory, research) or server-only (auth, integrations) | `components/chat/ChatWorkspace.tsx` |
-| `components/ui/ErrorBoundary.tsx` | 47 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/SubagentCard.tsx` |
+| `components/ui/ErrorBoundary.tsx` | 47 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
 | `components/ui/logo.tsx` | 125 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/brand/ChatBrand.tsx` |
 | `components/ui/Switch.tsx` | 64 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ExportChatDialog.tsx` |
 | `hooks/use-pending-session-uploads.ts` | 192 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `lib/chat/pending-first-message.ts` |
-| `hooks/use-plan-dock-state.ts` | 215 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
+| `hooks/use-plan-dock-state.ts` | 215 | drop | plan tab out of v1 (no plan events from pi) | `components/chat/ChatWorkspace.tsx` |
 | `hooks/use-plan-execution-progress.ts` | 245 | drop | plan execution needs the server orchestrator (re-evaluate with the Plan tab) | `components/chat/ChatWorkspace.tsx` |
 | `hooks/use-plan-execution-rehydrate.ts` | 159 | drop | plan execution needs the server orchestrator (re-evaluate with the Plan tab) | `components/chat/ChatWorkspace.tsx` |
 | `hooks/use-voice-dictation.ts` | 195 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/VoiceInputButton.tsx` |
-| `lib/api/agent-documents.ts` | 49 | rewrite | HTTP client: replaced by the `@/data/*` ports | `components/dock/AgentFilesSection.tsx` |
 | `lib/api/aion.ts` | 1547 | rewrite | HTTP client: replaced by the `@/data/*` ports | `lib/runtime/runtime-settings-store.ts` |
 | `lib/api/plan-execution.ts` | 293 | drop | API of a dropped feature | `lib/plan-execution-view.ts` |
 | `lib/api/project-memory.ts` | 190 | drop | API of a dropped feature | `components/chat/ChatWorkspace.tsx` |
@@ -162,7 +157,7 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `lib/sse/webToolParse.ts` | 344 | identical | pure reducer/types: the contract with every renderer | `components/chat/CompactTurnActivity.tsx` |
 | `lib/stream-activity.ts` | 156 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/ThreadSidebar.tsx` |
 | `lib/stream-recovery.ts` | 60 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
-| `lib/subagent/panel-context.ts` | 33 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/SubagentCard.tsx` |
+| `lib/subagent/panel-context.ts` | 33 | drop | sub-agent tab out of v1 | `components/chat/ChatWorkspace.tsx` |
 | `lib/theme/chat-theme.ts` | 46 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/SidebarProfileMenu.tsx` |
 | `lib/use-conversation-transcript.ts` | 97 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
 | `lib/uuid.ts` | 24 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `lib/shell/use-conversation-threads.ts` |

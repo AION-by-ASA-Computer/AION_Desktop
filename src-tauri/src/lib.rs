@@ -7,6 +7,7 @@
 
 mod pi;
 mod secrets;
+mod store;
 
 use tauri::Manager;
 
@@ -28,6 +29,12 @@ pub fn run() {
       // Start pi at launch so the UI can talk to it right away (phase 0: one process for
       // the whole app). A start failure is kept in the state and reported by `pi_send`.
       app.manage(pi::PiState::start(app.handle()));
+
+      // Open the conversation index (`index.db`) in the app data folder; like pi, an open failure
+      // is kept in the state and reported by every store command instead of aborting the app.
+      let data_dir = app.path().app_data_dir()?;
+      std::fs::create_dir_all(&data_dir)?;
+      app.manage(store::IndexState::open(&data_dir.join("index.db")));
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
@@ -36,7 +43,23 @@ pub fn run() {
       pi::pi_restart,
       secrets::provider_keys_status,
       secrets::provider_key_set,
-      secrets::provider_key_delete
+      secrets::provider_key_delete,
+      store::commands::conv_list,
+      store::commands::conv_get,
+      store::commands::conv_rename,
+      store::commands::conv_update_metadata,
+      store::commands::conv_set_profile,
+      store::commands::conv_delete,
+      store::commands::conv_history,
+      store::commands::conv_upsert_message,
+      store::commands::conv_delete_message,
+      store::commands::conv_patch_timeline,
+      store::commands::conv_fork,
+      store::commands::folder_list,
+      store::commands::folder_create,
+      store::commands::folder_update,
+      store::commands::folder_delete,
+      store::commands::folder_move
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")

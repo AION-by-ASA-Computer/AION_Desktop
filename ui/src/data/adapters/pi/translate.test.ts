@@ -7,6 +7,7 @@
  * (segments) is what the timeline renders.
  */
 import { describe, expect, it } from 'vitest'
+import fixture from './__fixtures__/write-edit-run.json'
 import { newTurn, reduceChunk } from '@/domain/sse/reducer'
 import type { ChatChunk } from '@/domain/sse/types'
 import type { PiRecord } from './client'
@@ -201,3 +202,101 @@ describe('Translator.answer / expire (cards closed from the UI side)', () => {
     expect(t.answer('gone', 'ALLOW:confirm')).toBeNull()
   })
 })
+
+/**
+ * Phase 5, Traccia A / T3: successful pi `write`/`edit` calls must become timeline artifacts
+ * (docs/piano-fase-5-dock.md). pi's write/edit `execute()` ignores `_onUpdate` (verified against
+ * the pinned binary), so the translator emits start+content+end together at tool_execution_end —
+ * these tests pin exactly that contract, including "no artifact for failed tools".
+ */
+describe('write/edit artifact synthesis (dock, Phase 5)', () => {
+  const writeStart: PiRecord = {
+    type: 'tool_execution_start',
+    toolCallId: 'w1',
+    toolName: 'write',
+    args: { path: 'hello.md', content: '# Hello\n' },
+  }
+  const writeEnd = (isError = false): PiRecord => ({
+    type: 'tool_execution_end',
+    toolCallId: 'w1',
+    toolName: 'write',
+    isError,
+    result: { content: [{ type: 'text', text: isError ? 'ENOENT: no such file' : 'Successfully wrote 8 bytes to hello.md' }] },
+  })
+
+  /** Scenario: a successful `write` produces one completed artifact with a workspace path. */
+  it('synthesizes a completed artifact after a successful write', () => {
+    const { chunks, state } = run([assistantStart, writeStart, writeEnd()])
+    // message_start(assistant) opens an agent step, then the two tool events, then the artifact triple.
+    expect(chunks.map((c) => c.type)).toEqual([
+      'llm_step',
+      'tool_event',
+      'tool_event',
+      'artifact_start',
+      'artifact_content',
+      'artifact_end',
+    ])
+    expect(chunks[3]).toMatchObject({ artifact: { identifier: 'w1', title: 'hello.md', type: 'md' } })
+    expect(chunks[4]).toMatchObject({ artifact_id: 'w1', content: '# Hello\n' })
+    expect(chunks[5]).toMatchObject({ artifact: { identifier: 'w1', path: 'workspace/hello.md', version: 1 } })
+    const seg = state.segments.find((s) => s.kind === 'artifact')
+    expect(seg).toMatchObject({ id: 'w1', savedPath: 'workspace/hello.md', buffer: '# Hello\n' })
+  })
+
+  /** Scenario: the tool fails — no artifact may leak into the timeline (acceptance of T3). */
+  it('emits no artifact when the write fails', () => {
+    const { chunks, state } = run([assistantStart, writeStart, writeEnd(true)])
+    expect(chunks.some((c) => c.type.startsWith('artifact'))).toBe(false)
+    expect(state.segments.some((s) => s.kind === 'artifact')).toBe(false)
+  })
+
+  /** Scenario: `edit` has no content in args — the artifact is born path-only (Phase 6 serves bytes). */
+  it('synthesizes a path-only artifact for a successful edit', () => {
+    const { chunks } = run([
+      assistantStart,
+      { type: 'tool_execution_start', toolCallId: 'e1', toolName: 'edit', args: { path: 'notes/a.md', edits: [] } },
+      { type: 'tool_execution_end', toolCallId: 'e1', toolName: 'edit', isError: false, result: { content: [{ type: 'text', text: 'ok' }] } },
+    ])
+    expect(chunks.some((c) => c.type === 'artifact_content')).toBe(false)
+    const start = chunks.find((c) => c.type === 'artifact_start')! as { artifact?: Record<string, unknown> }
+    const end = chunks.find((c) => c.type === 'artifact_end')! as { artifact?: Record<string, unknown> }
+    expect(start.artifact?.path).toBeUndefined()
+    expect(start.artifact?.title).toBe('a.md')
+    expect(end.artifact).toMatchObject({ path: 'workspace/notes/a.md' })
+  })
+
+  /** Scenario: absolute or traversal paths never become artifacts (files-port contract). */
+  it('drops artifacts for absolute or ..-traversing paths', () => {
+    for (const path of ['/etc/passwd', '../../outside.md', 'a/../../b.md']) {
+      const { chunks } = run([
+        assistantStart,
+        { type: 'tool_execution_start', toolCallId: 'x', toolName: 'write', args: { path, content: 'x' } },
+        { type: 'tool_execution_end', toolCallId: 'x', toolName: 'write', isError: false, result: { content: [] } },
+      ])
+      expect(chunks.some((c) => c.type === 'artifact_start')).toBe(false)
+    }
+  })
+
+  /**
+   * Scenario: playback of the recorded write+edit run (fixture) — two tool cards and one artifact
+   * per successful call, both pointing at the same normalized workspace path.
+   */
+  it('plays the write+edit fixture end to end', () => {
+    const { chunks, state } = run(fixture.records as unknown as PiRecord[])
+    expect(settledOf(chunks)).toBe(true)
+    expect(chunks.filter((c) => c.type === 'artifact_start')).toHaveLength(2)
+    const paths = chunks
+      .filter((c) => c.type === 'artifact_end')
+      .map((c) => (c as { artifact?: { path?: string } }).artifact?.path)
+    expect(paths).toEqual(['workspace/hello.md', 'workspace/hello.md'])
+    const tools = state.segments.filter((s) => s.kind === 'tool')
+    expect(tools.map((s) => (s as { name: string }).name)).toEqual(['write', 'edit'])
+    expect(state.segments.filter((s) => s.kind === 'artifact')).toHaveLength(2)
+    // Both assistant messages contribute their text to the turn (reducer concatenates segments).
+    expect(state.assistantContent).toBe('Creo il file.Fatto: hello.md scritto e corretto.')
+  })
+})
+
+function settledOf(chunks: ChatChunk[]): boolean {
+  return chunks.some((c) => c.type === 'final')
+}

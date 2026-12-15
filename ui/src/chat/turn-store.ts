@@ -17,7 +17,7 @@ import { useSyncExternalStore } from 'react'
 
 import type { ChatPort, RunTurnInput } from '@/data/chat'
 import { newTurn, reduceChunk } from '@/domain/sse/reducer'
-import type { TurnState } from '@/domain/sse/types'
+import type { ChatChunk, TurnState } from '@/domain/sse/types'
 import { markConversationStreaming } from '@/lib/stream-activity'
 
 /** A turn tracked by the store. */
@@ -106,10 +106,13 @@ function patch(conversationId: string, change: Partial<TurnRecord>): void {
  * wants to chain a follow-up).
  *
  * @param input everything `ChatPort.runTurn` needs; `userMessageId`/`assistantMessageId` must be set
+ * @param onChunk optional observer called with every chunk before it is reduced (the chat's
+ *   `useDockState.notifyArtifactActivity` uses it for the dock auto-open gate, Phase 5)
  */
 export async function runStoredTurn(
   chat: ChatPort,
   input: RunTurnInput & { userMessageId: string; assistantMessageId: string },
+  onChunk?: (chunk: ChatChunk) => void,
 ): Promise<void> {
   const { conversationId } = input
   // The record starts before the first chunk so the view shows the user bubble at once. If a turn
@@ -131,6 +134,8 @@ export async function runStoredTurn(
   emit()
   try {
     for await (const chunk of chat.runTurn(input)) {
+      // Observe first: the dock gate must see the chunk even if the record was already released.
+      onChunk?.(chunk)
       const rec = records.get(conversationId)
       if (!rec) continue
       // Reduce here (not in the view) so the state is complete whoever is watching.

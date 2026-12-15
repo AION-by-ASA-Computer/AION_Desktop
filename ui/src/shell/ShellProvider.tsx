@@ -16,6 +16,7 @@ import {
 } from './shell-context'
 import { SIDEBAR_OPEN_KEY, initialSidebarOpen } from './sidebar-open'
 import { useConversationThreads } from './use-conversation-threads'
+import type { DockTab } from '@/lib/layout/dock-tab'
 
 /** Remember the user's choice; storage failures only lose the memory. */
 function persistSidebarOpen(open: boolean): void {
@@ -32,8 +33,12 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [header, setHeader] = useState<ReactNode>(null)
   const [dock, setDock] = useState<ReactNode>(null)
   const [dockOpen, setDockOpen] = useState(false)
+  // Active dock tab: only written through setDockTab (the chat's useDockState), so `dockOpen` and
+  // the tab never drift apart (docs/piano-fase-5-dock.md).
+  const [dockTab, setDockTabState] = useState<DockTab>('none')
   const [sidebarOpen, setSidebarOpenState] = useState<boolean>(initialSidebarOpen)
   const dockCloseRef = useRef<(() => void) | null>(null)
+  const dockToggleRef = useRef<(() => void) | null>(null)
 
   const setDockCloseHandler = useCallback((handler: (() => void) | null) => {
     dockCloseRef.current = handler
@@ -41,11 +46,25 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const invokeDockClose = useCallback(() => {
     dockCloseRef.current?.()
   }, [])
+  const setDockToggleHandler = useCallback((handler: (() => void) | null) => {
+    dockToggleRef.current = handler
+  }, [])
+  const invokeDockToggle = useCallback(() => {
+    dockToggleRef.current?.()
+  }, [])
+
+  const setDockTab = useCallback((tab: DockTab) => {
+    setDockTabState(tab)
+    // The tab is the source of truth for openness: any tab opens the dock, 'none' closes it.
+    setDockOpen(tab !== 'none')
+  }, [])
 
   const clearChrome = useCallback(() => {
     setHeader(null)
     setDock(null)
     setDockOpen(false)
+    // Leaving the chat screen: the dock reverts to the closed default until a chat fills it again.
+    setDockTabState('none')
   }, [])
 
   const setSidebarOpen = useCallback((open: boolean) => {
@@ -67,16 +86,19 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       setHeader,
       setDock,
       setDockOpen,
+      setDockTab,
       clearChrome,
       toggleSidebar,
       closeSidebar,
       setSidebarOpen,
       setDockCloseHandler,
       invokeDockClose,
+      setDockToggleHandler,
+      invokeDockToggle,
     }),
-    [threads, clearChrome, toggleSidebar, closeSidebar, setSidebarOpen, setDockCloseHandler, invokeDockClose],
+    [threads, clearChrome, toggleSidebar, closeSidebar, setSidebarOpen, setDockCloseHandler, invokeDockClose, setDockTab, setDockToggleHandler, invokeDockToggle],
   )
-  const chrome = useMemo<ShellChromeState>(() => ({ header, dock, dockOpen }), [header, dock, dockOpen])
+  const chrome = useMemo<ShellChromeState>(() => ({ header, dock, dockOpen, dockTab }), [header, dock, dockOpen, dockTab])
 
   return (
     <ShellActionsContext.Provider value={actions}>

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef } from 'react'
 
 import { releaseTurn, runStoredTurn, stopStoredTurn, useTurn, type TurnRecord } from '@/chat/turn-store'
 import type { RunTurnInput } from '@/data/chat'
+import type { ChatChunk } from '@/domain/sse/types'
 import { useData } from '@/data/data-context'
 import { randomUUID } from '@/lib/uuid'
 
@@ -25,8 +26,9 @@ export type ChatTurnApi = {
   turn: TurnRecord | undefined
   /** True while the turn is running. */
   streaming: boolean
-  /** Start a turn in `conversationId` (override for a freshly forked chat). */
-  send: (input: SendTurnInput, conversationId?: string) => Promise<void>
+  /** Start a turn in `conversationId` (override for a freshly forked chat). `onChunk` observes
+   * every emitted chunk before it is reduced (dock auto-open gate, Phase 5). */
+  send: (input: SendTurnInput, conversationId?: string, onChunk?: (chunk: ChatChunk) => void) => Promise<void>
   /** Stop the running turn. */
   stop: () => Promise<void>
 }
@@ -60,13 +62,17 @@ export function useChatTurn(
   }, [turn])
 
   const send = useCallback(
-    async (input: SendTurnInput, targetConversationId?: string) => {
-      await runStoredTurn(chat, {
-        ...input,
-        conversationId: targetConversationId ?? conversationId,
-        userMessageId: input.userMessageId ?? randomUUID(),
-        assistantMessageId: randomUUID(),
-      })
+    async (input: SendTurnInput, targetConversationId?: string, onChunk?: (chunk: ChatChunk) => void) => {
+      await runStoredTurn(
+        chat,
+        {
+          ...input,
+          conversationId: targetConversationId ?? conversationId,
+          userMessageId: input.userMessageId ?? randomUUID(),
+          assistantMessageId: randomUUID(),
+        },
+        onChunk,
+      )
     },
     [chat, conversationId],
   )

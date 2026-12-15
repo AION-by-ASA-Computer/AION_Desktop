@@ -46,12 +46,16 @@ export function toTurnAttachments(items: PendingAttachment[]): {
 } {
   const ready = items.filter((i) => i.status === 'done' && i.data)
   return {
-    // `inline/<id>/<name>` is a stable unique key: the bytes are not stored as a file.
+    // `uploads/<id>/<name>` is the dock-facing key: the files port lists `uploads/` rows by that
+    // path (docs/piano-fase-5-dock.md T2). The bytes are not stored on disk yet — the memory files
+    // adapter keeps them for the session, Phase 6 moves them to the Tauri files folder.
     attachments: ready.map((i) => ({
-      relative_path: `inline/${i.id}/${i.file.name}`,
+      relative_path: `uploads/${i.id}/${i.file.name}`,
       original_name: i.file.name,
       mime: i.file.type,
     })),
+    // Index-aligned with `attachments`: the chat adapter uses this to mirror bytes into the files
+    // port by the same index (see `createPiChat`).
     images: ready.map((i) => ({ data: i.data as string, mimeType: i.file.type })),
   }
 }

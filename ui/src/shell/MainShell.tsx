@@ -53,8 +53,8 @@ function MainShellInner({ children }: { children: ReactNode }) {
       conversationId={onChat ? actions.currentId : undefined}
       isSidebarOpen={sidebarOpen}
       onToggleSidebar={actions.toggleSidebar}
-      dockTab={chrome.dockOpen ? 'plan' : 'none'}
-      onToggleDock={onChat ? () => actions.setDockOpen(!chrome.dockOpen) : undefined}
+      dockTab={onChat ? chrome.dockTab : 'none'}
+      onToggleDock={onChat ? () => actions.invokeDockToggle() : undefined}
       title={onChat ? chatTitle : sectionKey ? t(sectionKey) : null}
       onTitleChange={
         onChat && chatTitle !== null ? (next) => void actions.handleRenameConversation(actions.currentId, next) : undefined

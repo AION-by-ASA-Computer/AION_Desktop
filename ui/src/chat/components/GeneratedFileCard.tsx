@@ -2,7 +2,7 @@
  * Ported from AION_Agents chat-ui (`components/chat/GeneratedFileCard.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
  */
-import { useMemo } from "react";
+import { useMemo, type MouseEvent } from "react";
 import {
   Download,
   FileSpreadsheet,
@@ -139,11 +139,25 @@ export function GeneratedFileCard({
   filename,
   downloadUrl,
   className,
+  onOpen,
 }: {
   filename: string;
-  downloadUrl?: string;
+  downloadUrl?: string | null;
   className?: string;
+  /**
+   * Desktop addition (Phase 5, docs/piano-fase-5-dock.md T4): opens the file in the right dock's
+   * file tab. Intercepts the click (the plain download link stays for right-click/save).
+   */
+  onOpen?: () => void;
 }) {
+  const handleClick = (e: MouseEvent) => {
+    if (!onOpen) return
+    // The dock preview owns the click; only prevent the navigation when we handle it.
+    e.preventDefault()
+    e.stopPropagation()
+    onOpen()
+  }
+
   const cleanName = useMemo(() => {
     const raw = filename.replace(/\\/g, "/");
     return raw.split("/").pop() || filename;
@@ -213,6 +227,7 @@ export function GeneratedFileCard({
         target={canPreviewInBrowser ? "_blank" : undefined}
         rel="noopener noreferrer"
         download={!canPreviewInBrowser ? cleanName : undefined}
+        onClick={handleClick}
         className={cn(
           "group relative flex items-center justify-between gap-3.5 rounded-2xl border p-3.5 sm:p-4 shadow-2xs backdrop-blur-md transition-all duration-200 cursor-pointer hover:shadow-xs active:scale-[0.99] select-none",
           meta.cardClass,
@@ -226,8 +241,19 @@ export function GeneratedFileCard({
 
   return (
     <div
+      role={onOpen ? "button" : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+      onClick={onOpen ? handleClick : undefined}
+      onKeyDown={
+        onOpen
+          ? (e) => {
+              if (e.key === "Enter") onOpen()
+            }
+          : undefined
+      }
       className={cn(
         "group relative flex items-center justify-between gap-3.5 rounded-2xl border p-3.5 sm:p-4 shadow-2xs backdrop-blur-md transition-all duration-200",
+        onOpen && "cursor-pointer hover:shadow-xs active:scale-[0.99] select-none",
         meta.cardClass,
         className,
       )}

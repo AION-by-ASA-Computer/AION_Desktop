@@ -13,12 +13,13 @@
  * exchange from the stored transcript, but pi's own session keeps it in the model context.
  * Used by: `App` (route `/c/:id`, mounted with `key={id}` so each chat starts from clean state).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 
 import { ChatDragDrop } from '@/chat/components/ChatDragDrop'
 import { ChatEmptyState } from '@/chat/components/ChatEmptyState'
 import { Composer } from '@/chat/components/Composer'
 import { MessageList } from '@/chat/components/MessageList'
+import { setSessionDownloadUrlResolver } from '@/chat/api-shim'
 import type { ChatMessage } from '@/chat/lib/chat-message'
 import { thinkingLevelFor } from '@/chat/lib/composer-settings'
 import { useChatTurn } from '@/chat/useChatTurn'
@@ -28,6 +29,9 @@ import { useConversation } from '@/chat/useConversation'
 import { buildFeed } from '@/chat/lib/build-feed'
 import { getTurnMeta } from '@/chat/turn-store'
 import { useData } from '@/data/data-context'
+import { DockShell } from '@/dock/DockShell'
+import { dockArtifactItems } from '@/dock/dock-artifacts'
+import { useDockState } from '@/dock/useDockState'
 import type { ModelOption, ProfileRow } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { toggleMessageRating, type MessageRating } from '@/lib/message-feedback'
@@ -42,8 +46,8 @@ const SIDEBAR_REFRESH_DELAY_MS = 400
 export function ChatView({ conversationId }: { conversationId: string }) {
   const t = useT()
   const router = useRouter()
-  const { conversations, models: modelsPort, profiles: profilesPort, identity } = useData()
-  const { refreshThreads } = useShellActions()
+  const { conversations, models: modelsPort, profiles: profilesPort, identity, files } = useData()
+  const { refreshThreads, setDock, setDockCloseHandler, setDockToggleHandler, clearChrome } = useShellActions()
 
   const convo = useConversation(conversationId)
   const { settings, update: updateSettings } = useComposerSettings(conversationId, convo.conversation, convo.loading)
@@ -78,8 +82,40 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     refreshThreads()
   })
   const { turn, streaming, send, stop } = turnApi
-
   const feed = useMemo(() => buildFeed(convo.messages, turn, getTurnMeta), [convo.messages, turn])
+
+  // Right dock state machine (Phase 5, Traccia A): tabs, file preview, auto-open gate, file list.
+  const dockState = useDockState(conversationId)
+  // Artifact rows derive from the same timelines the transcript renders (single source of truth).
+  const dockArtifacts = useMemo(() => dockArtifactItems(feed.messages, feed.live), [feed])
+
+  // Fill the shell dock slot and register the header toggle / close handlers. Layout effect so the
+  // chrome is painted before the first frame (no flash of a closed dock when opening a chat).
+  // No cleanup here: resetting the chrome on every refill would close the dock and re-trigger this
+  // effect in a loop; the reset lives in the unmount-only effect below.
+  useLayoutEffect(() => {
+    setDock(<DockShell state={dockState} artifacts={dockArtifacts} conversationId={conversationId} />)
+    setDockCloseHandler(dockState.closeDock)
+    setDockToggleHandler(dockState.toggleDock)
+  }, [dockState, dockArtifacts, conversationId, setDock, setDockCloseHandler, setDockToggleHandler])
+
+  // Leaving the chat (or switching conversation, since ChatView is keyed by id): drop the panel and
+  // the handlers so the shell header falls back to its default.
+  useLayoutEffect(
+    () => () => {
+      setDockCloseHandler(null)
+      setDockToggleHandler(null)
+      clearChrome()
+    },
+    [setDockCloseHandler, setDockToggleHandler, clearChrome],
+  )
+
+  // Generated-file links (Timeline cards) resolve through the files port; null until Phase 6 for
+  // workspace files (cards then render without a download link).
+  useEffect(() => {
+    setSessionDownloadUrlResolver((convId, relPath) => files.downloadUrl(convId, relPath))
+    return () => setSessionDownloadUrlResolver(null)
+  }, [files])
 
   /** Start a turn with the current model / thinking settings. */
   const startTurn = useCallback(
@@ -98,11 +134,13 @@ export function ChatView({ conversationId }: { conversationId: string }) {
           userMessageId: extra.userMessageId,
         },
         targetConversationId,
+        // Dock auto-open gate sees every chunk of this turn (docs/piano-fase-5-dock.md T1).
+        dockState.notifyArtifactActivity,
       )
       // The conversation row appears when the adapter stores the first message.
       window.setTimeout(refreshThreads, SIDEBAR_REFRESH_DELAY_MS)
     },
-    [send, settings, refreshThreads],
+    [send, settings, refreshThreads, dockState.notifyArtifactActivity],
   )
 
   const handleSend = useCallback(
@@ -247,6 +285,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
               onNavigateBranch={(id) => router.push(`/c/${id}`)}
               onRate={handleRate}
               onRegenerate={() => void handleRegenerate()}
+              // Clicking a generated-file card opens it in the dock's file tab (Phase 5).
+              onOpenFile={dockState.openFilePreview}
             />
             <div className="relative z-20 min-w-0 shrink-0 bg-transparent p-3 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4 sm:pb-6">
               <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col items-center">{composer}</div>

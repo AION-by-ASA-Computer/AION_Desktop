@@ -17,6 +17,7 @@ import { newTurn, reduceChunk, segmentsForPersist } from '@/domain/sse/reducer'
 import type { ChatChunk, TurnSegment, TurnState } from '@/domain/sse/types'
 import type { ChatPort, ElicitationAnswer, RunTurnInput } from '@/data/chat'
 import type { ConversationsPort } from '@/data/conversations'
+import type { MemoryFilesAdapter } from '@/data/adapters/store/files'
 import type { ModelsPort } from '@/data/models'
 import { t as defaultTranslate } from '@/i18n/i18n-store'
 import { createChannel } from './channel'
@@ -39,6 +40,12 @@ export interface PiChatDeps {
   translate?: (key: string, vars?: Record<string, string | number>) => string
   /** Id generator for messages the UI did not name itself. */
   newId?: () => string
+  /**
+   * Files adapter: when present, the turn's upload bytes are mirrored into it (`recordUpload`) so
+   * the right dock can list and preview them (docs/piano-fase-5-dock.md T2). `images[i]` pairs by
+   * index with `attachments[i]` (`toTurnAttachments` builds both from the same `ready` list).
+   */
+  files?: Pick<MemoryFilesAdapter, 'recordUpload'>
 }
 
 /** State of the one turn that may run at a time (pi processes a single prompt stream). */
@@ -59,9 +66,21 @@ function plainText(segments: TurnSegment[]): string {
     .join('\n\n')
 }
 
+/** Decode a base64 payload (no data-URL prefix) to bytes; returns null on malformed input. */
+function base64ToBytes(b64: string): Uint8Array | null {
+  try {
+    const bin = atob(b64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
+    return bytes
+  } catch {
+    return null
+  }
+}
+
 /** Create the `chat` port on top of pi. One instance per app (it owns the single-turn lock). */
 export function createPiChat(deps: PiChatDeps): ChatPort {
-  const { client, conversations, models } = deps
+  const { client, conversations, models, files } = deps
   const translate = deps.translate ?? defaultTranslate
   const newId = deps.newId ?? (() => crypto.randomUUID())
 
@@ -181,6 +200,16 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
           content: input.prompt,
           ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         })
+        // Mirror upload bytes into the files adapter (index-aligned with `images`) so the dock can
+        // preview/download them this session (docs/piano-fase-5-dock.md T2).
+        if (files && input.attachments?.length) {
+          input.attachments.forEach((ref, i) => {
+            const img = input.images?.[i]
+            if (!img) return
+            const bytes = base64ToBytes(img.data)
+            if (bytes) files.recordUpload(conversationId, ref, bytes)
+          })
+        }
         try {
           // pi holds one session: start a fresh one when the user moved to another conversation.
           if (piConversationId !== conversationId) {

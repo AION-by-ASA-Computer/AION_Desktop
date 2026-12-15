@@ -40,6 +40,8 @@ type StoredProps = {
   renderMarkdownLink: MarkdownLinkRenderer
   onRate: (messageId: string, rating: MessageRating | null) => void
   onRegenerate: () => void
+  /** Opens a generated file in the right dock's file tab (Phase 5). */
+  onOpenFile: (conversationId: string, relativePath: string) => void
 }
 
 /** Content + action row of a stored assistant message. */
@@ -53,6 +55,7 @@ export function AssistantMessage({
   renderMarkdownLink,
   onRate,
   onRegenerate,
+  onOpenFile,
 }: StoredProps) {
   const t = useT()
   const hasContent = Boolean(m.reasoning || m.steps?.length || m.artifacts?.length || m.content)
@@ -76,6 +79,7 @@ export function AssistantMessage({
               renderMarkdownLink={renderMarkdownLink}
               formatTextWithCitations={formatTextWithCitations}
               messageId={m.id}
+              onOpenFile={onOpenFile}
             />
           </div>
         ) : null}
@@ -88,7 +92,12 @@ export function AssistantMessage({
         {m.generatedFiles && m.generatedFiles.length > 0 ? (
           <div className="mt-3.5 mb-2 w-full max-w-xl space-y-2">
             {m.generatedFiles.map((f) => (
-              <GeneratedFileCard key={f.rp} filename={f.label} downloadUrl={sessionDownloadUrl(conversationId, f.rp)} />
+              <GeneratedFileCard
+                key={f.rp}
+                filename={f.label}
+                downloadUrl={sessionDownloadUrl(conversationId, f.rp)}
+                onOpen={() => onOpenFile(conversationId, f.rp)}
+              />
             ))}
           </div>
         ) : null}
@@ -136,10 +145,12 @@ type LiveProps = {
   conversationId: string
   toolsView: ToolsViewMode
   renderMarkdownLink: MarkdownLinkRenderer
+  /** Opens a generated file in the right dock's file tab (Phase 5). */
+  onOpenFile: (conversationId: string, relativePath: string) => void
 }
 
 /** The turn that is running (or just finished and not yet re-read from the store). */
-export function LiveAssistantTurn({ turn, conversationId, toolsView, renderMarkdownLink }: LiveProps) {
+export function LiveAssistantTurn({ turn, conversationId, toolsView, renderMarkdownLink, onOpenFile }: LiveProps) {
   const t = useT()
   const running = turn.status === 'running'
   const { state } = turn
@@ -166,6 +177,7 @@ export function LiveAssistantTurn({ turn, conversationId, toolsView, renderMarkd
         renderMarkdownLink={renderMarkdownLink}
         formatTextWithCitations={formatTextWithCitations}
         messageId={turn.assistantMessageId}
+        onOpenFile={onOpenFile}
       />
       {state.webSourceCards.length > 0 ? (
         <WebSourcesBar cards={state.webSourceCards} messageId={turn.assistantMessageId} />

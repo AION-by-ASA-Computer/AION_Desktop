@@ -27,3 +27,5 @@ tauri-plugin-log = "2"
 # OS keychain for provider API keys (MIT/Apache-2.0). The platform features are mandatory:
 # without one, keyring falls back to a non-persistent mock store.
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+uuid = { version = "1.29.3", features = ["v4"] }

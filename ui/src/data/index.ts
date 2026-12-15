@@ -10,11 +10,13 @@
  */
 import type { ChatPort } from './chat'
 import type { ConversationsPort } from './conversations'
+import type { FilesPort } from './files'
 import type { FoldersPort } from './folders'
 import type { IdentityPort } from './identity'
 import type { ModelsPort } from './models'
 import type { ProfilesPort } from './profiles'
 import { createMemoryStore } from './adapters/store/memory'
+import { createMemoryFiles } from './adapters/store/files'
 import { createStaticProfiles } from './adapters/store/profiles'
 import { createLocalIdentity } from './adapters/store/identity'
 import { piClient } from './adapters/pi/client'
@@ -31,6 +33,8 @@ export interface AppData {
   models: ModelsPort
   /** Chat turns (run, stop, answer an approval) executed by pi. */
   chat: ChatPort
+  /** Chat files (uploads, agent-written files, tool ledger) backing the right dock (Phase 5). */
+  files: FilesPort
 }
 
 /**
@@ -41,14 +45,18 @@ export function createAppData(): AppData {
   const store = createMemoryStore()
   const pi = piClient
   const models = createPiModels(pi)
+  // Chat files: uploads live in memory (bytes) and the listings derive from the stored messages.
+  const files = createMemoryFiles({ conversations: store.conversations })
   return {
     conversations: store.conversations,
     folders: store.folders,
     profiles: createStaticProfiles(),
     identity: createLocalIdentity(),
     models,
-    // The chat adapter persists both sides of every turn through the conversations port and applies
-    // the chosen model/thinking level through the models port.
-    chat: createPiChat({ client: pi, conversations: store.conversations, models }),
+    files,
+    // The chat adapter persists both sides of every turn through the conversations port, applies
+    // the chosen model/thinking level through the models port and mirrors the turn's upload bytes
+    // into the files adapter so the dock can list/preview them.
+    chat: createPiChat({ client: pi, conversations: store.conversations, models, files }),
   }
 }

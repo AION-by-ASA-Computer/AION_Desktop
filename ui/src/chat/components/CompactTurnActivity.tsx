@@ -509,9 +509,9 @@ function CompactTurnActivityInner({
           code={seg.buffer}
           savedPath={seg.savedPath}
           downloadUrl={
-            seg.savedPath && conversationId
+            (seg.savedPath && conversationId
               ? sessionDownloadUrl(conversationId, seg.savedPath)
-              : undefined
+              : undefined) ?? undefined
           }
           open={expandedIds.has(seg.id)}
           onToggle={() => toggleDetail(seg.id)}

@@ -48,6 +48,34 @@ const DENY_LABEL = /^(deny|block|no|reject|refuse|cancel|don't|do not|nega|blocc
 /** Content block of a pi message (only the parts we read). */
 type Block = { type?: string; text?: string; thinking?: string }
 
+/**
+ * pi's file-writing tools (verified against the pi 1.10.0 binary in `pi/version.json`): the only
+ * tools that synthesize dock artifacts (docs/piano-fase-5-dock.md T3). `multiedit` is listed for
+ * forward-compat; the shipped binary registers `write` and `edit`.
+ */
+const WRITE_TOOLS = new Set(['write', 'edit', 'multiedit'])
+
+/**
+ * Normalize a write/edit `path` argument to a workspace-relative stored path, or null when the
+ * path is unusable (empty, absolute, or traversing with `..`). The files adapter derives the
+ * `workspace/` listing from the same normalization, so ledger and artifacts always agree.
+ */
+function normalizeWorkspacePath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const rel = raw.replace(/\\/g, '/').replace(/^\.\/+/, '').trim()
+  if (!rel || rel.startsWith('/') || /^[a-zA-Z]:/.test(rel)) return null // absolute: outside the workspace contract
+  if (rel.split('/').some((s) => s === '..')) return null
+  return `workspace/${rel}`
+}
+
+/** Coarse artifact `type` from the file extension (drives icon/label in the dock; 'text' fallback). */
+function artifactTypeFor(relativePath: string): string {
+  const name = relativePath.split('/').filter(Boolean).pop() ?? ''
+  const dot = name.lastIndexOf('.')
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+  return ext || 'text'
+}
+
 /** Concatenate the text of tool result content blocks. */
 function resultText(result: unknown): string {
   const content = (result as { content?: Block[] } | undefined)?.content
@@ -95,6 +123,13 @@ export function buildUiResponse(id: string, answer: ElicitationAnswer | null): P
   return answer.allow ? { type: 'extension_ui_response', id, value: answer.value } : { type: 'extension_ui_response', id, cancelled: true }
 }
 
+/** One in-flight write/edit call awaiting its successful end (artifact synthesis, T3). */
+interface WriteCall {
+  path: string | null
+  /** Full file content, available on `write` args (edit has none: the artifact is path-only). */
+  content?: string
+}
+
 /** Create a translator; call once per turn (it tracks step numbers and open approval cards). */
 export function createTranslator(): Translator {
   let step = 0
@@ -103,6 +138,8 @@ export function createTranslator(): Translator {
   // Per assistant message: did deltas already carry the text? If not, `message_end` is the only source.
   let streamedText = false
   let streamedThinking = false
+  // Write/edit calls seen this turn (toolCallId -> args we need to synthesize the artifact at end).
+  const writeCalls = new Map<string, WriteCall>()
 
   return {
     answer(id, choice) {
@@ -168,6 +205,17 @@ export function createTranslator(): Translator {
             type: 'tool_event',
             event: { type: 'tool_start', id: record.toolCallId, name: record.toolName, input: record.args },
           })
+          // Remember write/edit calls so a successful end can synthesize the dock artifact. No
+          // artifact chunks are emitted here on purpose: pi's write/edit `execute()` ignores
+          // `_onUpdate` (verified against the binary), so there is nothing to stream, and emitting
+          // at start would leave a phantom artifact when the tool then fails (T3 acceptance).
+          if (WRITE_TOOLS.has(String(record.toolName).toLowerCase())) {
+            const args = (record.args ?? {}) as { path?: unknown; content?: unknown }
+            writeCalls.set(String(record.toolCallId), {
+              path: normalizeWorkspacePath(args.path),
+              content: typeof args.content === 'string' ? args.content : undefined,
+            })
+          }
           break
         }
 
@@ -179,6 +227,29 @@ export function createTranslator(): Translator {
               ? { type: 'tool_error', id: record.toolCallId, name: record.toolName, error: text || 'Tool failed' }
               : { type: 'tool_end', id: record.toolCallId, name: record.toolName, output: text },
           })
+          // Artifact synthesis (docs/piano-fase-5-dock.md T3): a successful write/edit becomes one
+          // complete artifact (start + content + end emitted together at the end — the fallback the
+          // plan prescribes when pi does not stream partials; failed tools produce nothing).
+          // PiRecord fields are `unknown` (open record shape); the map keys are the string ids.
+          const toolCallId = String(record.toolCallId)
+          const writeCall = writeCalls.get(toolCallId)
+          if (writeCall) {
+            writeCalls.delete(toolCallId)
+            if (!record.isError && writeCall.path) {
+              const identifier = record.toolCallId
+              const title = writeCall.path.split('/').filter(Boolean).pop() ?? writeCall.path
+              out.chunks.push({
+                type: 'artifact_start',
+                artifact: { identifier, title, type: artifactTypeFor(writeCall.path) },
+              })
+              // `write` knows its full content (args); `edit` has none, so the artifact is born
+              // path-only and the panel renders the file once storage can serve it (Phase 6).
+              if (writeCall.content !== undefined) {
+                out.chunks.push({ type: 'artifact_content', artifact_id: identifier, content: writeCall.content })
+              }
+              out.chunks.push({ type: 'artifact_end', artifact: { identifier, path: writeCall.path, version: 1 } })
+            }
+          }
           break
         }
 

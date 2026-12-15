@@ -40,7 +40,7 @@ describe('composer attachments', () => {
   /** Scenario: only finished items reach the turn, as a chip + an image payload. */
   it('builds turn attachments from ready items only', () => {
     const r = toTurnAttachments([item({}), item({ id: 'i2', status: 'error', data: undefined })])
-    expect(r.attachments).toEqual([expect.objectContaining({ relative_path: 'inline/i1/a.png' })])
+    expect(r.attachments).toEqual([expect.objectContaining({ relative_path: 'uploads/i1/a.png' })])
     expect(r.images).toEqual([{ data: 'QUJD', mimeType: 'image/png' }])
   })
 
