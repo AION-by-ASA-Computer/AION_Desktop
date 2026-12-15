@@ -1,0 +1,25 @@
+# Spell-check configuration for the "Typos Check" job (.github/workflows/governance.yml).
+# The documentation is mostly Italian: the checker only knows English, so Italian
+# prose is excluded and only the English-language contributor files are checked.
+[default]
+extend-ignore-re = [
+  # Abbreviated/full git commit SHAs would be flagged as typos.
+  "\\b[0-9a-f]{7,40}\\b",
+]
+
+[files]
+extend-exclude = [
+  "vendor/",
+  "node_modules/",
+  "target/",
+  "docs/",
+  "CLAUDE.md",
+  "Architecture.md",
+  "*.png",
+  "*.jpg",
+  "*.svg",
+  "*.woff",
+  "*.woff2",
+  "*.lock",
+  "pnpm-lock.yaml",
+]

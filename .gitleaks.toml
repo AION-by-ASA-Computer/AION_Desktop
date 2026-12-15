@@ -1,0 +1,13 @@
+# Gitleaks configuration for the secret-scanning job (CI: "Security Vulnerability
+# Scanning"). Extends the default ruleset so every built-in rule stays active.
+# Provider API keys and AION tokens must only live in the OS keychain (CLAUDE.md),
+# so there is deliberately no allowlist for real-looking values.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Lockfiles contain integrity hashes that look like high-entropy secrets"
+paths = [
+  '''pnpm-lock\.yaml''',
+  '''src-tauri/Cargo\.lock''',
+]

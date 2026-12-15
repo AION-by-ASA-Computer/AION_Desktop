@@ -1,0 +1,202 @@
+# Main CI pipeline for AION Desktop (private repository).
+#
+# Runs on every PR and on every push to the default branch. The job `name:` values
+# below are the REQUIRED status checks of the branch ruleset: renaming a job here
+# means updating .github/BRANCH_PROTECTION.md and the ruleset (see docs/ci.md).
+#
+# Differences from AION Agents CI: no Python backend and no Docker images; instead
+# the Tauri shell (Rust) and the React UI are built, plus a job that enforces the
+# project constraints written in CLAUDE.md.
+name: AION Desktop CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+# Cancel redundant runs on the same PR branch.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Never let pi (spawned by integration tests, if any) reach pi.dev from CI either.
+  PI_OFFLINE: "1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ui-checks:
+    name: UI Lint, Test and Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The UI compiles chat-ui sources from vendor/aion-agent through Vite
+          # aliases, so the pinned submodule is required to type-check and build.
+          submodules: true
+
+      # Version comes from "packageManager" in package.json (single source of truth).
+      - name: Install pnpm
+        uses: pnpm/action-setup@b0f76dfb45f55f8421693e4803ac7bb65143bd34 # v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint (ESLint)
+        run: pnpm --filter ui lint
+
+      - name: Unit tests (Vitest)
+        run: pnpm --filter ui test
+
+      - name: Type-check and build
+        run: pnpm --filter ui build
+
+  rust-checks:
+    name: Rust Shell (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+
+      # Tauri on Linux links against WebKitGTK; these are the packages from the
+      # official Tauri prerequisites page.
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libxdo-dev libdbus-1-dev pkg-config
+
+      # Toolchain version is pinned by rust-toolchain.toml; components are added here.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      # tauri-build validates that frontendDist exists, so build a placeholder
+      # instead of the real UI: these checks only concern Rust code.
+      - name: Create placeholder frontendDist
+        run: mkdir -p ui/dist && echo '<!doctype html>' > ui/dist/index.html
+
+      - name: Format (rustfmt)
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Lint (clippy)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+  rust-windows:
+    # Windows is the first-class target of the product: make sure the shell compiles
+    # there on every PR (keyring/Windows Credential Manager, process handling, ...).
+    name: Rust Shell (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Create placeholder frontendDist
+        shell: bash
+        run: mkdir -p ui/dist && echo '<!doctype html>' > ui/dist/index.html
+
+      - name: Check compilation
+        run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets --locked
+
+  project-guards:
+    name: Project Constraints
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+
+      # Enforces the hard rules of CLAUDE.md (read-only vendor, pi untouched,
+      # PI_OFFLINE, no secrets in files, forbidden AGPL/proprietary dependencies).
+      - name: Check project constraints
+        run: python3 scripts/check_project_constraints.py
+
+  license-check:
+    name: Dependency Licenses
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+
+      # Closed-source product: only licenses listed in src-tauri/deny.toml are
+      # allowed (no AGPL/GPL). Advisories are covered by the security job.
+      - name: Check Rust dependency licenses (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: src-tauri/Cargo.toml
+          command: check licenses bans sources
+
+  security-scan:
+    name: Security Vulnerability Scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+          fetch-depth: 0
+
+      # Dependabot runs cannot read repository secrets (GITLEAKS_LICENSE).
+      - name: Secret scan (gitleaks)
+        if: github.actor != 'dependabot[bot]'
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+      - name: Run Trivy filesystem scan
+        # Pin SHA (v0.35.0) — do not use mutable version tags (supply-chain risk).
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: fs
+          ignore-unfixed: true
+          format: table
+          exit-code: "1"
+          severity: CRITICAL,HIGH
+          # vendor/ is the public AION_Agents repo (scanned in its own CI).
+          skip-dirs: vendor
