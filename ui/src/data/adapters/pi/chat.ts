@@ -41,11 +41,12 @@ export interface PiChatDeps {
   /** Id generator for messages the UI did not name itself. */
   newId?: () => string
   /**
-   * Files adapter: when present, the turn's upload bytes are mirrored into it (`recordUpload`) so
-   * the right dock can list and preview them (docs/piano-fase-5-dock.md T2). `images[i]` pairs by
+   * Files adapter: when it has `recordUpload` (the memory adapter), the turn's upload bytes are
+   * mirrored into it so the right dock can list and preview them (docs/piano-fase-5-dock.md T2).
+   * The shell adapter has no such method: its bytes are already on disk. `images[i]` pairs by
    * index with `attachments[i]` (`toTurnAttachments` builds both from the same `ready` list).
    */
-  files?: Pick<MemoryFilesAdapter, 'recordUpload'>
+  files?: Partial<Pick<MemoryFilesAdapter, 'recordUpload'>>
 }
 
 /** State of the one turn that may run at a time (pi processes a single prompt stream). */
@@ -137,8 +138,8 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
       }
       turn.emit = emit
 
-      /** End of turn: persist what was produced, release the single-turn lock, close the stream. */
-      const finish = () => {
+      /** End of turn: release the single-turn lock, persist what was produced, then close the stream. */
+      const finish = async () => {
         if (active !== turn) return
         turn.timers.forEach(clearTimeout)
         unsubscribe()
@@ -146,12 +147,17 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
         active = null
         const segments = segmentsForPersist(state.segments)
         if (segments.length > 0) {
-          void conversations.upsertMessage(conversationId, {
-            id: assistantMessageId,
-            role: 'assistant',
-            content: plainText(segments),
-            timeline: segments,
-          })
+          // Await the write BEFORE closing the stream: the chat view re-reads the history when the
+          // stream ends, and with the shell adapter the write is an IPC round trip. A failed write
+          // must not leave the stream open, so it is only swallowed here (the turn text was shown).
+          await conversations
+            .upsertMessage(conversationId, {
+              id: assistantMessageId,
+              role: 'assistant',
+              content: plainText(segments),
+              timeline: segments,
+            })
+            .catch(() => {})
         }
         channel.close()
       }
@@ -181,7 +187,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
             turn.timers.add(timer)
           }
         }
-        if (result.settled) finish()
+        if (result.settled) void finish()
       })
 
       // pi died mid-turn: end with whatever arrived so the UI does not wait forever.
@@ -189,25 +195,29 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
         piConversationId = null
         emit({ type: 'error', content: translate('desktop.chat.piStopped') })
         emit({ type: 'final' })
-        finish()
+        void finish()
       })
 
       void (async () => {
         emit({ type: 'turn_started', user_message_id: userMessageId, assistant_message_id: assistantMessageId })
-        void conversations.upsertMessage(conversationId, {
-          id: userMessageId,
-          role: 'user',
-          content: input.prompt,
-          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-        })
+        // Not awaited (the turn must start now); the shell queue keeps it ahead of the assistant write.
+        void conversations
+          .upsertMessage(conversationId, {
+            id: userMessageId,
+            role: 'user',
+            content: input.prompt,
+            ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+          })
+          .catch(() => {})
         // Mirror upload bytes into the files adapter (index-aligned with `images`) so the dock can
         // preview/download them this session (docs/piano-fase-5-dock.md T2).
-        if (files && input.attachments?.length) {
+        const recordUpload = files?.recordUpload
+        if (recordUpload && input.attachments?.length) {
           input.attachments.forEach((ref, i) => {
             const img = input.images?.[i]
             if (!img) return
             const bytes = base64ToBytes(img.data)
-            if (bytes) files.recordUpload(conversationId, ref, bytes)
+            if (bytes) recordUpload(conversationId, ref, bytes)
           })
         }
         try {
@@ -226,7 +236,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
           // "handled": an extension consumed the prompt, so no run starts and no agent_settled comes.
           if (data?.disposition === 'handled') {
             emit({ type: 'final' })
-            finish()
+            void finish()
           }
         } catch (err) {
           // Rejected before the run started (no model, pi gone): show it as a provider-style error.
@@ -235,7 +245,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
             message: translate('desktop.chat.sendFailed', { error: String(err instanceof Error ? err.message : err) }),
           })
           emit({ type: 'final' })
-          finish()
+          void finish()
         }
       })()
 

@@ -1,19 +1,18 @@
 /**
  * In-memory implementation of the `conversations` and `folders` ports.
  *
- * Role: the conversation index of the desktop until Phase 6 replaces it with the Tauri/SQLite
- * version. Both implementations must honour the same port interfaces (`data/conversations.ts`,
- * `data/folders.ts`) so the UI never notices the swap. The chat view treats this store as the
- * source of truth for transcripts (it re-reads the history after every turn), and the sidebar
- * lists conversations and folders from it. The pi chat adapter writes the user and assistant
- * messages here when a turn runs.
+ * Role: fallback implementation used when the app does NOT run inside the Tauri shell (browser
+ * preview with `vite`, and the vitest suites); in the shell the SQLite-backed `adapters/shell/*`
+ * adapters are used instead (composition root: `data/index.ts`). Both implementations honour the
+ * same port interfaces (`data/conversations.ts`, `data/folders.ts`) so the UI never notices which
+ * one it got, and this one doubles as the executable reference of the rules the Rust store must
+ * follow. The pi chat adapter writes the user and assistant messages here when a turn runs.
  *
- * Limitation (Phase 2): everything is lost on reload; pi holds a single session, so a chat reopened
- * after a reload shows an empty transcript until Phase 6 persists it. Behaviour of folders and
+ * Limitation: everything is lost on reload (nothing is persisted). Behaviour of folders and
  * branches follows the AION server (`src/api/chat_folders.py`, `docs/clients/chat-folders.md`).
  * Started from `ui/legacy/backend/local/store.ts`.
  *
- * Used by: the app composition root (Phase 3), the pi chat adapter and the tests.
+ * Used by: the composition root outside Tauri, the pi chat adapter and the tests.
  */
 import type { ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary } from '@/domain/entities'
 import type { TurnSegment } from '@/domain/sse/types'

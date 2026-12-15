@@ -1,24 +1,24 @@
 /**
  * In-memory `files` port adapter (Phase 5, docs/piano-fase-5-dock.md T2).
  *
- * Role: implementation of `FilesPort` with NO real storage: uploaded bytes live in a Map for the
- * app session (the same lifetime as the memory conversation store), and the listings for
+ * Role: fallback `FilesPort` used outside the Tauri shell (browser preview and tests); in the shell
+ * `adapters/shell/files.ts` reads the real chat folders on disk. It has NO real storage: uploaded
+ * bytes live in a Map for the app session (the same lifetime as the memory conversation store), and the listings for
  * `uploads/` and `workspace/` are DERIVED from the persisted conversation store — attachments from
  * the stored user messages, workspace files from the write-tool segments of the stored timelines
  * (a file written by pi only ever has its path in the tool input, docs/ui-dock-feasibility.md).
- * Phase 6 replaces this with the Tauri/Rust adapter reading `files/<conversation>/` — composition
- * root change only (docs/piano-fase-6-storage.md).
  *
- * Why bytes only for uploads: pi writes workspace files to disk inside its own session and never
- * hands the bytes to the WebView; until the storage folder exists, workspace rows are listed but
- * not downloadable/previewable (downloadUrl/readBytes return null — the UI disables those actions).
+ * Why bytes only for uploads: pi writes workspace files to disk and never hands the bytes to the
+ * WebView, so without the shell workspace rows are listed but not downloadable/previewable
+ * (downloadUrl/readBytes return null — the UI disables those actions). The tool-ledger derivation
+ * is shared with the shell adapter (`adapters/shared/tool-ledger.ts`).
  *
- * Used by: the composition root (`data/index.ts`), through `AppData.files`.
+ * Used by: the composition root (`data/index.ts`) outside Tauri, through `AppData.files`.
  */
-import type { AttachmentRef, ChatHistoryMessage, SessionFileRow, ToolLedgerEntry } from '@/domain/entities'
-import type { TurnSegment } from '@/domain/sse/types'
+import type { AttachmentRef, SessionFileRow } from '@/domain/entities'
 import type { ConversationsPort } from '@/data/conversations'
 import type { FilesPort } from '@/data/files'
+import { buildToolLedger } from '../shared/tool-ledger'
 
 /** One stored upload: the reference plus the bytes kept for this app session. */
 interface StoredUpload {
@@ -88,35 +88,6 @@ function mimeFromPath(p: string): string {
     svg: 'image/svg+xml',
   }
   return table[ext] ?? 'application/octet-stream'
-}
-
-/** Parse a persisted tool segment's `input` (object on timelines, JSON string on legacy steps). */
-function asInputObject(input: unknown): Record<string, unknown> | null {
-  if (!input) return null
-  if (typeof input === 'object') return input as Record<string, unknown>
-  if (typeof input === 'string') {
-    try {
-      return JSON.parse(input) as Record<string, unknown>
-    } catch {
-      return null
-    }
-  }
-  return null
-}
-
-/** Tool calls of a stored assistant message: timeline first, then the legacy `steps` column. */
-function toolSegments(m: ChatHistoryMessage): { tool: string; input: Record<string, unknown> | null; ok: boolean; output?: string }[] {
-  const out: { tool: string; input: Record<string, unknown> | null; ok: boolean; output?: string }[] = []
-  for (const seg of (m.timeline ?? []) as TurnSegment[]) {
-    if (seg.kind === 'tool') {
-      out.push({ tool: seg.name, input: asInputObject(seg.input), ok: seg.status !== 'error' && !seg.isError, output: seg.output })
-    }
-  }
-  // Old rows stored a JSON `steps` column instead of a timeline; keep them listed.
-  for (const step of m.steps ?? []) {
-    out.push({ tool: step.name, input: asInputObject(step.input), ok: !step.is_error, output: step.output })
-  }
-  return out
 }
 
 /** Create the memory files adapter. One instance per app (per `createAppData()` call). */
@@ -209,7 +180,7 @@ export function createMemoryFiles(deps: MemoryFilesDeps): MemoryFilesAdapter {
     },
 
     downloadUrl(conversationId, relativePath) {
-      // Blob URL from the stored bytes; null for workspace rows (no bytes until Phase 6).
+      // Blob URL from the stored bytes; null for workspace rows (no bytes without the shell).
       const upload = uploads.get(conversationId)?.get(relativePath)
       if (!upload) return null
       let byPath = urlCache.get(conversationId)
@@ -236,27 +207,7 @@ export function createMemoryFiles(deps: MemoryFilesDeps): MemoryFilesAdapter {
     },
 
     async toolLedger(conversationId) {
-      // Flatten the tool segments of every stored assistant message, oldest first (the history is
-      // returned in sequence order). `chars`/`dur_ms` were not persisted: omitted (the panel shows
-      // what it has — name, path, state).
-      const history = await deps.conversations.history(conversationId)
-      const entries: ToolLedgerEntry[] = []
-      let seq = 0
-      for (const m of history) {
-        if (m.role !== 'assistant') continue
-        for (const t of toolSegments(m)) {
-          const rawPath = t.input && typeof t.input.path === 'string' ? t.input.path : null
-          entries.push({
-            seq: seq++,
-            tool: t.tool,
-            path: rawPath,
-            target: rawPath ?? undefined,
-            ok: t.ok,
-            chars: t.output?.length,
-          })
-        }
-      }
-      return entries
+      return buildToolLedger(await deps.conversations.history(conversationId))
     },
 
     reset() {

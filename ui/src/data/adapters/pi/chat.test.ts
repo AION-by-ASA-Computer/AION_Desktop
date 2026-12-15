@@ -76,6 +76,53 @@ async function drain(it: AsyncIterable<ChatChunk>): Promise<ChatChunk[]> {
   return out
 }
 
+describe('turn persistence ordering', () => {
+  /**
+   * Scenario: the conversations write is slow (IPC). The stream must NOT end before the assistant
+   * message is stored, otherwise the chat view's post-turn history re-read misses it.
+   */
+  it('closes the stream only after the assistant message write resolved', async () => {
+    const pi = fakePi({ script: helloTurn })
+    const store = createMemoryStore()
+    let releaseWrite: () => void = () => {}
+    let assistantStored = false
+    const conversations = {
+      upsertMessage: async (id: string, m: Parameters<typeof store.conversations.upsertMessage>[1]) => {
+        if (m.role === 'assistant') {
+          await new Promise<void>((r) => (releaseWrite = r))
+          assistantStored = true
+        }
+        return store.conversations.upsertMessage(id, m)
+      },
+    }
+    const chat = createPiChat({ client: pi.client, conversations, models: createPiModels(pi.client), translate: (k) => k })
+    let ended = false
+    const turn = drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' })).then(() => (ended = true))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(ended).toBe(false)
+    releaseWrite()
+    await turn
+    expect(assistantStored).toBe(true)
+    expect((await store.conversations.history('c1')).map((m) => m.role)).toContain('assistant')
+  })
+
+  /** Scenario: a files adapter without `recordUpload` (shell) must not break a turn with attachments. */
+  it('runs a turn with attachments when the files adapter has no recordUpload', async () => {
+    const pi = fakePi({ script: helloTurn })
+    const store = createMemoryStore()
+    const chat = createPiChat({ client: pi.client, conversations: store.conversations, models: createPiModels(pi.client), files: {}, translate: (k) => k })
+    const chunks = await drain(
+      chat.runTurn({
+        conversationId: 'c1',
+        prompt: 'look',
+        attachments: [{ relative_path: 'uploads/u/a.png' }],
+        images: [{ data: 'AAAA', mimeType: 'image/png' }],
+      }),
+    )
+    expect(chunks.at(-1)?.type).toBe('final')
+  })
+})
+
 describe('full turn', () => {
   /** Scenario: the happy path — send a prompt, stream tokens, settle, and find both messages stored. */
   it('streams turn_started, tokens and final, and persists user and assistant messages', async () => {
