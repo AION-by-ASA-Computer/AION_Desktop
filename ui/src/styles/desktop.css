@@ -1,0 +1,17 @@
+/* Desktop-only base styles (not part of the ported chat-ui stylesheet): full-height document and
+   the UI font. Imported by main.tsx after globals.css. */
+
+:root {
+  --font-sans: 'Inter Variable', system-ui, 'Segoe UI', Roboto, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+}

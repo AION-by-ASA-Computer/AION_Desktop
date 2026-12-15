@@ -1,0 +1,22 @@
+/**
+ * The right dock tabs the desktop shell supports.
+ *
+ * Role: single source of truth for the dock tab identifier (desktop copy of the vendor
+ * `lib/dock-tab.ts`, see docs/ui-port-manifest.md). Reduced for the desktop per
+ * docs/piano-fase-5-dock.md §3 (trivial): `web`/`pdf`/`plan`/`subagent`/`memory`/`queryMemory`/
+ * `research`/`taskMonitor`/`thread` are out of v1 (pi has no events for them, or the feature is
+ * desktop-infeasible — see docs/ui-dock-feasibility.md). `file` is the chat-files preview tab
+ * (docs/piano-fase-5-dock.md: the desktop `pdf` tab, generalized to any previewable file).
+ * Used by: `shell/ShellProvider`, `shell/shell-context`, `dock/*`, `ChatHeader`.
+ */
+
+/** The tab shown in the shell dock, or `none` while the dock is closed. */
+export type DockTab = "none" | "artifacts" | "file"
+
+/** Tab ids with no state to persist (the "closed" sentinel). */
+const NON_TAB_IDS = new Set<string>(["none"])
+
+/** Narrow a persisted/queried id to a real dock tab. */
+export function isDockTabId(value: unknown): value is Exclude<DockTab, "none"> {
+  return typeof value === "string" && !NON_TAB_IDS.has(value) && (["artifacts", "file"] as string[]).includes(value)
+}

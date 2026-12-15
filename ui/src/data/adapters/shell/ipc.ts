@@ -1,0 +1,150 @@
+/**
+ * Typed wrappers of the Tauri commands that store conversations, folders and chat files.
+ *
+ * Role: the only place of the `shell` adapters that calls `invoke` (same role as `pi/shell.ts` for
+ * the pi lifecycle), so command names and payload shapes are spelled once. Commands live in
+ * `src-tauri/src/store/commands.rs` (conversations/folders) and `src-tauri/src/files.rs` (files).
+ * Argument names are camelCase here; Tauri maps them to the snake_case Rust parameters.
+ *
+ * Errors: the shell rejects with `{ code, message }` (`StoreError`). Folder codes become a
+ * {@link FolderError} so the sidebar can show a translated message; any other failure is rethrown
+ * as a {@link ShellCommandError} carrying the code and the shell message.
+ */
+import { invoke } from '@tauri-apps/api/core'
+import type { AttachmentRef, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
+import type { TurnSegment } from '@/domain/sse/types'
+import type { ForkResult } from '@/data/conversations'
+import { FolderError, type FolderErrorCode } from '@/data/folders'
+
+/** Codes the shell uses for folder failures (mirror of {@link FolderErrorCode}). */
+const FOLDER_CODES: readonly string[] = ['folder_name_taken', 'folder_name_required', 'folder_name_too_long', 'folder_limit_reached', 'folder_not_found']
+
+/** Shape of a command failure as serialized by the shell. */
+interface ShellError {
+  code?: string
+  message?: string
+}
+
+/** Any other shell failure: keeps the machine-readable `code` (e.g. `not_found`) for callers. */
+export class ShellCommandError extends Error {
+  readonly code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = 'ShellCommandError'
+    this.code = code
+  }
+}
+
+/** Turn whatever `invoke` rejected with into a typed error (see module header). */
+function mapError(err: unknown): Error {
+  const e = (typeof err === 'object' && err !== null ? err : {}) as ShellError
+  if (e.code && FOLDER_CODES.includes(e.code)) return new FolderError(e.code as FolderErrorCode)
+  if (err instanceof Error) return err
+  return new ShellCommandError(e.code ?? 'unknown', e.message ?? (typeof err === 'string' ? err : 'shell command failed'))
+}
+
+/** `invoke` with error mapping; every wrapper below goes through it. */
+async function call<T>(cmd: string, args?: Record<string, unknown>, options?: { headers: Record<string, string> }): Promise<T> {
+  try {
+    return await invoke<T>(cmd, args, options)
+  } catch (err) {
+    throw mapError(err)
+  }
+}
+
+// --- conversations -----------------------------------------------------------------------------
+
+export const convList = (folderId?: string) => call<ConversationSummary[]>('conv_list', { folderId: folderId ?? null })
+export const convGet = (id: string) => call<ConversationSummary | null>('conv_get', { id })
+export const convRename = (id: string, title: string) => call<void>('conv_rename', { id, title })
+export const convUpdateMetadata = (id: string, metadata: Record<string, unknown>) => call<void>('conv_update_metadata', { id, metadata })
+export const convSetProfile = (id: string, profileSlug: string) => call<void>('conv_set_profile', { id, profileSlug })
+export const convDelete = (id: string) => call<string[]>('conv_delete', { id })
+export const convHistory = (id: string) => call<ChatHistoryMessage[]>('conv_history', { id })
+export const convUpsertMessage = (id: string, message: ChatMessageInput) => call<void>('conv_upsert_message', { id, message })
+export const convDeleteMessage = (id: string, messageId: string) => call<void>('conv_delete_message', { id, messageId })
+export const convPatchTimeline = (id: string, messageId: string, timeline: TurnSegment[]) => call<void>('conv_patch_timeline', { id, messageId, timeline })
+export const convFork = (id: string, sourceMessageId: string, newContent: string) => call<ForkResult>('conv_fork', { id, sourceMessageId, newContent })
+
+// --- folders -----------------------------------------------------------------------------------
+
+export const folderList = () => call<ChatFolder[]>('folder_list')
+export const folderCreate = (name: string) => call<ChatFolder>('folder_create', { name })
+export const folderUpdate = (folderId: string, patch: { name?: string; position?: number }) =>
+  call<ChatFolder>('folder_update', { folderId, name: patch.name ?? null, position: patch.position ?? null })
+export const folderDelete = (folderId: string) => call<void>('folder_delete', { folderId })
+export const folderMove = (conversationId: string, folderId: string | null) => call<void>('folder_move', { conversationId, folderId })
+
+// --- files -------------------------------------------------------------------------------------
+
+/**
+ * Upload raw bytes. The body travels as a raw IPC payload (no JSON/base64 overhead); metadata goes
+ * in headers; the file name is percent-encoded because HTTP headers are ASCII-only.
+ */
+export function filesUpload(conversationId: string, name: string, mime: string, bytes: Uint8Array, uploadId?: string): Promise<AttachmentRef> {
+  const headers: Record<string, string> = {
+    // Conversation ids are safe ids (nothing to escape). The shell percent-decodes ONLY the file
+    // name, so the mime is sent as is (it is ASCII by definition); encoding it would store
+    // `text%2Fplain`.
+    'x-conversation-id': conversationId,
+    'x-file-name': encodeURIComponent(name),
+    'x-file-mime': mime,
+  }
+  if (uploadId) headers['x-upload-id'] = uploadId
+  return call<AttachmentRef>('files_upload', bytes as unknown as Record<string, unknown>, { headers })
+}
+export const filesList = (conversationId: string, subdir?: string) => call<SessionFileRow[]>('files_list', { conversationId, subdir: subdir ?? null })
+
+/** Bytes of one file (binary IPC response). */
+export async function filesRead(conversationId: string, relativePath: string): Promise<Uint8Array> {
+  const data = await call<ArrayBuffer | Uint8Array | number[]>('files_read', { conversationId, relativePath })
+  return data instanceof Uint8Array ? data : new Uint8Array(data)
+}
+
+/** App data folder, used to build asset-protocol URLs. */
+export const appPaths = () => call<{ data_dir: string }>('app_paths')
+
+// --- pi sessions -------------------------------------------------------------------------------
+// Used only by the pi chat adapter (`pi/session-sync.ts`); not part of any UI port.
+// Commands live in `src-tauri/src/session.rs`.
+
+/** One user message of a transcript with the pi entry it was sent as (`null` when unknown). */
+export interface SessionUserMessage {
+  id: string
+  seq: number
+  piEntryId: string | null
+}
+
+/** Where a branch forks from its parent, in pi terms (see `ParentFork` in Rust). */
+export interface SessionParentFork {
+  id: string
+  /** Parent's pi session file; `null` when the parent never ran a turn. */
+  sessionPath: string | null
+  /** pi entry id of the parent's user message at the fork point, if recorded. */
+  forkEntryId: string | null
+  /** Zero-based index of that message among the parent's user messages. */
+  forkOrdinal: number
+}
+
+/** Answer of `conv_session`. */
+export interface SessionInfo {
+  /** File pi must `switch_session` to; `null` for a branch that has no session yet. */
+  sessionPath: string | null
+  /** Working folder of the chat (canonical path): `sessions/<root>/workspace`, pi's tools run here. */
+  cwd: string
+  /** The shell created the file in this call. */
+  created: boolean
+  /** Fork point of a branch without session; `null` for roots or when it cannot be resolved. */
+  parent: SessionParentFork | null
+  userMessages: SessionUserMessage[]
+}
+
+/** Session file of a chat (created for a new root); `forceNew` gives a branch an empty session of its own. */
+export const convSession = (id: string, forceNew?: boolean) => call<SessionInfo>('conv_session', { id, forceNew: forceNew ?? false })
+/**
+ * Bind the session file pi created (after `fork`) to a chat. Resolves to the FINAL path: the shell
+ * moves a file written to the staging folder into the chat's own folder, and pi must switch to it.
+ */
+export const convSetSession = (id: string, path: string) => call<string>('conv_set_session', { id, path })
+/** Record the pi entry id of a user message. */
+export const msgSetPiEntry = (id: string, messageId: string, entryId: string) => call<void>('msg_set_pi_entry', { id, messageId, entryId })

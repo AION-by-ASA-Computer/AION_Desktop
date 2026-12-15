@@ -1,0 +1,429 @@
+/**
+ * Integration tests of the pi `chat` port: a full turn through `createPiChat`, a simulated pi
+ * (`PiTransport`) and the in-memory conversations store. No Tauri, no network, no real pi.
+ *
+ * The simulated pi answers commands and, when it gets `prompt`, plays back a scripted list of pi
+ * records (shaped as in pi/bin/pi/docs/json.md), exactly as the real process would stream them.
+ */
+import { describe, expect, it } from 'vitest'
+import type { ChatChunk } from '@/domain/sse/types'
+import { createMemoryStore } from '../store/memory'
+import { createPiChat, uploadAbsolutePath } from './chat'
+import type { PiCommand, PiExit, PiRecord } from './client'
+import { createPiModels } from './models'
+import type { PiTransport } from './transport'
+
+/** Simulated pi: logs commands, answers them, and plays `script` after a `prompt`. */
+function fakePi(opts: { script?: PiRecord[]; disposition?: string; failPrompt?: string; hold?: boolean } = {}) {
+  const records = new Set<(r: PiRecord) => void>()
+  const exits = new Set<(e: PiExit) => void>()
+  const sent: PiCommand[] = []
+  const emit = (r: PiRecord) => records.forEach((h) => h(r))
+  const client: PiTransport = {
+    subscribe: (h) => (records.add(h), () => records.delete(h)),
+    onProcessExit: (h) => (exits.add(h), () => exits.delete(h)),
+    async request<T>(cmd: PiCommand) {
+      sent.push(cmd)
+      if (cmd.type === 'prompt') {
+        if (opts.failPrompt) throw new Error(opts.failPrompt)
+        // Stream the script after the response, like pi (response first, events after).
+        if (!opts.hold) queueMicrotask(() => opts.script?.forEach(emit))
+        return { disposition: opts.disposition ?? 'started' } as T
+      }
+      return {} as T
+    },
+    async send(cmd) {
+      sent.push(cmd)
+    },
+  }
+  return { client, sent, emit, exit: () => exits.forEach((h) => h({ code: 1 })) }
+}
+
+const assistantStart: PiRecord = { type: 'message_start', message: { role: 'assistant', content: [] } }
+const delta = (text: string): PiRecord => ({
+  type: 'message_update',
+  assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text },
+})
+const helloTurn: PiRecord[] = [
+  { type: 'agent_start' },
+  assistantStart,
+  delta('Hel'),
+  delta('lo'),
+  { type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Hello' }] } },
+  { type: 'agent_settled', aborted: false },
+]
+
+/** Wire a chat port to a fresh store and a simulated pi. */
+function setup(piOpts?: Parameters<typeof fakePi>[0]) {
+  const pi = fakePi(piOpts)
+  const store = createMemoryStore()
+  let n = 0
+  const chat = createPiChat({
+    client: pi.client,
+    conversations: store.conversations,
+    models: createPiModels(pi.client),
+    // Keys echo back so assertions do not depend on the locale dictionaries.
+    translate: (key, vars) => (vars ? `${key} ${JSON.stringify(vars)}` : key),
+    newId: () => `gen${++n}`,
+  })
+  return { pi, store, chat }
+}
+
+/** Drain a turn into its chunks. */
+async function drain(it: AsyncIterable<ChatChunk>): Promise<ChatChunk[]> {
+  const out: ChatChunk[] = []
+  for await (const c of it) out.push(c)
+  return out
+}
+
+describe('turn persistence ordering', () => {
+  /**
+   * Scenario: the conversations write is slow (IPC). The stream must NOT end before the assistant
+   * message is stored, otherwise the chat view's post-turn history re-read misses it.
+   */
+  it('closes the stream only after the assistant message write resolved', async () => {
+    const pi = fakePi({ script: helloTurn })
+    const store = createMemoryStore()
+    let releaseWrite: () => void = () => {}
+    let assistantStored = false
+    const conversations = {
+      upsertMessage: async (id: string, m: Parameters<typeof store.conversations.upsertMessage>[1]) => {
+        if (m.role === 'assistant') {
+          await new Promise<void>((r) => (releaseWrite = r))
+          assistantStored = true
+        }
+        return store.conversations.upsertMessage(id, m)
+      },
+    }
+    const chat = createPiChat({ client: pi.client, conversations, models: createPiModels(pi.client), translate: (k) => k })
+    let ended = false
+    const turn = drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' })).then(() => (ended = true))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(ended).toBe(false)
+    releaseWrite()
+    await turn
+    expect(assistantStored).toBe(true)
+    expect((await store.conversations.history('c1')).map((m) => m.role)).toContain('assistant')
+  })
+
+  /** Scenario: a files adapter without `recordUpload` (shell) must not break a turn with attachments. */
+  it('runs a turn with attachments when the files adapter has no recordUpload', async () => {
+    const pi = fakePi({ script: helloTurn })
+    const store = createMemoryStore()
+    const chat = createPiChat({ client: pi.client, conversations: store.conversations, models: createPiModels(pi.client), files: {}, translate: (k) => k })
+    const chunks = await drain(
+      chat.runTurn({
+        conversationId: 'c1',
+        prompt: 'look',
+        attachments: [{ relative_path: 'uploads/u/a.png' }],
+        images: [{ data: 'AAAA', mimeType: 'image/png' }],
+      }),
+    )
+    expect(chunks.at(-1)?.type).toBe('final')
+  })
+})
+
+describe('full turn', () => {
+  /** Scenario: the happy path — send a prompt, stream tokens, settle, and find both messages stored. */
+  it('streams turn_started, tokens and final, and persists user and assistant messages', async () => {
+    const { pi, store, chat } = setup({ script: helloTurn })
+    const chunks = await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi', model: 'anthropic/claude-x', thinking: 'high' }))
+
+    expect(chunks.map((c) => c.type)).toEqual(['turn_started', 'llm_step', 'token', 'token', 'final'])
+    expect(chunks[0]).toMatchObject({ user_message_id: 'gen1', assistant_message_id: 'gen2' })
+    // Command order: fresh session, runtime settings, then the prompt itself.
+    expect(pi.sent.map((c) => c.type)).toEqual(['new_session', 'set_model', 'set_thinking_level', 'prompt'])
+    expect(pi.sent[1]).toMatchObject({ provider: 'anthropic', modelId: 'claude-x' })
+
+    const history = await store.conversations.history('c1')
+    expect(history.map((m) => [m.role, m.content])).toEqual([['user', 'hi'], ['assistant', 'Hello']])
+    expect(history[1].timeline?.length).toBeGreaterThan(0)
+    expect((await store.conversations.get('c1'))?.title).toBe('hi')
+    expect(chat.isStreaming('c1')).toBe(false)
+  })
+
+  /** Scenario: a second turn in the same conversation continues pi's session (no new_session). */
+  it('only starts a new pi session when the conversation changes', async () => {
+    const { pi, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'one' }))
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'two' }))
+    await drain(chat.runTurn({ conversationId: 'c2', prompt: 'three' }))
+    expect(pi.sent.filter((c) => c.type === 'new_session')).toHaveLength(2)
+  })
+
+  /** Scenario: the UI names the message ids itself (optimistic rendering) and they must be kept. */
+  it('uses the message ids supplied by the caller', async () => {
+    const { store, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c', prompt: 'q', userMessageId: 'U', assistantMessageId: 'A' }))
+    expect((await store.conversations.history('c')).map((m) => m.id)).toEqual(['U', 'A'])
+  })
+
+  /** Scenario: the explicit "default model" pick must not switch models. */
+  it('does not send set_model for the default-model slug', async () => {
+    const { pi, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c', prompt: 'q', model: '__default__' }))
+    expect(pi.sent.some((c) => c.type === 'set_model')).toBe(false)
+  })
+})
+
+describe('attachments and images', () => {
+  /**
+   * Scenario: image attachments travel in the pi `prompt` request as `images` (type 'image'), and the
+   * stored user message keeps the chips so a reopened chat still shows them.
+   */
+  it('forwards images to pi and persists the attachment chips', async () => {
+    const { pi, store, chat } = setup({ script: helloTurn })
+    const attachments = [{ relative_path: 'inline/1/a.png', original_name: 'a.png', mime: 'image/png' }]
+    await drain(
+      chat.runTurn({
+        conversationId: 'c1',
+        prompt: 'look',
+        attachments,
+        images: [{ data: 'QUJD', mimeType: 'image/png' }],
+      }),
+    )
+    const prompt = pi.sent.find((c) => c.type === 'prompt') as unknown as { images?: unknown[] }
+    expect(prompt.images).toEqual([{ type: 'image', data: 'QUJD', mimeType: 'image/png' }])
+    const history = await store.conversations.history('c1')
+    expect(history[0].attachments).toEqual(attachments)
+  })
+
+  /**
+   * Scenario: a text file attachment is cited in the prompt sent to pi (path relative to the chat
+   * folder, quoted) while the stored user message keeps the original text and the chip.
+   */
+  it('cites non-image attachments in the pi prompt but stores the original text', async () => {
+    const { pi, store, chat } = setup({ script: helloTurn })
+    const attachments = [
+      { relative_path: 'uploads/u1/my notes.md', original_name: 'my notes.md', mime: 'text/markdown' },
+      { relative_path: 'uploads/u2/a.png', original_name: 'a.png', mime: 'image/png' },
+    ]
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'summarize', attachments }))
+    const prompt = pi.sent.find((c) => c.type === 'prompt') as unknown as { message: string }
+    expect(prompt.message).toContain('summarize')
+    expect(prompt.message).toContain('- "uploads/u1/my notes.md"')
+    // Images travel inline, so they are not listed for `read`.
+    expect(prompt.message).not.toContain('a.png')
+    const history = await store.conversations.history('c1')
+    expect(history[0].content).toBe('summarize')
+    expect(history[0].attachments).toEqual(attachments)
+  })
+
+  /** Scenario: absolute upload paths keep the separator style of the chat folder (Windows data dir). */
+  it('builds upload paths with the separator of the chat folder', () => {
+    expect(uploadAbsolutePath('/d/sessions/r', 'uploads/u/a b.md')).toBe('/d/sessions/r/uploads/u/a b.md')
+    expect(uploadAbsolutePath('/d/sessions/r/', 'uploads/u/a.md')).toBe('/d/sessions/r/uploads/u/a.md')
+    expect(uploadAbsolutePath('C:\\d\\sessions\\r', 'uploads/u/a.md')).toBe('C:\\d\\sessions\\r\\uploads\\u\\a.md')
+  })
+
+  /** Scenario: a text-only turn sends no `images` key at all. */
+  it('omits images when there are none', async () => {
+    const { pi, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'plain' }))
+    const prompt = pi.sent.find((c) => c.type === 'prompt') as unknown as Record<string, unknown>
+    expect('images' in prompt).toBe(false)
+  })
+})
+
+describe('failure and edge paths', () => {
+  /** Scenario: a second turn is requested while one is running; it is refused, not queued. */
+  it('refuses a concurrent turn with a busy error', async () => {
+    const { pi, chat } = setup({ script: helloTurn, hold: true })
+    const first = chat.runTurn({ conversationId: 'c1', prompt: 'a' })
+    const second = await drain(chat.runTurn({ conversationId: 'c2', prompt: 'b' }))
+    expect(second.map((c) => c.type)).toEqual(['error', 'final'])
+    expect(second[0]).toMatchObject({ content: 'desktop.chat.busy' })
+    expect(chat.activeConversationIds()).toEqual(['c1'])
+    // Finish the first turn so the test leaves no running turn behind.
+    await new Promise((r) => setTimeout(r, 0))
+    helloTurn.forEach(pi.emit)
+    await drain(first)
+  })
+
+  /** Scenario: pi rejects the prompt (no model configured); the user sees an error, the lock is freed. */
+  it('turns a rejected prompt into llm_error + final and releases the lock', async () => {
+    const { store, chat } = setup({ failPrompt: 'No model selected' })
+    const chunks = await drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    expect(chunks.map((c) => c.type)).toEqual(['turn_started', 'llm_error', 'final'])
+    expect(chat.isStreaming('c')).toBe(false)
+    // The user message is still stored so the chat is not lost.
+    expect((await store.conversations.history('c')).map((m) => m.role)).toEqual(['user'])
+  })
+
+  /** Scenario: an extension consumed the prompt (e.g. a slash command); no run, no agent_settled. */
+  it('finishes immediately when pi reports the prompt as handled', async () => {
+    const { chat } = setup({ disposition: 'handled' })
+    const chunks = await drain(chat.runTurn({ conversationId: 'c', prompt: '/mcp' }))
+    expect(chunks.map((c) => c.type)).toEqual(['turn_started', 'final'])
+  })
+
+  /** Scenario: pi dies mid-turn; the stream must end with an error instead of hanging. */
+  it('ends the turn with a piStopped error when the pi process exits', async () => {
+    const { pi, chat } = setup({ script: [assistantStart, delta('par')], hold: false })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.exit()
+    const chunks = await turn
+    expect(chunks.slice(-2).map((c) => c.type)).toEqual(['error', 'final'])
+    expect(chunks.slice(-2)[0]).toMatchObject({ content: 'desktop.chat.piStopped' })
+  })
+})
+
+describe('stop', () => {
+  /** Scenario: the user presses stop; the queue is cleared first, then the run aborted. */
+  it('sends clear_queue then abort, and the turn ends when pi settles', async () => {
+    const { pi, store, chat } = setup({ hold: true })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.emit(assistantStart)
+    pi.emit(delta('partial'))
+    await chat.stop()
+    pi.emit({ type: 'agent_settled', aborted: true })
+    const chunks = await turn
+    const tail = pi.sent.map((c) => c.type).slice(-2)
+    expect(tail).toEqual(['clear_queue', 'abort'])
+    expect(chunks.map((c) => c.type)).toContain('turn_outcome')
+    // The partial answer is persisted even though the turn was aborted.
+    expect((await store.conversations.history('c')).at(-1)?.content).toBe('partial')
+  })
+
+  /** Scenario: the UI stops iterating (navigates away); that must abort pi, not leak the turn. */
+  it('aborts pi when the consumer leaves the stream early', async () => {
+    const { pi, chat } = setup({ hold: true })
+    for await (const _chunk of chat.runTurn({ conversationId: 'c', prompt: 'q' })) {
+      break
+    }
+    await new Promise((r) => setTimeout(r, 0))
+    expect(pi.sent.map((c) => c.type)).toContain('abort')
+  })
+
+  /** Scenario: the caller's AbortSignal fires. */
+  it('aborts pi when the AbortSignal fires', async () => {
+    const { pi, chat } = setup({ hold: true })
+    const ac = new AbortController()
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }, ac.signal))
+    await new Promise((r) => setTimeout(r, 0))
+    ac.abort()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(pi.sent.map((c) => c.type)).toContain('abort')
+    pi.emit({ type: 'agent_settled', aborted: true })
+    await turn
+  })
+})
+
+describe('approval cards (extension_ui_request)', () => {
+  const confirmReq: PiRecord = { type: 'extension_ui_request', id: 'u1', method: 'confirm', title: 'Run?', timeout: 60000 }
+
+  /** Scenario: the user allows a card mid-turn; pi gets the response and the card ends "answered". */
+  it('forwards the answer to pi and closes the card as answered', async () => {
+    const { pi, chat } = setup({ hold: true })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.emit(confirmReq)
+    await chat.answerElicitation('c', 'u1', { action: 'accept', choice: 'ALLOW:confirm' })
+    pi.emit({ type: 'agent_settled', aborted: false })
+    const chunks = await turn
+    expect(pi.sent).toContainEqual({ type: 'extension_ui_response', id: 'u1', confirmed: true })
+    const resolved = chunks.filter((c) => c.type === 'tool_event').map((c) => (c as { event: { status?: string } }).event.status)
+    expect(resolved).toContain('answered')
+    expect(resolved).not.toContain('expired')
+  })
+
+  /** Scenario: pi is gone, so the answer cannot be delivered; the UI must be told the card expired. */
+  it('throws elicitation_expired when the response cannot be sent', async () => {
+    const { pi, chat } = setup()
+    pi.client.send = async () => {
+      throw new Error('pi is not running')
+    }
+    await expect(chat.answerElicitation('c', 'u1', { action: 'accept', choice: 'ALLOW:confirm' })).rejects.toThrow('elicitation_expired')
+  })
+
+  /** Scenario: nobody answers; the local timer expires the card (pi never announces timeouts). */
+  it('expires a card on its local timeout', async () => {
+    const { pi, chat } = setup({ hold: true })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.emit({ ...confirmReq, timeout: 10 })
+    await new Promise((r) => setTimeout(r, 40))
+    pi.emit({ type: 'agent_settled', aborted: false })
+    const chunks = await turn
+    const statuses = chunks.filter((c) => c.type === 'tool_event').map((c) => (c as { event: { status?: string } }).event.status)
+    expect(statuses).toContain('expired')
+  })
+})
+
+describe('pi session per conversation (Phase 6)', () => {
+  /** Wire a chat port that has a session sync; `log` records the order of sync calls and pi commands. */
+  function withSession(opts: { failEnsure?: boolean; piOpts?: Parameters<typeof fakePi>[0] } = {}) {
+    const pi = fakePi(opts.piOpts ?? { script: helloTurn })
+    const store = createMemoryStore()
+    const log: string[] = []
+    let n = 0
+    const chat = createPiChat({
+      client: pi.client,
+      conversations: store.conversations,
+      models: createPiModels(pi.client),
+      translate: (key, vars) => (vars ? `${key} ${JSON.stringify(vars)}` : key),
+      newId: () => `gen${++n}`,
+      session: {
+        async ensureSession(conversationId, userMessageId) {
+          log.push(`ensure:${conversationId}:${userMessageId}:users=${(await store.conversations.history(conversationId)).filter((m) => m.role === 'user').length}`)
+          if (opts.failEnsure) throw new Error('switch failed')
+          return {
+            sessionRoot: '/data/sessions/root',
+            async recordEntry() {
+              log.push(`record:${userMessageId}`)
+            },
+          }
+        },
+      },
+    })
+    return { pi, store, chat, log }
+  }
+
+  /**
+   * Scenario: with a session sync pi's cwd is `workspace/`, next to `uploads/`, so uploads are cited
+   * with their ABSOLUTE path under the chat folder instead of the stored relative one.
+   */
+  it('cites uploads by absolute path when the chat folder is known', async () => {
+    const { pi, chat } = withSession()
+    const attachments = [{ relative_path: 'uploads/u1/my notes.md', original_name: 'my notes.md', mime: 'text/markdown' }]
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'summarize', attachments }))
+    const prompt = pi.sent.find((c) => c.type === 'prompt') as unknown as { message: string }
+    expect(prompt.message).toContain('- "/data/sessions/root/uploads/u1/my notes.md"')
+    expect(prompt.message).not.toContain('- "uploads/')
+  })
+
+  /** Scenario: with a session sync the adapter never sends new_session; the sync runs before the prompt and sees the stored user message, and the entry is recorded when the turn settles. */
+  it('delegates the session to the sync instead of new_session', async () => {
+    const { pi, chat, log } = withSession()
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' }))
+    expect(pi.sent.map((c) => c.type)).toEqual(['prompt'])
+    // The sync ran after the user message was written (users=1) and the entry was recorded for it.
+    expect(log).toEqual(['ensure:c1:gen1:users=1', 'record:gen1'])
+  })
+
+  /** Scenario: switching to another chat and back only calls the sync each time; pi commands carry no new_session. */
+  it('calls the sync on every turn, whichever conversation ran last', async () => {
+    const { pi, chat, log } = withSession()
+    for (const c of ['c1', 'c2', 'c1']) await drain(chat.runTurn({ conversationId: c, prompt: 'x' }))
+    expect(log.filter((l) => l.startsWith('ensure:')).map((l) => l.split(':')[1])).toEqual(['c1', 'c2', 'c1'])
+    expect(pi.sent.some((c) => c.type === 'new_session')).toBe(false)
+  })
+
+  /** Scenario: the sync fails (pi refused to switch): the turn ends with a send-failure error and the lock is released. */
+  it('reports a sync failure as a send error and releases the lock', async () => {
+    const { pi, chat } = withSession({ failEnsure: true })
+    const chunks = await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' }))
+    expect(chunks.map((c) => c.type)).toEqual(['turn_started', 'llm_error', 'final'])
+    expect(pi.sent.some((c) => c.type === 'prompt')).toBe(false)
+    expect(chat.isStreaming('c1')).toBe(false)
+  })
+
+  /** Scenario: a prompt consumed by an extension ("handled") still goes through the sync and records nothing harmful. */
+  it('works with handled prompts', async () => {
+    const { chat, log } = withSession({ piOpts: { disposition: 'handled' } })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: '/cmd' }))
+    expect(log[0]).toMatch(/^ensure:c1/)
+  })
+})

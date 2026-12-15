@@ -1,0 +1,85 @@
+/**
+ * Composition root of the data layer: the ONE place where adapters are instantiated.
+ *
+ * Role: the UI only ever sees the port interfaces in `@/data/*`; which implementation stands behind
+ * them is decided here: the Tauri shell adapters (SQLite index + files on disk, Phase 6) when the
+ * app runs in the shell, the in-memory ones in a plain browser and in tests. Profiles, identity,
+ * the pi `models` adapter and the pi `chat` adapter are the same in both.
+ * Used by `DataProvider` (app) and by tests, which build their own `AppData` from `createAppData()`.
+ */
+import type { ChatPort } from './chat'
+import type { ConversationsPort } from './conversations'
+import type { FilesPort } from './files'
+import type { FoldersPort } from './folders'
+import type { IdentityPort } from './identity'
+import type { ModelsPort } from './models'
+import type { ProfilesPort } from './profiles'
+import { isTauri } from '@tauri-apps/api/core'
+import { createMemoryStore } from './adapters/store/memory'
+import { createMemoryFiles } from './adapters/store/files'
+import { createStaticProfiles } from './adapters/store/profiles'
+import { createLocalIdentity } from './adapters/store/identity'
+import { createShellConversations } from './adapters/shell/conversations'
+import { createShellFolders } from './adapters/shell/folders'
+import { createShellFiles } from './adapters/shell/files'
+import { createWriteQueue } from './adapters/shell/write-queue'
+import { piClient } from './adapters/pi/client'
+import { createPiModels } from './adapters/pi/models'
+import { createPiChat } from './adapters/pi/chat'
+import { createSessionSync, createShellSessionStore } from './adapters/pi/session-sync'
+
+/** The ports the shell and the screens consume. */
+export interface AppData {
+  conversations: ConversationsPort
+  folders: FoldersPort
+  profiles: ProfilesPort
+  identity: IdentityPort
+  /** Models offered by the agent runtime (pi). */
+  models: ModelsPort
+  /** Chat turns (run, stop, answer an approval) executed by pi. */
+  chat: ChatPort
+  /** Chat files (uploads, agent-written files, tool ledger) backing the right dock (Phase 5). */
+  files: FilesPort
+}
+
+/**
+ * Build a fresh set of adapters. In memory mode each call gets its own empty store, so tests stay
+ * isolated; the app creates exactly one (inside `DataProvider`).
+ */
+export function createAppData(): AppData {
+  const pi = piClient
+  const models = createPiModels(pi)
+  // Inside the Tauri shell conversations, folders and files persist through the SQLite index and
+  // the chat folders on disk (Phase 6). Outside it (browser preview with `vite`, vitest) there is
+  // no shell to call, so the in-memory adapters stand in: same ports, nothing survives a reload.
+  if (isTauri()) {
+    // One queue for both adapters: moving a chat must not overtake that chat's pending writes.
+    const queue = createWriteQueue()
+    const conversations = createShellConversations(queue)
+    return {
+      conversations,
+      folders: createShellFolders(queue),
+      profiles: createStaticProfiles(),
+      identity: createLocalIdentity(),
+      models,
+      files: createShellFiles({ conversations }),
+      // No `files` dep: upload bytes are already on disk, nothing to mirror for the dock.
+      // `session`: one pi session file per chat, switched and realigned before every prompt.
+      chat: createPiChat({ client: pi, conversations, models, session: createSessionSync({ client: pi, store: createShellSessionStore() }) }),
+    }
+  }
+  const store = createMemoryStore()
+  const files = createMemoryFiles({ conversations: store.conversations })
+  return {
+    conversations: store.conversations,
+    folders: store.folders,
+    profiles: createStaticProfiles(),
+    identity: createLocalIdentity(),
+    models,
+    files,
+    // The chat adapter persists both sides of every turn through the conversations port, applies
+    // the chosen model/thinking level through the models port and mirrors the turn's upload bytes
+    // into the memory files adapter so the dock can list/preview them.
+    chat: createPiChat({ client: pi, conversations: store.conversations, models, files }),
+  }
+}

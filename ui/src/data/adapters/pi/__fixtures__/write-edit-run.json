@@ -1,0 +1,75 @@
+{
+  "_note": "Sequence of pi records for a run that writes then edits a file. Shapes verified against the pinned pi binary (pi/version.json) and pi docs/json.md: write/edit execute() ignores _onUpdate, so NO tool_execution_update records are emitted for them. Transcribed from docs/binary inspection; a real live recording with a provider key is still pending (docs/ui-dock-feasibility.md). translate.test.ts plays it back and asserts the tool cards + synthesized artifacts.",
+  "records": [
+    { "type": "agent_start" },
+    { "type": "message_start", "message": { "role": "user", "content": "scrivi hello.md" } },
+    {
+      "type": "message_start",
+      "message": { "role": "assistant", "content": [] }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "assistant",
+        "stopReason": "toolUse",
+        "content": [
+          { "type": "text", "text": "Creo il file." },
+          { "type": "toolCall", "id": "call_w1", "name": "write", "arguments": { "path": "hello.md", "content": "# Hello\n" } }
+        ]
+      }
+    },
+    {
+      "type": "tool_execution_start",
+      "toolCallId": "call_w1",
+      "toolName": "write",
+      "args": { "path": "hello.md", "content": "# Hello\n" }
+    },
+    {
+      "type": "tool_execution_end",
+      "toolCallId": "call_w1",
+      "toolName": "write",
+      "isError": false,
+      "result": { "content": [{ "type": "text", "text": "Successfully wrote 8 bytes to hello.md" }] }
+    },
+    {
+      "type": "message_start",
+      "message": { "role": "assistant", "content": [] }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "assistant",
+        "stopReason": "toolUse",
+        "content": [
+          { "type": "toolCall", "id": "call_e1", "name": "edit", "arguments": { "path": "hello.md", "edits": [{ "oldText": "Hello", "newText": "Ciao" }] } }
+        ]
+      }
+    },
+    {
+      "type": "tool_execution_start",
+      "toolCallId": "call_e1",
+      "toolName": "edit",
+      "args": { "path": "hello.md", "edits": [{ "oldText": "Hello", "newText": "Ciao" }] }
+    },
+    {
+      "type": "tool_execution_end",
+      "toolCallId": "call_e1",
+      "toolName": "edit",
+      "isError": false,
+      "result": { "content": [{ "type": "text", "text": "Successfully replaced 1 block(s) in hello.md" }] }
+    },
+    {
+      "type": "message_start",
+      "message": { "role": "assistant", "content": [] }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "assistant",
+        "stopReason": "stop",
+        "content": [{ "type": "text", "text": "Fatto: hello.md scritto e corretto." }]
+      }
+    },
+    { "type": "agent_settled", "aborted": false }
+  ]
+}

@@ -1,0 +1,56 @@
+# Dependency vulnerability scan (npm lockfile + Cargo.lock) with OSV-Scanner.
+# PRs only report NEWLY introduced vulnerabilities; the full scan runs weekly and
+# on the default branch.
+name: OSV-Scanner
+
+on:
+  pull_request:
+    branches: [main, master]
+  merge_group:
+    branches: [main, master]
+  schedule:
+    - cron: "30 12 * * 1"
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # PR delta scan.
+  osv-scan:
+    name: OSV-Scanner PR
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@8ac9e5ce44cc7178e0e04229a91bdcc003166e57 # main (export-results=false)
+    with:
+      export-results: false
+      # vendor/ (public AION_Agents) is scanned by its own repository CI.
+      scan-args: |-
+        --no-resolve
+        --experimental-exclude=vendor
+        -r
+        ./
+
+  # Full scan on the default branch / weekly: logs + fail-on-vuln, no SARIF upload.
+  osv-scan-scheduled:
+    name: OSV-Scanner Scheduled
+    if: github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@8ac9e5ce44cc7178e0e04229a91bdcc003166e57 # main (export-results=false)
+    with:
+      upload-sarif: false
+      export-results: false
+      scan-args: |-
+        --no-resolve
+        --experimental-exclude=vendor
+        -r
+        ./

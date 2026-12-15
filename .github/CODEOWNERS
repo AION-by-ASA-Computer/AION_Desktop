@@ -1,0 +1,10 @@
+# Default owners for all paths. The @asa-core team must exist in the org and the
+# branch ruleset must require CODEOWNERS review (see BRANCH_PROTECTION.md).
+* @AION-by-ASA-Computer/asa-core
+
+# Governance and supply-chain files: changes here alter what CI enforces or what
+# we ship, so they always need a core-team review even if the rule above changes.
+/.github/                       @AION-by-ASA-Computer/asa-core
+/pi/version.json                @AION-by-ASA-Computer/asa-core
+/src-tauri/deny.toml            @AION-by-ASA-Computer/asa-core
+/scripts/check_project_constraints.py @AION-by-ASA-Computer/asa-core

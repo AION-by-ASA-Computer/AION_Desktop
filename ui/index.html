@@ -19,7 +19,7 @@
     </script>
     <script>
       try {
-        var supported = ['it', 'en', 'es', 'fr', 'de'];
+        var supported = ['it', 'en'];
         var l = localStorage.getItem('aion_chat_language');
         var nav = (navigator.language || 'en').split('-')[0];
         document.documentElement.lang = l && supported.indexOf(l) !== -1 ? l : supported.indexOf(nav) !== -1 ? nav : 'en';
