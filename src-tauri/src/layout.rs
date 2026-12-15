@@ -1,0 +1,255 @@
+//! On-disk layout of the chats: the single place that knows where things live under `<app data>`.
+//!
+//! Role: like `session_workspace.py` in AION Agents, every other module (chat files, pi sessions,
+//! cascade delete, pi launch) asks this one for a path instead of joining strings itself, so the
+//! layout can change in one place and every path is validated the same way.
+//!
+//! ```text
+//! <data>/sessions/
+//!   <root id>/                  one folder per ROOT chat (its branches share it)
+//!     uploads/<uuid>/<name>     files attached by the user
+//!     workspace/                files written by the agent (the cwd of pi's tools)
+//!     .pi/<chat id>.jsonl       pi's model context: one file per chat (root and branches)
+//!   _pi/                        staging: where pi writes the files it creates itself (`fork`)
+//!   _debug/                     working folder of the debug page
+//! ```
+//!
+//! Users: `files.rs` (uploads, listings, cleanup), `session.rs` (pi session files), `pi.rs` (pi's
+//! environment and the debug folder) and `store/commands.rs` (cascade delete). They adopt these
+//! helpers in later steps; until then the functions are only exercised by the tests below, which
+//! is why the module opts out of the dead-code lint.
+//!
+//! Safety: ids come from the WebView or from the index, so they are untrusted. Every function
+//! that takes an id validates it ([`is_safe_id`], plus the reserved names) before building a
+//! path, and [`is_within`] / [`resolve_inside`] check containment for the paths built from them.
+
+// Nothing calls this module yet: T2-T6 of the "one folder per chat" plan move the other modules over.
+#![allow(dead_code)]
+
+use std::path::{Component, Path, PathBuf};
+
+use crate::store::{Result, StoreError, is_safe_id};
+
+/// Folder under the app data that holds every chat folder and the reserved ones.
+pub const SESSIONS_DIR: &str = "sessions";
+/// Sub-folder of a chat with the files the user attached (`uploads/<uuid>/<name>`).
+pub const UPLOADS_DIR: &str = "uploads";
+/// Sub-folder of a chat with the files the agent writes; it is also the cwd of pi's tools.
+pub const WORKSPACE_DIR: &str = "workspace";
+/// Sub-folder of a chat with pi's JSONL contexts. Hidden (dot-folder) and outside the workspace,
+/// so the agent's `ls`/`edit`/`bash` and the UI file listings never see it.
+pub const CONTEXT_DIR: &str = ".pi";
+/// Reserved folder where pi writes the session files it creates itself (the `fork` command).
+pub const STAGING_DIR: &str = "_pi";
+/// Reserved folder with the working directory of the debug page.
+pub const DEBUG_DIR: &str = "_debug";
+
+/// Folder names under `sessions/` that never belong to a chat.
+const RESERVED: &[&str] = &[STAGING_DIR, DEBUG_DIR];
+
+/// True when `name` is a reserved folder of `sessions/` (`_pi`, `_debug`).
+///
+/// The comparison ignores ASCII case because macOS and Windows file systems are case-insensitive
+/// by default: a chat called `_PI` would otherwise land in the staging folder. Cleanup and
+/// cascade delete use this to leave those folders alone.
+pub fn is_reserved(name: &str) -> bool {
+  RESERVED.iter().any(|r| name.eq_ignore_ascii_case(r))
+}
+
+/// Error for an id that is not usable as a folder or file name.
+fn invalid_id(what: &str) -> StoreError {
+  StoreError::new("invalid_id", format!("invalid {what}"))
+}
+
+/// Validates the folder id of a chat: a safe id that is not a reserved folder name.
+///
+/// `is_safe_id` alone would accept `_pi` and `_debug` (underscores are allowed in ids), which
+/// would make a chat share the staging or debug folder.
+fn check_dir_id(dir: &str) -> Result<()> {
+  if is_safe_id(dir) && !is_reserved(dir) {
+    Ok(())
+  } else {
+    Err(invalid_id("conversation folder"))
+  }
+}
+
+/// `<data>/sessions`: parent of every chat folder.
+pub fn sessions_root(data: &Path) -> PathBuf {
+  data.join(SESSIONS_DIR)
+}
+
+/// `<data>/sessions/_pi`: where pi writes the session files it creates (not a chat folder).
+pub fn staging_dir(data: &Path) -> PathBuf {
+  sessions_root(data).join(STAGING_DIR)
+}
+
+/// `<data>/sessions/_debug`: working folder of the debug page (not a chat folder).
+pub fn debug_dir(data: &Path) -> PathBuf {
+  sessions_root(data).join(DEBUG_DIR)
+}
+
+/// `<data>/sessions/<dir>`: folder of a root chat; `dir` is `conversations.files_dir` of the index.
+///
+/// Fails with `invalid_id` when `dir` is empty, too long, has separators or dots, or is reserved.
+pub fn session_root(data: &Path, dir: &str) -> Result<PathBuf> {
+  check_dir_id(dir)?;
+  Ok(sessions_root(data).join(dir))
+}
+
+/// `<data>/sessions/<dir>/uploads`: the user's attachments (`uploads/<uuid>/<name>` below it).
+pub fn uploads_dir(data: &Path, dir: &str) -> Result<PathBuf> {
+  Ok(session_root(data, dir)?.join(UPLOADS_DIR))
+}
+
+/// `<data>/sessions/<dir>/workspace`: files written by the agent, and the cwd of pi's tools.
+pub fn workspace_dir(data: &Path, dir: &str) -> Result<PathBuf> {
+  Ok(session_root(data, dir)?.join(WORKSPACE_DIR))
+}
+
+/// `<data>/sessions/<dir>/.pi`: the JSONL contexts of the root chat and of all its branches.
+pub fn context_dir(data: &Path, dir: &str) -> Result<PathBuf> {
+  Ok(session_root(data, dir)?.join(CONTEXT_DIR))
+}
+
+/// `<data>/sessions/<dir>/.pi/<chat id>.jsonl`: pi's context of one chat.
+///
+/// `dir` is the folder of the ROOT chat and `chat_id` the id of the chat itself (a branch has its
+/// own file in its root's folder). Both are validated; `chat_id` may equal a reserved name only
+/// because it is a file name here, but it is refused anyway to keep one rule for every id.
+pub fn context_file(data: &Path, dir: &str, chat_id: &str) -> Result<PathBuf> {
+  if !is_safe_id(chat_id) || is_reserved(chat_id) {
+    return Err(invalid_id("conversation id"));
+  }
+  Ok(context_dir(data, dir)?.join(format!("{chat_id}.jsonl")))
+}
+
+/// Lexical containment: `path` starts with `root` and has no `..` component.
+///
+/// Works for paths that do not exist yet (a file about to be created). It does not resolve
+/// symlinks, so use [`resolve_inside`] when the path exists and a link could point outside.
+pub fn is_within(root: &Path, path: &Path) -> bool {
+  path.starts_with(root) && !path.components().any(|c| matches!(c, Component::ParentDir))
+}
+
+/// Canonicalizes `candidate` and checks it is still inside the canonical `root`.
+///
+/// Canonicalizing resolves symlinks, so a link inside a chat folder that points elsewhere is
+/// caught even though its lexical path looked fine. Both paths must exist; returns the canonical
+/// candidate. Errors: `not_found` when either path is missing, `invalid_input` when it escapes.
+pub fn resolve_inside(root: &Path, candidate: &Path) -> Result<PathBuf> {
+  let real_root = root.canonicalize().map_err(|_| StoreError::new("not_found", "folder not found"))?;
+  let real = candidate.canonicalize().map_err(|_| StoreError::new("not_found", "path not found"))?;
+  if real.starts_with(&real_root) {
+    Ok(real)
+  } else {
+    Err(StoreError::new("invalid_input", "path escapes its folder"))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Fresh data folder for one test.
+  fn data_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("aion-layout-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+  }
+
+  /// Scenario: every helper builds the documented tree for a valid chat folder.
+  #[test]
+  fn builds_the_documented_layout() {
+    let d = Path::new("/data");
+    assert_eq!(sessions_root(d), Path::new("/data/sessions"));
+    assert_eq!(staging_dir(d), Path::new("/data/sessions/_pi"));
+    assert_eq!(debug_dir(d), Path::new("/data/sessions/_debug"));
+    assert_eq!(session_root(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1"));
+    assert_eq!(uploads_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/uploads"));
+    assert_eq!(workspace_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/workspace"));
+    assert_eq!(context_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/.pi"));
+  }
+
+  /// Scenario: a branch's context file lives in its root's `.pi/` folder, named after the branch.
+  #[test]
+  fn context_file_is_named_after_the_chat_inside_the_root_folder() {
+    let d = Path::new("/data");
+    assert_eq!(context_file(d, "root1", "branch2").unwrap(), Path::new("/data/sessions/root1/.pi/branch2.jsonl"));
+    assert_eq!(context_file(d, "root1", "root1").unwrap(), Path::new("/data/sessions/root1/.pi/root1.jsonl"));
+  }
+
+  /// Scenario: ids that could leave the folder (or are empty/too long) never produce a path.
+  #[test]
+  fn rejects_unsafe_ids() {
+    let d = Path::new("/data");
+    let long = "a".repeat(65);
+    for bad in ["", "..", ".", "a/b", "a\\b", "../x", "a b", "c:", long.as_str()] {
+      assert_eq!(session_root(d, bad).unwrap_err().code, "invalid_id", "dir {bad:?}");
+      assert_eq!(uploads_dir(d, bad).unwrap_err().code, "invalid_id");
+      assert_eq!(workspace_dir(d, bad).unwrap_err().code, "invalid_id");
+      assert_eq!(context_dir(d, bad).unwrap_err().code, "invalid_id");
+      assert_eq!(context_file(d, "ok", bad).unwrap_err().code, "invalid_id", "chat id {bad:?}");
+      assert_eq!(context_file(d, bad, "ok").unwrap_err().code, "invalid_id");
+    }
+  }
+
+  /// Scenario: reserved folder names (any case) are recognised and refused as chat ids, since
+  /// `is_safe_id` alone would accept them and the chat would share the staging/debug folder.
+  #[test]
+  fn reserved_names_are_not_chat_folders() {
+    for name in ["_pi", "_debug", "_PI", "_Debug"] {
+      assert!(is_reserved(name), "{name}");
+      assert_eq!(session_root(Path::new("/d"), name).unwrap_err().code, "invalid_id");
+      assert_eq!(context_file(Path::new("/d"), "ok", name).unwrap_err().code, "invalid_id");
+    }
+    for name in ["pi", "debug", "_pi2", "root", ""] {
+      assert!(!is_reserved(name), "{name}");
+    }
+  }
+
+  /// Scenario: lexical containment accepts paths below the root (even if missing) and rejects
+  /// siblings, other roots and any `..` component.
+  #[test]
+  fn is_within_is_lexical_and_refuses_parent_components() {
+    let root = Path::new("/data/sessions");
+    assert!(is_within(root, Path::new("/data/sessions/a/.pi/a.jsonl")));
+    assert!(is_within(root, root));
+    assert!(!is_within(root, Path::new("/data/other/a.jsonl")));
+    assert!(!is_within(root, Path::new("/data/sessions2/a.jsonl")));
+    assert!(!is_within(root, Path::new("/data/sessions/../secret")));
+    assert!(!is_within(root, Path::new("/data/sessions/a/../../secret")));
+  }
+
+  /// Scenario: `resolve_inside` returns the canonical path of a real file in the folder and
+  /// reports `not_found` for missing paths.
+  #[test]
+  fn resolve_inside_accepts_real_files_and_reports_missing_ones() {
+    let data = data_dir("resolve-ok");
+    let ws = workspace_dir(&data, "c1").unwrap();
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join("a.txt"), "a").unwrap();
+    let real = resolve_inside(&ws, &ws.join("a.txt")).unwrap();
+    assert_eq!(real, ws.join("a.txt").canonicalize().unwrap());
+    assert_eq!(resolve_inside(&ws, &ws.join("missing.txt")).unwrap_err().code, "not_found");
+    assert_eq!(resolve_inside(&data.join("nope"), &ws).unwrap_err().code, "not_found");
+    let _ = std::fs::remove_dir_all(&data);
+  }
+
+  /// Scenario: a symlink inside the workspace that points outside it, and a `..` path that
+  /// resolves outside, are both refused even though they start with the workspace path.
+  #[cfg(unix)]
+  #[test]
+  fn resolve_inside_refuses_symlinks_and_dotdot_that_escape() {
+    use std::os::unix::fs::symlink;
+    let data = data_dir("resolve-escape");
+    let ws = workspace_dir(&data, "c1").unwrap();
+    std::fs::create_dir_all(&ws).unwrap();
+    let secret = data.join("secret.txt");
+    std::fs::write(&secret, "s").unwrap();
+    symlink(&secret, ws.join("link.txt")).unwrap();
+    assert_eq!(resolve_inside(&ws, &ws.join("link.txt")).unwrap_err().code, "invalid_input");
+    assert_eq!(resolve_inside(&ws, &ws.join("../../../secret.txt")).unwrap_err().code, "invalid_input");
+    let _ = std::fs::remove_dir_all(&data);
+  }
+}

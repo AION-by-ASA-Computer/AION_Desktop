@@ -6,6 +6,7 @@
 //! See `docs/architettura.md`, section "Shell Tauri".
 
 mod files;
+mod layout;
 mod pi;
 mod secrets;
 mod session;
