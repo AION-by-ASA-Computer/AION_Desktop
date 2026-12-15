@@ -5,6 +5,7 @@
 //! Python environment and local models.
 //! See `docs/architettura.md`, section "Shell Tauri".
 
+mod files;
 mod pi;
 mod secrets;
 mod store;
@@ -35,6 +36,9 @@ pub fn run() {
       let data_dir = app.path().app_data_dir()?;
       std::fs::create_dir_all(&data_dir)?;
       app.manage(store::IndexState::open(&data_dir.join("index.db")));
+
+      // Drop chat folders whose chat was never created (uploads in an unsent chat) after 24 h.
+      files::cleanup_at_startup(&data_dir, &app.state::<store::IndexState>());
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
@@ -59,7 +63,11 @@ pub fn run() {
       store::commands::folder_create,
       store::commands::folder_update,
       store::commands::folder_delete,
-      store::commands::folder_move
+      store::commands::folder_move,
+      files::files_upload,
+      files::files_list,
+      files::files_read,
+      files::app_paths
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
