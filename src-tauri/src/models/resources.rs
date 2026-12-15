@@ -134,6 +134,9 @@ pub fn check(
         }
       }
     };
+    // CPU-only: llama-server loads the model into system RAM by itself (memory-mapped), so low
+    // free memory only means slower or swapping, never a refused start: warn ("tight"), don't block.
+    let level = if level == Level::Insufficient && recommend::cpu_only(hw) { Level::Tight } else { level };
     (level, Some(plan), free as u64, pool)
   };
 
@@ -271,5 +274,20 @@ mod tests {
     // The driver tool failed this time: no VRAM reading must not mean "no VRAM".
     let unknown = LiveResources { ram_total_bytes: 16 * G, ram_available_bytes: 10 * G, ..Default::default() };
     assert_ne!(check(&hw, &unknown, m, q, 16_384, 0).level, Level::Insufficient);
+  }
+
+  /// CPU-only computer (no GPU): the launch is never blocked, even with little free RAM or a
+  /// model larger than the RAM budget; it is only flagged as tight.
+  #[test]
+  fn cpu_only_is_never_insufficient() {
+    let mut hw = mac(16);
+    hw.gpus.clear();
+    let c = Catalog::embedded();
+    let m = c.model("qwen3-30b-a3b-instruct-2507").unwrap();
+    let q = m.quant("Q4_K_M").unwrap();
+    let low = LiveResources { ram_total_bytes: 16 * G, ram_available_bytes: 2 * G, ..Default::default() };
+    let r = check(&hw, &low, m, q, 32_768, 0);
+    assert_eq!(r.level, Level::Tight);
+    assert_eq!(r.placement, Some(Placement::Cpu));
   }
 }

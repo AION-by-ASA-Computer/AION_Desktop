@@ -177,11 +177,24 @@ pub struct LaunchPlan {
   pub gpu_share: f64,
 }
 
+/// True on a computer with no usable accelerator (no GPU, or one whose memory we cannot read):
+/// llama.cpp then runs the whole model on the CPU in system RAM, memory-mapped, so the launch is
+/// never refused up front (see [`plan_at`] and `resources::check`).
+pub fn cpu_only(hw: &Hardware) -> bool {
+  let b = budget(hw);
+  !b.has_accel && !b.unified
+}
+
 /// Plan for `context` tokens, `None` when it does not fit this computer even when idle.
+/// CPU-only computers always get a CPU plan: llama-server allocates on the CPU by itself, and a
+/// model larger than the free RAM merely runs slower (mmap/paging), so there is nothing to refuse.
 pub fn plan_at(hw: &Hardware, model: &Model, quant: &Quant, context: u64) -> Option<LaunchPlan> {
   let need = quant.size_bytes as f64
     + model.kv_bytes_per_token() as f64 * context as f64
     + RUNTIME_OVERHEAD_BYTES;
+  if cpu_only(hw) {
+    return Some(LaunchPlan { placement: Placement::Cpu, need_bytes: need as u64, gpu_share: 0.0 });
+  }
   place(&budget(hw), need).map(|(placement, gpu_share)| LaunchPlan {
     placement,
     need_bytes: need as u64,

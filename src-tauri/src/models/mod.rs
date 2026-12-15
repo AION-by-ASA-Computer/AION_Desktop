@@ -703,6 +703,22 @@ pub async fn models_runtime_start(
   };
   let plan = recommend::plan_at(&hw, &model, &quant, ctx);
   let check = resources::check(&hw, &live, &model, &quant, ctx, reclaimable);
+  // Diagnostics for "why is this model refused?": the readings the decision is based on. They are
+  // numbers only (no paths, no secrets) and end up in the app log next to pi's.
+  log::info!(
+    "start {}/{}: ctx={} ram_total={}MiB ram_available={}MiB vram_free={:?} gpu={} -> {:?}, need={}MiB free={}MiB pool={}",
+    model_id,
+    quant_id,
+    ctx,
+    live.ram_total_bytes >> 20,
+    live.ram_available_bytes >> 20,
+    live.vram_free_bytes.map(|v| v >> 20),
+    hw.gpu().map_or("none", |g| g.name.as_str()),
+    check.level,
+    check.need_bytes >> 20,
+    check.free_bytes >> 20,
+    check.pool,
+  );
 
   let (launch, need_bytes) = match model.engine {
     Engine::LlamaCpp => {
