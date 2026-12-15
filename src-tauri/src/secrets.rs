@@ -114,10 +114,7 @@ pub struct ProviderStatus {
 pub fn status(store: &dyn KeyStore) -> Vec<ProviderStatus> {
   PROVIDERS
     .iter()
-    .map(|(id, _)| ProviderStatus {
-      id,
-      configured: matches!(store.get(id), Ok(Some(_))),
-    })
+    .map(|(id, _)| ProviderStatus { id, configured: matches!(store.get(id), Ok(Some(_))) })
     .collect()
 }
 
