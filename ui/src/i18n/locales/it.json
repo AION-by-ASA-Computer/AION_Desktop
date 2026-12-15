@@ -933,7 +933,13 @@
       "switch": "Cambia modello",
       "default": "Predefinito del sistema",
       "default_desc": "Usa il modello LLM principale configurato",
-      "default_hint": "Modello predefinito del server."
+      "default_hint": "Modello predefinito del server.",
+      "group_local": "Su questo computer",
+      "group_cloud": "Cloud (API)",
+      "start_hint": "Scaricato: si avvia alla selezione (spegne quello attivo)",
+      "running_hint": "In esecuzione su questo computer",
+      "unavailable_engine_missing": "Motore non installato (vedi Modelli)",
+      "unavailable_not_launchable": "Non avviabile da AION"
     },
     "capabilities": {
       "label": "Tool e Skill usate",

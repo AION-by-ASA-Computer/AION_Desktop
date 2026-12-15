@@ -11,12 +11,12 @@
  * The component owns the draft text; everything else is controlled by `ChatView`.
  * Used by: `ChatView`.
  */
-import { Brain, Check, ChevronRight, Paperclip, Plus, Send, Square, Wrench } from 'lucide-react'
+import { Brain, Check, ChevronRight, Paperclip, Plus, Send, Sparkles, Square, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { CircularUploadProgress } from '@/chat/components/CircularUploadProgress'
 import { ContextBudgetBar, ContextBudgetGauge } from '@/chat/components/ContextBudgetBar'
-import { ModelSelectChip } from '@/chat/components/ModelSelectChip'
+import { groupByWhere } from '@/chat/lib/model-groups'
 import { ProfileSelectorDropdown } from '@/chat/components/ProfileSelectorDropdown'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 import type { ComposerAttachments } from '@/chat/useComposerAttachments'
@@ -33,6 +33,12 @@ type Props = {
   onSettingsChange: (patch: Partial<ComposerSettings>) => void
   models: ModelOption[]
   modelsLoading: boolean
+  /** Slug of the local model being started right now (shows a spinner in the picker), or null. */
+  startingModelSlug: string | null
+  /** Error of the last local-model start, shown in the picker. */
+  modelError: string | null
+  /** Prepare a model for use (starts a stopped local one); resolves the slug to store, or null on failure. */
+  onChooseModel: (option: ModelOption) => Promise<string | null>
   /** Selectable agents; the selector is hidden with one or none. */
   profiles: ProfileRow[]
   profileSlug: string
@@ -93,25 +99,45 @@ function Choice({
   selected,
   label,
   description,
+  disabled,
+  status,
   onClick,
 }: {
   selected: boolean
+  /** Optional state dot before the label: green = running, pulsing = starting, hollow = stopped. */
+  status?: 'running' | 'starting' | 'stopped'
   label: string
   description?: string
+  /** Greyed out and not clickable (e.g. a local model whose engine is not installed). */
+  disabled?: boolean
   onClick: () => void
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       className={cn(
-        'flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors text-left',
+        'flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors text-left disabled:opacity-50 disabled:pointer-events-none',
         selected ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
       )}
     >
+      <div className="flex items-start gap-2">
+        {status ? (
+          <span
+            aria-hidden
+            className={cn(
+              'mt-1 size-2 shrink-0 rounded-full',
+              status === 'running' && 'bg-emerald-500',
+              status === 'starting' && 'animate-pulse bg-amber-500',
+              status === 'stopped' && 'border border-muted-foreground/50',
+            )}
+          />
+        ) : null}
       <div className="flex flex-col">
         <span>{label}</span>
         {description ? <span className="text-[0.68rem] text-muted-foreground/75 font-normal">{description}</span> : null}
+      </div>
       </div>
       {selected ? <Check size={12} className="shrink-0 text-primary ml-2" /> : null}
     </button>
@@ -142,6 +168,9 @@ export function Composer({
   onSettingsChange,
   models,
   modelsLoading,
+  startingModelSlug,
+  modelError,
+  onChooseModel,
   profiles,
   profileSlug,
   onProfileChange,
@@ -154,8 +183,7 @@ export function Composer({
   const [input, setInput] = useState('')
   const [isMultiLine, setIsMultiLine] = useState(false)
   const [plusOpen, setPlusOpen] = useState(false)
-  const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | null>(null)
-  const [modelOpen, setModelOpen] = useState(false)
+  const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | null>(null)
   const [budgetOpen, setBudgetOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -194,6 +222,40 @@ export function Composer({
   }
   const setEffort = (effort: ReasoningEffort) => onSettingsChange({ thinkingEnabled: true, effort })
 
+  /** Apply a picked model; a stopped local model is started first and may take a while. */
+  const selectModel = async (slug: string | null) => {
+    const option = slug ? models.find((m) => m.slug === slug) : undefined
+    if (!option) return onSettingsChange({ model: slug })
+    const resolved = await onChooseModel(option)
+    if (resolved) onSettingsChange({ model: resolved })
+  }
+  const { local: localModels, cloud: cloudModels } = groupByWhere(models)
+  /** Rows of one group inside the "+" menu's model submenu. */
+  const modelRows = (list: ModelOption[]) =>
+    list.map((m) => (
+      <Choice
+        key={m.slug}
+        selected={m.slug === settings.model}
+        label={m.display_name}
+        status={
+          startingModelSlug === m.slug ? 'starting' : m.kind === 'local' ? (m.running ? 'running' : 'stopped') : undefined
+        }
+        description={
+          m.unavailableReason
+            ? t(`chat.model.unavailable_${m.unavailableReason}`)
+            : m.localStart && !m.running
+              ? t('chat.model.start_hint')
+              : m.kind === 'local'
+                ? t('chat.model.running_hint')
+                : m.description
+        }
+        disabled={!m.enabled || startingModelSlug !== null}
+        onClick={() => {
+          void selectModel(m.slug)
+          closeMenus()
+        }}
+      />
+    ))
   const plusMenu = (
     <div ref={plusRef} className="relative shrink-0">
       <button
@@ -227,6 +289,30 @@ export function Composer({
             <span>{t('chat.upload.button')}</span>
           </button>
           <div className="my-1 border-t border-border/45" />
+          {models.length > 0 ? (
+            <MenuEntry
+              icon={<Sparkles size={14} className="shrink-0 opacity-80" aria-hidden />}
+              label={t('chat.model.label')}
+              open={subMenu === 'model'}
+              onToggle={() => setSubMenu((s) => (s === 'model' ? null : 'model'))}
+            >
+              <div className="max-h-72 space-y-0.5 overflow-y-auto custom-scrollbar">
+                {localModels.length > 0 ? (
+                  <>
+                    <div className="px-2.5 py-1 text-[0.714em] font-semibold text-muted-foreground">{t('chat.model.group_local')}</div>
+                    {modelRows(localModels)}
+                  </>
+                ) : null}
+                {cloudModels.length > 0 ? (
+                  <>
+                    <div className="px-2.5 py-1 text-[0.714em] font-semibold text-muted-foreground">{t('chat.model.group_cloud')}</div>
+                    {modelRows(cloudModels)}
+                  </>
+                ) : null}
+                {modelError ? <p role="alert" className="px-2.5 py-1 text-[0.68rem] text-destructive">{modelError}</p> : null}
+              </div>
+            </MenuEntry>
+          ) : null}
           <MenuEntry
             icon={<Brain size={14} className="shrink-0 opacity-80" aria-hidden />}
             label={t('chat.thinking.label')}
@@ -296,17 +382,6 @@ export function Composer({
   )
 
   const profileItems = profiles.map((p) => ({ name: p.name, slug: p.slug ?? p.name, description: p.description }))
-  const modelChip = (
-    <ModelSelectChip
-      providers={models}
-      selectedSlug={settings.model}
-      loading={modelsLoading}
-      open={modelOpen}
-      onOpenChange={setModelOpen}
-      onSelect={(slug) => onSettingsChange({ model: slug })}
-      placement="above"
-    />
-  )
   // The agent selector is only useful with a choice to make (desktop v1 ships a single agent).
   const profileSelector =
     profiles.length > 1 ? (
@@ -365,7 +440,6 @@ export function Composer({
   const leftControls = (
     <div className="flex items-center gap-1.5">
       {plusMenu}
-      {modelChip}
       {profileSelector}
     </div>
   )

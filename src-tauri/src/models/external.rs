@@ -157,14 +157,15 @@ pub fn provider_entry(kind: Kind, models: &[ExternalModel]) -> Value {
 /// Key of the provider that exposes the engine AION itself started (oMLX or Strata).
 pub const LOCAL_PROVIDER: &str = "aion-local";
 
-/// Provider entry for the engine AION started. The key is NOT written: `apiKey` names the
-/// environment variable pi reads it from (the shell sets it when it starts pi), so the per-session
-/// secret never reaches a file (CLAUDE.md, "Secrets").
+/// Provider entry for the engine AION started. The key is NOT written: `apiKey` is the
+/// `${VAR}` interpolation pi expands from its environment (the shell sets the variable when it
+/// starts pi), so the per-session secret never reaches a file (CLAUDE.md, "Secrets"). The `${}` is
+/// required: pi treats a bare name as a literal key, and the engine would answer 401.
 pub fn local_provider_entry(base_url: &str, model_id: &str) -> Value {
   json!({
     "baseUrl": base_url,
     "api": "openai-completions",
-    "apiKey": super::runtime::LOCAL_KEY_ENV,
+    "apiKey": format!("${{{}}}", super::runtime::LOCAL_KEY_ENV),
     "models": [{ "id": model_id }],
   })
 }
@@ -395,7 +396,7 @@ mod tests {
     let p = &with["providers"][LOCAL_PROVIDER];
     assert_eq!(p["baseUrl"], "http://127.0.0.1:9000/v1");
     assert_eq!(p["models"][0]["id"], "model-a");
-    assert_eq!(p["apiKey"], crate::models::runtime::LOCAL_KEY_ENV);
+    assert_eq!(p["apiKey"], format!("${{{}}}", crate::models::runtime::LOCAL_KEY_ENV));
     assert!(with["providers"]["mine"].is_object() && with["providers"]["aion-ollama"].is_object());
     // Stopping the engine removes only our entry.
     let without = merge_local_provider(with, None);

@@ -29,11 +29,16 @@ pub fn run() {
           .plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
       }
 
+      // Local models: catalog, hardware cache and downloads (see `models/`). Managed BEFORE pi so
+      // pi's startup can read the runtime state (see `pi.rs`, `provider_env`).
+      app.manage(models::ModelsState::new(app.handle()));
+      // No engine runs at launch: drop the `aion-local` provider a previous session left in pi's
+      // `models.json` (after a crash or kill), otherwise pi lists a model whose server is gone and
+      // every turn fails with ECONNREFUSED. Must happen before pi starts: pi reads the file once.
+      let _ = models::external::sync_local_provider(app.handle(), None);
       // Start pi at launch so the UI can talk to it right away (phase 0: one process for
       // the whole app). A start failure is kept in the state and reported by `pi_send`.
       app.manage(pi::PiState::start(app.handle()));
-      // Local models: catalog, hardware cache and downloads (see `models/`).
-      app.manage(models::ModelsState::new(app.handle()));
 
       // Open the conversation index (`index.db`) in the app data folder; like pi, an open failure
       // is kept in the state and reported by every store command instead of aborting the app.
@@ -129,6 +134,8 @@ pub fn run() {
         if let Some(models) = app.try_state::<models::ModelsState>() {
           models.shutdown();
         }
+        // The engine is gone: do not leave its provider behind for the next launch.
+        let _ = models::external::sync_local_provider(app, None);
       }
     });
 }

@@ -933,7 +933,13 @@
       "switch": "Switch Model",
       "default": "System default",
       "default_desc": "Use primary configured LLM model",
-      "default_hint": "Default model for this server."
+      "default_hint": "Default model for this server.",
+      "group_local": "On this computer",
+      "group_cloud": "Cloud (API)",
+      "start_hint": "Downloaded: starts when selected (stops the running one)",
+      "running_hint": "Running on this computer",
+      "unavailable_engine_missing": "Engine not installed (see Models)",
+      "unavailable_not_launchable": "Cannot be started by AION"
     },
     "capabilities": {
       "label": "Tools & Skills",
