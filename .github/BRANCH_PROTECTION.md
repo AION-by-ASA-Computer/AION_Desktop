@@ -13,8 +13,8 @@ GitHub-hosted (`ubuntu-latest` e `windows-latest`), vedi [workflows/ci.yml](work
 
 1. **Una run di CI verde sul branch predefinito**: i check obbligatori compaiono nell'interfaccia solo dopo che
    GitHub ha visto almeno una volta i nomi dei job.
-2. **Secret `GITLEAKS_LICENSE`** (richiesto da `gitleaks-action` nei repository di organizzazione):
-   Settings → Secrets and variables → Actions → New repository secret. Licenza da [gitleaks.io](https://gitleaks.io).
+2. Nessun secret richiesto per gitleaks: la CI usa il CLI MIT con versione e sha256 fissati (la action ufficiale
+   richiede una licenza a pagamento nelle organizzazioni).
 3. **Team `asa-core`** esistente nell'organizzazione, con accesso in scrittura al repository (serve a `CODEOWNERS`).
 4. Accesso **admin** al repository.
 5. Il submodule `vendor/aion-agent` punta a un repository pubblico, quindi il checkout con `submodules: true`
@@ -72,9 +72,6 @@ Check **consigliati** da aggiungere dopo la prima run verde (non bloccano il pri
 
 `Source`: lascia **Any source**.
 
-> Dependabot non può leggere i secret del repository: il passo gitleaks è saltato per `dependabot[bot]`,
-> Trivy gira comunque.
-
 ## Creazione via API (alternativa all'interfaccia)
 
 Dopo almeno una run verde:
@@ -130,7 +127,7 @@ Vedi [CONTRIBUTING.md](../CONTRIBUTING.md). In sintesi: branch dal predefinito, 
 | Sintomo | Cosa controllare |
 |---------|------------------|
 | Un check non compare nel ruleset | Fai girare la CI con successo sul branch predefinito; usa il `name` esatto del job |
-| `Security Vulnerability Scanning` fallisce subito | Manca il secret `GITLEAKS_LICENSE` |
+| `Security Vulnerability Scanning` fallisce su gitleaks | Un segreto è nella storia git: ruotalo, poi vedi l'output (già oscurato) per il file e il commit |
 | `UI Lint, Test and Build` fallisce al checkout | Il submodule non è raggiungibile: controlla `.gitmodules` e che AION_Agents sia pubblico |
 | `Dependency Licenses` segnala una licenza | Verifica che sia compatibile con un prodotto chiuso, poi aggiungila a `src-tauri/deny.toml` con una nota nella PR; mai GPL/AGPL |
 | Merge bloccato con CI verde | Branch non aggiornato (*Update branch*), manca l'approvazione (un commento non è un'approvazione) |

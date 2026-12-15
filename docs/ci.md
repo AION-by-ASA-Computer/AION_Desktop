@@ -29,7 +29,7 @@ Come funziona la integrazione continua di AION Desktop e come si lega alle regol
 | `Rust Shell (Windows)` | `cargo check` su Windows | Sì |
 | `Project Constraints` | Vendor in sola lettura, pi fissato con sha256 e senza `pi update`, `PI_OFFLINE`, nessun segreto tracciato, nessuna dipendenza vietata | Sì |
 | `Dependency Licenses` | cargo-deny su licenze, ban e sorgenti dei crate | Sì |
-| `Security Vulnerability Scanning` | gitleaks (segreti) e Trivy (vulnerabilità HIGH/CRITICAL) | Sì |
+| `Security Vulnerability Scanning` | gitleaks CLI con versione e sha256 fissati (segreti) e Trivy (vulnerabilità HIGH/CRITICAL) | Sì |
 | `Workflow Lint`, `Typos Check` | Qualità dei workflow e ortografia dei file in inglese | Consigliato |
 | `Semantic PR Title` | Titolo PR in Conventional Commits | Consigliato |
 | `OSV-Scanner PR` | Nuove vulnerabilità introdotte dalla PR | Consigliato |
@@ -56,7 +56,6 @@ Applicate dal ruleset descritto in [BRANCH_PROTECTION.md](../.github/BRANCH_PROT
 
 | Cosa | Dove | Note |
 |------|------|------|
-| Secret `GITLEAKS_LICENSE` | Settings → Secrets and variables → Actions | Obbligatorio per gitleaks nelle organizzazioni |
 | Team `asa-core` | Organizzazione GitHub | Necessario per CODEOWNERS |
 | Ruleset del branch | Settings → Rules | Dopo la prima run verde, vedi BRANCH_PROTECTION.md |
 | Dependabot alerts | Settings → Security | Attivali per gli avvisi sulle dipendenze |
