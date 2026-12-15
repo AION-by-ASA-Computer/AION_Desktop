@@ -1,14 +1,14 @@
 /**
  * Translator from pi RPC records to chat-ui stream chunks.
  *
- * Role: chat-ui's `reduceChunk` (vendor `lib/sse/reducer.ts`) consumes `ChatChunk`s produced by the
+ * Role: chat-ui's `reduceChunk` (`domain/sse/reducer.ts`, copied from the vendor) consumes `ChatChunk`s produced by the
  * AION server. pi speaks a different event vocabulary (docs: pi/bin/pi/docs/json.md and
  * rpc-extension-ui.md). This module maps one to the other so messages, tool cards, reasoning and
  * approval cards render unchanged. It is pure (no IPC, no React): the caller feeds records in and
  * gets chunks, side-effect replies and a "turn settled" flag back, which keeps it unit-testable
- * with recorded fixtures. Used by backend/local/chatStream.ts.
+ * with recorded fixtures. Used by `chat.ts` (the `chat` port on pi).
  */
-import type { ChatChunk } from '@/lib/sse/types'
+import type { ChatChunk } from '@/domain/sse/types'
 import type { PiCommand, PiRecord } from './client'
 
 /** What one pi record produced. */

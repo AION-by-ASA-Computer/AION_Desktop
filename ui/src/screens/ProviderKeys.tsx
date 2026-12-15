@@ -4,12 +4,17 @@
  *
  * Security: keys go from the field straight to the shell (`provider_key_set`), which stores them
  * in the OS keychain. The field is cleared right after saving and the UI can never read a key
- * back: the shell only reports a configured flag. Rendered by `App` at `/settings/providers`.
+ * back: the shell only reports a configured flag. Rendered by `App` at `/settings/providers`, inside `MainShell`.
  */
 import { useCallback, useEffect, useState } from 'react'
-import { providerKeyDelete, providerKeySet, providerKeysStatus, type KeyChange, type ProviderKeyStatus } from '../backend/pi/shell'
-import { useDesktopT } from '../i18n/desktop'
-import { DesktopShell } from './DesktopShell'
+import {
+  providerKeyDelete,
+  providerKeySet,
+  providerKeysStatus,
+  type KeyChange,
+  type ProviderKeyStatus,
+} from '@/data/adapters/pi/shell'
+import { useT } from '@/i18n/use-t'
 
 /** Display names; the ids are the shell's fixed provider list (src-tauri/src/secrets.rs). */
 const PROVIDER_LABELS: Record<string, string> = {
@@ -25,7 +30,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 /** One provider row; owns its own key field so a half-typed key is never shared between rows. */
 function ProviderRow({ provider, onChanged }: { provider: ProviderKeyStatus; onChanged: (message: string) => void }) {
-  const t = useDesktopT()
+  const t = useT()
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -88,7 +93,7 @@ function ProviderRow({ provider, onChanged }: { provider: ProviderKeyStatus; onC
 
 /** The provider keys page. */
 export default function ProviderKeys() {
-  const t = useDesktopT()
+  const t = useT()
   const [providers, setProviders] = useState<ProviderKeyStatus[]>([])
   const [message, setMessage] = useState<string | null>(null)
 
@@ -118,8 +123,9 @@ export default function ProviderKeys() {
   }, [t])
 
   return (
-    <DesktopShell>
-      <div className="mx-auto h-full w-full max-w-2xl overflow-y-auto px-4 py-8">
+    // The shell does not scroll its content: the page owns its scroll area.
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto w-full max-w-2xl px-4 py-8">
         <h1 className="text-xl font-semibold">{t('desktop.providers.title')}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{t('desktop.providers.intro')}</p>
         {message ? (
@@ -140,6 +146,6 @@ export default function ProviderKeys() {
           ))}
         </ul>
       </div>
-    </DesktopShell>
+    </div>
   )
 }

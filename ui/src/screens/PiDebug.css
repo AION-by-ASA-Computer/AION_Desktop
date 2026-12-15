@@ -6,7 +6,9 @@
   flex-direction: column;
   gap: 16px;
   padding: 16px 24px;
-  height: 100vh;
+  /* Fills the shell's content column (not the window: the sidebar and header sit around it). */
+  height: 100%;
+  overflow-y: auto;
   box-sizing: border-box;
 }
 

@@ -25,4 +25,14 @@ export default defineConfig([
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
     },
   },
+  {
+    // `domain/sse/*` is copied unchanged from AION_Agents chat-ui (docs/ui-port-manifest.md) so it
+    // can be diffed against future vendor updates; it is not restyled to our lint rules.
+    files: ['src/domain/sse/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+      'no-empty': 'off',
+      'no-useless-assignment': 'off',
+    },
+  },
 ])

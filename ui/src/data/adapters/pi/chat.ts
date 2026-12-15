@@ -1,0 +1,228 @@
+/**
+ * `chat` port implemented on pi: runs one chat turn and streams it as `ChatChunk`s.
+ *
+ * Role: the heart of the data layer. It sends the prompt to pi, translates every pi record into
+ * chunks with the pure translator (`translate.ts`) and hands them to the UI as an
+ * `AsyncIterable<ChatChunk>` that feeds `reduceChunk` directly: no HTTP, no SSE frames. When pi
+ * settles it stores the assistant message in the conversation store, so the post-turn history
+ * re-read of the chat view finds it (same contract as the AION server's turn persistence).
+ * Ported from `ui/legacy/backend/local/chatStream.ts`, minus the Response/SSE serialization.
+ *
+ * Why the adapter persists (and not the UI): the turn must be stored even when the consumer has
+ * walked away (stop button, navigation); the partial answer still arrives when pi settles.
+ *
+ * Used by: the app composition root (Phase 3+), through the `ChatPort` interface.
+ */
+import { newTurn, reduceChunk, segmentsForPersist } from '@/domain/sse/reducer'
+import type { ChatChunk, TurnSegment, TurnState } from '@/domain/sse/types'
+import type { ChatPort, ElicitationAnswer, RunTurnInput } from '@/data/chat'
+import type { ConversationsPort } from '@/data/conversations'
+import type { ModelsPort } from '@/data/models'
+import { t as defaultTranslate } from '@/i18n/i18n-store'
+import { createChannel } from './channel'
+import type { PiRecord } from './client'
+import { buildUiResponse, createTranslator, parseChoice, type Translator } from './translate'
+import type { PiTransport } from './transport'
+
+/** Model slug the UI sends for an explicit "default model" pick (no model switch needed). */
+export const DEFAULT_MODEL_SLUG = '__default__'
+
+/** Dependencies of {@link createPiChat}. */
+export interface PiChatDeps {
+  /** The pi client (the real singleton, or a simulated pi in tests). */
+  client: PiTransport
+  /** Where user and assistant messages are written. */
+  conversations: Pick<ConversationsPort, 'upsertMessage'>
+  /** Applies the model/reasoning level chosen for a turn. */
+  models: Pick<ModelsPort, 'select' | 'setThinkingLevel'>
+  /** Translates `desktop.chat.*` messages; defaults to the app's i18n store. */
+  translate?: (key: string, vars?: Record<string, string | number>) => string
+  /** Id generator for messages the UI did not name itself. */
+  newId?: () => string
+}
+
+/** State of the one turn that may run at a time (pi processes a single prompt stream). */
+interface ActiveTurn {
+  conversationId: string
+  translator: Translator
+  /** Local timeout timers of the approval cards still open. */
+  timers: Set<ReturnType<typeof setTimeout>>
+  /** Emit a chunk that does not come from a pi record (card resolutions). */
+  emit: (chunk: ChatChunk) => void
+}
+
+/** Plain text of a timeline: the `content` column of the stored assistant message. */
+function plainText(segments: TurnSegment[]): string {
+  return segments
+    .map((s) => (s.kind === 'text' ? s.content : ''))
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** Create the `chat` port on top of pi. One instance per app (it owns the single-turn lock). */
+export function createPiChat(deps: PiChatDeps): ChatPort {
+  const { client, conversations, models } = deps
+  const translate = deps.translate ?? defaultTranslate
+  const newId = deps.newId ?? (() => crypto.randomUUID())
+
+  let active: ActiveTurn | null = null
+  // Conversation pi currently holds in its session; a different one needs `new_session` first.
+  let piConversationId: string | null = null
+
+  /**
+   * Abort the running turn. `clear_queue` goes first so a queued follow-up does not start right
+   * after the abort; the turn then ends by itself when pi reports `agent_settled`.
+   */
+  async function stop(): Promise<void> {
+    if (!active) return
+    await client.request({ type: 'clear_queue' }).catch(() => {})
+    await client.request({ type: 'abort' }).catch(() => {})
+  }
+
+  /**
+   * Apply the model and reasoning level chosen for the turn. Failures are ignored on purpose: pi
+   * then runs with its current settings and any real problem (no key) surfaces as the normal
+   * provider error of the turn.
+   */
+  async function applyRuntimeSettings(input: RunTurnInput): Promise<void> {
+    if (input.model && input.model !== DEFAULT_MODEL_SLUG) await models.select(input.model).catch(() => {})
+    if (input.thinking) await models.setThinkingLevel(input.thinking).catch(() => {})
+  }
+
+  return {
+    runTurn(input, signal) {
+      const channel = createChannel<ChatChunk>()
+      const userMessageId = input.userMessageId ?? newId()
+      const assistantMessageId = input.assistantMessageId ?? newId()
+      const { conversationId } = input
+
+      // Only one turn at a time: pi has a single session (the turn is refused, not queued).
+      if (active) {
+        channel.push({ type: 'error', content: translate('desktop.chat.busy') })
+        channel.push({ type: 'final' })
+        channel.close()
+        return channel.iterable()
+      }
+
+      const translator = createTranslator()
+      const turn: ActiveTurn = { conversationId, translator, timers: new Set(), emit: () => {} }
+      active = turn
+      let state: TurnState = newTurn()
+      let unsubscribe = () => {}
+      let unsubscribeExit = () => {}
+
+      /** Fold a chunk into the persisted-turn state and send it to the consumer. */
+      const emit = (chunk: ChatChunk) => {
+        state = reduceChunk(state, chunk)
+        channel.push(chunk)
+      }
+      turn.emit = emit
+
+      /** End of turn: persist what was produced, release the single-turn lock, close the stream. */
+      const finish = () => {
+        if (active !== turn) return
+        turn.timers.forEach(clearTimeout)
+        unsubscribe()
+        unsubscribeExit()
+        active = null
+        const segments = segmentsForPersist(state.segments)
+        if (segments.length > 0) {
+          void conversations.upsertMessage(conversationId, {
+            id: assistantMessageId,
+            role: 'assistant',
+            content: plainText(segments),
+            timeline: segments,
+          })
+        }
+        channel.close()
+      }
+
+      // The consumer left early or the caller aborted: stop pi; the turn finishes when pi settles.
+      const iterable = channel.iterable(() => void stop())
+      signal?.addEventListener('abort', () => void stop(), { once: true })
+
+      // From now on pi records belong to this turn (the prompt is sent below).
+      unsubscribe = client.subscribe((record: PiRecord) => {
+        const result = translator.push(record)
+        result.chunks.forEach(emit)
+        for (const reply of result.replies) void client.send(reply).catch(() => {})
+        // pi does not announce a dialog timeout, so each approval card gets a local timer.
+        for (const chunk of result.chunks) {
+          const ev = chunk.type === 'tool_event' ? (chunk.event as Record<string, unknown> | undefined) : undefined
+          if (ev?.type === 'mcp_elicitation' && typeof ev.expires_at === 'number') {
+            const id = String(ev.id)
+            const timer = setTimeout(
+              () => {
+                turn.timers.delete(timer)
+                const expired = translator.expire(id)
+                if (expired) emit(expired)
+              },
+              Math.max(0, ev.expires_at * 1000 - Date.now()),
+            )
+            turn.timers.add(timer)
+          }
+        }
+        if (result.settled) finish()
+      })
+
+      // pi died mid-turn: end with whatever arrived so the UI does not wait forever.
+      unsubscribeExit = client.onProcessExit(() => {
+        piConversationId = null
+        emit({ type: 'error', content: translate('desktop.chat.piStopped') })
+        emit({ type: 'final' })
+        finish()
+      })
+
+      void (async () => {
+        emit({ type: 'turn_started', user_message_id: userMessageId, assistant_message_id: assistantMessageId })
+        void conversations.upsertMessage(conversationId, { id: userMessageId, role: 'user', content: input.prompt })
+        try {
+          // pi holds one session: start a fresh one when the user moved to another conversation.
+          if (piConversationId !== conversationId) {
+            await client.request({ type: 'new_session' })
+            piConversationId = conversationId
+          }
+          await applyRuntimeSettings(input)
+          const data = await client.request<{ disposition?: string }>({ type: 'prompt', message: input.prompt })
+          // "handled": an extension consumed the prompt, so no run starts and no agent_settled comes.
+          if (data?.disposition === 'handled') {
+            emit({ type: 'final' })
+            finish()
+          }
+        } catch (err) {
+          // Rejected before the run started (no model, pi gone): show it as a provider-style error.
+          emit({
+            type: 'llm_error',
+            message: translate('desktop.chat.sendFailed', { error: String(err instanceof Error ? err.message : err) }),
+          })
+          emit({ type: 'final' })
+          finish()
+        }
+      })()
+
+      return iterable
+    },
+
+    stop,
+
+    async answerElicitation(_conversationId: string, elicitationId: string, answer: ElicitationAnswer) {
+      // The option value was produced by the translator, so it says which dialog method it answers.
+      const decoded = answer.action === 'accept' ? parseChoice(answer.choice) : null
+      try {
+        await client.send(buildUiResponse(elicitationId, decoded))
+      } catch (err) {
+        throw new Error('elicitation_expired', { cause: err })
+      }
+      // Let the running turn close the card as "answered" instead of sweeping it as "expired" at
+      // the end of the turn (pi never confirms a dialog by itself).
+      if (answer.action === 'accept' && active) {
+        const resolved = active.translator.answer(elicitationId, answer.choice)
+        if (resolved) active.emit(resolved)
+      }
+    },
+
+    isStreaming: (conversationId) => active?.conversationId === conversationId,
+
+    activeConversationIds: () => (active ? [active.conversationId] : []),
+  }
+}

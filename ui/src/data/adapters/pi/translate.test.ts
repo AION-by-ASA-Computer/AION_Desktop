@@ -7,8 +7,8 @@
  * (segments) is what the timeline renders.
  */
 import { describe, expect, it } from 'vitest'
-import { newTurn, reduceChunk } from '@/lib/sse/reducer'
-import type { ChatChunk } from '@/lib/sse/types'
+import { newTurn, reduceChunk } from '@/domain/sse/reducer'
+import type { ChatChunk } from '@/domain/sse/types'
 import type { PiRecord } from './client'
 import { buildUiResponse, createTranslator, parseChoice } from './translate'
 

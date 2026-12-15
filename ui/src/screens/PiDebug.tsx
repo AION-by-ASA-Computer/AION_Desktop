@@ -6,7 +6,8 @@
  * - shows every record pi writes on stdout, received as `pi://record` events;
  * - rebuilds the assistant text from `message_update` / `text_delta` records.
  *
- * Used to verify the shell <-> pi link end to end. Kept afterwards as a diagnostics page.
+ * Used to verify the shell <-> pi link end to end. Kept afterwards as a diagnostics page, rendered by
+ * `App` at `/debug` inside `MainShell`.
  * Protocol reference: pi/bin/pi/docs/rpc.md and json.md.
  */
 import { useEffect, useRef, useState } from 'react'

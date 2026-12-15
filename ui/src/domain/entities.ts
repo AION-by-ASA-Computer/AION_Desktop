@@ -1,0 +1,193 @@
+/**
+ * Plain data shapes shared by the UI and the `@/data/*` ports.
+ *
+ * Role: the "vocabulary" of the data layer. The types mirror the ones the AION chat-ui components
+ * already consume (`ConversationSummary`, `ChatHistoryMessage`, `ChatFolder`, ...), so the copied
+ * components keep working unchanged, but they are declared here, with only the fields the desktop
+ * reads, instead of being imported from the vendor HTTP client. Field names stay snake_case where
+ * the components read them that way.
+ * Source of the shapes: AION_Agents chat-ui `lib/api/aion.ts` and `lib/attachments.ts`
+ * (commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
+ * Used by: every port in `data/*`, their adapters and (later) the shell/chat/dock components.
+ */
+import type { TurnSegment } from '@/domain/sse/types'
+
+/** Reference to a file attached to a chat (path is relative to the chat's `files/` folder). */
+export interface AttachmentRef {
+  relative_path: string
+  original_name?: string | null
+  mime?: string | null
+}
+
+/** One row of the sidebar: a chat, a branch of a chat or a side thread. */
+export interface ConversationSummary {
+  id: string
+  profile_slug: string
+  title?: string | null
+  message_count?: number
+  /** Free-form per-chat settings (favorite flag, model, reasoning level, ...). */
+  metadata?: Record<string, unknown>
+  updated_at?: string | null
+  created_at?: string | null
+  /** Set on side threads (child conversations); the sidebar list excludes them. */
+  parent_conversation_id?: string | null
+  /** Number of live side threads opened from this chat. */
+  thread_count?: number
+  /** Sidebar folder; null/absent means "Recent". */
+  folder_id?: string | null
+  /** Set on a branch (fork made by editing an older message): the chat it was forked from. */
+  forked_from_id?: string | null
+  /** First chat of the branch tree; null on a root chat. */
+  root_conversation_id?: string | null
+}
+
+/** One variant of an edited message (see {@link MessageBranchInfo}). */
+export interface MessageBranchVariant {
+  conversation_id: string
+  message_id: string
+  index: number
+}
+
+/** Branch navigator data of a message that exists in several versions. */
+export interface MessageBranchInfo {
+  total: number
+  current_index: number
+  prev_branch_conversation_id: string | null
+  next_branch_conversation_id: string | null
+  variants?: MessageBranchVariant[]
+}
+
+/** A tool call recorded on a legacy (pre-timeline) assistant message. */
+export interface ChatHistoryStep {
+  id: string
+  name: string
+  type: string
+  input?: string
+  output?: string
+  is_error: boolean
+  created_at: string
+}
+
+/** A file produced by the agent and attached to a stored message. */
+export interface ChatHistoryArtifact {
+  id: string
+  storage_key: string
+  original_name: string
+  mime: string
+  size_bytes: number
+  kind: string
+  created_at: string
+}
+
+/** A message as stored in a conversation and re-read after every turn. */
+export interface ChatHistoryMessage {
+  id: string
+  role: string
+  /** Plain text of the message (for assistant messages: the concatenated text segments). */
+  content: string
+  reasoning?: string
+  tool_name?: string
+  tool_call_id?: string
+  created_at: string
+  /** 1-based position inside the conversation, assigned by the store. */
+  seq: number
+  steps?: ChatHistoryStep[]
+  artifacts?: ChatHistoryArtifact[]
+  /** Interleaved display order of text/reasoning/tool segments (same union as live streaming). */
+  timeline?: TurnSegment[] | null
+  metadata?: { plan_id?: string; plan_task_id?: string }
+  rating?: number | null
+  feedback_comment?: string | null
+  archived?: boolean
+  archived_reason?: string | null
+  branches?: MessageBranchInfo
+}
+
+/** A message to store: `seq` and (optionally) `created_at` are assigned by the store. */
+export type ChatMessageInput = Omit<ChatHistoryMessage, 'seq' | 'created_at'> & { created_at?: string }
+
+/** A sidebar folder (purely organisational). */
+export interface ChatFolder {
+  id: string
+  name: string
+  /** Ascending sidebar order. */
+  position: number
+  /** Chats in the folder (not archived, no side threads/branches). */
+  conversation_count: number
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+/** An agent profile selectable in the composer. */
+export interface ProfileRow {
+  name: string
+  description?: string
+  slug?: string
+  /** Base model and reasoning defaults applied when the profile is selected (null = system default). */
+  llm_provider?: string | null
+  reasoning_level?: string | null
+}
+
+/** Text-quote anchor of a side thread inside its source assistant message. */
+export interface SideThreadAnchor {
+  quote: string
+  prefix?: string
+  suffix?: string
+}
+
+/** A side thread: a child conversation opened from a passage of an assistant message. */
+export interface SideThreadSummary {
+  id: string
+  title?: string | null
+  parent_conversation_id: string
+  parent_message_id: string
+  anchor: SideThreadAnchor
+  message_count?: number
+  profile_slug?: string
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+/** A file of a chat as listed in the dock (uploads or files written by the agent). */
+export interface SessionFileRow {
+  relative_path?: string
+  name?: string
+  mime?: string
+  size_bytes?: number
+}
+
+/** One tool call of the chat's tool ledger (what the agent read/wrote), shown in the dock. */
+export interface ToolLedgerEntry {
+  seq?: number
+  ts?: number
+  tool?: string
+  target?: string
+  ok?: boolean
+  chars?: number
+  path?: string | null
+  dur_ms?: number | null
+}
+
+/** A model the user can pick, as offered by the agent runtime. */
+export interface ModelOption {
+  /** Stable id used on the wire: `provider/modelId`. */
+  slug: string
+  /** Label shown in the model chip. */
+  display_name: string
+  /** Secondary label (the provider). */
+  description: string
+  /** True for the model the runtime currently uses. */
+  is_default: boolean
+  /** Whether the model can be picked now (a key is configured). */
+  enabled: boolean
+}
+
+/** Reasoning level of a turn, as understood by pi's `set_thinking_level`. */
+export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+/** The (single, local) user of the desktop app. */
+export interface LocalUser {
+  user_id: string
+  identifier: string
+  display_name: string
+}

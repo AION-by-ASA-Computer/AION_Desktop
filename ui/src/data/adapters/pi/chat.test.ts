@@ -1,0 +1,247 @@
+/**
+ * Integration tests of the pi `chat` port: a full turn through `createPiChat`, a simulated pi
+ * (`PiTransport`) and the in-memory conversations store. No Tauri, no network, no real pi.
+ *
+ * The simulated pi answers commands and, when it gets `prompt`, plays back a scripted list of pi
+ * records (shaped as in pi/bin/pi/docs/json.md), exactly as the real process would stream them.
+ */
+import { describe, expect, it } from 'vitest'
+import type { ChatChunk } from '@/domain/sse/types'
+import { createMemoryStore } from '../store/memory'
+import { createPiChat } from './chat'
+import type { PiCommand, PiExit, PiRecord } from './client'
+import { createPiModels } from './models'
+import type { PiTransport } from './transport'
+
+/** Simulated pi: logs commands, answers them, and plays `script` after a `prompt`. */
+function fakePi(opts: { script?: PiRecord[]; disposition?: string; failPrompt?: string; hold?: boolean } = {}) {
+  const records = new Set<(r: PiRecord) => void>()
+  const exits = new Set<(e: PiExit) => void>()
+  const sent: PiCommand[] = []
+  const emit = (r: PiRecord) => records.forEach((h) => h(r))
+  const client: PiTransport = {
+    subscribe: (h) => (records.add(h), () => records.delete(h)),
+    onProcessExit: (h) => (exits.add(h), () => exits.delete(h)),
+    async request<T>(cmd: PiCommand) {
+      sent.push(cmd)
+      if (cmd.type === 'prompt') {
+        if (opts.failPrompt) throw new Error(opts.failPrompt)
+        // Stream the script after the response, like pi (response first, events after).
+        if (!opts.hold) queueMicrotask(() => opts.script?.forEach(emit))
+        return { disposition: opts.disposition ?? 'started' } as T
+      }
+      return {} as T
+    },
+    async send(cmd) {
+      sent.push(cmd)
+    },
+  }
+  return { client, sent, emit, exit: () => exits.forEach((h) => h({ code: 1 })) }
+}
+
+const assistantStart: PiRecord = { type: 'message_start', message: { role: 'assistant', content: [] } }
+const delta = (text: string): PiRecord => ({
+  type: 'message_update',
+  assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text },
+})
+const helloTurn: PiRecord[] = [
+  { type: 'agent_start' },
+  assistantStart,
+  delta('Hel'),
+  delta('lo'),
+  { type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Hello' }] } },
+  { type: 'agent_settled', aborted: false },
+]
+
+/** Wire a chat port to a fresh store and a simulated pi. */
+function setup(piOpts?: Parameters<typeof fakePi>[0]) {
+  const pi = fakePi(piOpts)
+  const store = createMemoryStore()
+  let n = 0
+  const chat = createPiChat({
+    client: pi.client,
+    conversations: store.conversations,
+    models: createPiModels(pi.client),
+    // Keys echo back so assertions do not depend on the locale dictionaries.
+    translate: (key, vars) => (vars ? `${key} ${JSON.stringify(vars)}` : key),
+    newId: () => `gen${++n}`,
+  })
+  return { pi, store, chat }
+}
+
+/** Drain a turn into its chunks. */
+async function drain(it: AsyncIterable<ChatChunk>): Promise<ChatChunk[]> {
+  const out: ChatChunk[] = []
+  for await (const c of it) out.push(c)
+  return out
+}
+
+describe('full turn', () => {
+  /** Scenario: the happy path — send a prompt, stream tokens, settle, and find both messages stored. */
+  it('streams turn_started, tokens and final, and persists user and assistant messages', async () => {
+    const { pi, store, chat } = setup({ script: helloTurn })
+    const chunks = await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi', model: 'anthropic/claude-x', thinking: 'high' }))
+
+    expect(chunks.map((c) => c.type)).toEqual(['turn_started', 'llm_step', 'token', 'token', 'final'])
+    expect(chunks[0]).toMatchObject({ user_message_id: 'gen1', assistant_message_id: 'gen2' })
+    // Command order: fresh session, runtime settings, then the prompt itself.
+    expect(pi.sent.map((c) => c.type)).toEqual(['new_session', 'set_model', 'set_thinking_level', 'prompt'])
+    expect(pi.sent[1]).toMatchObject({ provider: 'anthropic', modelId: 'claude-x' })
+
+    const history = await store.conversations.history('c1')
+    expect(history.map((m) => [m.role, m.content])).toEqual([['user', 'hi'], ['assistant', 'Hello']])
+    expect(history[1].timeline?.length).toBeGreaterThan(0)
+    expect((await store.conversations.get('c1'))?.title).toBe('hi')
+    expect(chat.isStreaming('c1')).toBe(false)
+  })
+
+  /** Scenario: a second turn in the same conversation continues pi's session (no new_session). */
+  it('only starts a new pi session when the conversation changes', async () => {
+    const { pi, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'one' }))
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'two' }))
+    await drain(chat.runTurn({ conversationId: 'c2', prompt: 'three' }))
+    expect(pi.sent.filter((c) => c.type === 'new_session')).toHaveLength(2)
+  })
+
+  /** Scenario: the UI names the message ids itself (optimistic rendering) and they must be kept. */
+  it('uses the message ids supplied by the caller', async () => {
+    const { store, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c', prompt: 'q', userMessageId: 'U', assistantMessageId: 'A' }))
+    expect((await store.conversations.history('c')).map((m) => m.id)).toEqual(['U', 'A'])
+  })
+
+  /** Scenario: the explicit "default model" pick must not switch models. */
+  it('does not send set_model for the default-model slug', async () => {
+    const { pi, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c', prompt: 'q', model: '__default__' }))
+    expect(pi.sent.some((c) => c.type === 'set_model')).toBe(false)
+  })
+})
+
+describe('failure and edge paths', () => {
+  /** Scenario: a second turn is requested while one is running; it is refused, not queued. */
+  it('refuses a concurrent turn with a busy error', async () => {
+    const { pi, chat } = setup({ script: helloTurn, hold: true })
+    const first = chat.runTurn({ conversationId: 'c1', prompt: 'a' })
+    const second = await drain(chat.runTurn({ conversationId: 'c2', prompt: 'b' }))
+    expect(second.map((c) => c.type)).toEqual(['error', 'final'])
+    expect(second[0]).toMatchObject({ content: 'desktop.chat.busy' })
+    expect(chat.activeConversationIds()).toEqual(['c1'])
+    // Finish the first turn so the test leaves no running turn behind.
+    await new Promise((r) => setTimeout(r, 0))
+    helloTurn.forEach(pi.emit)
+    await drain(first)
+  })
+
+  /** Scenario: pi rejects the prompt (no model configured); the user sees an error, the lock is freed. */
+  it('turns a rejected prompt into llm_error + final and releases the lock', async () => {
+    const { store, chat } = setup({ failPrompt: 'No model selected' })
+    const chunks = await drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    expect(chunks.map((c) => c.type)).toEqual(['turn_started', 'llm_error', 'final'])
+    expect(chat.isStreaming('c')).toBe(false)
+    // The user message is still stored so the chat is not lost.
+    expect((await store.conversations.history('c')).map((m) => m.role)).toEqual(['user'])
+  })
+
+  /** Scenario: an extension consumed the prompt (e.g. a slash command); no run, no agent_settled. */
+  it('finishes immediately when pi reports the prompt as handled', async () => {
+    const { chat } = setup({ disposition: 'handled' })
+    const chunks = await drain(chat.runTurn({ conversationId: 'c', prompt: '/mcp' }))
+    expect(chunks.map((c) => c.type)).toEqual(['turn_started', 'final'])
+  })
+
+  /** Scenario: pi dies mid-turn; the stream must end with an error instead of hanging. */
+  it('ends the turn with a piStopped error when the pi process exits', async () => {
+    const { pi, chat } = setup({ script: [assistantStart, delta('par')], hold: false })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.exit()
+    const chunks = await turn
+    expect(chunks.slice(-2).map((c) => c.type)).toEqual(['error', 'final'])
+    expect(chunks.slice(-2)[0]).toMatchObject({ content: 'desktop.chat.piStopped' })
+  })
+})
+
+describe('stop', () => {
+  /** Scenario: the user presses stop; the queue is cleared first, then the run aborted. */
+  it('sends clear_queue then abort, and the turn ends when pi settles', async () => {
+    const { pi, store, chat } = setup({ hold: true })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.emit(assistantStart)
+    pi.emit(delta('partial'))
+    await chat.stop()
+    pi.emit({ type: 'agent_settled', aborted: true })
+    const chunks = await turn
+    const tail = pi.sent.map((c) => c.type).slice(-2)
+    expect(tail).toEqual(['clear_queue', 'abort'])
+    expect(chunks.map((c) => c.type)).toContain('turn_outcome')
+    // The partial answer is persisted even though the turn was aborted.
+    expect((await store.conversations.history('c')).at(-1)?.content).toBe('partial')
+  })
+
+  /** Scenario: the UI stops iterating (navigates away); that must abort pi, not leak the turn. */
+  it('aborts pi when the consumer leaves the stream early', async () => {
+    const { pi, chat } = setup({ hold: true })
+    for await (const _chunk of chat.runTurn({ conversationId: 'c', prompt: 'q' })) {
+      break
+    }
+    await new Promise((r) => setTimeout(r, 0))
+    expect(pi.sent.map((c) => c.type)).toContain('abort')
+  })
+
+  /** Scenario: the caller's AbortSignal fires. */
+  it('aborts pi when the AbortSignal fires', async () => {
+    const { pi, chat } = setup({ hold: true })
+    const ac = new AbortController()
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }, ac.signal))
+    await new Promise((r) => setTimeout(r, 0))
+    ac.abort()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(pi.sent.map((c) => c.type)).toContain('abort')
+    pi.emit({ type: 'agent_settled', aborted: true })
+    await turn
+  })
+})
+
+describe('approval cards (extension_ui_request)', () => {
+  const confirmReq: PiRecord = { type: 'extension_ui_request', id: 'u1', method: 'confirm', title: 'Run?', timeout: 60000 }
+
+  /** Scenario: the user allows a card mid-turn; pi gets the response and the card ends "answered". */
+  it('forwards the answer to pi and closes the card as answered', async () => {
+    const { pi, chat } = setup({ hold: true })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.emit(confirmReq)
+    await chat.answerElicitation('c', 'u1', { action: 'accept', choice: 'ALLOW:confirm' })
+    pi.emit({ type: 'agent_settled', aborted: false })
+    const chunks = await turn
+    expect(pi.sent).toContainEqual({ type: 'extension_ui_response', id: 'u1', confirmed: true })
+    const resolved = chunks.filter((c) => c.type === 'tool_event').map((c) => (c as { event: { status?: string } }).event.status)
+    expect(resolved).toContain('answered')
+    expect(resolved).not.toContain('expired')
+  })
+
+  /** Scenario: pi is gone, so the answer cannot be delivered; the UI must be told the card expired. */
+  it('throws elicitation_expired when the response cannot be sent', async () => {
+    const { pi, chat } = setup()
+    pi.client.send = async () => {
+      throw new Error('pi is not running')
+    }
+    await expect(chat.answerElicitation('c', 'u1', { action: 'accept', choice: 'ALLOW:confirm' })).rejects.toThrow('elicitation_expired')
+  })
+
+  /** Scenario: nobody answers; the local timer expires the card (pi never announces timeouts). */
+  it('expires a card on its local timeout', async () => {
+    const { pi, chat } = setup({ hold: true })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.emit({ ...confirmReq, timeout: 10 })
+    await new Promise((r) => setTimeout(r, 40))
+    pi.emit({ type: 'agent_settled', aborted: false })
+    const chunks = await turn
+    const statuses = chunks.filter((c) => c.type === 'tool_event').map((c) => (c as { event: { status?: string } }).event.status)
+    expect(statuses).toContain('expired')
+  })
+})
