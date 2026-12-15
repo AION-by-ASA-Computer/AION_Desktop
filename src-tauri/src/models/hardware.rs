@@ -134,10 +134,8 @@ const VARIANT_WORDS: &[&str] = &["ti", "super", "xt", "xtx", "laptop", "max", "p
 pub fn bandwidth_for(device_name: &str) -> Option<(f64, bool)> {
   let file: BandwidthFile = serde_json::from_str(BANDWIDTH_JSON).ok()?;
   let device = tokens(device_name);
-  let device_variants: Vec<&String> = device
-    .iter()
-    .filter(|t| VARIANT_WORDS.contains(&t.as_str()))
-    .collect();
+  let device_variants: Vec<&String> =
+    device.iter().filter(|t| VARIANT_WORDS.contains(&t.as_str())).collect();
 
   let mut best: Option<(usize, f64, bool)> = None;
   for entry in &file.entries {
@@ -166,7 +164,8 @@ fn apple_newer_generation_fallback(device: &[String], file: &BandwidthFile) -> O
   if device.first().map(String::as_str) != Some("apple") {
     return None;
   }
-  let gen_of = |t: &[String]| t.get(1).and_then(|m| m.strip_prefix('m')).and_then(|n| n.parse::<u32>().ok());
+  let gen_of =
+    |t: &[String]| t.get(1).and_then(|m| m.strip_prefix('m')).and_then(|n| n.parse::<u32>().ok());
   let tier_of = |t: &[String]| t.get(2).cloned().unwrap_or_default();
   let (dev_gen, dev_tier) = (gen_of(device)?, tier_of(device));
   file
@@ -342,7 +341,10 @@ pub fn free_disk_bytes(dir: &Path) -> u64 {
 /// of VRAM (QLoRA), or Apple Silicon with >= 16 GiB of memory (MLX). Everything else: no.
 pub fn finetune_eligibility(gpus: &[Gpu], ram_total_bytes: u64) -> Finetune {
   let (eligible, code) = match gpus.first() {
-    Some(g) if g.backend == Backend::Cuda && g.vram_total_bytes.unwrap_or(0) >= 8 * GIB - 512 * 1024 * 1024 => {
+    Some(g)
+      if g.backend == Backend::Cuda
+        && g.vram_total_bytes.unwrap_or(0) >= 8 * GIB - 512 * 1024 * 1024 =>
+    {
       (true, "nvidia_ok")
     }
     Some(g) if g.backend == Backend::Cuda => (false, "nvidia_vram_too_small"),

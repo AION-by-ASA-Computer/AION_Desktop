@@ -100,7 +100,12 @@ pub fn quant_label(file: &str) -> String {
 
 /// Approximate bits per weight from a label, for display and the parameter estimate.
 fn label_bits(label: &str) -> u32 {
-  let digits: String = label.trim_start_matches("IQ").trim_start_matches('Q').chars().take_while(char::is_ascii_digit).collect();
+  let digits: String = label
+    .trim_start_matches("IQ")
+    .trim_start_matches('Q')
+    .chars()
+    .take_while(char::is_ascii_digit)
+    .collect();
   match label {
     "F16" | "BF16" => 16,
     "F32" => 32,
@@ -110,7 +115,8 @@ fn label_bits(label: &str) -> u32 {
 
 /// True for names like `x-00001-of-00003.gguf`.
 fn is_shard(path: &str) -> bool {
-  path.contains("-of-") && path.rsplit('-').nth(2).is_some_and(|p| p.chars().all(|c| c.is_ascii_digit()))
+  path.contains("-of-")
+    && path.rsplit('-').nth(2).is_some_and(|p| p.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Parses the file list of `/api/models/<repo>/tree/<rev>?recursive=true`. Keeps `.gguf` files
@@ -123,7 +129,9 @@ pub fn parse_tree(json: &serde_json::Value) -> Vec<HfFile> {
     .filter(|e| e["type"] == "file")
     .filter_map(|e| {
       let path = e["path"].as_str()?;
-      if !path.to_ascii_lowercase().ends_with(".gguf") || path.to_ascii_lowercase().contains("mmproj") {
+      if !path.to_ascii_lowercase().ends_with(".gguf")
+        || path.to_ascii_lowercase().contains("mmproj")
+      {
         return None;
       }
       Some(HfFile {
@@ -145,24 +153,35 @@ pub fn parse_tree(json: &serde_json::Value) -> Vec<HfFile> {
 /// what `strata launch --model` expects.
 pub fn parse_strata_builds(json: &serde_json::Value) -> Vec<HfFile> {
   // build name -> (version, file)
-  let mut best: std::collections::BTreeMap<String, (u32, HfFile)> = std::collections::BTreeMap::new();
+  let mut best: std::collections::BTreeMap<String, (u32, HfFile)> =
+    std::collections::BTreeMap::new();
   for e in json.as_array().into_iter().flatten().filter(|e| e["type"] == "file") {
     let Some(path) = e["path"].as_str() else { continue };
     let lower = path.to_ascii_lowercase();
-    if !lower.ends_with(".strata") || ["mtp", "vision", "loop", "draft"].iter().any(|x| lower.contains(x)) || path.contains('/') {
+    if !lower.ends_with(".strata")
+      || ["mtp", "vision", "loop", "draft"].iter().any(|x| lower.contains(x))
+      || path.contains('/')
+    {
       continue;
     }
     let Some(size) = e["lfs"]["size"].as_u64().or_else(|| e["size"].as_u64()) else { continue };
     // `<Model>-<Build>[-v<N>].strata`: the build is the last piece that is not a version tag.
     let stem = &path[..path.len() - ".strata".len()];
     let mut pieces: Vec<&str> = stem.split('-').collect();
-    let version = pieces.last().and_then(|p| p.strip_prefix('v')).and_then(|n| n.parse::<u32>().ok());
+    let version =
+      pieces.last().and_then(|p| p.strip_prefix('v')).and_then(|n| n.parse::<u32>().ok());
     if version.is_some() {
       pieces.pop();
     }
     let Some(build) = pieces.last().filter(|b| !b.is_empty()) else { continue };
     let v = version.unwrap_or(0);
-    let file = HfFile { path: path.to_owned(), size_bytes: size, sha256: e["lfs"]["oid"].as_str().unwrap_or("").to_owned(), quant: (*build).to_owned(), sharded: false };
+    let file = HfFile {
+      path: path.to_owned(),
+      size_bytes: size,
+      sha256: e["lfs"]["oid"].as_str().unwrap_or("").to_owned(),
+      quant: (*build).to_owned(),
+      sharded: false,
+    };
     match best.get(*build) {
       Some((old, _)) if *old >= v => {}
       _ => {
@@ -179,7 +198,8 @@ pub fn parse_strata_builds(json: &serde_json::Value) -> Vec<HfFile> {
 /// documentation, images or Python code (a repository's own `.py` would be code we never run).
 /// `None` when it lacks safetensors weights or a `config.json`.
 pub fn parse_mlx_parts(json: &serde_json::Value) -> Option<Vec<Part>> {
-  const WANTED: [&str; 7] = [".safetensors", ".json", ".model", ".txt", ".jinja", ".tiktoken", ".bpe"];
+  const WANTED: [&str; 7] =
+    [".safetensors", ".json", ".model", ".txt", ".jinja", ".tiktoken", ".bpe"];
   let parts: Vec<Part> = json
     .as_array()
     .into_iter()
@@ -188,14 +208,24 @@ pub fn parse_mlx_parts(json: &serde_json::Value) -> Option<Vec<Part>> {
     .filter_map(|e| {
       let path = e["path"].as_str()?;
       let lower = path.to_ascii_lowercase();
-      if !is_safe_rel_path(path) || lower.starts_with("readme") || !WANTED.iter().any(|x| lower.ends_with(x)) {
+      if !is_safe_rel_path(path)
+        || lower.starts_with("readme")
+        || !WANTED.iter().any(|x| lower.ends_with(x))
+      {
         return None;
       }
-      Some(Part { path: path.to_owned(), size_bytes: e["lfs"]["size"].as_u64().or_else(|| e["size"].as_u64())?, sha256: e["lfs"]["oid"].as_str().unwrap_or("").to_owned() })
+      Some(Part {
+        path: path.to_owned(),
+        size_bytes: e["lfs"]["size"].as_u64().or_else(|| e["size"].as_u64())?,
+        sha256: e["lfs"]["oid"].as_str().unwrap_or("").to_owned(),
+      })
     })
     .collect();
   let has = |name: &str| parts.iter().any(|p| p.path == name);
-  (parts.iter().any(|p| p.path.ends_with(".safetensors")) && has("config.json") && parts.len() <= 400).then_some(parts)
+  (parts.iter().any(|p| p.path.ends_with(".safetensors"))
+    && has("config.json")
+    && parts.len() <= 400)
+    .then_some(parts)
 }
 
 /// Parameters in billions from a model name (`Qwen4-35B-A3B-Strata` -> 35, `Llama-3.2-1B` -> 1.0).
@@ -221,15 +251,23 @@ pub fn arch_from_config(cfg: &serde_json::Value) -> Option<Arch> {
   let layers = c["num_hidden_layers"].as_u64()?;
   let heads = c["num_attention_heads"].as_u64()?;
   let kv_heads = c["num_key_value_heads"].as_u64().unwrap_or(heads);
-  let head_dim = c["head_dim"].as_u64().or_else(|| c["hidden_size"].as_u64().map(|h| h / heads.max(1)))?;
-  Some(Arch { layers, kv_heads, head_dim, max_context: c["max_position_embeddings"].as_u64().unwrap_or(32_768) })
+  let head_dim =
+    c["head_dim"].as_u64().or_else(|| c["hidden_size"].as_u64().map(|h| h / heads.max(1)))?;
+  Some(Arch {
+    layers,
+    kv_heads,
+    head_dim,
+    max_context: c["max_position_embeddings"].as_u64().unwrap_or(32_768),
+  })
 }
 
 /// Label of an MLX checkpoint's precision from its name (`4bit`, `8bit`, `bf16`...), else `mlx`.
 pub fn mlx_label(repo: &str) -> String {
   let lower = repo.rsplit('/').next().unwrap_or(repo).to_ascii_lowercase();
   for tok in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
-    if matches!(tok, "bf16" | "fp16" | "f16") || (tok.ends_with("bit") && tok[..tok.len() - 3].parse::<u32>().is_ok()) {
+    if matches!(tok, "bf16" | "fp16" | "f16")
+      || (tok.ends_with("bit") && tok[..tok.len() - 3].parse::<u32>().is_ok())
+    {
       return tok.to_owned();
     }
   }
@@ -263,7 +301,9 @@ pub(super) async fn get_json(c: &reqwest::Client, url: &str) -> Result<serde_jso
   let r = c.get(url).send().await.map_err(|e| format!("Hugging Face unreachable: {e}"))?;
   match r.status().as_u16() {
     200 => r.json().await.map_err(|e| format!("unexpected answer from Hugging Face: {e}")),
-    401 | 403 => Err("this repository is private or gated and needs an access token (not supported yet)".into()),
+    401 | 403 => Err(
+      "this repository is private or gated and needs an access token (not supported yet)".into(),
+    ),
     404 => Err("repository not found on Hugging Face".into()),
     s => Err(format!("Hugging Face answered HTTP {s}")),
   }
@@ -272,13 +312,20 @@ pub(super) async fn get_json(c: &reqwest::Client, url: &str) -> Result<serde_jso
 /// Only `owner/name` made of safe characters is accepted: the value ends up inside a URL path.
 pub fn valid_repo(repo: &str) -> bool {
   let mut parts = repo.split('/');
-  let ok = |p: &str| !p.is_empty() && p.len() <= 96 && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+  let ok = |p: &str| {
+    !p.is_empty()
+      && p.len() <= 96
+      && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+  };
   matches!((parts.next(), parts.next(), parts.next()), (Some(a), Some(b), None) if ok(a) && ok(b))
 }
 
 /// Searches Hugging Face for GGUF repositories, most downloaded first.
 pub async fn search(query: &str) -> Result<Vec<HfHit>, String> {
-  let q: String = query.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '/')).collect();
+  let q: String = query
+    .chars()
+    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '/'))
+    .collect();
   let url = format!(
     "{}/api/models?search={}&filter=gguf&sort=downloads&direction=-1&limit=12",
     download::endpoint().trim_end_matches('/'),
@@ -298,15 +345,33 @@ pub async fn inspect(repo: &str) -> Result<HfRepo, String> {
   }
   let base = download::endpoint().trim_end_matches('/').to_owned();
   let c = client()?;
-  let fields = ["sha", "tags", "gated", "library_name", "cardData", "gguf", "safetensors"].map(|f| format!("expand%5B%5D={f}")).join("&");
+  let fields = ["sha", "tags", "gated", "library_name", "cardData", "gguf", "safetensors"]
+    .map(|f| format!("expand%5B%5D={f}"))
+    .join("&");
   let info = get_json(&c, &format!("{base}/api/models/{repo}?{fields}")).await?;
   let revision = info["sha"].as_str().ok_or("Hugging Face did not return a revision")?.to_owned();
-  let tree = get_json(&c, &format!("{base}/api/models/{repo}/tree/{revision}?recursive=true")).await?;
+  let tree =
+    get_json(&c, &format!("{base}/api/models/{repo}/tree/{revision}?recursive=true")).await?;
 
-  let tags: Vec<String> = info["tags"].as_array().map(|l| l.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-  let paths: Vec<String> = tree.as_array().into_iter().flatten().filter(|e| e["type"] == "file").filter_map(|e| e["path"].as_str().map(str::to_owned)).collect();
+  let tags: Vec<String> = info["tags"]
+    .as_array()
+    .map(|l| l.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect())
+    .unwrap_or_default();
+  let paths: Vec<String> = tree
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter(|e| e["type"] == "file")
+    .filter_map(|e| e["path"].as_str().map(str::to_owned))
+    .collect();
   let gguf_arch = info["gguf"]["architecture"].as_str().map(str::to_owned);
-  let route = engines::route(&RepoSignals { repo, tags: &tags, files: &paths, gguf_arch: gguf_arch.as_deref(), library: info["library_name"].as_str() });
+  let route = engines::route(&RepoSignals {
+    repo,
+    tags: &tags,
+    files: &paths,
+    gguf_arch: gguf_arch.as_deref(),
+    library: info["library_name"].as_str(),
+  });
 
   let (files, parts) = match route.engine {
     Engine::LlamaCpp => (parse_tree(&tree), Vec::new()),
@@ -317,7 +382,10 @@ pub async fn inspect(repo: &str) -> Result<HfRepo, String> {
     return Err(match route.engine {
       Engine::LlamaCpp => "no GGUF file found in this repository".into(),
       Engine::Strata => "no Strata build (.strata file) found in this repository".into(),
-      Engine::Omlx => "this repository is not a complete MLX checkpoint (weights and config.json are needed)".into(),
+      Engine::Omlx => {
+        "this repository is not a complete MLX checkpoint (weights and config.json are needed)"
+          .into()
+      }
     });
   }
   Ok(HfRepo {
@@ -330,23 +398,40 @@ pub async fn inspect(repo: &str) -> Result<HfRepo, String> {
     arch_supported: route.arch_supported,
     gguf_arch,
     parts,
-    params_b: info["safetensors"]["total"].as_f64().map(|t| (t / 1e8).round() / 10.0).unwrap_or(0.0),
+    params_b: info["safetensors"]["total"]
+      .as_f64()
+      .map(|t| (t / 1e8).round() / 10.0)
+      .unwrap_or(0.0),
   })
 }
 
 /// `config.json` of an MLX repository (a few KB), to size its KV cache. `None` if unreadable.
 pub(super) async fn remote_config(repo: &HfRepo) -> Option<serde_json::Value> {
-  let url = format!("{}/{}/resolve/{}/config.json", download::endpoint().trim_end_matches('/'), repo.repo, repo.revision);
+  let url = format!(
+    "{}/{}/resolve/{}/config.json",
+    download::endpoint().trim_end_matches('/'),
+    repo.repo,
+    repo.revision
+  );
   client().ok()?.get(url).send().await.ok()?.error_for_status().ok()?.json().await.ok()
 }
 
 /// Reads the KV geometry of a remote GGUF from its first bytes. `None` if unreadable.
 pub(super) async fn remote_header(repo: &HfRepo, file: &HfFile) -> Option<gguf::GgufInfo> {
-  let url = format!("{}/{}/resolve/{}/{}", download::endpoint().trim_end_matches('/'), repo.repo, repo.revision, file.path);
+  let url = format!(
+    "{}/{}/resolve/{}/{}",
+    download::endpoint().trim_end_matches('/'),
+    repo.repo,
+    repo.revision,
+    file.path
+  );
   let r = client()
     .ok()?
     .get(url)
-    .header(reqwest::header::RANGE, format!("bytes=0-{}", HEADER_PREFIX_BYTES.min(file.size_bytes) - 1))
+    .header(
+      reqwest::header::RANGE,
+      format!("bytes=0-{}", HEADER_PREFIX_BYTES.min(file.size_bytes) - 1),
+    )
     .timeout(std::time::Duration::from_secs(90))
     .send()
     .await
@@ -358,7 +443,12 @@ pub(super) async fn remote_header(repo: &HfRepo, file: &HfFile) -> Option<gguf::
 /// Builds a catalog entry from a repository and the chosen files (merging quants of one repo
 /// into one model). Pure: everything read from the network (GGUF header, MLX `config.json`) is
 /// passed in. The result carries the engine the repository needs.
-pub fn model_from_hf(repo: &HfRepo, files: &[HfFile], header: Option<&gguf::GgufInfo>, config: Option<&serde_json::Value>) -> Model {
+pub fn model_from_hf(
+  repo: &HfRepo,
+  files: &[HfFile],
+  header: Option<&gguf::GgufInfo>,
+  config: Option<&serde_json::Value>,
+) -> Model {
   match repo.engine {
     Engine::LlamaCpp => model_from_gguf(repo, files, header),
     Engine::Strata => model_from_strata(repo, files),
@@ -367,12 +457,23 @@ pub fn model_from_hf(repo: &HfRepo, files: &[HfFile], header: Option<&gguf::Gguf
 }
 
 /// Fields every Hugging Face model shares; the engine-specific builders fill in the rest.
-fn base_model(repo: &HfRepo, name: String, params_b: f64, active_b: f64, arch: Arch, estimated: bool, quants: Vec<Quant>) -> Model {
+fn base_model(
+  repo: &HfRepo,
+  name: String,
+  params_b: f64,
+  active_b: f64,
+  arch: Arch,
+  estimated: bool,
+  quants: Vec<Quant>,
+) -> Model {
   Model {
     id: format!("hf-{}", slug(&repo.repo)),
     name,
     developer: repo.repo.split('/').next().unwrap_or("").to_owned(),
-    license: License { id: repo.license.clone(), requires_acceptance: !matches!(repo.license.as_str(), "apache-2.0" | "mit") },
+    license: License {
+      id: repo.license.clone(),
+      requires_acceptance: !matches!(repo.license.as_str(), "apache-2.0" | "mit"),
+    },
     total_params_b: params_b,
     active_params_b: active_b,
     capabilities: Vec::new(),
@@ -397,13 +498,23 @@ fn model_from_gguf(repo: &HfRepo, files: &[HfFile], header: Option<&gguf::GgufIn
   };
   let mut quants: Vec<Quant> = files
     .iter()
-    .map(|f| Quant { id: f.quant.clone(), bits: label_bits(&f.quant), file: f.path.rsplit('/').next().unwrap_or(&f.path).to_owned(), size_bytes: f.size_bytes, sha256: f.sha256.clone(), parts: Vec::new() })
+    .map(|f| Quant {
+      id: f.quant.clone(),
+      bits: label_bits(&f.quant),
+      file: f.path.rsplit('/').next().unwrap_or(&f.path).to_owned(),
+      size_bytes: f.size_bytes,
+      sha256: f.sha256.clone(),
+      parts: Vec::new(),
+    })
     .collect();
   quants.sort_by_key(|q| q.size_bytes);
   // Parameters are not in the header keys we read: estimate them from the smallest file.
   let first = &quants[0];
-  let params_b = ((first.size_bytes as f64 * 8.0) / (first.bits as f64 + 0.5) / 1e9 * 10.0).round() / 10.0;
-  let name = header.and_then(|h| h.name.clone()).unwrap_or_else(|| repo.repo.rsplit('/').next().unwrap_or(&repo.repo).to_owned());
+  let params_b =
+    ((first.size_bytes as f64 * 8.0) / (first.bits as f64 + 0.5) / 1e9 * 10.0).round() / 10.0;
+  let name = header
+    .and_then(|h| h.name.clone())
+    .unwrap_or_else(|| repo.repo.rsplit('/').next().unwrap_or(&repo.repo).to_owned());
   // Assumed dense: for a MoE this under-estimates speed (conservative).
   base_model(repo, name, params_b, params_b, arch, estimated, quants)
 }
@@ -413,10 +524,19 @@ fn model_from_gguf(repo: &HfRepo, files: &[HfFile], header: Option<&gguf::GgufIn
 fn model_from_strata(repo: &HfRepo, files: &[HfFile]) -> Model {
   let name = repo.repo.rsplit('/').next().unwrap_or(&repo.repo).to_owned();
   let total = params_from_name(&name);
-  let active = super::discover::active_params_from_name(&name).filter(|a| *a < total || total == 0.0).unwrap_or(total);
+  let active = super::discover::active_params_from_name(&name)
+    .filter(|a| *a < total || total == 0.0)
+    .unwrap_or(total);
   let mut quants: Vec<Quant> = files
     .iter()
-    .map(|f| Quant { id: f.quant.clone(), bits: 4, file: f.path.clone(), size_bytes: f.size_bytes, sha256: String::new(), parts: Vec::new() })
+    .map(|f| Quant {
+      id: f.quant.clone(),
+      bits: 4,
+      file: f.path.clone(),
+      size_bytes: f.size_bytes,
+      sha256: String::new(),
+      parts: Vec::new(),
+    })
     .collect();
   quants.sort_by_key(|q| q.size_bytes);
   let mut m = base_model(repo, name, total, active, FALLBACK_ARCH, true, quants);
@@ -442,8 +562,16 @@ fn model_from_mlx(repo: &HfRepo, config: Option<&serde_json::Value>) -> Model {
   } else {
     ((size as f64 * 8.0) / (mlx_bits(&label) as f64 + 0.5) / 1e9 * 10.0).round() / 10.0
   };
-  let active = super::discover::active_params_from_name(&name).filter(|a| *a < params_b).unwrap_or(params_b);
-  let quant = Quant { id: label.clone(), bits: mlx_bits(&label), file: String::new(), size_bytes: size, sha256: String::new(), parts: repo.parts.clone() };
+  let active =
+    super::discover::active_params_from_name(&name).filter(|a| *a < params_b).unwrap_or(params_b);
+  let quant = Quant {
+    id: label.clone(),
+    bits: mlx_bits(&label),
+    file: String::new(),
+    size_bytes: size,
+    sha256: String::new(),
+    parts: repo.parts.clone(),
+  };
   base_model(repo, name, params_b, active, arch, estimated, vec![quant])
 }
 
@@ -457,18 +585,32 @@ pub fn effective_engine(m: &Model) -> Engine {
   if m.engine != Engine::LlamaCpp || !m.custom || m.local_path.is_some() {
     return m.engine;
   }
-  engines::route(&RepoSignals { repo: &m.source.repo, tags: &[], files: &[], gguf_arch: None, library: None }).engine
+  engines::route(&RepoSignals {
+    repo: &m.source.repo,
+    tags: &[],
+    files: &[],
+    gguf_arch: None,
+    library: None,
+  })
+  .engine
 }
 
 /// Fetches what is needed to size the model (GGUF header or MLX config) and builds the entry.
 pub async fn build_from_hf(repo: &str, wanted: &[String]) -> Result<Model, String> {
   let info = inspect(repo).await?;
   if !info.arch_supported {
-    return Err(format!("unsupported_arch:{}: this llama.cpp build cannot load this model", info.gguf_arch.as_deref().unwrap_or("unknown")));
+    return Err(format!(
+      "unsupported_arch:{}: this llama.cpp build cannot load this model",
+      info.gguf_arch.as_deref().unwrap_or("unknown")
+    ));
   }
   // Strata and MLX repositories are used whole (every build / every file): there is nothing for
   // the caller to choose among files, so `wanted` only filters GGUF repositories.
-  let files: Vec<HfFile> = if info.engine == Engine::Strata { info.files.clone() } else { info.files.iter().filter(|f| wanted.contains(&f.path)).cloned().collect() };
+  let files: Vec<HfFile> = if info.engine == Engine::Strata {
+    info.files.clone()
+  } else {
+    info.files.iter().filter(|f| wanted.contains(&f.path)).cloned().collect()
+  };
   if info.engine != Engine::Omlx && files.is_empty() {
     return Err("none of the selected files exists in the repository".into());
   }
@@ -491,10 +633,14 @@ pub fn model_from_local(path: &Path) -> Result<Model, String> {
   }
   let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
   let file = std::fs::File::open(path).map_err(|e| format!("cannot open the file: {e}"))?;
-  let header = gguf::read_header(std::io::BufReader::new(file)).map_err(|e| format!("not a valid GGUF file: {e}"))?;
+  let header = gguf::read_header(std::io::BufReader::new(file))
+    .map_err(|e| format!("not a valid GGUF file: {e}"))?;
   // A file llama.cpp cannot load would only crash at launch: say so now.
   if !engines::llama_supports(&header.architecture) {
-    return Err(format!("unsupported_arch:{}: this llama.cpp build cannot load this model", header.architecture));
+    return Err(format!(
+      "unsupported_arch:{}: this llama.cpp build cannot load this model",
+      header.architecture
+    ));
   }
   let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("model.gguf").to_owned();
   let label = quant_label(&fname);
@@ -502,7 +648,8 @@ pub fn model_from_local(path: &Path) -> Result<Model, String> {
     Some(a) => (a, false),
     None => (FALLBACK_ARCH, true),
   };
-  let params_b = ((size as f64 * 8.0) / (label_bits(&label) as f64 + 0.5) / 1e9 * 10.0).round() / 10.0;
+  let params_b =
+    ((size as f64 * 8.0) / (label_bits(&label) as f64 + 0.5) / 1e9 * 10.0).round() / 10.0;
   Ok(Model {
     id: format!("local-{}", slug(fname.strip_suffix(".gguf").unwrap_or(&fname))),
     name: header.name.unwrap_or_else(|| fname.clone()),
@@ -515,7 +662,14 @@ pub fn model_from_local(path: &Path) -> Result<Model, String> {
     editorial_rank: 0,
     source: Source { repo: String::new(), revision: String::new() },
     arch,
-    quants: vec![Quant { id: label.clone(), bits: label_bits(&label), file: fname, size_bytes: size, sha256: String::new(), parts: Vec::new() }],
+    quants: vec![Quant {
+      id: label.clone(),
+      bits: label_bits(&label),
+      file: fname,
+      size_bytes: size,
+      sha256: String::new(),
+      parts: Vec::new(),
+    }],
     custom: true,
     arch_estimated: estimated,
     local_path: Some(path.display().to_string()),
@@ -543,7 +697,8 @@ pub fn load(models_dir: &Path) -> Vec<Model> {
 pub fn save(models_dir: &Path, models: &[Model]) -> Result<(), String> {
   std::fs::create_dir_all(models_dir).map_err(|e| e.to_string())?;
   let tmp = models_dir.join("custom.json.tmp");
-  let json = serde_json::to_string_pretty(&CustomFile { models: models.to_vec() }).map_err(|e| e.to_string())?;
+  let json = serde_json::to_string_pretty(&CustomFile { models: models.to_vec() })
+    .map_err(|e| e.to_string())?;
   std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
   std::fs::rename(&tmp, models_dir.join("custom.json")).map_err(|e| e.to_string())
 }
@@ -570,7 +725,18 @@ mod tests {
 
   /// A GGUF repository on llama.cpp, with no files listed (tests add what they need).
   fn plain_repo(name: &str) -> HfRepo {
-    HfRepo { repo: name.into(), revision: "r".repeat(40), license: "mit".into(), gated: false, files: vec![], engine: Engine::LlamaCpp, arch_supported: true, gguf_arch: None, parts: vec![], params_b: 0.0 }
+    HfRepo {
+      repo: name.into(),
+      revision: "r".repeat(40),
+      license: "mit".into(),
+      gated: false,
+      files: vec![],
+      engine: Engine::LlamaCpp,
+      arch_supported: true,
+      gguf_arch: None,
+      parts: vec![],
+      params_b: 0.0,
+    }
   }
 
   /// Quant labels come from the last separator-delimited piece of the file name.
@@ -597,7 +763,10 @@ mod tests {
       {"type":"directory","path":"sub"}
     ]);
     let files = parse_tree(&tree);
-    assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["m-Q4_K_M.gguf", "big-00001-of-00003.gguf", "m-Q8_0.gguf"]);
+    assert_eq!(
+      files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+      ["m-Q4_K_M.gguf", "big-00001-of-00003.gguf", "m-Q8_0.gguf"]
+    );
     assert!(files[1].sharded && !files[0].sharded);
     assert_eq!(files[0].sha256, "aa");
   }
@@ -616,20 +785,33 @@ mod tests {
   #[test]
   fn model_building_and_merge() {
     let repo = plain_repo("o/R-GGUF");
-    let f = |p: &str, size| HfFile { path: p.into(), size_bytes: size, sha256: "a".repeat(64), quant: quant_label(p), sharded: false };
+    let f = |p: &str, size| HfFile {
+      path: p.into(),
+      size_bytes: size,
+      sha256: "a".repeat(64),
+      quant: quant_label(p),
+      sharded: false,
+    };
     let q4 = f("R-Q4_K_M.gguf", 4_000_000_000);
     let q8 = f("R-Q8_0.gguf", 8_000_000_000);
     let m = model_from_hf(&repo, &[q8.clone()], None, None);
     assert!(m.arch_estimated && m.custom && !m.license.requires_acceptance);
     assert_eq!(m.id, "hf-o-r-gguf");
-    let info = gguf::GgufInfo { name: Some("Real".into()), architecture: "llama".into(), arch: Some(Arch { layers: 10, kv_heads: 2, head_dim: 64, max_context: 4096 }) };
+    let info = gguf::GgufInfo {
+      name: Some("Real".into()),
+      architecture: "llama".into(),
+      arch: Some(Arch { layers: 10, kv_heads: 2, head_dim: 64, max_context: 4096 }),
+    };
     let exact = model_from_hf(&repo, &[q4.clone()], Some(&info), None);
     assert!(!exact.arch_estimated);
     assert_eq!(exact.name, "Real");
     let mut list = vec![m];
     upsert(&mut list, exact);
     assert_eq!(list.len(), 1);
-    assert_eq!(list[0].quants.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["Q4_K_M", "Q8_0"]);
+    assert_eq!(
+      list[0].quants.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
+      ["Q4_K_M", "Q8_0"]
+    );
   }
 
   /// Persistence round-trip through custom.json.
@@ -639,7 +821,18 @@ mod tests {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(load(&dir).is_empty());
     let repo = plain_repo("o/R");
-    let m = model_from_hf(&repo, &[HfFile { path: "R-Q4_K_M.gguf".into(), size_bytes: 1, sha256: "a".repeat(64), quant: "Q4_K_M".into(), sharded: false }], None, None);
+    let m = model_from_hf(
+      &repo,
+      &[HfFile {
+        path: "R-Q4_K_M.gguf".into(),
+        size_bytes: 1,
+        sha256: "a".repeat(64),
+        quant: "Q4_K_M".into(),
+        sharded: false,
+      }],
+      None,
+      None,
+    );
     save(&dir, &[m.clone()]).unwrap();
     assert_eq!(load(&dir)[0].id, m.id);
   }
@@ -649,23 +842,41 @@ mod tests {
   /// table are not offered as models.
   #[test]
   fn strata_builds_are_the_newest_of_each() {
-    let f = |p: &str, size: u64| json!({"type":"file","path":p,"size":9,"lfs":{"oid":"ab","size":size}});
+    let f =
+      |p: &str, size: u64| json!({"type":"file","path":p,"size":9,"lfs":{"oid":"ab","size":size}});
     let tree = json!([
-      f("Qwen4-35B-A3B-Compact.strata", 11), f("Qwen4-35B-A3B-Compact-v3.strata", 12),
-      f("Qwen4-35B-A3B-Balanced.strata", 22), f("Qwen4-35B-A3B-Balanced-v3.strata", 23),
+      f("Qwen4-35B-A3B-Compact.strata", 11),
+      f("Qwen4-35B-A3B-Compact-v3.strata", 12),
+      f("Qwen4-35B-A3B-Balanced.strata", 22),
+      f("Qwen4-35B-A3B-Balanced-v3.strata", 23),
       f("Qwen4-35B-A3B-Ultra.strata", 28),
-      f("Qwen4-35B-A3B-MTP.strata", 1), f("Qwen4-35B-A3B-MTP-ptq-e45bb9529f2e.strata", 1),
-      f("Qwen4-35B-A3B-Vision.strata", 1), f("Qwen4-35B-A3B-PLE-Q4.gguf", 11), f("Qwen4-35B-A3B-Loop.safetensors", 1)
+      f("Qwen4-35B-A3B-MTP.strata", 1),
+      f("Qwen4-35B-A3B-MTP-ptq-e45bb9529f2e.strata", 1),
+      f("Qwen4-35B-A3B-Vision.strata", 1),
+      f("Qwen4-35B-A3B-PLE-Q4.gguf", 11),
+      f("Qwen4-35B-A3B-Loop.safetensors", 1)
     ]);
     let builds = parse_strata_builds(&tree);
-    assert_eq!(builds.iter().map(|b| (b.quant.as_str(), b.path.as_str())).collect::<Vec<_>>(), [
-      ("Compact", "Qwen4-35B-A3B-Compact-v3.strata"), ("Balanced", "Qwen4-35B-A3B-Balanced-v3.strata"), ("Ultra", "Qwen4-35B-A3B-Ultra.strata")
-    ]);
+    assert_eq!(
+      builds.iter().map(|b| (b.quant.as_str(), b.path.as_str())).collect::<Vec<_>>(),
+      [
+        ("Compact", "Qwen4-35B-A3B-Compact-v3.strata"),
+        ("Balanced", "Qwen4-35B-A3B-Balanced-v3.strata"),
+        ("Ultra", "Qwen4-35B-A3B-Ultra.strata")
+      ]
+    );
     // The model built from them goes to Strata, launchable (known family), nothing to download.
-    let repo = HfRepo { repo: "strata-engine/Qwen4-35B-A3B-Strata".into(), engine: Engine::Strata, ..plain_repo("x/y") };
+    let repo = HfRepo {
+      repo: "strata-engine/Qwen4-35B-A3B-Strata".into(),
+      engine: Engine::Strata,
+      ..plain_repo("x/y")
+    };
     let m = model_from_hf(&repo, &builds, None, None);
     assert_eq!((m.engine, m.strata_family.as_deref()), (Engine::Strata, Some("qwen4-35b-a3b")));
-    assert_eq!(m.quants.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["Compact", "Balanced", "Ultra"]);
+    assert_eq!(
+      m.quants.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
+      ["Compact", "Balanced", "Ultra"]
+    );
     assert_eq!((m.total_params_b, m.active_params_b), (35.0, 3.0));
     assert!(m.quants.iter().all(|q| q.sha256.is_empty() && q.parts.is_empty()));
   }
@@ -675,15 +886,31 @@ mod tests {
   #[test]
   fn mlx_checkpoint_files() {
     let f = |p: &str, size: u64| json!({"type":"file","path":p,"size":size});
-    let lfs = |p: &str, size: u64| json!({"type":"file","path":p,"size":9,"lfs":{"oid":"cd","size":size}});
+    let lfs =
+      |p: &str, size: u64| json!({"type":"file","path":p,"size":9,"lfs":{"oid":"cd","size":size}});
     let tree = json!([
-      f("config.json", 700), f("tokenizer.json", 9000), f("tokenizer_config.json", 800), lfs("model.safetensors", 4_000_000_000),
-      f("model.safetensors.index.json", 500), f("README.md", 5), f("modeling_custom.py", 5), lfs("assets/cat.png", 5),
+      f("config.json", 700),
+      f("tokenizer.json", 9000),
+      f("tokenizer_config.json", 800),
+      lfs("model.safetensors", 4_000_000_000),
+      f("model.safetensors.index.json", 500),
+      f("README.md", 5),
+      f("modeling_custom.py", 5),
+      lfs("assets/cat.png", 5),
       f("../evil.json", 5)
     ]);
     let parts = parse_mlx_parts(&tree).unwrap();
     let names: Vec<&str> = parts.iter().map(|p| p.path.as_str()).collect();
-    assert_eq!(names, ["config.json", "tokenizer.json", "tokenizer_config.json", "model.safetensors", "model.safetensors.index.json"]);
+    assert_eq!(
+      names,
+      [
+        "config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "model.safetensors",
+        "model.safetensors.index.json"
+      ]
+    );
     assert_eq!(parts[3].sha256, "cd");
     assert!(parts[0].sha256.is_empty(), "plain files have no SHA-256, only a size");
     assert!(parse_mlx_parts(&json!([f("config.json", 5)])).is_none(), "no weights");
@@ -697,7 +924,10 @@ mod tests {
     let repo = HfRepo {
       repo: "mlx-community/Qwen3-8B-4bit".into(),
       engine: Engine::Omlx,
-      parts: vec![Part { path: "config.json".into(), size_bytes: 10, sha256: String::new() }, Part { path: "model.safetensors".into(), size_bytes: 4_600_000_000, sha256: "ab".into() }],
+      parts: vec![
+        Part { path: "config.json".into(), size_bytes: 10, sha256: String::new() },
+        Part { path: "model.safetensors".into(), size_bytes: 4_600_000_000, sha256: "ab".into() },
+      ],
       params_b: 8.2,
       ..plain_repo("x/y")
     };
@@ -706,7 +936,10 @@ mod tests {
     assert_eq!(m.engine, Engine::Omlx);
     assert_eq!(m.arch, Arch { layers: 36, kv_heads: 8, head_dim: 128, max_context: 40960 });
     assert!(!m.arch_estimated);
-    assert_eq!((m.quants.len(), m.quants[0].id.as_str(), m.quants[0].size_bytes), (1, "4bit", 4_600_000_010));
+    assert_eq!(
+      (m.quants.len(), m.quants[0].id.as_str(), m.quants[0].size_bytes),
+      (1, "4bit", 4_600_000_010)
+    );
     assert_eq!(m.quants[0].parts.len(), 2);
     assert_eq!(m.total_params_b, 8.2);
     assert_eq!(mlx_label("a/Model-bf16"), "bf16");
@@ -729,12 +962,22 @@ mod tests {
   #[ignore]
   async fn live_routing() {
     let strata = inspect("strata-engine/Qwen4-35B-A3B-Strata").await.unwrap();
-    println!("strata: {:?} builds {:?}", strata.engine, strata.files.iter().map(|f| (&f.quant, f.size_bytes)).collect::<Vec<_>>());
+    println!(
+      "strata: {:?} builds {:?}",
+      strata.engine,
+      strata.files.iter().map(|f| (&f.quant, f.size_bytes)).collect::<Vec<_>>()
+    );
     assert_eq!(strata.engine, Engine::Strata);
     assert!(strata.files.len() >= 3);
 
     let mlx = inspect("mlx-community/Qwen3-0.6B-4bit").await.unwrap();
-    println!("mlx: {:?} {} files {} bytes params {}", mlx.engine, mlx.parts.len(), mlx.parts.iter().map(|p| p.size_bytes).sum::<u64>(), mlx.params_b);
+    println!(
+      "mlx: {:?} {} files {} bytes params {}",
+      mlx.engine,
+      mlx.parts.len(),
+      mlx.parts.iter().map(|p| p.size_bytes).sum::<u64>(),
+      mlx.params_b
+    );
     assert_eq!(mlx.engine, Engine::Omlx);
     assert!(mlx.parts.iter().any(|p| p.path == "config.json"));
     let cfg = remote_config(&mlx).await;
@@ -752,14 +995,39 @@ mod tests {
   #[test]
   fn stale_engine_is_detected_from_the_repository() {
     let stale = |repo: &str, local: Option<&str>, engine: Engine| {
-      let mut m = model_from_hf(&plain_repo(repo), &[HfFile { path: "A-Q4.gguf".into(), size_bytes: 1_000_000_000, sha256: "a".repeat(64), quant: "Q4".into(), sharded: false }], None, None);
+      let mut m = model_from_hf(
+        &plain_repo(repo),
+        &[HfFile {
+          path: "A-Q4.gguf".into(),
+          size_bytes: 1_000_000_000,
+          sha256: "a".repeat(64),
+          quant: "Q4".into(),
+          sharded: false,
+        }],
+        None,
+        None,
+      );
       m.engine = engine;
       m.local_path = local.map(str::to_owned);
       m
     };
-    assert_eq!(effective_engine(&stale("strata-engine/Qwen4-35B-A3B-Strata", None, Engine::LlamaCpp)), Engine::Strata);
-    assert_eq!(effective_engine(&stale("unsloth/Qwen3-8B-GGUF", None, Engine::LlamaCpp)), Engine::LlamaCpp);
-    assert_eq!(effective_engine(&stale("strata-engine/Qwen4-35B-A3B-Strata", Some("/x/y.gguf"), Engine::LlamaCpp)), Engine::LlamaCpp, "a file the user imported stays on llama.cpp");
+    assert_eq!(
+      effective_engine(&stale("strata-engine/Qwen4-35B-A3B-Strata", None, Engine::LlamaCpp)),
+      Engine::Strata
+    );
+    assert_eq!(
+      effective_engine(&stale("unsloth/Qwen3-8B-GGUF", None, Engine::LlamaCpp)),
+      Engine::LlamaCpp
+    );
+    assert_eq!(
+      effective_engine(&stale(
+        "strata-engine/Qwen4-35B-A3B-Strata",
+        Some("/x/y.gguf"),
+        Engine::LlamaCpp
+      )),
+      Engine::LlamaCpp,
+      "a file the user imported stays on llama.cpp"
+    );
     assert_eq!(effective_engine(&stale("mlx-community/X-4bit", None, Engine::Omlx)), Engine::Omlx);
   }
 
@@ -778,7 +1046,8 @@ mod tests {
   /// architecture the pinned llama.cpp cannot load.
   #[test]
   fn the_reported_strata_model_is_routed_to_strata() {
-    let file: CustomFile = serde_json::from_str(STALE_ENTRY).expect("the old format must keep loading");
+    let file: CustomFile =
+      serde_json::from_str(STALE_ENTRY).expect("the old format must keep loading");
     let m = &file.models[0];
     assert_eq!(m.engine, Engine::LlamaCpp, "stored without an engine, it defaults to llama.cpp");
     assert_eq!(effective_engine(m), Engine::Strata);
@@ -793,10 +1062,19 @@ mod tests {
   async fn live_stale_repair() {
     let stale: CustomFile = serde_json::from_str(STALE_ENTRY).unwrap();
     let fresh = build_from_hf(&stale.models[0].source.repo, &[]).await.unwrap();
-    println!("{} engine={:?} family={:?} builds={:?}", fresh.id, fresh.engine, fresh.strata_family, fresh.quants.iter().map(|q| (&q.id, q.size_bytes)).collect::<Vec<_>>());
+    println!(
+      "{} engine={:?} family={:?} builds={:?}",
+      fresh.id,
+      fresh.engine,
+      fresh.strata_family,
+      fresh.quants.iter().map(|q| (&q.id, q.size_bytes)).collect::<Vec<_>>()
+    );
     assert_eq!(fresh.id, stale.models[0].id, "the repaired entry replaces the old one");
     assert_eq!(fresh.engine, Engine::Strata);
     assert_eq!(fresh.strata_family.as_deref(), Some("qwen4-35b-a3b"));
-    assert_eq!(fresh.quants.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["Compact", "Balanced", "Ultra"]);
+    assert_eq!(
+      fresh.quants.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
+      ["Compact", "Balanced", "Ultra"]
+    );
   }
 }

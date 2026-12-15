@@ -54,7 +54,10 @@ pub fn pinned() -> Pin {
   let mut pin: Pin = serde_json::from_str(PIN).expect("engine.json is malformed");
   if let Ok(tag) = std::env::var("AION_LLAMA_TAG") {
     // The tag ends up in a URL path: only the characters of real tags are accepted.
-    if !tag.is_empty() && tag.len() <= 32 && tag.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')) {
+    if !tag.is_empty()
+      && tag.len() <= 32
+      && tag.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
       pin.tag = tag;
     }
   }
@@ -91,7 +94,11 @@ pub fn parse_assets(release: &Value) -> Vec<Asset> {
           Some(Asset {
             name: a["name"].as_str()?.to_owned(),
             size: a["size"].as_u64().unwrap_or(0),
-            sha256: a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).unwrap_or("").to_ascii_lowercase(),
+            sha256: a["digest"]
+              .as_str()
+              .and_then(|d| d.strip_prefix("sha256:"))
+              .unwrap_or("")
+              .to_ascii_lowercase(),
             url: a["browser_download_url"].as_str()?.to_owned(),
           })
         })
@@ -103,7 +110,8 @@ pub fn parse_assets(release: &Value) -> Vec<Asset> {
 /// Parses `CUDA Version: 12.8` from the `nvidia-smi` header into `(12, 8)`.
 pub fn parse_cuda_version(nvidia_smi: &str) -> Option<(u32, u32)> {
   let rest = nvidia_smi.split("CUDA Version:").nth(1)?;
-  let ver: String = rest.trim_start().chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+  let ver: String =
+    rest.trim_start().chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
   parse_version(&ver)
 }
 
@@ -120,7 +128,13 @@ pub fn detect_cuda_version() -> Option<(u32, u32)> {
 
 /// Picks the release asset(s) for this computer. `cuda` is the driver's maximum CUDA version.
 /// Returns `None` when the release has no build for this OS/architecture (e.g. Intel Macs).
-pub fn select(os: &str, arch: &str, backend: Backend, cuda: Option<(u32, u32)>, assets: &[Asset]) -> Option<Plan> {
+pub fn select(
+  os: &str,
+  arch: &str,
+  backend: Backend,
+  cuda: Option<(u32, u32)>,
+  assets: &[Asset],
+) -> Option<Plan> {
   let a = match arch {
     "aarch64" | "arm64" => "arm64",
     "x86_64" | "amd64" => "x64",
@@ -135,7 +149,11 @@ pub fn select(os: &str, arch: &str, backend: Backend, cuda: Option<(u32, u32)>, 
   };
   // The engine archive for a platform suffix, e.g. `ubuntu-vulkan-x64`.
   let engine = |suffix: &str| -> Option<&Asset> {
-    assets.iter().find(|x| x.name.starts_with("llama-") && (x.name.ends_with(&format!("-bin-{suffix}.tar.gz")) || x.name.ends_with(&format!("-bin-{suffix}.zip"))))
+    assets.iter().find(|x| {
+      x.name.starts_with("llama-")
+        && (x.name.ends_with(&format!("-bin-{suffix}.tar.gz"))
+          || x.name.ends_with(&format!("-bin-{suffix}.zip")))
+    })
   };
   let plan = |suffix: String, extra: Option<&Asset>| -> Option<Plan> {
     let mut list = vec![engine(&suffix)?.clone()];
@@ -163,7 +181,11 @@ pub fn select(os: &str, arch: &str, backend: Backend, cuda: Option<(u32, u32)>, 
         .collect();
       builds.sort();
       if let Some((_, suffix)) = builds.pop() {
-        let runtime = assets.iter().find(|x| x.name.starts_with("cudart-") && (x.name.ends_with(&format!("-{suffix}.tar.gz")) || x.name.ends_with(&format!("-{suffix}.zip"))));
+        let runtime = assets.iter().find(|x| {
+          x.name.starts_with("cudart-")
+            && (x.name.ends_with(&format!("-{suffix}.tar.gz"))
+              || x.name.ends_with(&format!("-{suffix}.zip")))
+        });
         if let Some(p) = plan(suffix, runtime) {
           return Some(p);
         }
@@ -208,7 +230,14 @@ pub struct InstallProgress {
 
 impl InstallProgress {
   pub fn idle() -> Self {
-    InstallProgress { state: InstallState::Idle, tag: pinned().tag, variant: None, downloaded_bytes: 0, total_bytes: 0, error: None }
+    InstallProgress {
+      state: InstallState::Idle,
+      tag: pinned().tag,
+      variant: None,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      error: None,
+    }
   }
 }
 
@@ -223,7 +252,8 @@ pub struct Installed {
 
 /// Reads the installed engine and checks that its binary still exists.
 pub fn installed(runtime_dir: &Path) -> Option<(Installed, PathBuf)> {
-  let rec: Installed = serde_json::from_str(&fs::read_to_string(runtime_dir.join("installed.json")).ok()?).ok()?;
+  let rec: Installed =
+    serde_json::from_str(&fs::read_to_string(runtime_dir.join("installed.json")).ok()?).ok()?;
   let path = runtime_dir.join(&rec.bin);
   path.is_file().then_some((rec, path))
 }
@@ -232,7 +262,8 @@ pub fn installed(runtime_dir: &Path) -> Option<(Installed, PathBuf)> {
 
 /// True when a link target would point outside the extraction folder.
 fn unsafe_link(target: &Path) -> bool {
-  target.is_absolute() || target.components().any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
+  target.is_absolute()
+    || target.components().any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
 }
 
 /// Extracts a `.tar.gz` or `.zip` into `dest`, refusing entries that would escape it.
@@ -240,7 +271,8 @@ pub fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
   fs::create_dir_all(dest).map_err(|e| e.to_string())?;
   let name = archive.file_name().and_then(|n| n.to_str()).unwrap_or("");
   if name.ends_with(".zip") {
-    let mut zip = zip::ZipArchive::new(fs::File::open(archive).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(fs::File::open(archive).map_err(|e| e.to_string())?)
+      .map_err(|e| e.to_string())?;
     for i in 0..zip.len() {
       let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
       // `enclosed_name` is None for absolute paths and `..`: such entries are skipped.
@@ -258,7 +290,8 @@ pub fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
       #[cfg(unix)]
       if let Some(mode) = entry.unix_mode() {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&out, fs::Permissions::from_mode(mode & 0o777)).map_err(|e| e.to_string())?;
+        fs::set_permissions(&out, fs::Permissions::from_mode(mode & 0o777))
+          .map_err(|e| e.to_string())?;
       }
     }
     Ok(())
@@ -322,7 +355,11 @@ fn sanity_check(bin: &Path) -> Result<String, String> {
         if let Some(mut s) = child.stdout.take() {
           let _ = s.read_to_string(&mut text);
         }
-        return if status.success() { Ok(text.trim().to_owned()) } else { Err(format!("the engine does not start on this computer: {}", text.trim())) };
+        return if status.success() {
+          Ok(text.trim().to_owned())
+        } else {
+          Err(format!("the engine does not start on this computer: {}", text.trim()))
+        };
       }
       None if start.elapsed() > Duration::from_secs(30) => {
         let _ = child.kill();
@@ -349,8 +386,18 @@ pub struct Options {
 }
 
 /// Downloads one asset into `dest`, hashing while writing. `on_bytes` gets each chunk size.
-async fn download_asset(client: &reqwest::Client, asset: &Asset, dest: &Path, on_bytes: &mut (dyn FnMut(u64) + Send)) -> Result<String, String> {
-  let resp = client.get(&asset.url).send().await.and_then(|r| r.error_for_status()).map_err(|e| format!("download failed: {e}"))?;
+async fn download_asset(
+  client: &reqwest::Client,
+  asset: &Asset,
+  dest: &Path,
+  on_bytes: &mut (dyn FnMut(u64) + Send),
+) -> Result<String, String> {
+  let resp = client
+    .get(&asset.url)
+    .send()
+    .await
+    .and_then(|r| r.error_for_status())
+    .map_err(|e| format!("download failed: {e}"))?;
   let mut file = tokio::fs::File::create(dest).await.map_err(|e| e.to_string())?;
   let mut hasher = Sha256::new();
   let mut stream = resp.bytes_stream();
@@ -366,12 +413,28 @@ async fn download_asset(client: &reqwest::Client, asset: &Asset, dest: &Path, on
 
 /// Installs the engine described by `opts`, reporting progress. On success the engine is
 /// recorded in `installed.json` and older engine folders are removed.
-pub async fn install(opts: Options, emit: &(dyn Fn(&InstallProgress) + Sync)) -> Result<Installed, String> {
-  let mut p = InstallProgress { state: InstallState::Resolving, tag: opts.tag.clone(), variant: None, downloaded_bytes: 0, total_bytes: 0, error: None };
+pub async fn install(
+  opts: Options,
+  emit: &(dyn Fn(&InstallProgress) + Sync),
+) -> Result<Installed, String> {
+  let mut p = InstallProgress {
+    state: InstallState::Resolving,
+    tag: opts.tag.clone(),
+    variant: None,
+    downloaded_bytes: 0,
+    total_bytes: 0,
+    error: None,
+  };
   emit(&p);
 
-  let client = reqwest::Client::builder().user_agent("AION-Desktop").build().map_err(|e| e.to_string())?;
-  let url = format!("{}/repos/{}/releases/tags/{}", opts.api_base.trim_end_matches('/'), opts.repo, opts.tag);
+  let client =
+    reqwest::Client::builder().user_agent("AION-Desktop").build().map_err(|e| e.to_string())?;
+  let url = format!(
+    "{}/repos/{}/releases/tags/{}",
+    opts.api_base.trim_end_matches('/'),
+    opts.repo,
+    opts.tag
+  );
   let release: Value = client
     .get(&url)
     .header("Accept", "application/vnd.github+json")
@@ -383,7 +446,9 @@ pub async fn install(opts: Options, emit: &(dyn Fn(&InstallProgress) + Sync)) ->
     .await
     .map_err(|e| e.to_string())?;
   let plan = select(&opts.os, &opts.arch, opts.backend, opts.cuda, &parse_assets(&release))
-    .ok_or_else(|| format!("no engine build for {}/{} in release {}", opts.os, opts.arch, opts.tag))?;
+    .ok_or_else(|| {
+      format!("no engine build for {}/{} in release {}", opts.os, opts.arch, opts.tag)
+    })?;
   // Never run what cannot be verified.
   if let Some(a) = plan.assets.iter().find(|a| a.sha256.is_empty()) {
     return Err(format!("{} has no published checksum: refusing to install it", a.name));
@@ -416,7 +481,10 @@ pub async fn install(opts: Options, emit: &(dyn Fn(&InstallProgress) + Sync)) ->
       p.state = InstallState::Verifying;
       emit(&p);
       if digest != asset.sha256 {
-        return Err(format!("{} failed its integrity check (expected {}, got {})", asset.name, asset.sha256, digest));
+        return Err(format!(
+          "{} failed its integrity check (expected {}, got {})",
+          asset.name, asset.sha256, digest
+        ));
       }
       archives.push(file);
       p.state = InstallState::Downloading;
@@ -432,7 +500,8 @@ pub async fn install(opts: Options, emit: &(dyn Fn(&InstallProgress) + Sync)) ->
     tokio::task::spawn_blocking(move || -> Result<(), String> {
       extract(&archives2[0], &unpacked2)?;
       if archives2.len() > 1 {
-        let bin = find_binary(&unpacked2).ok_or("the engine archive does not contain llama-server")?;
+        let bin =
+          find_binary(&unpacked2).ok_or("the engine archive does not contain llama-server")?;
         extract(&archives2[1], bin.parent().unwrap_or(&unpacked2))?;
       }
       Ok(())
@@ -466,10 +535,15 @@ pub async fn install(opts: Options, emit: &(dyn Fn(&InstallProgress) + Sync)) ->
   fs::rename(&unpacked, &final_dir).map_err(|e| e.to_string())?;
   let _ = fs::remove_dir_all(&scratch);
   let bin = find_binary(&final_dir).ok_or("installed engine not found")?;
-  let rel = bin.strip_prefix(&opts.runtime_dir).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+  let rel = bin
+    .strip_prefix(&opts.runtime_dir)
+    .map_err(|e| e.to_string())?
+    .to_string_lossy()
+    .replace('\\', "/");
   let rec = Installed { tag: opts.tag.clone(), variant: plan.variant.clone(), bin: rel };
   let tmp = opts.runtime_dir.join("installed.json.tmp");
-  fs::write(&tmp, serde_json::to_vec_pretty(&rec).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+  fs::write(&tmp, serde_json::to_vec_pretty(&rec).map_err(|e| e.to_string())?)
+    .map_err(|e| e.to_string())?;
   fs::rename(&tmp, opts.runtime_dir.join("installed.json")).map_err(|e| e.to_string())?;
   // Older engine builds are no longer referenced: free the disk space.
   if let Ok(list) = fs::read_dir(&engines) {
@@ -509,7 +583,12 @@ mod tests {
       "llama-b1-ui.tar.gz",
     ]
     .iter()
-    .map(|n| Asset { name: (*n).into(), size: 1, sha256: "ab".into(), url: format!("http://x/{n}") })
+    .map(|n| Asset {
+      name: (*n).into(),
+      size: 1,
+      sha256: "ab".into(),
+      url: format!("http://x/{n}"),
+    })
     .collect()
   }
 
@@ -521,13 +600,25 @@ mod tests {
   #[test]
   fn selects_the_build_for_each_platform() {
     let a = assets();
-    assert_eq!(select("macos", "aarch64", Backend::Metal, None, &a).unwrap().variant, "macos-arm64");
-    assert!(select("macos", "x86_64", Backend::Cpu, None, &a).is_none(), "no Intel Mac build in this release");
+    assert_eq!(
+      select("macos", "aarch64", Backend::Metal, None, &a).unwrap().variant,
+      "macos-arm64"
+    );
+    assert!(
+      select("macos", "x86_64", Backend::Cpu, None, &a).is_none(),
+      "no Intel Mac build in this release"
+    );
     assert_eq!(select("linux", "x86_64", Backend::Cpu, None, &a).unwrap().variant, "ubuntu-x64");
     assert_eq!(select("linux", "aarch64", Backend::Cpu, None, &a).unwrap().variant, "ubuntu-arm64");
-    assert_eq!(select("linux", "x86_64", Backend::Vulkan, None, &a).unwrap().variant, "ubuntu-vulkan-x64");
+    assert_eq!(
+      select("linux", "x86_64", Backend::Vulkan, None, &a).unwrap().variant,
+      "ubuntu-vulkan-x64"
+    );
     assert_eq!(select("windows", "x86_64", Backend::Cpu, None, &a).unwrap().variant, "win-cpu-x64");
-    assert_eq!(select("windows", "x86_64", Backend::Vulkan, None, &a).unwrap().variant, "win-vulkan-x64");
+    assert_eq!(
+      select("windows", "x86_64", Backend::Vulkan, None, &a).unwrap().variant,
+      "win-vulkan-x64"
+    );
     assert!(select("freebsd", "x86_64", Backend::Cpu, None, &a).is_none());
   }
 
@@ -538,16 +629,34 @@ mod tests {
     let a = assets();
     let p = select("windows", "x86_64", Backend::Cuda, Some((12, 6)), &a).unwrap();
     assert_eq!(p.variant, "win-cuda-12.4-x64");
-    assert_eq!(names(&p), vec!["llama-b1-bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip"]);
+    assert_eq!(
+      names(&p),
+      vec!["llama-b1-bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip"]
+    );
     let p = select("linux", "x86_64", Backend::Cuda, Some((13, 5)), &a).unwrap();
-    assert_eq!(names(&p), vec!["llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz", "cudart-llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz"]);
-    assert_eq!(select("linux", "x86_64", Backend::Cuda, Some((11, 8)), &a).unwrap().variant, "ubuntu-vulkan-x64");
-    assert_eq!(select("windows", "x86_64", Backend::Cuda, None, &a).unwrap().variant, "win-vulkan-x64");
+    assert_eq!(
+      names(&p),
+      vec![
+        "llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "cudart-llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz"
+      ]
+    );
+    assert_eq!(
+      select("linux", "x86_64", Backend::Cuda, Some((11, 8)), &a).unwrap().variant,
+      "ubuntu-vulkan-x64"
+    );
+    assert_eq!(
+      select("windows", "x86_64", Backend::Cuda, None, &a).unwrap().variant,
+      "win-vulkan-x64"
+    );
   }
 
   #[test]
   fn reads_cuda_version_and_digests() {
-    assert_eq!(parse_cuda_version("| NVIDIA-SMI 550.54   Driver Version: 550.54   CUDA Version: 12.4     |"), Some((12, 4)));
+    assert_eq!(
+      parse_cuda_version("| NVIDIA-SMI 550.54   Driver Version: 550.54   CUDA Version: 12.4     |"),
+      Some((12, 4))
+    );
     assert_eq!(parse_cuda_version("no gpu"), None);
     let release = serde_json::json!({"assets":[{"name":"a.zip","size":3,"digest":"sha256:ABCD","browser_download_url":"http://x/a.zip"},{"name":"b.zip","size":1,"browser_download_url":"http://x/b.zip"}]});
     let list = parse_assets(&release);
@@ -558,7 +667,8 @@ mod tests {
   /// Builds a `.tar.gz` holding `llama-b1/llama-server` (a script that prints a version).
   fn fake_release_tar(dir: &Path) -> PathBuf {
     let path = dir.join("engine.tar.gz");
-    let gz = flate2::write::GzEncoder::new(fs::File::create(&path).unwrap(), flate2::Compression::fast());
+    let gz =
+      flate2::write::GzEncoder::new(fs::File::create(&path).unwrap(), flate2::Compression::fast());
     let mut tar = tar::Builder::new(gz);
     let script = b"#!/bin/sh\necho 'version: test'\n";
     let mut h = tar::Header::new_gnu();
@@ -585,7 +695,8 @@ mod tests {
   fn refuses_links_that_escape() {
     let tmp = tempdir("escape");
     let path = tmp.join("bad.tar.gz");
-    let gz = flate2::write::GzEncoder::new(fs::File::create(&path).unwrap(), flate2::Compression::fast());
+    let gz =
+      flate2::write::GzEncoder::new(fs::File::create(&path).unwrap(), flate2::Compression::fast());
     let mut tar = tar::Builder::new(gz);
     let mut h = tar::Header::new_gnu();
     h.set_entry_type(tar::EntryType::Symlink);
@@ -622,7 +733,11 @@ mod tests {
             Some(b) => ("200 OK", b),
             None => ("404 Not Found", Vec::new()),
           };
-          let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+          let _ = write!(
+            s,
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+          );
           let _ = s.write_all(&body);
         });
       }
@@ -645,18 +760,34 @@ mod tests {
     let name = "llama-b1-bin-ubuntu-x64.tar.gz";
     // Two servers: one serves the archive, the other the release JSON that points to it.
     let base = serve(vec![("/dl/llama-b1-bin-ubuntu-x64.tar.gz".into(), bytes.clone())]);
-    let base2 = serve(vec![("/repos/o/r/releases/tags/b1".into(), release_json(&base, name, &bytes, &digest))]);
+    let base2 = serve(vec![(
+      "/repos/o/r/releases/tags/b1".into(),
+      release_json(&base, name, &bytes, &digest),
+    )]);
 
     let runtime = tmp.join("runtime");
     fs::create_dir_all(&runtime).unwrap();
-    let opts = Options { runtime_dir: runtime.clone(), api_base: base2, repo: "o/r".into(), tag: "b1".into(), os: "linux".into(), arch: "x86_64".into(), backend: Backend::Cpu, cuda: None };
+    let opts = Options {
+      runtime_dir: runtime.clone(),
+      api_base: base2,
+      repo: "o/r".into(),
+      tag: "b1".into(),
+      os: "linux".into(),
+      arch: "x86_64".into(),
+      backend: Backend::Cpu,
+      cuda: None,
+    };
     let events = std::sync::Mutex::new(Vec::new());
     let rec = install(opts, &|p| events.lock().unwrap().push(p.state)).await.unwrap();
     assert_eq!(rec.variant, "ubuntu-x64");
     let (_, bin) = installed(&runtime).expect("recorded");
     assert!(bin.is_file());
     let states = events.lock().unwrap().clone();
-    assert!(states.contains(&InstallState::Downloading) && states.contains(&InstallState::Extracting) && states.last() == Some(&InstallState::Done));
+    assert!(
+      states.contains(&InstallState::Downloading)
+        && states.contains(&InstallState::Extracting)
+        && states.last() == Some(&InstallState::Done)
+    );
   }
 
   /// Scenario: a download whose hash differs from the published digest is rejected and leaves
@@ -669,10 +800,22 @@ mod tests {
     let name = "llama-b1-bin-ubuntu-x64.tar.gz";
     let base = serve(vec![("/dl/llama-b1-bin-ubuntu-x64.tar.gz".into(), bytes.clone())]);
     let wrong = "0".repeat(64);
-    let base2 = serve(vec![("/repos/o/r/releases/tags/b1".into(), release_json(&base, name, &bytes, &wrong))]);
+    let base2 = serve(vec![(
+      "/repos/o/r/releases/tags/b1".into(),
+      release_json(&base, name, &bytes, &wrong),
+    )]);
     let runtime = tmp.join("runtime");
     fs::create_dir_all(&runtime).unwrap();
-    let opts = Options { runtime_dir: runtime.clone(), api_base: base2, repo: "o/r".into(), tag: "b1".into(), os: "linux".into(), arch: "x86_64".into(), backend: Backend::Cpu, cuda: None };
+    let opts = Options {
+      runtime_dir: runtime.clone(),
+      api_base: base2,
+      repo: "o/r".into(),
+      tag: "b1".into(),
+      os: "linux".into(),
+      arch: "x86_64".into(),
+      backend: Backend::Cpu,
+      cuda: None,
+    };
     let err = install(opts, &|_| {}).await.unwrap_err();
     assert!(err.contains("integrity"), "{err}");
     assert!(installed(&runtime).is_none());
@@ -697,7 +840,10 @@ mod tests {
       backend: hw.backend,
       cuda: detect_cuda_version(),
     };
-    let rec = install(opts, &|p| println!("{:?} {}/{}", p.state, p.downloaded_bytes, p.total_bytes)).await.unwrap();
+    let rec =
+      install(opts, &|p| println!("{:?} {}/{}", p.state, p.downloaded_bytes, p.total_bytes))
+        .await
+        .unwrap();
     println!("installed {rec:?}");
     assert!(installed(&runtime).is_some());
   }

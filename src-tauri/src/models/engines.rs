@@ -81,7 +81,10 @@ impl Engine {
     match self {
       Engine::LlamaCpp => true,
       Engine::Omlx => os == "macos" && arch == "aarch64",
-      Engine::Strata => matches!((os, arch), ("macos", "aarch64") | ("windows", "x86_64") | ("linux", "x86_64") | ("linux", "aarch64")),
+      Engine::Strata => matches!(
+        (os, arch),
+        ("macos", "aarch64") | ("windows", "x86_64") | ("linux", "x86_64") | ("linux", "aarch64")
+      ),
     }
   }
 }
@@ -169,7 +172,11 @@ pub fn route(sig: &RepoSignals) -> Route {
   if sig.gguf_arch.is_some_and(|a| a.starts_with("strata")) {
     return Route { engine: Engine::Strata, format: Format::Strata, arch_supported: true };
   }
-  Route { engine: Engine::LlamaCpp, format: Format::Gguf, arch_supported: sig.gguf_arch.is_none_or(llama_supports) }
+  Route {
+    engine: Engine::LlamaCpp,
+    format: Format::Gguf,
+    arch_supported: sig.gguf_arch.is_none_or(llama_supports),
+  }
 }
 
 // --- detection of engines AION does not install -------------------------------------------------------
@@ -177,8 +184,11 @@ pub fn route(sig: &RepoSignals) -> Route {
 /// Directories searched for engine executables besides `PATH`: a GUI app on macOS does not inherit
 /// the shell's `PATH`, so Homebrew and the per-user bin folders must be listed explicitly.
 fn search_dirs() -> Vec<PathBuf> {
-  let mut dirs: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from).to_vec();
-  if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from) {
+  let mut dirs: Vec<PathBuf> =
+    ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from).to_vec();
+  if let Some(home) =
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+  {
     dirs.push(home.join(".local").join("bin"));
     dirs.push(home.join(".omlx").join("bin"));
   }
@@ -213,7 +223,13 @@ pub fn find_omlx() -> Option<PathBuf> {
 /// First line printed by `exe args...`, with a hard time limit: a hung engine must not hang the
 /// Engines tab. `None` when it cannot be run or prints nothing.
 pub fn version_of(exe: &Path, args: &[&str]) -> Option<String> {
-  let mut child = Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+  let mut child = Command::new(exe)
+    .args(args)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .ok()?;
   let start = Instant::now();
   loop {
     match child.try_wait().ok()? {
@@ -275,8 +291,10 @@ pub struct StrataPlan {
 /// Reads the JSON `strata launch --plan --output json` prints. The line that starts with `{` is
 /// the answer; anything before it (progress text) is ignored.
 pub fn parse_strata_plan(stdout: &str) -> Result<StrataPlan, String> {
-  let line = stdout.lines().find(|l| l.trim_start().starts_with('{')).ok_or("Strata printed no plan")?;
-  let v: serde_json::Value = serde_json::from_str(line).map_err(|e| format!("cannot read Strata's plan: {e}"))?;
+  let line =
+    stdout.lines().find(|l| l.trim_start().starts_with('{')).ok_or("Strata printed no plan")?;
+  let v: serde_json::Value =
+    serde_json::from_str(line).map_err(|e| format!("cannot read Strata's plan: {e}"))?;
   if v["ok"] != true {
     return Err(v["error"].as_str().unwrap_or("Strata refused the plan").to_owned());
   }
@@ -284,17 +302,36 @@ pub fn parse_strata_plan(stdout: &str) -> Result<StrataPlan, String> {
   Ok(StrataPlan {
     download_gb: plan["download"]["gb"].as_f64().unwrap_or(0.0),
     text: plan["download"]["text"].as_str().unwrap_or("").to_owned(),
-    warnings: plan["warnings"].as_array().map(|l| l.iter().filter_map(|w| w.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
+    warnings: plan["warnings"]
+      .as_array()
+      .map(|l| l.iter().filter_map(|w| w.as_str().map(str::to_owned)).collect())
+      .unwrap_or_default(),
     drafting: plan["drafting"].as_str().map(str::to_owned),
   })
 }
 
 /// Asks Strata what launching this model would do (download size, warnings, drafter), without
 /// downloading or starting anything. Blocking, bounded to 60 s: run it with `spawn_blocking`.
-pub fn strata_plan(cli: &Path, family: &str, build: &str, context: u64, extra: &[String]) -> Result<StrataPlan, String> {
+pub fn strata_plan(
+  cli: &Path,
+  family: &str,
+  build: &str,
+  context: u64,
+  extra: &[String],
+) -> Result<StrataPlan, String> {
   use std::process::{Command, Stdio};
   let mut child = Command::new(cli)
-    .args(["launch", "--plan", "--output", "json", "--family", family, "--model", build, "--context"])
+    .args([
+      "launch",
+      "--plan",
+      "--output",
+      "json",
+      "--family",
+      family,
+      "--model",
+      build,
+      "--context",
+    ])
     .arg(context.to_string())
     .args(["--access", "local", "--yes", "--no-tui"])
     .args(extra)
@@ -308,7 +345,9 @@ pub fn strata_plan(cli: &Path, family: &str, build: &str, context: u64, extra: &
   loop {
     match child.try_wait() {
       Ok(Some(_)) => break,
-      Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(50)),
+      Ok(None) if std::time::Instant::now() < deadline => {
+        std::thread::sleep(std::time::Duration::from_millis(50))
+      }
       _ => {
         let _ = child.kill();
         return Err("Strata did not answer in time".into());
@@ -337,7 +376,9 @@ fn install_hint(engine: Engine) -> Option<InstallHint> {
     }),
     Engine::Omlx => Some(InstallHint {
       url: "https://github.com/jundot/omlx/releases/latest",
-      command: Some("brew tap jundot/omlx https://github.com/jundot/omlx && brew install jundot/omlx/omlx"),
+      command: Some(
+        "brew tap jundot/omlx https://github.com/jundot/omlx && brew install jundot/omlx/omlx",
+      ),
     }),
   }
 }
@@ -394,10 +435,19 @@ mod tests {
     assert_eq!(p.warnings, ["Qwen Qwen4-35B-A3B Compact: may run slower."]);
     assert!(p.drafting.unwrap().contains("MTP sidecar"));
     assert!(parse_strata_plan("no json here").is_err());
-    assert!(parse_strata_plan(r#"{"ok": false, "error": "unknown family"}"#).unwrap_err().contains("unknown family"));
+    assert!(
+      parse_strata_plan(r#"{"ok": false, "error": "unknown family"}"#)
+        .unwrap_err()
+        .contains("unknown family")
+    );
   }
 
-  fn sig<'a>(repo: &'a str, tags: &'a [String], files: &'a [String], arch: Option<&'a str>) -> RepoSignals<'a> {
+  fn sig<'a>(
+    repo: &'a str,
+    tags: &'a [String],
+    files: &'a [String],
+    arch: Option<&'a str>,
+  ) -> RepoSignals<'a> {
     RepoSignals { repo, tags, files, gguf_arch: arch, library: None }
   }
 
@@ -411,7 +461,11 @@ mod tests {
   fn arch_list_matches_pinned_engine() {
     let pin = include_str!("engine.json");
     let v: serde_json::Value = serde_json::from_str(pin).unwrap();
-    assert_eq!(llama_archs_tag(), v["tag"].as_str().unwrap(), "run: python3 -I build/catalog/gen_llama_archs.py");
+    assert_eq!(
+      llama_archs_tag(),
+      v["tag"].as_str().unwrap(),
+      "run: python3 -I build/catalog/gen_llama_archs.py"
+    );
   }
 
   /// Common architectures load; the Strata lookup table and made-up names do not.
@@ -439,7 +493,10 @@ mod tests {
   #[test]
   fn strata_signals_each_route_to_strata() {
     assert_eq!(route(&sig("strata-engine/x", &[], &[], None)).engine, Engine::Strata);
-    assert_eq!(route(&sig("someone/x", &[], &strings(&["m-Ultra.strata"]), None)).engine, Engine::Strata);
+    assert_eq!(
+      route(&sig("someone/x", &[], &strings(&["m-Ultra.strata"]), None)).engine,
+      Engine::Strata
+    );
     assert_eq!(route(&sig("someone/x", &[], &[], Some("strata-ple"))).engine, Engine::Strata);
   }
 
@@ -482,9 +539,14 @@ mod tests {
     let dir = std::env::temp_dir().join(format!("aion-engines-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(if cfg!(windows) { "fakeeng.exe" } else { "fakeeng" });
-    assert!(find_executable("AION_TEST_NO_SUCH_VAR", "fakeeng", std::slice::from_ref(&dir)).is_none());
+    assert!(
+      find_executable("AION_TEST_NO_SUCH_VAR", "fakeeng", std::slice::from_ref(&dir)).is_none()
+    );
     std::fs::write(&exe, b"x").unwrap();
-    assert_eq!(find_executable("AION_TEST_NO_SUCH_VAR", "fakeeng", std::slice::from_ref(&dir)), Some(exe));
+    assert_eq!(
+      find_executable("AION_TEST_NO_SUCH_VAR", "fakeeng", std::slice::from_ref(&dir)),
+      Some(exe)
+    );
     let _ = std::fs::remove_dir_all(&dir);
   }
 
@@ -496,7 +558,9 @@ mod tests {
     let cli = find_strata().expect("strata is not installed");
     println!("strata {:?} at {}", version_of(&cli, &["--version"]), cli.display());
     for build in ["Compact", "Balanced"] {
-      let plan = strata_plan(&cli, "qwen4-35b-a3b", build, 32_768, &["--drafting".into(), "dflash2".into()]).unwrap();
+      let plan =
+        strata_plan(&cli, "qwen4-35b-a3b", build, 32_768, &["--drafting".into(), "dflash2".into()])
+          .unwrap();
       println!("{build}: {plan:?}");
       assert!(plan.download_gb > 0.0 || plan.text.contains("already"));
     }

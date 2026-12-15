@@ -84,7 +84,18 @@ pub struct RuntimeStatus {
 
 impl RuntimeStatus {
   fn stopped() -> Self {
-    Self { state: RunState::Stopped, engine: None, model_id: None, quant_id: None, port: None, context_tokens: None, pid: None, started_at: None, need_bytes: None, error: None }
+    Self {
+      state: RunState::Stopped,
+      engine: None,
+      model_id: None,
+      quant_id: None,
+      port: None,
+      context_tokens: None,
+      pid: None,
+      started_at: None,
+      need_bytes: None,
+      error: None,
+    }
   }
 }
 
@@ -174,11 +185,16 @@ pub fn build_args(spec: &LaunchSpec, port: u16, api_key: &str) -> Vec<String> {
   match &spec.launch {
     Launch::LlamaCpp { model_file, gpu_layers, extra, .. } => {
       let mut args = vec![
-        s("-m"), model_file.display().to_string(),
-        s("--host"), s("127.0.0.1"),
-        s("--port"), port.to_string(),
-        s("--api-key"), s(api_key),
-        s("-c"), spec.context_tokens.to_string(),
+        s("-m"),
+        model_file.display().to_string(),
+        s("--host"),
+        s("127.0.0.1"),
+        s("--port"),
+        port.to_string(),
+        s("--api-key"),
+        s(api_key),
+        s("-c"),
+        spec.context_tokens.to_string(),
       ];
       // Only an explicit placement is passed: otherwise llama.cpp fits the model to the free
       // device memory itself (see `Launch::LlamaCpp::gpu_layers`).
@@ -187,7 +203,8 @@ pub fn build_args(spec: &LaunchSpec, port: u16, api_key: &str) -> Vec<String> {
       }
       args.extend([
         // Alias = our model id, so pi and the OpenAI-compatible API see a stable name.
-        s("--alias"), spec.model_id.clone(),
+        s("--alias"),
+        spec.model_id.clone(),
         // Needed for tool calling (chat template rendered by llama.cpp).
         s("--jinja"),
         s("--no-webui"),
@@ -198,30 +215,49 @@ pub fn build_args(spec: &LaunchSpec, port: u16, api_key: &str) -> Vec<String> {
     // The served model's name is its folder name, which is our model id (see `download::final_path`).
     Launch::Omlx { models_root, base_path, .. } => vec![
       s("serve"),
-      s("--base-path"), base_path.display().to_string(),
-      s("--model-dir"), models_root.display().to_string(),
-      s("--host"), s("127.0.0.1"),
-      s("--port"), port.to_string(),
-      s("--api-key"), s(api_key),
+      s("--base-path"),
+      base_path.display().to_string(),
+      s("--model-dir"),
+      models_root.display().to_string(),
+      s("--host"),
+      s("127.0.0.1"),
+      s("--port"),
+      port.to_string(),
+      s("--api-key"),
+      s(api_key),
       // API only: AION has its own UI, and the admin web page would be one more local surface.
       s("--headless"),
     ],
-    Launch::Strata { family, build, parallel, extra, .. } => [vec![
-      s("launch"),
-      s("--family"), family.clone(),
-      s("--model"), build.clone(),
-      s("--context"), spec.context_tokens.to_string(),
-      // One user at a time: more slots would only take memory the context could use. The
-      // drafter (MTP / DFlash2) stays on `auto`, Strata's own default, so its acceleration applies.
-      s("--parallel"), parallel.to_string(),
-      // This computer only, protected by the per-session key.
-      s("--access"), s("local"),
-      s("--port"), port.to_string(),
-      s("--api-key"), s(api_key),
-      // No questions and no screens; replace a server left by an earlier run; machine-readable.
-      s("--yes"), s("--no-tui"), s("--restart"),
-      s("--output"), s("json"),
-    ], extra.clone()].concat(),
+    Launch::Strata { family, build, parallel, extra, .. } => [
+      vec![
+        s("launch"),
+        s("--family"),
+        family.clone(),
+        s("--model"),
+        build.clone(),
+        s("--context"),
+        spec.context_tokens.to_string(),
+        // One user at a time: more slots would only take memory the context could use. The
+        // drafter (MTP / DFlash2) stays on `auto`, Strata's own default, so its acceleration applies.
+        s("--parallel"),
+        parallel.to_string(),
+        // This computer only, protected by the per-session key.
+        s("--access"),
+        s("local"),
+        s("--port"),
+        port.to_string(),
+        s("--api-key"),
+        s(api_key),
+        // No questions and no screens; replace a server left by an earlier run; machine-readable.
+        s("--yes"),
+        s("--no-tui"),
+        s("--restart"),
+        s("--output"),
+        s("json"),
+      ],
+      extra.clone(),
+    ]
+    .concat(),
   }
 }
 
@@ -270,7 +306,9 @@ fn random_key() -> String {
   let mut out = String::new();
   for i in 0..2u64 {
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u64(i ^ SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64));
+    h.write_u64(
+      i ^ SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64),
+    );
     h.write_u32(std::process::id());
     out.push_str(&format!("{:016x}", h.finish()));
   }
@@ -289,7 +327,9 @@ fn http_get(port: u16, path: &str, key: &str) -> Option<(u16, String)> {
   let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
   let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
   s.set_read_timeout(Some(Duration::from_millis(1500))).ok()?;
-  let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {key}\r\nConnection: close\r\n\r\n");
+  let req = format!(
+    "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {key}\r\nConnection: close\r\n\r\n"
+  );
   s.write_all(req.as_bytes()).ok()?;
   let mut raw = Vec::new();
   // A read timeout after some bytes still leaves a usable answer; take what arrived (max 64 KiB).
@@ -344,7 +384,16 @@ impl RuntimeManager {
   /// `emit` is called with every new status (the shell wires it to the Tauri event).
   pub fn new(emit: impl Fn(&RuntimeStatus) + Send + Sync + 'static) -> Self {
     Self {
-      inner: Arc::new(Mutex::new(Inner { status: RuntimeStatus::stopped(), child: None, stop_cmd: None, scrub_file: None, served_id: None, api_key: String::new(), log: VecDeque::new(), generation: 0 })),
+      inner: Arc::new(Mutex::new(Inner {
+        status: RuntimeStatus::stopped(),
+        child: None,
+        stop_cmd: None,
+        scrub_file: None,
+        served_id: None,
+        api_key: String::new(),
+        log: VecDeque::new(),
+        generation: 0,
+      })),
       emit: Arc::new(emit),
     }
   }
@@ -405,7 +454,9 @@ impl RuntimeManager {
   pub fn endpoint(&self) -> Option<(String, String)> {
     let g = self.inner.lock().unwrap();
     match (g.status.state, g.status.port) {
-      (RunState::Ready, Some(port)) => Some((format!("http://127.0.0.1:{port}"), g.api_key.clone())),
+      (RunState::Ready, Some(port)) => {
+        Some((format!("http://127.0.0.1:{port}"), g.api_key.clone()))
+      }
       _ => None,
     }
   }
@@ -428,12 +479,16 @@ impl RuntimeManager {
     if let Launch::Omlx { models_root, .. } = &spec.launch
       && !models_root.join(&spec.model_id).is_dir()
     {
-      return Err(format!("model folder not found: {}", models_root.join(&spec.model_id).display()));
+      return Err(format!(
+        "model folder not found: {}",
+        models_root.join(&spec.model_id).display()
+      ));
     }
     // oMLX keeps its settings (with the API key we pass) in its base folder: start from a clean
     // file so nothing from an older run, or from the user's own use of that folder, leaks in.
     let scrub_file = if let Launch::Omlx { base_path, .. } = &spec.launch {
-      std::fs::create_dir_all(base_path).map_err(|e| format!("cannot create the oMLX data folder: {e}"))?;
+      std::fs::create_dir_all(base_path)
+        .map_err(|e| format!("cannot create the oMLX data folder: {e}"))?;
       let f = base_path.join("settings.json");
       let _ = std::fs::remove_file(&f);
       Some(f)
@@ -444,17 +499,23 @@ impl RuntimeManager {
     let port = free_port().map_err(|e| format!("no free local port: {e}"))?;
     let key = random_key();
     let mut cmd = Command::new(spec.launch.exe());
-    cmd.args(build_args(&spec, port, &key)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd
+      .args(build_args(&spec, port, &key))
+      .stdin(Stdio::null())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped());
     #[cfg(windows)]
     {
       use std::os::windows::process::CommandExt;
       cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| format!("cannot run {}: {e}", spec.launch.exe().display()))?;
+    let mut child =
+      cmd.spawn().map_err(|e| format!("cannot run {}: {e}", spec.launch.exe().display()))?;
     let pid = child.id();
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     // Strata's server outlives its launcher, so it needs its own stop command.
-    let stop_cmd = matches!(spec.launch, Launch::Strata { .. }).then(|| (spec.launch.exe().to_path_buf(), strata_stop_args()));
+    let stop_cmd = matches!(spec.launch, Launch::Strata { .. })
+      .then(|| (spec.launch.exe().to_path_buf(), strata_stop_args()));
 
     let generation = {
       let mut g = self.inner.lock().unwrap();
@@ -484,7 +545,13 @@ impl RuntimeManager {
     };
 
     // Keep the engine's output: it is the only explanation when a load fails.
-    for stream in [stdout.map(|s| Box::new(s) as Box<dyn Read + Send>), stderr.map(|s| Box::new(s) as Box<dyn Read + Send>)].into_iter().flatten() {
+    for stream in [
+      stdout.map(|s| Box::new(s) as Box<dyn Read + Send>),
+      stderr.map(|s| Box::new(s) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    {
       let inner = self.inner.clone();
       std::thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
@@ -528,7 +595,8 @@ impl RuntimeManager {
       let probe_now = !ready || (daemon && tick % 10 == 0);
       let health = if probe_now { probe(engine, port, &key) } else { None };
       // Strata names its model itself; ask once, right when it becomes ready.
-      let served = if !ready && daemon && health == Some(200) { served_model_id(port, &key) } else { None };
+      let served =
+        if !ready && daemon && health == Some(200) { served_model_id(port, &key) } else { None };
       let mut g = self.inner.lock().unwrap();
       if g.generation != generation {
         return; // stopped or replaced meanwhile
@@ -562,7 +630,10 @@ impl RuntimeManager {
           let tail: Vec<String> = g.log.iter().rev().take(6).rev().cloned().collect();
           self.set(&mut g, |s| {
             s.state = RunState::Failed;
-            s.error = Some(format!("Strata finished launching but its server does not answer: {}", tail.join(" | ")));
+            s.error = Some(format!(
+              "Strata finished launching but its server does not answer: {}",
+              tail.join(" | ")
+            ));
           });
           return;
         } else if began.elapsed() > timeout {
@@ -608,7 +679,12 @@ impl RuntimeManager {
     }
     // Strata's server is not our child: ask its own CLI to stop it (bounded wait).
     if let Some((exe, args)) = stop_cmd
-      && let Ok(mut c) = Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+      && let Ok(mut c) = Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
     {
       let t = Instant::now();
       while t.elapsed() < Duration::from_secs(30) && matches!(c.try_wait(), Ok(None)) {
@@ -676,7 +752,13 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
   }
 
   fn spec(engine: PathBuf, model: PathBuf) -> LaunchSpec {
-    LaunchSpec { launch: Launch::LlamaCpp { engine, model_file: model, gpu_layers: Some(99), extra: vec![] }, model_id: "m".into(), quant_id: "Q4".into(), context_tokens: 4096, need_bytes: 1 }
+    LaunchSpec {
+      launch: Launch::LlamaCpp { engine, model_file: model, gpu_layers: Some(99), extra: vec![] },
+      model_id: "m".into(),
+      quant_id: "Q4".into(),
+      context_tokens: 4096,
+      need_bytes: 1,
+    }
   }
 
   fn wait_for(m: &RuntimeManager, want: RunState, secs: u64) -> bool {
@@ -849,12 +931,28 @@ elif a[:1] == ["--daemon"]:
     let Some(cli) = fake_cli("omlx", "omlx") else { return };
     let root = cli.parent().unwrap().join("mlx");
     std::fs::create_dir_all(root.join("m")).unwrap();
-    let spec = LaunchSpec { launch: Launch::Omlx { engine: cli, models_root: root.clone(), base_path: root.parent().unwrap().join("omlx-data") }, model_id: "m".into(), quant_id: "4bit".into(), context_tokens: 8192, need_bytes: 1 };
+    let spec = LaunchSpec {
+      launch: Launch::Omlx {
+        engine: cli,
+        models_root: root.clone(),
+        base_path: root.parent().unwrap().join("omlx-data"),
+      },
+      model_id: "m".into(),
+      quant_id: "4bit".into(),
+      context_tokens: 8192,
+      need_bytes: 1,
+    };
     let args = build_args(&spec, 8123, "KEY");
     assert_eq!(args[0], "serve");
-    assert!(args.windows(2).any(|w| w == ["--host", "127.0.0.1"]) && args.windows(2).any(|w| w == ["--api-key", "KEY"]));
+    assert!(
+      args.windows(2).any(|w| w == ["--host", "127.0.0.1"])
+        && args.windows(2).any(|w| w == ["--api-key", "KEY"])
+    );
     assert!(args.contains(&"--headless".to_string()));
-    assert!(args.windows(2).any(|w| w[0] == "--base-path" && w[1].ends_with("omlx-data")), "oMLX state must stay in AION's folder");
+    assert!(
+      args.windows(2).any(|w| w[0] == "--base-path" && w[1].ends_with("omlx-data")),
+      "oMLX state must stay in AION's folder"
+    );
 
     // A settings file left by an older run (it would hold an old key) is removed at start, and the
     // file oMLX writes during the run, with this run's key, is removed again at stop.
@@ -883,7 +981,17 @@ elif a[:1] == ["--daemon"]:
   #[test]
   fn omlx_missing_model_folder_is_refused() {
     let m = RuntimeManager::new(|_| {});
-    let spec = LaunchSpec { launch: Launch::Omlx { engine: "/bin/true".into(), models_root: "/nonexistent".into(), base_path: "/nonexistent/omlx".into() }, model_id: "m".into(), quant_id: "q".into(), context_tokens: 1, need_bytes: 0 };
+    let spec = LaunchSpec {
+      launch: Launch::Omlx {
+        engine: "/bin/true".into(),
+        models_root: "/nonexistent".into(),
+        base_path: "/nonexistent/omlx".into(),
+      },
+      model_id: "m".into(),
+      quant_id: "q".into(),
+      context_tokens: 1,
+      need_bytes: 0,
+    };
     assert!(m.start(spec).unwrap_err().contains("model folder not found"));
   }
 
@@ -893,22 +1001,52 @@ elif a[:1] == ["--daemon"]:
   #[test]
   fn strata_launcher_exits_but_server_stays_until_stopped() {
     let Some(cli) = fake_cli("strata", "strata") else { return };
-    let spec = LaunchSpec { launch: Launch::Strata { cli: cli.clone(), family: "qwen4-35b-a3b".into(), build: "Compact".into(), parallel: 1, extra: vec![] }, model_id: "x".into(), quant_id: "Compact".into(), context_tokens: 32768, need_bytes: 1 };
+    let spec = LaunchSpec {
+      launch: Launch::Strata {
+        cli: cli.clone(),
+        family: "qwen4-35b-a3b".into(),
+        build: "Compact".into(),
+        parallel: 1,
+        extra: vec![],
+      },
+      model_id: "x".into(),
+      quant_id: "Compact".into(),
+      context_tokens: 32768,
+      need_bytes: 1,
+    };
     let args = build_args(&spec, 9001, "KEY");
-    for pair in [["--family", "qwen4-35b-a3b"], ["--model", "Compact"], ["--access", "local"], ["--api-key", "KEY"], ["--context", "32768"]] {
+    for pair in [
+      ["--family", "qwen4-35b-a3b"],
+      ["--model", "Compact"],
+      ["--access", "local"],
+      ["--api-key", "KEY"],
+      ["--context", "32768"],
+    ] {
       assert!(args.windows(2).any(|w| w == pair), "missing {pair:?} in {args:?}");
     }
-    assert!(args.contains(&"--yes".to_string()) && args.contains(&"--no-tui".to_string()) && args.contains(&"--restart".to_string()));
+    assert!(
+      args.contains(&"--yes".to_string())
+        && args.contains(&"--no-tui".to_string())
+        && args.contains(&"--restart".to_string())
+    );
 
     let m = RuntimeManager::new(|_| {});
     m.start(spec).unwrap();
-    assert!(wait_for(&m, RunState::Ready, 20), "Strata never became ready: {:?} {:?}", m.status().error, m.logs());
+    assert!(
+      wait_for(&m, RunState::Ready, 20),
+      "Strata never became ready: {:?} {:?}",
+      m.status().error,
+      m.logs()
+    );
     // The launcher is gone but the state stays Ready: the server is what counts.
     std::thread::sleep(Duration::from_millis(1200));
     assert_eq!(m.status().state, RunState::Ready);
     assert_eq!(m.local_provider().unwrap().1, "strata-served-name");
     // The real flags reached the launcher.
-    let launched: Vec<String> = serde_json::from_str(&std::fs::read_to_string(cli.parent().unwrap().join("launch-args.json")).unwrap()).unwrap();
+    let launched: Vec<String> = serde_json::from_str(
+      &std::fs::read_to_string(cli.parent().unwrap().join("launch-args.json")).unwrap(),
+    )
+    .unwrap();
     assert!(launched.windows(2).any(|w| w == ["--family", "qwen4-35b-a3b"]));
     let port = m.status().port.unwrap();
     m.stop();
@@ -934,7 +1072,20 @@ elif a[:1] == ["--daemon"]:
       std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let m = RuntimeManager::new(|_| {});
-    m.start(LaunchSpec { launch: Launch::Strata { cli, family: "f".into(), build: "b".into(), parallel: 1, extra: vec![] }, model_id: "x".into(), quant_id: "b".into(), context_tokens: 1, need_bytes: 0 }).unwrap();
+    m.start(LaunchSpec {
+      launch: Launch::Strata {
+        cli,
+        family: "f".into(),
+        build: "b".into(),
+        parallel: 1,
+        extra: vec![],
+      },
+      model_id: "x".into(),
+      quant_id: "b".into(),
+      context_tokens: 1,
+      need_bytes: 0,
+    })
+    .unwrap();
     assert!(wait_for(&m, RunState::Failed, 10));
     assert!(m.status().error.unwrap().contains("no engine for this card"));
   }
@@ -948,7 +1099,14 @@ elif a[:1] == ["--daemon"]:
     let engine = PathBuf::from(std::env::var("AION_LIVE_ENGINE").expect("set AION_LIVE_ENGINE"));
     let model = PathBuf::from(std::env::var("AION_LIVE_MODEL").expect("set AION_LIVE_MODEL"));
     let m = RuntimeManager::new(|s| println!("state {:?} err={:?}", s.state, s.error));
-    m.start(LaunchSpec { launch: Launch::LlamaCpp { engine, model_file: model, gpu_layers: Some(99), extra: vec![] }, model_id: "live".into(), quant_id: "Q".into(), context_tokens: 2048, need_bytes: 0 }).unwrap();
+    m.start(LaunchSpec {
+      launch: Launch::LlamaCpp { engine, model_file: model, gpu_layers: Some(99), extra: vec![] },
+      model_id: "live".into(),
+      quant_id: "Q".into(),
+      context_tokens: 2048,
+      need_bytes: 0,
+    })
+    .unwrap();
     let ready = wait_for(&m, RunState::Ready, 90);
     println!("--- engine log ---\n{}", m.logs().join("\n"));
     let (url, _) = m.endpoint().unwrap_or_default();

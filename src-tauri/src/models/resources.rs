@@ -103,16 +103,22 @@ pub fn check(
       // One shared pool: whatever the OS reports as available.
       Placement::Unified | Placement::Cpu => {
         let free = (live.ram_available_bytes + reclaimable) as f64;
-        (level_for(need, free), free, if plan.placement == Placement::Unified { "unified" } else { "ram" })
+        (
+          level_for(need, free),
+          free,
+          if plan.placement == Placement::Unified { "unified" } else { "ram" },
+        )
       }
       Placement::Gpu => {
         // Free VRAM when the driver says it, else assume the full budget is free.
-        let free = (live.vram_free_bytes.unwrap_or(live.vram_total_bytes.unwrap_or(0)) + reclaimable) as f64;
+        let free =
+          (live.vram_free_bytes.unwrap_or(live.vram_total_bytes.unwrap_or(0)) + reclaimable) as f64;
         (level_for(need, free), free, "vram")
       }
       Placement::Hybrid => {
         // Both pools must hold their share; the worse of the two decides.
-        let vram_free = (live.vram_free_bytes.unwrap_or(live.vram_total_bytes.unwrap_or(0)) + reclaimable) as f64;
+        let vram_free =
+          (live.vram_free_bytes.unwrap_or(live.vram_total_bytes.unwrap_or(0)) + reclaimable) as f64;
         let ram_free = (live.ram_available_bytes) as f64;
         let on_gpu = level_for(need * plan.gpu_share, vram_free);
         let on_cpu = level_for(need * (1.0 - plan.gpu_share), ram_free);
@@ -155,17 +161,38 @@ mod tests {
   const G: u64 = 1024 * 1024 * 1024;
 
   fn mac(ram_gib: u64) -> Hardware {
-    let gpu = Gpu { name: "Apple".into(), backend: Backend::Metal, unified: true, vram_total_bytes: None, vram_free_bytes: None, bandwidth_gbps: Some(100.0), bandwidth_approx: false };
+    let gpu = Gpu {
+      name: "Apple".into(),
+      backend: Backend::Metal,
+      unified: true,
+      vram_total_bytes: None,
+      vram_free_bytes: None,
+      bandwidth_gbps: Some(100.0),
+      bandwidth_approx: false,
+    };
     Hardware {
-      os: "t".into(), arch: "a".into(), cpu_name: "c".into(), physical_cores: None,
-      ram_total_bytes: ram_gib * G, ram_available_bytes: ram_gib * G, gpus: vec![gpu], backend: Backend::Metal,
-      disk_free_bytes: 500 * G, models_dir: PathBuf::new(), cpu_bandwidth_gbps: Some(100.0),
-      finetune: Finetune { eligible: false, code: "x".into() }, warnings: vec![],
+      os: "t".into(),
+      arch: "a".into(),
+      cpu_name: "c".into(),
+      physical_cores: None,
+      ram_total_bytes: ram_gib * G,
+      ram_available_bytes: ram_gib * G,
+      gpus: vec![gpu],
+      backend: Backend::Metal,
+      disk_free_bytes: 500 * G,
+      models_dir: PathBuf::new(),
+      cpu_bandwidth_gbps: Some(100.0),
+      finetune: Finetune { eligible: false, code: "x".into() },
+      warnings: vec![],
     }
   }
 
   fn live(avail_gib: u64) -> LiveResources {
-    LiveResources { ram_total_bytes: 32 * G, ram_available_bytes: avail_gib * G, ..Default::default() }
+    LiveResources {
+      ram_total_bytes: 32 * G,
+      ram_available_bytes: avail_gib * G,
+      ..Default::default()
+    }
   }
 
   /// With plenty of free memory the launch is Ok; when other apps ate it, the same model

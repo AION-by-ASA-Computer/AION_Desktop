@@ -107,14 +107,17 @@ pub struct KeychainVault;
 
 impl KeychainVault {
   fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ENTRY).map_err(|e| format!("keychain unavailable: {e}"))
+    keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ENTRY)
+      .map_err(|e| format!("keychain unavailable: {e}"))
   }
 }
 
 impl KeyVault for KeychainVault {
   fn load(&self) -> Result<Vec<StoredKey>, String> {
     match Self::entry()?.get_password() {
-      Ok(json) => serde_json::from_str(&json).map_err(|e| format!("the stored API keys are unreadable: {e}")),
+      Ok(json) => {
+        serde_json::from_str(&json).map_err(|e| format!("the stored API keys are unreadable: {e}"))
+      }
       // No entry is the normal state before the first key is created.
       Err(keyring::Error::NoEntry) => Ok(Vec::new()),
       Err(e) => Err(format!("cannot read the API keys from the keychain: {e}")),
@@ -165,7 +168,13 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 
 fn info_of(k: &StoredKey, last_used: Option<u64>) -> KeyInfo {
   let tail = &k.key[k.key.len().saturating_sub(4)..];
-  KeyInfo { id: k.id.clone(), name: k.name.clone(), hint: format!("sk-aion-…{tail}"), created_at: k.created_at, last_used_at: last_used }
+  KeyInfo {
+    id: k.id.clone(),
+    name: k.name.clone(),
+    hint: format!("sk-aion-…{tail}"),
+    created_at: k.created_at,
+    last_used_at: last_used,
+  }
 }
 
 // ---------------------------------------------------------------- gateway
@@ -222,12 +231,21 @@ fn read_port(path: &Path) -> u16 {
 
 impl Gateway {
   /// Builds the gateway without listening yet. `dir` holds `gateway.json`.
-  pub fn new(vault: Arc<dyn KeyVault>, upstream: impl Fn() -> Option<Upstream> + Send + Sync + 'static, dir: &Path) -> Arc<Self> {
+  pub fn new(
+    vault: Arc<dyn KeyVault>,
+    upstream: impl Fn() -> Option<Upstream> + Send + Sync + 'static,
+    dir: &Path,
+  ) -> Arc<Self> {
     let settings = dir.join("gateway.json");
     let preferred = read_port(&settings);
     Arc::new(Self {
       vault,
-      book: Mutex::new(KeyBook { loaded: false, keys: Vec::new(), last_used: HashMap::new(), error: None }),
+      book: Mutex::new(KeyBook {
+        loaded: false,
+        keys: Vec::new(),
+        last_used: HashMap::new(),
+        error: None,
+      }),
       upstream: Box::new(upstream),
       settings,
       listener: Mutex::new(Listener { port: None, preferred, error: None, task: None }),
@@ -287,7 +305,8 @@ impl Gateway {
     if let Some(dir) = self.settings.parent() {
       let _ = std::fs::create_dir_all(dir);
     }
-    std::fs::write(&self.settings, serde_json::json!({ "port": port }).to_string()).map_err(|e| format!("cannot save the port: {e}"))
+    std::fs::write(&self.settings, serde_json::json!({ "port": port }).to_string())
+      .map_err(|e| format!("cannot save the port: {e}"))
   }
 
   /// Reads the keychain once. Blocking: it can show an OS prompt, so callers run it off the UI thread.
@@ -363,7 +382,12 @@ impl Gateway {
     if book.keys.len() >= MAX_KEYS {
       return Err(format!("too_many_keys: at most {MAX_KEYS} keys; delete one first"));
     }
-    let key = StoredKey { id: random_hex(4), name: name.to_owned(), key: format!("sk-aion-{}", random_hex(24)), created_at: now_secs() };
+    let key = StoredKey {
+      id: random_hex(4),
+      name: name.to_owned(),
+      key: format!("sk-aion-{}", random_hex(24)),
+      created_at: now_secs(),
+    };
     let mut next = book.keys.clone();
     next.push(key.clone());
     // Persist first: a key that could not be saved must not work until the next restart only.
@@ -390,7 +414,12 @@ impl Gateway {
   pub fn reveal_key(&self, id: &str) -> Result<String, String> {
     self.ensure_loaded();
     let book = self.book.lock().unwrap();
-    book.keys.iter().find(|k| k.id == id).map(|k| k.key.clone()).ok_or_else(|| "unknown_key: that key does not exist".to_string())
+    book
+      .keys
+      .iter()
+      .find(|k| k.id == id)
+      .map(|k| k.key.clone())
+      .ok_or_else(|| "unknown_key: that key does not exist".to_string())
   }
 }
 
@@ -430,14 +459,20 @@ fn parse_head(head: &[u8]) -> Option<Request> {
   let mut lines = text.split("\r\n");
   let mut first = lines.next()?.split(' ');
   let (method, target, version) = (first.next()?, first.next()?, first.next()?);
-  if !version.starts_with("HTTP/1.") || !target.starts_with('/') || method.is_empty() || !method.bytes().all(|b| b.is_ascii_uppercase()) {
+  if !version.starts_with("HTTP/1.")
+    || !target.starts_with('/')
+    || method.is_empty()
+    || !method.bytes().all(|b| b.is_ascii_uppercase())
+  {
     return None;
   }
   let mut headers = Vec::new();
   for line in lines {
     let (name, value) = line.split_once(':')?;
     // A header name is a token: refusing anything else blocks header-injection tricks.
-    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)) {
+    if name.is_empty()
+      || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+    {
       return None;
     }
     headers.push((name.to_owned(), value.trim().to_owned()));
@@ -469,8 +504,17 @@ async fn read_head(stream: &mut TcpStream) -> std::io::Result<Option<(Vec<u8>, V
 }
 
 /// Writes a complete JSON response and closes the connection.
-async fn reply(client: &mut TcpStream, status: u16, reason: &str, body: &str, extra: &[(&str, &str)]) -> std::io::Result<()> {
-  let mut head = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+async fn reply(
+  client: &mut TcpStream,
+  status: u16,
+  reason: &str,
+  body: &str,
+  extra: &[(&str, &str)],
+) -> std::io::Result<()> {
+  let mut head = format!(
+    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+    body.len()
+  );
   for (k, v) in extra {
     head.push_str(&format!("{k}: {v}\r\n"));
   }
@@ -487,7 +531,11 @@ fn error_body(message: &str, kind: &str, code: &str) -> String {
 
 /// Paths forwarded to the engine. `/props` is read-only on purpose (a POST can change settings).
 fn allowed(method: &str, path: &str) -> bool {
-  path == "/v1" || path.starts_with("/v1/") || (path == "/props" && method == "GET") || path == "/tokenize" || path == "/detokenize"
+  path == "/v1"
+    || path.starts_with("/v1/")
+    || (path == "/props" && method == "GET")
+    || path == "/tokenize"
+    || path == "/detokenize"
 }
 
 /// Replaces the `model` field of a JSON request with the model that is really loaded. Apps that
@@ -538,13 +586,27 @@ async fn handle(gw: Arc<Gateway>, mut client: TcpStream) -> std::io::Result<()> 
     Ok(Ok(Some(h))) => h,
     Ok(Ok(None)) | Err(_) => return Ok(()),
     Ok(Err(e)) => {
-      let _ = reply(&mut client, 400, "Bad Request", &error_body("malformed request", "invalid_request_error", "bad_request"), &[]).await;
+      let _ = reply(
+        &mut client,
+        400,
+        "Bad Request",
+        &error_body("malformed request", "invalid_request_error", "bad_request"),
+        &[],
+      )
+      .await;
       return Err(e);
     }
   };
   let (raw_head, leftover) = head;
   let Some(req) = parse_head(&raw_head) else {
-    return reply(&mut client, 400, "Bad Request", &error_body("malformed request", "invalid_request_error", "bad_request"), &[]).await;
+    return reply(
+      &mut client,
+      400,
+      "Bad Request",
+      &error_body("malformed request", "invalid_request_error", "bad_request"),
+      &[],
+    )
+    .await;
   };
 
   // The only unauthenticated path: lets a script check that the gateway is up. It says nothing
@@ -557,14 +619,27 @@ async fn handle(gw: Arc<Gateway>, mut client: TcpStream) -> std::io::Result<()> 
   let token = req.token();
   let ok = {
     let gw = gw.clone();
-    tokio::task::spawn_blocking(move || token.is_some_and(|t| gw.authorize(&t))).await.unwrap_or(false)
+    tokio::task::spawn_blocking(move || token.is_some_and(|t| gw.authorize(&t)))
+      .await
+      .unwrap_or(false)
   };
   if !ok {
-    let body = error_body("Invalid or missing API key. Create one in AION Desktop, Models, API.", "invalid_request_error", "invalid_api_key");
+    let body = error_body(
+      "Invalid or missing API key. Create one in AION Desktop, Models, API.",
+      "invalid_request_error",
+      "invalid_api_key",
+    );
     return reply(&mut client, 401, "Unauthorized", &body, &[("WWW-Authenticate", "Bearer")]).await;
   }
   if !allowed(&req.method, &req.path) {
-    return reply(&mut client, 404, "Not Found", &error_body("unknown endpoint", "invalid_request_error", "not_found"), &[]).await;
+    return reply(
+      &mut client,
+      404,
+      "Not Found",
+      &error_body("unknown endpoint", "invalid_request_error", "not_found"),
+      &[],
+    )
+    .await;
   }
   let up = (gw.upstream)();
 
@@ -577,10 +652,21 @@ async fn handle(gw: Arc<Gateway>, mut client: TcpStream) -> std::io::Result<()> 
         data.push(serde_json::json!({ "id": id, "object": "model", "created": 0, "owned_by": "aion-desktop" }));
       }
     }
-    return reply(&mut client, 200, "OK", &serde_json::json!({ "object": "list", "data": data }).to_string(), &[]).await;
+    return reply(
+      &mut client,
+      200,
+      "OK",
+      &serde_json::json!({ "object": "list", "data": data }).to_string(),
+      &[],
+    )
+    .await;
   }
   let Some(up) = up else {
-    let body = error_body("No model is running in AION Desktop. Start one from the Models screen.", "server_error", "model_not_running");
+    let body = error_body(
+      "No model is running in AION Desktop. Start one from the Models screen.",
+      "server_error",
+      "model_not_running",
+    );
     return reply(&mut client, 503, "Service Unavailable", &body, &[("Retry-After", "5")]).await;
   };
   proxy(&mut client, &req, leftover, &up).await
@@ -588,35 +674,65 @@ async fn handle(gw: Arc<Gateway>, mut client: TcpStream) -> std::io::Result<()> 
 
 /// Headers never copied to the engine: ours (credentials, framing) or connection-scoped.
 const DROPPED: &[&str] = &[
-  "authorization", "x-api-key", "api-key", "host", "connection", "keep-alive", "proxy-authorization", "proxy-connection",
-  "te", "trailer", "upgrade", "expect", "content-length",
+  "authorization",
+  "x-api-key",
+  "api-key",
+  "host",
+  "connection",
+  "keep-alive",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "upgrade",
+  "expect",
+  "content-length",
 ];
 
 /// Forwards one request to the engine and relays the answer as it arrives (so streamed tokens
 /// are not delayed).
-async fn proxy(client: &mut TcpStream, req: &Request, leftover: Vec<u8>, up: &Upstream) -> std::io::Result<()> {
+async fn proxy(
+  client: &mut TcpStream,
+  req: &Request,
+  leftover: Vec<u8>,
+  up: &Upstream,
+) -> std::io::Result<()> {
   let chunked = req.header("transfer-encoding").is_some();
   let length = req.header("content-length").map(|v| v.parse::<usize>());
   // Two framings at once is the classic smuggling setup: refuse it.
   if (chunked && length.is_some()) || matches!(length, Some(Err(_))) {
-    return reply(client, 400, "Bad Request", &error_body("conflicting body length", "invalid_request_error", "bad_request"), &[]).await;
+    return reply(
+      client,
+      400,
+      "Bad Request",
+      &error_body("conflicting body length", "invalid_request_error", "bad_request"),
+      &[],
+    )
+    .await;
   }
   let length = length.and_then(Result::ok);
 
-  let mut server = match timeout(CONNECT_TIMEOUT, TcpStream::connect((Ipv4Addr::LOCALHOST, up.port))).await {
-    Ok(Ok(s)) => s,
-    _ => {
-      let body = error_body("The model engine is not answering. It may have just stopped.", "server_error", "engine_unreachable");
-      return reply(client, 502, "Bad Gateway", &body, &[]).await;
-    }
-  };
+  let mut server =
+    match timeout(CONNECT_TIMEOUT, TcpStream::connect((Ipv4Addr::LOCALHOST, up.port))).await {
+      Ok(Ok(s)) => s,
+      _ => {
+        let body = error_body(
+          "The model engine is not answering. It may have just stopped.",
+          "server_error",
+          "engine_unreachable",
+        );
+        return reply(client, 502, "Bad Gateway", &body, &[]).await;
+      }
+    };
 
   let mut body_prefix = leftover;
   let mut out_length = length;
   let is_json = req.header("content-type").is_some_and(|v| v.to_ascii_lowercase().contains("json"));
   if let Some(n) = length.filter(|n| is_json && *n > 0 && *n <= MAX_REWRITE_BODY) {
     // curl sends "Expect: 100-continue" for big bodies and waits for it before the body.
-    if req.header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) && body_prefix.len() < n {
+    if req.header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue"))
+      && body_prefix.len() < n
+    {
       client.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await?;
     }
     let mut chunk = [0u8; 16 * 1024];
@@ -636,7 +752,10 @@ async fn proxy(client: &mut TcpStream, req: &Request, leftover: Vec<u8>, up: &Up
     out_length = Some(body_prefix.len());
   }
 
-  let mut head = format!("{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n", req.method, req.target, up.port, up.api_key);
+  let mut head = format!(
+    "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n",
+    req.method, req.target, up.port, up.api_key
+  );
   for (k, v) in &req.headers {
     if !DROPPED.iter().any(|d| k.eq_ignore_ascii_case(d)) {
       head.push_str(&format!("{k}: {v}\r\n"));
@@ -669,32 +788,52 @@ pub async fn models_gateway_info(state: State<'_, ModelsState>) -> Result<Gatewa
 /// Command `models_gateway_key_create`: makes a key named after the app it is for. The response
 /// carries the secret, shown once and available again through `models_gateway_key_reveal`.
 #[tauri::command]
-pub async fn models_gateway_key_create(state: State<'_, ModelsState>, name: String) -> Result<CreatedKey, String> {
+pub async fn models_gateway_key_create(
+  state: State<'_, ModelsState>,
+  name: String,
+) -> Result<CreatedKey, String> {
   let gw = state.gateway.clone();
-  tauri::async_runtime::spawn_blocking(move || gw.create_key(&name)).await.map_err(|e| e.to_string())?
+  tauri::async_runtime::spawn_blocking(move || gw.create_key(&name))
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Command `models_gateway_key_delete`: revokes one key; the others keep working.
 #[tauri::command]
-pub async fn models_gateway_key_delete(state: State<'_, ModelsState>, id: String) -> Result<(), String> {
+pub async fn models_gateway_key_delete(
+  state: State<'_, ModelsState>,
+  id: String,
+) -> Result<(), String> {
   let gw = state.gateway.clone();
-  tauri::async_runtime::spawn_blocking(move || gw.delete_key(&id)).await.map_err(|e| e.to_string())?
+  tauri::async_runtime::spawn_blocking(move || gw.delete_key(&id))
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Command `models_gateway_key_reveal`: the secret of one key, only when the user asks to see or
 /// copy it. It is never part of `models_gateway_info`.
 #[tauri::command]
-pub async fn models_gateway_key_reveal(state: State<'_, ModelsState>, id: String) -> Result<String, String> {
+pub async fn models_gateway_key_reveal(
+  state: State<'_, ModelsState>,
+  id: String,
+) -> Result<String, String> {
   let gw = state.gateway.clone();
-  tauri::async_runtime::spawn_blocking(move || gw.reveal_key(&id)).await.map_err(|e| e.to_string())?
+  tauri::async_runtime::spawn_blocking(move || gw.reveal_key(&id))
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Command `models_gateway_set_port`: moves the endpoint to another fixed port (when 11500 is
 /// taken by something else). Apps must be pointed at the new URL once.
 #[tauri::command]
-pub async fn models_gateway_set_port(state: State<'_, ModelsState>, port: u16) -> Result<GatewayInfo, String> {
+pub async fn models_gateway_set_port(
+  state: State<'_, ModelsState>,
+  port: u16,
+) -> Result<GatewayInfo, String> {
   let gw = state.gateway.clone();
-  tauri::async_runtime::spawn_blocking(move || gw.set_port(port).map(|()| gw.info())).await.map_err(|e| e.to_string())?
+  tauri::async_runtime::spawn_blocking(move || gw.set_port(port).map(|()| gw.info()))
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -724,7 +863,11 @@ mod tests {
   }
 
   /// A gateway on a free port, with an upstream that is switched on and off by the test.
-  fn gateway(vault: Arc<MemVault>, up: Arc<Mutex<Option<Upstream>>>, tag: &str) -> (Arc<Gateway>, u16) {
+  fn gateway(
+    vault: Arc<MemVault>,
+    up: Arc<Mutex<Option<Upstream>>>,
+    tag: &str,
+  ) -> (Arc<Gateway>, u16) {
     let gw = Gateway::new(vault, move || up.lock().unwrap().clone(), &temp_dir(tag));
     // Port 0 is not accepted by `bind` (it needs a user port), so probe for a free one first.
     let free = StdListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
@@ -747,7 +890,10 @@ mod tests {
   }
 
   fn post(path: &str, key: &str, body: &str) -> String {
-    format!("POST {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+    format!(
+      "POST {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+      body.len()
+    )
   }
 
   /// A fake engine: answers every request with what it received, in two writes with a pause, so
@@ -761,7 +907,14 @@ mod tests {
         tokio::spawn(async move {
           let (head, rest) = read_head(&mut s).await.unwrap().unwrap();
           let head = String::from_utf8(head).unwrap();
-          let n = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+          let n = head
+            .lines()
+            .find_map(|l| {
+              l.to_ascii_lowercase()
+                .strip_prefix("content-length:")
+                .map(|v| v.trim().parse::<usize>().unwrap())
+            })
+            .unwrap_or(0);
           let mut body = rest;
           let mut buf = [0u8; 1024];
           while body.len() < n {
@@ -769,7 +922,15 @@ mod tests {
             body.extend_from_slice(&buf[..r]);
           }
           let echo = format!("{head}\n---\n{}", String::from_utf8_lossy(&body));
-          s.write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", echo.len() + 6).as_bytes()).await.unwrap();
+          s.write_all(
+            format!(
+              "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+              echo.len() + 6
+            )
+            .as_bytes(),
+          )
+          .await
+          .unwrap();
           s.write_all(echo.as_bytes()).await.unwrap();
           s.flush().await.unwrap();
           tokio::time::sleep(Duration::from_millis(200)).await;
@@ -781,7 +942,12 @@ mod tests {
   }
 
   fn engine_at(port: u16) -> Upstream {
-    Upstream { port, api_key: "ENGINEKEY".into(), model: "real-model".into(), engine: Engine::LlamaCpp }
+    Upstream {
+      port,
+      api_key: "ENGINEKEY".into(),
+      model: "real-model".into(),
+      engine: Engine::LlamaCpp,
+    }
   }
 
   /// Scenario: the gateway refuses missing and wrong keys, accepts a created one, answers
@@ -802,7 +968,10 @@ mod tests {
     assert!(chat.contains("503") && chat.contains("model_not_running"), "{chat}");
     // Only the allow-list is reachable, even with a good key.
     assert!(raw(port, &get("/slots", Some(&key))).await.contains("404"));
-    assert!(raw(port, &post("/props", &key, "{}")).await.contains("404"), "POST /props can change settings");
+    assert!(
+      raw(port, &post("/props", &key, "{}")).await.contains("404"),
+      "POST /props can change settings"
+    );
   }
 
   /// Scenario: with a model running, the caller's key is replaced by the engine's, the `model`
@@ -818,11 +987,21 @@ mod tests {
     let models = raw(port, &get("/v1/models", Some(&key))).await;
     assert!(models.contains(MODEL_ALIAS) && models.contains("real-model"), "{models}");
 
-    let answer = raw(port, &post("/v1/chat/completions", &key, &format!(r#"{{"model":"{MODEL_ALIAS}","messages":[]}}"#))).await;
-    assert!(answer.contains("Authorization: Bearer ENGINEKEY"), "engine key must be used: {answer}");
+    let answer = raw(
+      port,
+      &post("/v1/chat/completions", &key, &format!(r#"{{"model":"{MODEL_ALIAS}","messages":[]}}"#)),
+    )
+    .await;
+    assert!(
+      answer.contains("Authorization: Bearer ENGINEKEY"),
+      "engine key must be used: {answer}"
+    );
     assert!(!answer.contains(&key), "the client's key must never reach the engine: {answer}");
     assert!(answer.contains(r#""model":"real-model""#), "model must be rewritten: {answer}");
-    assert!(answer.contains("Connection: close") && answer.ends_with("[done]"), "the whole answer is relayed: {answer}");
+    assert!(
+      answer.contains("Connection: close") && answer.ends_with("[done]"),
+      "the whole answer is relayed: {answer}"
+    );
     // The rewritten body keeps a consistent Content-Length (the fake engine would hang otherwise).
     assert!(answer.contains("Content-Length:"));
   }
@@ -899,7 +1078,9 @@ mod tests {
     let (gw, port) = gateway(Arc::new(MemVault::default()), up, "bad");
     let key = gw.create_key("t").unwrap().key;
     assert!(raw(port, "garbage\r\n\r\n").await.contains("400"));
-    let both = format!("POST /v1/x HTTP/1.1\r\nAuthorization: Bearer {key}\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n{{}}");
+    let both = format!(
+      "POST /v1/x HTTP/1.1\r\nAuthorization: Bearer {key}\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n{{}}"
+    );
     assert!(raw(port, &both).await.contains("400"), "two body framings are a smuggling setup");
   }
 
@@ -914,7 +1095,17 @@ mod tests {
     let engine = PathBuf::from(std::env::var("AION_LIVE_ENGINE").expect("set AION_LIVE_ENGINE"));
     let model = PathBuf::from(std::env::var("AION_LIVE_MODEL").expect("set AION_LIVE_MODEL"));
     let rt = RuntimeManager::new(|_| {});
-    rt.start(LaunchSpec { launch: Launch::LlamaCpp { engine, model_file: model, gpu_layers: None, extra: vec![] }, model_id: "live-model".into(), quant_id: "Q".into(), context_tokens: std::env::var("AION_LIVE_CTX").ok().and_then(|v| v.parse().ok()).unwrap_or(8192), need_bytes: 0 }).unwrap();
+    rt.start(LaunchSpec {
+      launch: Launch::LlamaCpp { engine, model_file: model, gpu_layers: None, extra: vec![] },
+      model_id: "live-model".into(),
+      quant_id: "Q".into(),
+      context_tokens: std::env::var("AION_LIVE_CTX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8192),
+      need_bytes: 0,
+    })
+    .unwrap();
     let t = std::time::Instant::now();
     while rt.status().state != RunState::Ready {
       assert!(t.elapsed() < Duration::from_secs(120), "engine never ready: {:?}", rt.logs());
@@ -925,7 +1116,9 @@ mod tests {
     let free = StdListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
     let port = gw.bind(free, PORT_TRIES).unwrap();
     let key = gw.create_key("live").unwrap().key;
-    let body = format!(r#"{{"model":"{MODEL_ALIAS}","messages":[{{"role":"user","content":"Reply with the single word ok."}}],"max_tokens":60}}"#);
+    let body = format!(
+      r#"{{"model":"{MODEL_ALIAS}","messages":[{{"role":"user","content":"Reply with the single word ok."}}],"max_tokens":60}}"#
+    );
     let answer = raw(port, &post("/v1/chat/completions", &key, &body)).await;
     println!("{answer}");
     // `AION_LIVE_HOLD=<seconds>` keeps the gateway up so another app (Hermes) can be tried by hand.

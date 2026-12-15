@@ -289,7 +289,8 @@ export function Composer({
             <span>{t('chat.upload.button')}</span>
           </button>
           <div className="my-1 border-t border-border/45" />
-          {models.length > 0 ? (
+          {/* Also shown while the list is still loading, so the entry does not pop in later. */}
+          {models.length > 0 || modelsLoading ? (
             <MenuEntry
               icon={<Sparkles size={14} className="shrink-0 opacity-80" aria-hidden />}
               label={t('chat.model.label')}
@@ -297,6 +298,9 @@ export function Composer({
               onToggle={() => setSubMenu((s) => (s === 'model' ? null : 'model'))}
             >
               <div className="max-h-72 space-y-0.5 overflow-y-auto custom-scrollbar">
+                {models.length === 0 ? (
+                  <p className="px-2.5 py-1 text-[0.68rem] text-muted-foreground">{t('desktop.models.loading')}</p>
+                ) : null}
                 {localModels.length > 0 ? (
                   <>
                     <div className="px-2.5 py-1 text-[0.714em] font-semibold text-muted-foreground">{t('chat.model.group_local')}</div>

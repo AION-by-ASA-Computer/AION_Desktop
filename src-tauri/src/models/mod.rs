@@ -14,12 +14,12 @@ pub mod custom;
 pub mod discover;
 pub mod download;
 pub mod engines;
+pub mod external;
 pub mod gateway;
 pub mod gguf;
-pub mod options;
-pub mod external;
 pub mod hardware;
 pub mod installer;
+pub mod options;
 pub mod recommend;
 pub mod resources;
 pub mod runtime;
@@ -33,10 +33,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use catalog::{Catalog, Model, Quant};
-use engines::Engine;
-use options::LaunchOptions;
 use download::{DownloadManager, Progress};
+use engines::Engine;
 use hardware::Hardware;
+use options::LaunchOptions;
 use recommend::{ModelRecommendation, Placement};
 use resources::{LiveResources, ResourceCheck};
 use runtime::{LaunchSpec, RunState, RuntimeManager, RuntimeStatus};
@@ -76,7 +76,8 @@ impl ModelsState {
       let _ = handle.emit(runtime::EVENT, status);
       let mut prev = last.lock().unwrap();
       // Pi only needs a restart when a server appears or disappears under it.
-      let changed = (status.state == RunState::Ready) || (*prev == RunState::Ready && status.state != RunState::Ready);
+      let changed = (status.state == RunState::Ready)
+        || (*prev == RunState::Ready && status.state != RunState::Ready);
       *prev = status.state;
       if changed {
         let h = handle.clone();
@@ -168,7 +169,11 @@ fn engine_installed(app: &AppHandle, engine: Engine) -> bool {
 
 /// Returns the cached hardware snapshot, detecting it first when needed or when `refresh`.
 /// Runs the blocking detection off the async runtime's worker threads.
-pub(crate) async fn hardware_snapshot(app: &AppHandle, state: &ModelsState, refresh: bool) -> Result<Hardware, String> {
+pub(crate) async fn hardware_snapshot(
+  app: &AppHandle,
+  state: &ModelsState,
+  refresh: bool,
+) -> Result<Hardware, String> {
   if !refresh && let Some(hw) = state.hardware.lock().unwrap().clone() {
     return Ok(hw);
   }
@@ -182,7 +187,9 @@ pub(crate) async fn hardware_snapshot(app: &AppHandle, state: &ModelsState, refr
 
 async fn live_resources(state: &ModelsState) -> Result<LiveResources, String> {
   let pid = state.runtime.status().pid;
-  tauri::async_runtime::spawn_blocking(move || resources::sample(pid)).await.map_err(|e| e.to_string())
+  tauri::async_runtime::spawn_blocking(move || resources::sample(pid))
+    .await
+    .map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -191,7 +198,11 @@ async fn live_resources(state: &ModelsState) -> Result<LiveResources, String> {
 
 /// Command `models_hardware`: the hardware snapshot (Hardware panel).
 #[tauri::command]
-pub async fn models_hardware(app: AppHandle, state: State<'_, ModelsState>, refresh: Option<bool>) -> Result<Hardware, String> {
+pub async fn models_hardware(
+  app: AppHandle,
+  state: State<'_, ModelsState>,
+  refresh: Option<bool>,
+) -> Result<Hardware, String> {
   hardware_snapshot(&app, &state, refresh.unwrap_or(false)).await
 }
 
@@ -205,7 +216,10 @@ pub struct CatalogEntry {
 
 /// Command `models_catalog`: every model (curated and custom), best recommendation first.
 #[tauri::command]
-pub async fn models_catalog(app: AppHandle, state: State<'_, ModelsState>) -> Result<Vec<CatalogEntry>, String> {
+pub async fn models_catalog(
+  app: AppHandle,
+  state: State<'_, ModelsState>,
+) -> Result<Vec<CatalogEntry>, String> {
   let hw = hardware_snapshot(&app, &state, false).await?;
   let dir = models_dir(&app)?;
   let catalog = Catalog { schema: 1, models: state.all(&app) };
@@ -213,7 +227,9 @@ pub async fn models_catalog(app: AppHandle, state: State<'_, ModelsState>) -> Re
   Ok(
     recs
       .into_iter()
-      .filter_map(|r| catalog.model(&r.model_id).cloned().map(|model| CatalogEntry { model, recommendation: r }))
+      .filter_map(|r| {
+        catalog.model(&r.model_id).cloned().map(|model| CatalogEntry { model, recommendation: r })
+      })
       .collect(),
   )
 }
@@ -253,12 +269,21 @@ pub struct ReadyModel {
 /// Picks the launch context: the default, or the largest the computer can serve if smaller.
 fn pick_context(options: &[u64], servable: Option<u64>) -> u64 {
   let cap = servable.unwrap_or(0);
-  options.iter().copied().filter(|&c| c <= cap).find(|&c| c <= DEFAULT_LAUNCH_CONTEXT).or_else(|| options.last().copied()).unwrap_or(DEFAULT_LAUNCH_CONTEXT)
+  options
+    .iter()
+    .copied()
+    .filter(|&c| c <= cap)
+    .find(|&c| c <= DEFAULT_LAUNCH_CONTEXT)
+    .or_else(|| options.last().copied())
+    .unwrap_or(DEFAULT_LAUNCH_CONTEXT)
 }
 
 /// Command `models_ready`: the models on disk, ready to start, each with a live resource check.
 #[tauri::command]
-pub async fn models_ready(app: AppHandle, state: State<'_, ModelsState>) -> Result<Vec<ReadyModel>, String> {
+pub async fn models_ready(
+  app: AppHandle,
+  state: State<'_, ModelsState>,
+) -> Result<Vec<ReadyModel>, String> {
   let hw = hardware_snapshot(&app, &state, false).await?;
   let live = live_resources(&state).await?;
   let dir = models_dir(&app)?;
@@ -289,7 +314,9 @@ pub async fn models_ready(app: AppHandle, state: State<'_, ModelsState>) -> Resu
         // the engine its repository needs; `models_runtime_start` repairs the stored entry.
         engine: custom::effective_engine(&m),
         engine_installed: engine_installed(&app, custom::effective_engine(&m)),
-        launchable: custom::effective_engine(&m) != Engine::Strata || m.strata_family.is_some() || custom::effective_engine(&m) != m.engine,
+        launchable: custom::effective_engine(&m) != Engine::Strata
+          || m.strata_family.is_some()
+          || custom::effective_engine(&m) != m.engine,
         size_bytes: q.size_bytes,
         path: download::final_path(&dir, &m, q).display().to_string(),
         context_options: options.clone(),
@@ -297,7 +324,9 @@ pub async fn models_ready(app: AppHandle, state: State<'_, ModelsState>) -> Resu
         est_tokens_per_s: a.est_tokens_per_s,
         speed_approximate: a.speed_approximate || m.arch_estimated,
         check: resources::check(&hw, &live, &m, q, ctx, reclaimable),
-        running: active && status.model_id.as_deref() == Some(&m.id) && status.quant_id.as_deref() == Some(&q.id),
+        running: active
+          && status.model_id.as_deref() == Some(&m.id)
+          && status.quant_id.as_deref() == Some(&q.id),
       });
     }
   }
@@ -351,7 +380,11 @@ pub async fn models_resource_check(
   let model = state.find(&app, &model_id).ok_or("unknown model")?;
   let quant = model.quant(&quant_id).ok_or("unknown quantization")?;
   let status = state.runtime.status();
-  let reclaimable = if matches!(status.state, RunState::Starting | RunState::Ready) { status.need_bytes.unwrap_or(0) } else { 0 };
+  let reclaimable = if matches!(status.state, RunState::Starting | RunState::Ready) {
+    status.need_bytes.unwrap_or(0)
+  } else {
+    0
+  };
   Ok(resources::check(&hw, &live, &model, quant, context, reclaimable))
 }
 
@@ -384,7 +417,9 @@ pub async fn models_download_start(
   }
   let dir = models_dir(&app)?;
   let probe = dir.clone();
-  let free = tauri::async_runtime::spawn_blocking(move || hardware::free_disk_bytes(&probe)).await.map_err(|e| e.to_string())?;
+  let free = tauri::async_runtime::spawn_blocking(move || hardware::free_disk_bytes(&probe))
+    .await
+    .map_err(|e| e.to_string())?;
   state.downloads.start(app, dir, model, quant, free)
 }
 
@@ -409,14 +444,20 @@ pub fn models_download_status(state: State<'_, ModelsState>) -> Vec<Progress> {
 /// Command `models_delete`: removes an installed (or partial) model file. A running model is
 /// stopped first (its file is in use). A local file is never deleted, only left alone.
 #[tauri::command]
-pub fn models_delete(app: AppHandle, state: State<'_, ModelsState>, model_id: String, quant_id: String) -> Result<(), String> {
+pub fn models_delete(
+  app: AppHandle,
+  state: State<'_, ModelsState>,
+  model_id: String,
+  quant_id: String,
+) -> Result<(), String> {
   let model = state.find(&app, &model_id).ok_or("unknown model")?;
   let quant = model.quant(&quant_id).ok_or("unknown quantization")?;
   let st = state.runtime.status();
   if st.model_id.as_deref() == Some(&model_id) && st.quant_id.as_deref() == Some(&quant_id) {
     state.runtime.stop();
   }
-  download::delete_files(&models_dir(&app)?, &model, quant).map_err(|e| format!("cannot delete the file: {e}"))
+  download::delete_files(&models_dir(&app)?, &model, quant)
+    .map_err(|e| format!("cannot delete the file: {e}"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -460,7 +501,8 @@ pub fn models_engine(app: AppHandle) -> EngineInfo {
 pub async fn models_engines(app: AppHandle) -> Result<Vec<engines::EngineStatus>, String> {
   let dir = runtime_dir(&app);
   // `--version` of each engine is run with a time limit: keep it off the async workers.
-  let mut list = tauri::async_runtime::spawn_blocking(engines::statuses).await.map_err(|e| e.to_string())?;
+  let mut list =
+    tauri::async_runtime::spawn_blocking(engines::statuses).await.map_err(|e| e.to_string())?;
   let path = runtime::find_engine(&dir);
   let installed = installer::installed(&dir).map(|(rec, _)| rec);
   list.insert(
@@ -487,9 +529,16 @@ fn github_api() -> String {
 }
 
 /// Installation options for this computer.
-async fn install_options(app: &AppHandle, state: &ModelsState) -> Result<installer::Options, String> {
+async fn install_options(
+  app: &AppHandle,
+  state: &ModelsState,
+) -> Result<installer::Options, String> {
   let hw = hardware_snapshot(app, state, false).await?;
-  let cuda = if hw.backend == hardware::Backend::Cuda { tokio::task::spawn_blocking(installer::detect_cuda_version).await.ok().flatten() } else { None };
+  let cuda = if hw.backend == hardware::Backend::Cuda {
+    tokio::task::spawn_blocking(installer::detect_cuda_version).await.ok().flatten()
+  } else {
+    None
+  };
   let pin = installer::pinned();
   Ok(installer::Options {
     runtime_dir: runtime_dir(app),
@@ -514,9 +563,13 @@ pub struct EnginePlan {
 
 /// Command `models_engine_plan`: which engine build would be installed and how big it is.
 #[tauri::command]
-pub async fn models_engine_plan(app: AppHandle, state: State<'_, ModelsState>) -> Result<EnginePlan, String> {
+pub async fn models_engine_plan(
+  app: AppHandle,
+  state: State<'_, ModelsState>,
+) -> Result<EnginePlan, String> {
   let o = install_options(&app, &state).await?;
-  let url = format!("{}/repos/{}/releases/tags/{}", o.api_base.trim_end_matches('/'), o.repo, o.tag);
+  let url =
+    format!("{}/repos/{}/releases/tags/{}", o.api_base.trim_end_matches('/'), o.repo, o.tag);
   let release: serde_json::Value = reqwest::Client::builder()
     .user_agent("AION-Desktop")
     .build()
@@ -529,18 +582,32 @@ pub async fn models_engine_plan(app: AppHandle, state: State<'_, ModelsState>) -
     .json()
     .await
     .map_err(|e| e.to_string())?;
-  let plan = installer::select(&o.os, &o.arch, o.backend, o.cuda, &installer::parse_assets(&release)).ok_or("unsupported_platform: no engine build for this computer")?;
-  Ok(EnginePlan { tag: o.tag, variant: plan.variant, size_bytes: plan.assets.iter().map(|a| a.size).sum() })
+  let plan =
+    installer::select(&o.os, &o.arch, o.backend, o.cuda, &installer::parse_assets(&release))
+      .ok_or("unsupported_platform: no engine build for this computer")?;
+  Ok(EnginePlan {
+    tag: o.tag,
+    variant: plan.variant,
+    size_bytes: plan.assets.iter().map(|a| a.size).sum(),
+  })
 }
 
 /// Command `models_engine_install`: downloads and installs the engine in the background;
 /// progress arrives on `models://engine-install`. Stops a running engine first (its binary is
 /// about to be replaced).
 #[tauri::command]
-pub async fn models_engine_install(app: AppHandle, state: State<'_, ModelsState>) -> Result<(), String> {
+pub async fn models_engine_install(
+  app: AppHandle,
+  state: State<'_, ModelsState>,
+) -> Result<(), String> {
   {
     let cur = state.install.lock().unwrap();
-    if !matches!(cur.state, installer::InstallState::Idle | installer::InstallState::Done | installer::InstallState::Failed) {
+    if !matches!(
+      cur.state,
+      installer::InstallState::Idle
+        | installer::InstallState::Done
+        | installer::InstallState::Failed
+    ) {
       return Err("an installation is already running".into());
     }
   }
@@ -552,10 +619,24 @@ pub async fn models_engine_install(app: AppHandle, state: State<'_, ModelsState>
       *handle.state::<ModelsState>().install.lock().unwrap() = p.clone();
       let _ = handle.emit(installer::EVENT, p);
     };
-    emit(&installer::InstallProgress { state: installer::InstallState::Resolving, tag: opts.tag.clone(), variant: None, downloaded_bytes: 0, total_bytes: 0, error: None });
+    emit(&installer::InstallProgress {
+      state: installer::InstallState::Resolving,
+      tag: opts.tag.clone(),
+      variant: None,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      error: None,
+    });
     let tag = opts.tag.clone();
     if let Err(e) = installer::install(opts, &emit).await {
-      emit(&installer::InstallProgress { state: installer::InstallState::Failed, tag, variant: None, downloaded_bytes: 0, total_bytes: 0, error: Some(e) });
+      emit(&installer::InstallProgress {
+        state: installer::InstallState::Failed,
+        tag,
+        variant: None,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        error: Some(e),
+      });
     }
   });
   Ok(())
@@ -590,7 +671,8 @@ pub async fn models_runtime_start(
   // older build) is rebuilt for the engine it needs, so it starts there without any user action.
   if let Some(fresh) = reroute_stale(&app, &state, &model, &dir).await? {
     // The old quantizations (e.g. Strata's lookup-table GGUF) do not exist any more: use the first build.
-    quant_id = fresh.quants.first().map(|q| q.id.clone()).ok_or("the repository has no usable version")?;
+    quant_id =
+      fresh.quants.first().map(|q| q.id.clone()).ok_or("the repository has no usable version")?;
     model = fresh;
   }
   let quant = model.quant(&quant_id).ok_or("unknown quantization")?.clone();
@@ -600,28 +682,46 @@ pub async fn models_runtime_start(
     return Err("not_installed: download the model first".into());
   }
   if !model.engine.supported_on(std::env::consts::OS, std::env::consts::ARCH) {
-    return Err(format!("unsupported_platform: {} does not run on this computer", model.engine.name()));
+    return Err(format!(
+      "unsupported_platform: {} does not run on this computer",
+      model.engine.name()
+    ));
   }
   let hw = hardware_snapshot(&app, &state, false).await?;
   let live = live_resources(&state).await?;
-  let ctx = context.unwrap_or_else(|| pick_context(&recommend::context_options(&model), recommend::assess_quant(&hw, &model, &quant, true).context_tokens));
+  let ctx = context.unwrap_or_else(|| {
+    pick_context(
+      &recommend::context_options(&model),
+      recommend::assess_quant(&hw, &model, &quant, true).context_tokens,
+    )
+  });
   let status = state.runtime.status();
-  let reclaimable = if matches!(status.state, RunState::Starting | RunState::Ready) { status.need_bytes.unwrap_or(0) } else { 0 };
+  let reclaimable = if matches!(status.state, RunState::Starting | RunState::Ready) {
+    status.need_bytes.unwrap_or(0)
+  } else {
+    0
+  };
   let plan = recommend::plan_at(&hw, &model, &quant, ctx);
   let check = resources::check(&hw, &live, &model, &quant, ctx, reclaimable);
 
   let (launch, need_bytes) = match model.engine {
     Engine::LlamaCpp => {
-      let engine = runtime::find_engine(&runtime_dir(&app)).ok_or("engine_missing:llama_cpp: llama-server was not found")?;
+      let engine = runtime::find_engine(&runtime_dir(&app))
+        .ok_or("engine_missing:llama_cpp: llama-server was not found")?;
       let file = download::final_path(&dir, &model, &quant);
       // Preflight: a GGUF of an architecture this llama.cpp build lacks would only crash at load.
       if let Ok(f) = std::fs::File::open(&file)
         && let Ok(h) = gguf::read_header(std::io::BufReader::new(f))
         && !engines::llama_supports(&h.architecture)
       {
-        return Err(format!("unsupported_arch:{}: this llama.cpp build ({}) cannot load this model", h.architecture, engines::llama_archs_tag()));
+        return Err(format!(
+          "unsupported_arch:{}: this llama.cpp build ({}) cannot load this model",
+          h.architecture,
+          engines::llama_archs_tag()
+        ));
       }
-      let plan = plan.ok_or("does_not_fit: this model does not fit this computer at that context")?;
+      let plan =
+        plan.ok_or("does_not_fit: this model does not fit this computer at that context")?;
       if check.level == resources::Level::Insufficient && !force.unwrap_or(false) {
         return Err("insufficient_memory: not enough free memory right now; close other apps or pick a smaller context".into());
       }
@@ -637,7 +737,10 @@ pub async fn models_runtime_start(
       // downloaded GGUF; it is turned into a path here, inside the models folder.
       let draft_path = match &options.draft_model {
         Some(d) => {
-          let dm = state.find(&app, &d.model_id).filter(|m| m.engine == Engine::LlamaCpp).ok_or("invalid_options: the draft model is not a GGUF model")?;
+          let dm = state
+            .find(&app, &d.model_id)
+            .filter(|m| m.engine == Engine::LlamaCpp)
+            .ok_or("invalid_options: the draft model is not a GGUF model")?;
           let dq = dm.quant(&d.quant_id).ok_or("invalid_options: unknown draft quantization")?;
           if !download::is_installed(&dir, &dm, dq) {
             return Err("invalid_options: download the draft model first".into());
@@ -653,18 +756,36 @@ pub async fn models_runtime_start(
     }
     Engine::Omlx => {
       let engine = engines::find_omlx().ok_or("engine_missing:omlx: oMLX was not found")?;
-      let plan = plan.ok_or("does_not_fit: this model does not fit this computer at that context")?;
+      let plan =
+        plan.ok_or("does_not_fit: this model does not fit this computer at that context")?;
       if check.level == resources::Level::Insufficient && !force.unwrap_or(false) {
         return Err("insufficient_memory: not enough free memory right now; close other apps or pick a smaller model".into());
       }
-      (runtime::Launch::Omlx { engine, models_root: download::mlx_root(&dir), base_path: runtime_dir(&app).join("omlx-data") }, plan.need_bytes)
+      (
+        runtime::Launch::Omlx {
+          engine,
+          models_root: download::mlx_root(&dir),
+          base_path: runtime_dir(&app).join("omlx-data"),
+        },
+        plan.need_bytes,
+      )
     }
     Engine::Strata => {
-      let cli = engines::find_strata().ok_or("engine_missing:strata: the strata command was not found")?;
-      let family = model.strata_family.clone().ok_or("not_launchable: AION cannot launch this Strata model yet; run it from Strata")?;
+      let cli =
+        engines::find_strata().ok_or("engine_missing:strata: the strata command was not found")?;
+      let family = model
+        .strata_family
+        .clone()
+        .ok_or("not_launchable: AION cannot launch this Strata model yet; run it from Strata")?;
       // Strata does its own fit (it streams experts from RAM or disk when the card is small), so
       // our estimate is advisory here: it never blocks the launch.
-      let launch = runtime::Launch::Strata { cli, family, build: quant.id.clone(), parallel: options.parallel.unwrap_or(1), extra: options.strata_args() };
+      let launch = runtime::Launch::Strata {
+        cli,
+        family,
+        build: quant.id.clone(),
+        parallel: options.parallel.unwrap_or(1),
+        extra: options.strata_args(),
+      };
       (launch, plan.map(|p| p.need_bytes).unwrap_or(quant.size_bytes))
     }
   };
@@ -680,11 +801,18 @@ pub async fn models_runtime_start(
 ///
 /// Errors when the repository cannot be read (offline): the model then cannot be started, and
 /// the user is told why instead of getting a crash from the wrong engine.
-async fn reroute_stale(app: &AppHandle, state: &ModelsState, model: &Model, dir: &std::path::Path) -> Result<Option<Model>, String> {
+async fn reroute_stale(
+  app: &AppHandle,
+  state: &ModelsState,
+  model: &Model,
+  dir: &std::path::Path,
+) -> Result<Option<Model>, String> {
   if custom::effective_engine(model) == model.engine {
     return Ok(None);
   }
-  let fresh = custom::build_from_hf(&model.source.repo, &[]).await.map_err(|e| format!("cannot switch this model to its engine: {e}"))?;
+  let fresh = custom::build_from_hf(&model.source.repo, &[])
+    .await
+    .map_err(|e| format!("cannot switch this model to its engine: {e}"))?;
   if fresh.engine == model.engine {
     return Ok(None);
   }
@@ -713,14 +841,23 @@ pub async fn models_strata_plan(
     return Err("not_launchable: not a Strata model".into());
   }
   // A stale entry has not been rebuilt yet: its repository is the source of truth for the family.
-  let family = model.strata_family.clone().or_else(|| custom::strata_family_for(&model.source.repo).map(str::to_owned)).ok_or("not_launchable: AION cannot launch this Strata model yet")?;
+  let family = model
+    .strata_family
+    .clone()
+    .or_else(|| custom::strata_family_for(&model.source.repo).map(str::to_owned))
+    .ok_or("not_launchable: AION cannot launch this Strata model yet")?;
   let build = if model.engine == Engine::Strata { quant_id } else { "Compact".to_owned() };
   let options = options.unwrap_or_default();
   options.validate(Engine::Strata)?;
-  let cli = engines::find_strata().ok_or("engine_missing:strata: the strata command was not found")?;
+  let cli =
+    engines::find_strata().ok_or("engine_missing:strata: the strata command was not found")?;
   let extra = options.strata_args();
   let ctx = context.unwrap_or(32_768);
-  tauri::async_runtime::spawn_blocking(move || engines::strata_plan(&cli, &family, &build, ctx, &extra)).await.map_err(|e| e.to_string())?
+  tauri::async_runtime::spawn_blocking(move || {
+    engines::strata_plan(&cli, &family, &build, ctx, &extra)
+  })
+  .await
+  .map_err(|e| e.to_string())?
 }
 
 /// Command `models_runtime_stop`: stops the engine.
@@ -759,7 +896,11 @@ pub struct Benchmark {
 #[tauri::command]
 pub async fn models_runtime_benchmark(state: State<'_, ModelsState>) -> Result<Benchmark, String> {
   let (base, key) = state.runtime.endpoint().ok_or("the model is not ready")?;
-  let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(180)).build().map_err(|e| e.to_string())?;
+  let client = reqwest::Client::builder()
+    .no_proxy()
+    .timeout(Duration::from_secs(180))
+    .build()
+    .map_err(|e| e.to_string())?;
   if let Some((_, served)) = state.runtime.local_provider() {
     let began = std::time::Instant::now();
     let v: serde_json::Value = client
@@ -777,9 +918,14 @@ pub async fn models_runtime_benchmark(state: State<'_, ModelsState>) -> Result<B
       .json()
       .await
       .map_err(|e| e.to_string())?;
-    let generated = v["usage"]["completion_tokens"].as_u64().ok_or("the engine did not report token usage")?;
+    let generated =
+      v["usage"]["completion_tokens"].as_u64().ok_or("the engine did not report token usage")?;
     let secs = began.elapsed().as_secs_f64().max(0.001);
-    return Ok(Benchmark { generation_tokens_per_s: generated as f64 / secs, prompt_tokens_per_s: 0.0, generated_tokens: generated });
+    return Ok(Benchmark {
+      generation_tokens_per_s: generated as f64 / secs,
+      prompt_tokens_per_s: 0.0,
+      generated_tokens: generated,
+    });
   }
   let body = serde_json::json!({
     "prompt": "Write a short paragraph about the sea, in simple words.",
@@ -799,7 +945,9 @@ pub async fn models_runtime_benchmark(state: State<'_, ModelsState>) -> Result<B
     .map_err(|e| e.to_string())?;
   let t = &v["timings"];
   Ok(Benchmark {
-    generation_tokens_per_s: t["predicted_per_second"].as_f64().ok_or("the engine did not report timings")?,
+    generation_tokens_per_s: t["predicted_per_second"]
+      .as_f64()
+      .ok_or("the engine did not report timings")?,
     prompt_tokens_per_s: t["prompt_per_second"].as_f64().unwrap_or(0.0),
     generated_tokens: t["predicted_n"].as_u64().unwrap_or(0),
   })
@@ -824,7 +972,12 @@ pub async fn models_hf_inspect(repo: String) -> Result<custom::HfRepo, String> {
 /// Command `models_custom_add_hf`: adds the chosen files of a repository to the catalog (it
 /// then appears in Discover, ready to download). Returns the model id.
 #[tauri::command]
-pub async fn models_custom_add_hf(app: AppHandle, state: State<'_, ModelsState>, repo: String, files: Vec<String>) -> Result<String, String> {
+pub async fn models_custom_add_hf(
+  app: AppHandle,
+  state: State<'_, ModelsState>,
+  repo: String,
+  files: Vec<String>,
+) -> Result<String, String> {
   let model = custom::build_from_hf(&repo, &files).await?;
   let id = model.id.clone();
   state.edit_custom(&app, |list| custom::upsert(list, model))?;
@@ -833,11 +986,17 @@ pub async fn models_custom_add_hf(app: AppHandle, state: State<'_, ModelsState>,
 
 /// Command `models_custom_import_local`: registers a GGUF file from disk, used in place.
 #[tauri::command]
-pub async fn models_custom_import_local(app: AppHandle, state: State<'_, ModelsState>, path: String) -> Result<String, String> {
+pub async fn models_custom_import_local(
+  app: AppHandle,
+  state: State<'_, ModelsState>,
+  path: String,
+) -> Result<String, String> {
   // Reading the header of a big file is blocking I/O.
-  let model = tauri::async_runtime::spawn_blocking(move || custom::model_from_local(std::path::Path::new(&path)))
-    .await
-    .map_err(|e| e.to_string())??;
+  let model = tauri::async_runtime::spawn_blocking(move || {
+    custom::model_from_local(std::path::Path::new(&path))
+  })
+  .await
+  .map_err(|e| e.to_string())??;
   let id = model.id.clone();
   state.edit_custom(&app, |list| custom::upsert(list, model))?;
   Ok(id)
@@ -846,7 +1005,11 @@ pub async fn models_custom_import_local(app: AppHandle, state: State<'_, ModelsS
 /// Command `models_custom_remove`: removes a custom model from the catalog and deletes its
 /// downloaded files (a local file is only unregistered, never deleted).
 #[tauri::command]
-pub fn models_custom_remove(app: AppHandle, state: State<'_, ModelsState>, model_id: String) -> Result<(), String> {
+pub fn models_custom_remove(
+  app: AppHandle,
+  state: State<'_, ModelsState>,
+  model_id: String,
+) -> Result<(), String> {
   let model = state.find(&app, &model_id).filter(|m| m.custom).ok_or("not a custom model")?;
   if state.runtime.status().model_id.as_deref() == Some(&model_id) {
     state.runtime.stop();

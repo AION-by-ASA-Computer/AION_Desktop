@@ -93,7 +93,13 @@ pub struct ExternalEngine {
 pub fn parse_ollama_tags(v: &Value) -> Vec<ExternalModel> {
   v["models"]
     .as_array()
-    .map(|l| l.iter().filter_map(|m| Some(ExternalModel { id: m["name"].as_str()?.to_owned(), size_bytes: m["size"].as_u64() })).collect())
+    .map(|l| {
+      l.iter()
+        .filter_map(|m| {
+          Some(ExternalModel { id: m["name"].as_str()?.to_owned(), size_bytes: m["size"].as_u64() })
+        })
+        .collect()
+    })
     .unwrap_or_default()
 }
 
@@ -114,12 +120,21 @@ pub fn parse_openai_models(v: &Value) -> Vec<ExternalModel> {
 
 /// True when the engine's app or CLI exists in its usual places.
 fn is_installed(kind: Kind) -> bool {
-  let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+  let home =
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
   let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
   let mut paths: Vec<PathBuf> = Vec::new();
   match kind {
     Kind::Ollama => {
-      paths.extend(["/Applications/Ollama.app", "/usr/local/bin/ollama", "/usr/bin/ollama", "/opt/homebrew/bin/ollama"].map(PathBuf::from));
+      paths.extend(
+        [
+          "/Applications/Ollama.app",
+          "/usr/local/bin/ollama",
+          "/usr/bin/ollama",
+          "/opt/homebrew/bin/ollama",
+        ]
+        .map(PathBuf::from),
+      );
       paths.extend(local.iter().map(|l| l.join("Programs").join("Ollama").join("ollama.exe")));
     }
     Kind::LmStudio => {
@@ -134,7 +149,8 @@ fn is_installed(kind: Kind) -> bool {
 /// Asks the engine's local server for its models. `None` when nothing answers.
 async fn probe_models(kind: Kind) -> Option<Vec<ExternalModel>> {
   // `no_proxy`: the request must go straight to loopback even when a system proxy is set.
-  let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_millis(900)).build().ok()?;
+  let client =
+    reqwest::Client::builder().no_proxy().timeout(Duration::from_millis(900)).build().ok()?;
   let url = format!("http://127.0.0.1:{}{}", kind.port(), kind.probe_path());
   let v: Value = client.get(url).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
   Some(match kind {
@@ -192,22 +208,32 @@ pub fn merge_local_provider(existing: Value, provider: Option<(&str, &str)>) -> 
 /// Writes the `aion-local` provider for the running engine into pi's `models.json` (or removes
 /// it). Returns true when the file changed. Called by the shell right before pi is restarted, so
 /// pi's model list always matches the engine that is actually running.
-pub fn sync_local_provider(app: &AppHandle, provider: Option<(String, String)>) -> Result<bool, String> {
+pub fn sync_local_provider(
+  app: &AppHandle,
+  provider: Option<(String, String)>,
+) -> Result<bool, String> {
   let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("pi");
   let path = dir.join("models.json");
-  let existing: Value = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+  let existing: Value = std::fs::read_to_string(&path)
+    .ok()
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or(Value::Null);
   // Nothing to remove and no file yet: do not create one.
   if existing.is_null() && provider.is_none() {
     return Ok(false);
   }
-  let merged = merge_local_provider(existing.clone(), provider.as_ref().map(|(b, m)| (b.as_str(), m.as_str())));
+  let merged = merge_local_provider(
+    existing.clone(),
+    provider.as_ref().map(|(b, m)| (b.as_str(), m.as_str())),
+  );
   if merged == existing {
     return Ok(false);
   }
   std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
   // Write then rename, so pi never reads a half-written file.
   let tmp = dir.join("models.json.tmp");
-  std::fs::write(&tmp, serde_json::to_vec_pretty(&merged).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+  std::fs::write(&tmp, serde_json::to_vec_pretty(&merged).map_err(|e| e.to_string())?)
+    .map_err(|e| e.to_string())?;
   std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
   Ok(true)
 }
@@ -240,7 +266,10 @@ fn config_path(app: &AppHandle) -> PathBuf {
 
 /// Engines the user chose to connect, from `external.json`.
 fn load_connected(app: &AppHandle) -> Vec<Kind> {
-  std::fs::read_to_string(config_path(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+  std::fs::read_to_string(config_path(app))
+    .ok()
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_default()
 }
 
 fn save_connected(app: &AppHandle, list: &[Kind]) -> Result<(), String> {
@@ -248,14 +277,18 @@ fn save_connected(app: &AppHandle, list: &[Kind]) -> Result<(), String> {
   if let Some(dir) = path.parent() {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
   }
-  std::fs::write(path, serde_json::to_vec(list).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+  std::fs::write(path, serde_json::to_vec(list).map_err(|e| e.to_string())?)
+    .map_err(|e| e.to_string())
 }
 
 /// Writes pi's `models.json` for the given connected engines. Returns true when the file
 /// content changed (so pi must be restarted to pick it up).
 fn write_models_json(dir: &Path, connected: &[(Kind, Vec<ExternalModel>)]) -> Result<bool, String> {
   let path = dir.join("models.json");
-  let existing: Value = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+  let existing: Value = std::fs::read_to_string(&path)
+    .ok()
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or(Value::Null);
   // Nothing connected and no file yet: do not create one (it would restart pi for nothing).
   if existing.is_null() && connected.is_empty() {
     return Ok(false);
@@ -267,7 +300,8 @@ fn write_models_json(dir: &Path, connected: &[(Kind, Vec<ExternalModel>)]) -> Re
   std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
   // Write then rename, so pi never reads a half-written file.
   let tmp = dir.join("models.json.tmp");
-  std::fs::write(&tmp, serde_json::to_vec_pretty(&merged).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+  std::fs::write(&tmp, serde_json::to_vec_pretty(&merged).map_err(|e| e.to_string())?)
+    .map_err(|e| e.to_string())?;
   std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
   Ok(true)
 }
@@ -300,14 +334,30 @@ async fn status_and_sync(app: &AppHandle) -> Result<Vec<ExternalEngine>, String>
 
 /// Applies the exposure to pi's folder. A connected engine that is currently down keeps the
 /// entry it had (it simply fails to answer, like any offline provider).
-fn sync_pi(app: &AppHandle, connected: &[Kind], expose: Vec<(Kind, Vec<ExternalModel>)>) -> Result<(), String> {
+fn sync_pi(
+  app: &AppHandle,
+  connected: &[Kind],
+  expose: Vec<(Kind, Vec<ExternalModel>)>,
+) -> Result<(), String> {
   let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("pi");
   // Keep entries of connected-but-down engines: only touch what we can see or must remove.
-  let existing: Value = std::fs::read_to_string(dir.join("models.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+  let existing: Value = std::fs::read_to_string(dir.join("models.json"))
+    .ok()
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or(Value::Null);
   let mut keep = expose;
   for kind in connected {
     if !keep.iter().any(|(k, _)| k == kind) {
-      let old = existing["providers"][kind.provider_key()]["models"].as_array().map(|l| l.iter().filter_map(|m| m["id"].as_str().map(|id| ExternalModel { id: id.to_owned(), size_bytes: None })).collect::<Vec<_>>()).unwrap_or_default();
+      let old = existing["providers"][kind.provider_key()]["models"]
+        .as_array()
+        .map(|l| {
+          l.iter()
+            .filter_map(|m| {
+              m["id"].as_str().map(|id| ExternalModel { id: id.to_owned(), size_bytes: None })
+            })
+            .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
       keep.push((*kind, old));
     }
   }
@@ -329,7 +379,11 @@ pub async fn models_external_status(app: AppHandle) -> Result<Vec<ExternalEngine
 
 /// Command `models_external_connect`: exposes (or stops exposing) an engine's models to pi.
 #[tauri::command]
-pub async fn models_external_connect(app: AppHandle, kind: Kind, connect: bool) -> Result<Vec<ExternalEngine>, String> {
+pub async fn models_external_connect(
+  app: AppHandle,
+  kind: Kind,
+  connect: bool,
+) -> Result<Vec<ExternalEngine>, String> {
   let mut list = load_connected(&app);
   list.retain(|k| *k != kind);
   if connect {
@@ -352,10 +406,14 @@ mod tests {
 
   #[test]
   fn parses_both_listings() {
-    let o = parse_ollama_tags(&json!({"models":[{"name":"qwen3:8b","size":5200000000u64},{"name":"llama3.2:3b","size":2000000000u64}]}));
+    let o = parse_ollama_tags(
+      &json!({"models":[{"name":"qwen3:8b","size":5200000000u64},{"name":"llama3.2:3b","size":2000000000u64}]}),
+    );
     assert_eq!(o.len(), 2);
     assert_eq!(o[0].size_bytes, Some(5_200_000_000));
-    let l = parse_openai_models(&json!({"data":[{"id":"qwen3-8b"},{"id":"text-embedding-nomic-embed-text-v1.5"}]}));
+    let l = parse_openai_models(
+      &json!({"data":[{"id":"qwen3-8b"},{"id":"text-embedding-nomic-embed-text-v1.5"}]}),
+    );
     assert_eq!(l, vec![m("qwen3-8b")], "embedding models are not chat models");
     assert!(parse_ollama_tags(&json!({})).is_empty());
   }
@@ -391,8 +449,10 @@ mod tests {
   /// environment variable instead of containing the key, and other providers survive.
   #[test]
   fn local_provider_never_contains_the_key() {
-    let existing = json!({"providers": {"mine": {"baseUrl": "x"}, "aion-ollama": {"baseUrl": "y"}}});
-    let with = merge_local_provider(existing.clone(), Some(("http://127.0.0.1:9000/v1", "model-a")));
+    let existing =
+      json!({"providers": {"mine": {"baseUrl": "x"}, "aion-ollama": {"baseUrl": "y"}}});
+    let with =
+      merge_local_provider(existing.clone(), Some(("http://127.0.0.1:9000/v1", "model-a")));
     let p = &with["providers"][LOCAL_PROVIDER];
     assert_eq!(p["baseUrl"], "http://127.0.0.1:9000/v1");
     assert_eq!(p["models"][0]["id"], "model-a");

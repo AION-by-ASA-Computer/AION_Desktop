@@ -183,12 +183,24 @@ impl LaunchOptions {
       ("draft_model", self.draft_model.is_some()),
       ("draft_max", self.draft_max.is_some()),
     ];
-    let strata_only = [("drafting", self.drafting.is_some()), ("mtp", self.mtp.is_some()), ("effort", self.effort.is_some())];
+    let strata_only = [
+      ("drafting", self.drafting.is_some()),
+      ("mtp", self.mtp.is_some()),
+      ("effort", self.effort.is_some()),
+    ];
     let not_for_engine: Vec<&str> = match engine {
       Engine::LlamaCpp => strata_only.iter().filter(|(_, set)| *set).map(|(n, _)| *n).collect(),
       Engine::Strata => llama_only.iter().filter(|(_, set)| *set).map(|(n, _)| *n).collect(),
       // oMLX takes none of the tunables above from AION (it manages batching itself).
-      Engine::Omlx => llama_only.iter().chain(strata_only.iter()).chain([("parallel", self.parallel.is_some()), ("kv_cache", self.kv_cache.is_some())].iter()).filter(|(_, set)| *set).map(|(n, _)| *n).collect(),
+      Engine::Omlx => llama_only
+        .iter()
+        .chain(strata_only.iter())
+        .chain(
+          [("parallel", self.parallel.is_some()), ("kv_cache", self.kv_cache.is_some())].iter(),
+        )
+        .filter(|(_, set)| *set)
+        .map(|(n, _)| *n)
+        .collect(),
     };
     if let Some(first) = not_for_engine.first() {
       return Err(bad(format_args!("{first} does not apply to {}", engine.name())));
@@ -196,7 +208,11 @@ impl LaunchOptions {
 
     // Speculative decoding: the modes that guess with a model need one, and a model needs a mode.
     if engine == Engine::LlamaCpp {
-      let mode = self.speculative.unwrap_or(if self.draft_model.is_some() { Speculative::DraftSimple } else { Speculative::None });
+      let mode = self.speculative.unwrap_or(if self.draft_model.is_some() {
+        Speculative::DraftSimple
+      } else {
+        Speculative::None
+      });
       if mode.needs_draft_model() && self.draft_model.is_none() {
         return Err(bad("this speculative mode needs a draft model"));
       }
@@ -233,7 +249,11 @@ impl LaunchOptions {
     if let Some(n) = self.threads {
       push("--threads", n.to_string());
     }
-    let mode = self.speculative.unwrap_or(if draft.is_some() { Speculative::DraftSimple } else { Speculative::None });
+    let mode = self.speculative.unwrap_or(if draft.is_some() {
+      Speculative::DraftSimple
+    } else {
+      Speculative::None
+    });
     if mode != Speculative::None {
       push("--spec-type", mode.flag().to_owned());
     }
@@ -300,7 +320,12 @@ mod tests {
   fn rejects_unknown_fields_and_bad_ranges() {
     assert!(serde_json::from_str::<LaunchOptions>(r#"{"extra_args":"--evil"}"#).is_err());
     assert!(serde_json::from_str::<LaunchOptions>(r#"{"kv_cache":"q2"}"#).is_err());
-    for bad in [LaunchOptions { parallel: Some(0), ..Default::default() }, LaunchOptions { parallel: Some(65), ..Default::default() }, LaunchOptions { draft_max: Some(0), ..Default::default() }, LaunchOptions { threads: Some(0), ..Default::default() }] {
+    for bad in [
+      LaunchOptions { parallel: Some(0), ..Default::default() },
+      LaunchOptions { parallel: Some(65), ..Default::default() },
+      LaunchOptions { draft_max: Some(0), ..Default::default() },
+      LaunchOptions { threads: Some(0), ..Default::default() },
+    ] {
       assert!(bad.validate(Engine::LlamaCpp).unwrap_err().starts_with("invalid_options:"));
     }
   }
@@ -310,32 +335,58 @@ mod tests {
   fn fields_must_fit_the_engine() {
     let strata = LaunchOptions { drafting: Some(Drafting::Dflash2), ..Default::default() };
     assert!(strata.validate(Engine::Strata).is_ok());
-    assert!(strata.validate(Engine::LlamaCpp).unwrap_err().contains("drafting does not apply to llama.cpp"));
+    assert!(
+      strata
+        .validate(Engine::LlamaCpp)
+        .unwrap_err()
+        .contains("drafting does not apply to llama.cpp")
+    );
     let llama = LaunchOptions { flash_attention: Some(Switch::On), ..Default::default() };
     assert!(llama.validate(Engine::LlamaCpp).is_ok());
     assert!(llama.validate(Engine::Strata).is_err());
-    assert!(LaunchOptions { parallel: Some(2), ..Default::default() }.validate(Engine::Omlx).is_err());
+    assert!(
+      LaunchOptions { parallel: Some(2), ..Default::default() }.validate(Engine::Omlx).is_err()
+    );
   }
 
   /// Scenario: llama.cpp flags match the installed engine's names, and a draft model turns on
   /// draft-simple by itself.
   #[test]
   fn llama_flags() {
-    let o = LaunchOptions { parallel: Some(4), kv_cache: Some(KvCache::Q8), flash_attention: Some(Switch::On), threads: Some(8), draft_model: Some(draft()), draft_max: Some(8), ..Default::default() };
+    let o = LaunchOptions {
+      parallel: Some(4),
+      kv_cache: Some(KvCache::Q8),
+      flash_attention: Some(Switch::On),
+      threads: Some(8),
+      draft_model: Some(draft()),
+      draft_max: Some(8),
+      ..Default::default()
+    };
     assert!(o.validate(Engine::LlamaCpp).is_ok());
     let args = o.llama_args(Some(&PathBuf::from("/m/draft.gguf")));
     let has = |f: &str, v: &str| args.windows(2).any(|w| w[0] == f && w[1] == v);
-    assert!(has("--parallel", "4") && has("--cache-type-k", "q8_0") && has("--cache-type-v", "q8_0"));
+    assert!(
+      has("--parallel", "4") && has("--cache-type-k", "q8_0") && has("--cache-type-v", "q8_0")
+    );
     assert!(has("--flash-attn", "on") && has("--threads", "8"));
-    assert!(has("--spec-type", "draft-simple") && has("--spec-draft-model", "/m/draft.gguf") && has("--spec-draft-n-max", "8"));
+    assert!(
+      has("--spec-type", "draft-simple")
+        && has("--spec-draft-model", "/m/draft.gguf")
+        && has("--spec-draft-n-max", "8")
+    );
   }
 
   /// Scenario: speculative modes and the draft model must agree.
   #[test]
   fn speculative_modes_need_the_right_inputs() {
-    let needs = LaunchOptions { speculative: Some(Speculative::DraftDflash2), ..Default::default() };
+    let needs =
+      LaunchOptions { speculative: Some(Speculative::DraftDflash2), ..Default::default() };
     assert!(needs.validate(Engine::LlamaCpp).unwrap_err().contains("needs a draft model"));
-    let extra = LaunchOptions { speculative: Some(Speculative::DraftMtp), draft_model: Some(draft()), ..Default::default() };
+    let extra = LaunchOptions {
+      speculative: Some(Speculative::DraftMtp),
+      draft_model: Some(draft()),
+      ..Default::default()
+    };
     assert!(extra.validate(Engine::LlamaCpp).unwrap_err().contains("only used by"));
     // MTP and n-gram need no model at all.
     for s in [Speculative::DraftMtp, Speculative::NgramMod] {
@@ -343,17 +394,37 @@ mod tests {
       assert!(o.validate(Engine::LlamaCpp).is_ok());
       assert!(o.llama_args(None).contains(&s.flag().to_owned()));
     }
-    assert!(LaunchOptions { speculative: Some(Speculative::DraftDflash2), draft_model: Some(draft()), ..Default::default() }.validate(Engine::LlamaCpp).is_ok());
+    assert!(
+      LaunchOptions {
+        speculative: Some(Speculative::DraftDflash2),
+        draft_model: Some(draft()),
+        ..Default::default()
+      }
+      .validate(Engine::LlamaCpp)
+      .is_ok()
+    );
   }
 
   /// Scenario: Strata flags use Strata's own vocabulary (`--kv int8`, `--drafting dflash2`).
   #[test]
   fn strata_flags() {
-    let o = LaunchOptions { parallel: Some(1), kv_cache: Some(KvCache::Q8), drafting: Some(Drafting::Dflash2), mtp: Some(Switch::Off), effort: Some(Effort::Low), ..Default::default() };
+    let o = LaunchOptions {
+      parallel: Some(1),
+      kv_cache: Some(KvCache::Q8),
+      drafting: Some(Drafting::Dflash2),
+      mtp: Some(Switch::Off),
+      effort: Some(Effort::Low),
+      ..Default::default()
+    };
     assert!(o.validate(Engine::Strata).is_ok());
     let args = o.strata_args();
     let has = |f: &str, v: &str| args.windows(2).any(|w| w[0] == f && w[1] == v);
-    assert!(has("--kv", "int8") && has("--drafting", "dflash2") && has("--mtp", "off") && has("--effort", "low"));
+    assert!(
+      has("--kv", "int8")
+        && has("--drafting", "dflash2")
+        && has("--mtp", "off")
+        && has("--effort", "low")
+    );
     // `parallel` is applied where the base arguments are built, not here.
     assert!(!args.contains(&"--parallel".to_owned()));
   }

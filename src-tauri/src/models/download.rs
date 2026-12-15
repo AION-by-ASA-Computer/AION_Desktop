@@ -125,9 +125,14 @@ pub fn is_installed(models_dir: &Path, model: &Model, quant: &Quant) -> bool {
     Engine::Strata => true,
     Engine::Omlx => {
       let root = final_path(models_dir, model, quant);
-      !quant.parts.is_empty() && quant.parts.iter().all(|p| is_safe_rel_path(&p.path) && std::fs::metadata(root.join(&p.path)).is_ok_and(|m| m.len() == p.size_bytes))
+      !quant.parts.is_empty()
+        && quant.parts.iter().all(|p| {
+          is_safe_rel_path(&p.path)
+            && std::fs::metadata(root.join(&p.path)).is_ok_and(|m| m.len() == p.size_bytes)
+        })
     }
-    Engine::LlamaCpp => std::fs::metadata(final_path(models_dir, model, quant)).is_ok_and(|m| m.len() == quant.size_bytes),
+    Engine::LlamaCpp => std::fs::metadata(final_path(models_dir, model, quant))
+      .is_ok_and(|m| m.len() == quant.size_bytes),
   }
 }
 
@@ -157,7 +162,13 @@ pub fn items(models_dir: &Path, endpoint: &str, model: &Model, quant: &Quant) ->
         .map(|p| {
           let dest = root.join(&p.path);
           Item {
-            url: format!("{}/{}/resolve/{}/{}", endpoint.trim_end_matches('/'), model.source.repo, model.source.revision, p.path),
+            url: format!(
+              "{}/{}/resolve/{}/{}",
+              endpoint.trim_end_matches('/'),
+              model.source.repo,
+              model.source.revision,
+              p.path
+            ),
             part: part_path(&dest),
             dest,
             size: p.size_bytes,
@@ -168,7 +179,13 @@ pub fn items(models_dir: &Path, endpoint: &str, model: &Model, quant: &Quant) ->
     }
     Engine::LlamaCpp => {
       let dest = final_path(models_dir, model, quant);
-      vec![Item { url: download_url(endpoint, model, quant), part: part_path(&dest), dest, size: quant.size_bytes, sha256: quant.sha256.clone() }]
+      vec![Item {
+        url: download_url(endpoint, model, quant),
+        part: part_path(&dest),
+        dest,
+        size: quant.size_bytes,
+        sha256: quant.sha256.clone(),
+      }]
     }
   }
 }
@@ -347,7 +364,10 @@ impl DownloadManager {
     let k = key(&model.id, &quant.id);
     let list = items(&models_dir, &endpoint(), &model, &quant);
     if list.is_empty() {
-      return Err("managed_by_engine: this model's files are downloaded by its engine when it is launched".into());
+      return Err(
+        "managed_by_engine: this model's files are downloaded by its engine when it is launched"
+          .into(),
+      );
     }
     let total: u64 = list.iter().map(|i| i.size).sum();
     let have = on_disk_bytes(&list);
@@ -396,7 +416,9 @@ impl DownloadManager {
       };
       let outcome = manager.run(&app, &model, &quant, &list, &stop).await;
       let last = match outcome {
-        Ok(state) => mk(state, if state == State::Done { total } else { on_disk_bytes(&list) }, None),
+        Ok(state) => {
+          mk(state, if state == State::Done { total } else { on_disk_bytes(&list) }, None)
+        }
         Err(e) => mk(State::Failed, on_disk_bytes(&list), Some(e)),
       };
       manager.set(&app, last);
@@ -406,19 +428,38 @@ impl DownloadManager {
 
   /// Transfer + verification + final rename of every file of one quant, one after the other.
   /// Returns the terminal [`State`]. Files already complete from an earlier run are skipped.
-  async fn run(&self, app: &AppHandle, model: &Model, quant: &Quant, list: &[Item], stop: &AtomicU8) -> Result<State, String> {
+  async fn run(
+    &self,
+    app: &AppHandle,
+    model: &Model,
+    quant: &Quant,
+    list: &[Item],
+    stop: &AtomicU8,
+  ) -> Result<State, String> {
     let client = build_client()?;
     let (m, q) = (model.id.clone(), quant.id.clone());
     let total: u64 = list.iter().map(|i| i.size).sum();
     let report = |state: State, done: u64| {
-      self.set(app, Progress { model_id: m.clone(), quant_id: q.clone(), state, downloaded_bytes: done, total_bytes: total, error: None });
+      self.set(
+        app,
+        Progress {
+          model_id: m.clone(),
+          quant_id: q.clone(),
+          state,
+          downloaded_bytes: done,
+          total_bytes: total,
+          error: None,
+        },
+      );
     };
 
     // Bytes of the files before the current one: progress is reported over the whole quant.
     let mut before: u64 = 0;
     for item in list {
       if let Some(dir) = item.dest.parent() {
-        tokio::fs::create_dir_all(dir).await.map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        tokio::fs::create_dir_all(dir)
+          .await
+          .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
       }
       // A file that is already complete (earlier run, or a part of a multi-file model that
       // finished before a pause) is not fetched again.
@@ -427,7 +468,10 @@ impl DownloadManager {
         continue;
       }
 
-      let transfer = fetch_to_part(&client, &item.url, &item.part, item.size, stop, |done, _| report(State::Downloading, before + done)).await?;
+      let transfer = fetch_to_part(&client, &item.url, &item.part, item.size, stop, |done, _| {
+        report(State::Downloading, before + done)
+      })
+      .await?;
       if transfer == Transfer::Stopped {
         return Ok(match stop.load(Ordering::Relaxed) {
           CANCEL => {
@@ -447,7 +491,9 @@ impl DownloadManager {
       // All bytes of this file arrived: verify it before it gets its final name.
       report(State::Verifying, before + item.size);
       verify(&item.part, item.size, &item.sha256).await?;
-      tokio::fs::rename(&item.part, &item.dest).await.map_err(|e| format!("cannot finalize the file: {e}"))?;
+      tokio::fs::rename(&item.part, &item.dest)
+        .await
+        .map_err(|e| format!("cannot finalize the file: {e}"))?;
       before += item.size;
     }
     Ok(State::Done)
@@ -486,7 +532,9 @@ async fn verify(part: &Path, size: u64, sha256: &str) -> Result<(), String> {
     let got = tokio::fs::metadata(part).await.map(|m| m.len()).unwrap_or(0);
     if got != size {
       let _ = tokio::fs::remove_file(part).await;
-      return Err(format!("a downloaded file has the wrong size ({got} instead of {size} bytes) and was deleted; try again"));
+      return Err(format!(
+        "a downloaded file has the wrong size ({got} instead of {size} bytes) and was deleted; try again"
+      ));
     }
     return Ok(());
   }
@@ -568,7 +616,10 @@ mod tests {
           Some(s) => ("206 Partial Content", &body[s..]),
           None => ("200 OK", &body[..]),
         };
-        let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", slice.len());
+        let head = format!(
+          "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+          slice.len()
+        );
         sock.write_all(head.as_bytes()).await.unwrap();
         sock.write_all(slice).await.unwrap();
         let _ = sock.shutdown().await;
@@ -587,7 +638,10 @@ mod tests {
     let d = temp_dir("sha");
     let f = d.join("abc");
     std::fs::write(&f, b"abc").unwrap();
-    assert_eq!(sha256_file(&f).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert_eq!(
+      sha256_file(&f).unwrap(),
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
   }
 
   /// A fresh download writes every byte to the part file and reports completion.
@@ -598,7 +652,9 @@ mod tests {
     let d = temp_dir("fresh");
     let part = d.join("f.part");
     let stop = AtomicU8::new(RUN);
-    let r = fetch_to_part(&reqwest::Client::new(), &url, &part, body.len() as u64, &stop, |_, _| {}).await;
+    let r =
+      fetch_to_part(&reqwest::Client::new(), &url, &part, body.len() as u64, &stop, |_, _| {})
+        .await;
     assert_eq!(r, Ok(Transfer::Complete));
     assert_eq!(std::fs::read(&part).unwrap(), body);
   }
@@ -613,7 +669,9 @@ mod tests {
     let part = d.join("f.part");
     std::fs::write(&part, &body[..100_000]).unwrap();
     let stop = AtomicU8::new(RUN);
-    let r = fetch_to_part(&reqwest::Client::new(), &url, &part, body.len() as u64, &stop, |_, _| {}).await;
+    let r =
+      fetch_to_part(&reqwest::Client::new(), &url, &part, body.len() as u64, &stop, |_, _| {})
+        .await;
     assert_eq!(r, Ok(Transfer::Complete));
     assert_eq!(std::fs::read(&part).unwrap(), body);
   }
@@ -628,7 +686,9 @@ mod tests {
     let part = d.join("f.part");
     std::fs::write(&part, &body[..50_000]).unwrap();
     let stop = AtomicU8::new(RUN);
-    let r = fetch_to_part(&reqwest::Client::new(), &url, &part, body.len() as u64, &stop, |_, _| {}).await;
+    let r =
+      fetch_to_part(&reqwest::Client::new(), &url, &part, body.len() as u64, &stop, |_, _| {})
+        .await;
     assert_eq!(r, Ok(Transfer::Complete));
     assert_eq!(std::fs::read(&part).unwrap(), body);
   }
@@ -641,7 +701,9 @@ mod tests {
     let d = temp_dir("pause");
     let part = d.join("f.part");
     let stop = AtomicU8::new(PAUSE);
-    let r = fetch_to_part(&reqwest::Client::new(), &url, &part, body.len() as u64, &stop, |_, _| {}).await;
+    let r =
+      fetch_to_part(&reqwest::Client::new(), &url, &part, body.len() as u64, &stop, |_, _| {})
+        .await;
     assert_eq!(r, Ok(Transfer::Stopped));
   }
 
@@ -655,7 +717,10 @@ mod tests {
     let url = download_url("https://mirror.example/", m, q);
     assert_eq!(
       url,
-      format!("https://mirror.example/unsloth/Qwen3-8B-GGUF/resolve/{}/Qwen3-8B-Q4_K_M.gguf", m.source.revision)
+      format!(
+        "https://mirror.example/unsloth/Qwen3-8B-GGUF/resolve/{}/Qwen3-8B-Q4_K_M.gguf",
+        m.source.revision
+      )
     );
   }
 
@@ -687,10 +752,25 @@ mod tests {
     m.engine = Engine::Omlx;
     m.source.repo = "mlx-community/X-4bit".into();
     let parts = vec![
-      super::super::catalog::Part { path: "config.json".into(), size_bytes: 5, sha256: String::new() },
-      super::super::catalog::Part { path: "sub/model.safetensors".into(), size_bytes: 8, sha256: String::new() },
+      super::super::catalog::Part {
+        path: "config.json".into(),
+        size_bytes: 5,
+        sha256: String::new(),
+      },
+      super::super::catalog::Part {
+        path: "sub/model.safetensors".into(),
+        size_bytes: 8,
+        sha256: String::new(),
+      },
     ];
-    let q = Quant { id: "4bit".into(), bits: 4, file: String::new(), size_bytes: 13, sha256: String::new(), parts };
+    let q = Quant {
+      id: "4bit".into(),
+      bits: 4,
+      file: String::new(),
+      size_bytes: 13,
+      sha256: String::new(),
+      parts,
+    };
     m.quants = vec![q.clone()];
     (m, q)
   }
@@ -703,9 +783,19 @@ mod tests {
     let dir = temp_dir("mlx-items");
     let list = items(&dir, "https://hf.example/", &m, &q);
     assert_eq!(list.len(), 2);
-    assert_eq!(list[1].url, format!("https://hf.example/mlx-community/X-4bit/resolve/{}/sub/model.safetensors", m.source.revision));
+    assert_eq!(
+      list[1].url,
+      format!(
+        "https://hf.example/mlx-community/X-4bit/resolve/{}/sub/model.safetensors",
+        m.source.revision
+      )
+    );
     assert_eq!(list[1].dest, dir.join("mlx").join("hf-x-mlx").join("sub/model.safetensors"));
-    q.parts.push(super::super::catalog::Part { path: "../../evil".into(), size_bytes: 1, sha256: String::new() });
+    q.parts.push(super::super::catalog::Part {
+      path: "../../evil".into(),
+      size_bytes: 1,
+      sha256: String::new(),
+    });
     assert_eq!(items(&dir, "https://hf.example", &m, &q).len(), 2, "the unsafe path is skipped");
   }
 

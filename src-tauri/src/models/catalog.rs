@@ -157,7 +157,8 @@ impl Catalog {
 
 /// Conservative KV geometry for custom models whose GGUF header could not be read:
 /// 36 layers x 8 KV heads x 128 dims (a mid-size dense model), i.e. ~144 KiB per token.
-pub const FALLBACK_ARCH: Arch = Arch { layers: 36, kv_heads: 8, head_dim: 128, max_context: 32_768 };
+pub const FALLBACK_ARCH: Arch =
+  Arch { layers: 36, kv_heads: 8, head_dim: 128, max_context: 32_768 };
 
 impl Model {
   /// Finds one of the model's quantizations by id.

@@ -135,7 +135,9 @@ fn read_value(r: &mut impl Read, t: u32, keep: bool) -> io::Result<Option<Val>> 
             skip(r, l)?;
           }
         }
-        None => return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported GGUF array type")),
+        None => {
+          return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported GGUF array type"));
+        }
       }
       Ok(None)
     }
@@ -143,7 +145,11 @@ fn read_value(r: &mut impl Read, t: u32, keep: bool) -> io::Result<Option<Val>> 
       if keep {
         Ok(read_num(r, t)?.map(Val::Num))
       } else {
-        skip(r, fixed_size(t).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unknown GGUF type"))?)?;
+        skip(
+          r,
+          fixed_size(t)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unknown GGUF type"))?,
+        )?;
         Ok(None)
       }
     }
@@ -154,9 +160,16 @@ fn read_value(r: &mut impl Read, t: u32, keep: bool) -> io::Result<Option<Val>> 
 fn wanted(key: &str) -> bool {
   key == "general.name"
     || key == "general.architecture"
-    || [".block_count", ".context_length", ".embedding_length", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length"]
-      .iter()
-      .any(|s| key.ends_with(s))
+    || [
+      ".block_count",
+      ".context_length",
+      ".embedding_length",
+      ".attention.head_count",
+      ".attention.head_count_kv",
+      ".attention.key_length",
+    ]
+    .iter()
+    .any(|s| key.ends_with(s))
 }
 
 /// Parses a GGUF header from `r`. Errors on a bad magic, an unsupported version or a stream
@@ -199,7 +212,8 @@ pub fn read_header(mut r: impl Read) -> io::Result<GgufInfo> {
   let layers = num("block_count");
   let heads = num("attention.head_count");
   let kv_heads = num("attention.head_count_kv").or(heads);
-  let head_dim = num("attention.key_length").or_else(|| Some(num("embedding_length")? / heads?.max(1)));
+  let head_dim =
+    num("attention.key_length").or_else(|| Some(num("embedding_length")? / heads?.max(1)));
   let arch = match (layers, kv_heads, head_dim) {
     (Some(layers), Some(kv_heads), Some(head_dim)) => Some(Arch {
       layers,
@@ -269,7 +283,10 @@ mod tests {
   /// without the geometry keys gives `arch: None` so the caller uses its conservative default.
   #[test]
   fn truncated_and_incomplete_headers() {
-    let bytes = gguf(&[("general.architecture", 8, s("llama")), ("llama.block_count", 4, 22u32.to_le_bytes().to_vec())]);
+    let bytes = gguf(&[
+      ("general.architecture", 8, s("llama")),
+      ("llama.block_count", 4, 22u32.to_le_bytes().to_vec()),
+    ]);
     assert_eq!(read_header(&bytes[..]).unwrap().arch, None);
     assert!(read_header(&bytes[..bytes.len() - 3]).is_err());
     assert!(read_header(&b"NOPE...."[..]).is_err());

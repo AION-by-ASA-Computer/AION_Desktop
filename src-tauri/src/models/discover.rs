@@ -135,12 +135,19 @@ pub struct BrowsePage {
 
 /// Standard quantizations and their effective bits per weight (llama.cpp `k-quants` averages,
 /// including the higher-precision tensors mixed in).
-const QUANT_BITS: [(&str, u32, f64); 6] =
-  [("Q2_K", 2, 3.0), ("Q3_K_M", 3, 3.9), ("Q4_K_M", 4, 4.85), ("Q5_K_M", 5, 5.7), ("Q6_K", 6, 6.6), ("Q8_0", 8, 8.5)];
+const QUANT_BITS: [(&str, u32, f64); 6] = [
+  ("Q2_K", 2, 3.0),
+  ("Q3_K_M", 3, 3.9),
+  ("Q4_K_M", 4, 4.85),
+  ("Q5_K_M", 5, 5.7),
+  ("Q6_K", 6, 6.6),
+  ("Q8_0", 8, 8.5),
+];
 
 /// Typical (parameters in billions -> layer count) points of today's dense models, used to
 /// guess the KV-cache size of a model whose header has not been read.
-const LAYERS_BY_SIZE: [(f64, f64); 7] = [(0.5, 24.0), (1.0, 16.0), (3.0, 28.0), (8.0, 32.0), (14.0, 40.0), (32.0, 64.0), (70.0, 80.0)];
+const LAYERS_BY_SIZE: [(f64, f64); 7] =
+  [(0.5, 24.0), (1.0, 16.0), (3.0, 28.0), (8.0, 32.0), (14.0, 40.0), (32.0, 64.0), (70.0, 80.0)];
 
 /// Guesses the KV geometry from the parameter count: layers interpolated between known points,
 /// 8 KV heads of 128 dimensions (the common grouped-query layout).
@@ -154,7 +161,12 @@ pub fn estimate_arch(params_b: f64, context: Option<u64>) -> Arch {
       l0 + (l1 - l0) * (params_b - p0) / (p1 - p0)
     }
   };
-  Arch { layers: layers.round() as u64, kv_heads: 8, head_dim: 128, max_context: context.unwrap_or(32_768) }
+  Arch {
+    layers: layers.round() as u64,
+    kv_heads: 8,
+    head_dim: 128,
+    max_context: context.unwrap_or(32_768),
+  }
 }
 
 /// Builds a throw-away model whose quantizations have estimated sizes, to feed the recommender.
@@ -173,7 +185,14 @@ fn synthetic_model(params_b: f64, active_b: f64, context: Option<u64>) -> Model 
     arch: estimate_arch(params_b, context),
     quants: QUANT_BITS
       .iter()
-      .map(|(id, bits, bpw)| Quant { id: (*id).into(), bits: *bits, file: String::new(), size_bytes: (params_b * 1e9 * bpw / 8.0) as u64, sha256: String::new(), parts: Vec::new() })
+      .map(|(id, bits, bpw)| Quant {
+        id: (*id).into(),
+        bits: *bits,
+        file: String::new(),
+        size_bytes: (params_b * 1e9 * bpw / 8.0) as u64,
+        sha256: String::new(),
+        parts: Vec::new(),
+      })
       .collect(),
     custom: true,
     arch_estimated: true,
@@ -187,7 +206,8 @@ fn synthetic_model(params_b: f64, active_b: f64, context: Option<u64>) -> Model 
 pub fn estimate(hw: &Hardware, params_b: f64, active_b: f64, context: Option<u64>) -> Estimate {
   let model = synthetic_model(params_b, active_b, context);
   let rec = recommend::recommend_model(hw, &model, &|_, _| false);
-  let chosen = rec.chosen_quant.as_ref().and_then(|id| rec.quants.iter().find(|q| &q.quant_id == id));
+  let chosen =
+    rec.chosen_quant.as_ref().and_then(|id| rec.quants.iter().find(|q| &q.quant_id == id));
   Estimate {
     fit: rec.fit,
     quant: rec.chosen_quant.clone(),
@@ -228,14 +248,21 @@ const EXPAND: &str = "expand%5B%5D=gguf&expand%5B%5D=safetensors&expand%5B%5D=li
 
 /// URL of the first page for a listing.
 pub fn list_url(base: &str, sort: Sort, search: &str, listing: Listing) -> String {
-  let q: String = search.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')).collect();
+  let q: String = search
+    .chars()
+    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+    .collect();
   // Hugging Face tags select the family; Strata packs are not text-generation-tagged consistently.
   let filter = match listing {
     Listing::Gguf => "filter=gguf&pipeline_tag=text-generation",
     Listing::Mlx => "filter=mlx&pipeline_tag=text-generation",
     Listing::Strata => "filter=strata",
   };
-  let mut url = format!("{}/api/models?{filter}&sort={}&direction=-1&limit={PAGE_SIZE}&{EXPAND}", base.trim_end_matches('/'), sort.api());
+  let mut url = format!(
+    "{}/api/models?{filter}&sort={}&direction=-1&limit={PAGE_SIZE}&{EXPAND}",
+    base.trim_end_matches('/'),
+    sort.api()
+  );
   if !q.trim().is_empty() {
     url.push_str(&format!("&search={}", q.trim().replace(' ', "+")));
   }
@@ -245,7 +272,8 @@ pub fn list_url(base: &str, sort: Sort, search: &str, listing: Listing) -> Strin
 /// A cursor is only accepted when it is a Hugging Face model-listing URL: otherwise the WebView
 /// could point the shell at an arbitrary address.
 pub fn valid_cursor(base: &str, cursor: &str) -> bool {
-  cursor.starts_with(&format!("{}/api/models?", base.trim_end_matches('/'))) && !cursor.contains(char::is_whitespace)
+  cursor.starts_with(&format!("{}/api/models?", base.trim_end_matches('/')))
+    && !cursor.contains(char::is_whitespace)
 }
 
 /// The URL in a `Link: <...>; rel="next"` header.
@@ -263,15 +291,28 @@ pub fn card_from_listing(hw: &Hardware, v: &Value) -> Option<HfCard> {
   let repo = v["id"].as_str()?.to_owned();
   let gguf = &v["gguf"];
   let name = repo.rsplit('/').next().unwrap_or(&repo).to_owned();
-  let tags: Vec<String> = v["tags"].as_array().map(|l| l.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+  let tags: Vec<String> = v["tags"]
+    .as_array()
+    .map(|l| l.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect())
+    .unwrap_or_default();
   let architecture = gguf["architecture"].as_str().unwrap_or("").to_owned();
 
   // The engine decides where the parameter count comes from: GGUF metadata, safetensors metadata,
   // or the name (a Strata repository's GGUF is only a lookup table, so its count means nothing).
-  let route = engines::route(&RepoSignals { repo: &repo, tags: &tags, files: &[], gguf_arch: (!architecture.is_empty()).then_some(architecture.as_str()), library: v["library_name"].as_str() });
+  let route = engines::route(&RepoSignals {
+    repo: &repo,
+    tags: &tags,
+    files: &[],
+    gguf_arch: (!architecture.is_empty()).then_some(architecture.as_str()),
+    library: v["library_name"].as_str(),
+  });
   let params_b = match route.engine {
     Engine::LlamaCpp => gguf["total"].as_f64()? / 1e9,
-    Engine::Omlx => v["safetensors"]["total"].as_f64().map(|t| t / 1e9).filter(|p| *p > 0.0).unwrap_or_else(|| custom::params_from_name(&name)),
+    Engine::Omlx => v["safetensors"]["total"]
+      .as_f64()
+      .map(|t| t / 1e9)
+      .filter(|p| *p > 0.0)
+      .unwrap_or_else(|| custom::params_from_name(&name)),
     Engine::Strata => custom::params_from_name(&name),
   };
   if params_b < 0.3 {
@@ -308,13 +349,21 @@ pub fn card_from_listing(hw: &Hardware, v: &Value) -> Option<HfCard> {
     engine: route.engine,
     format: route.format,
     arch_supported: route.arch_supported,
-    runnable_here: route.arch_supported && route.engine.supported_on(std::env::consts::OS, std::env::consts::ARCH),
+    runnable_here: route.arch_supported
+      && route.engine.supported_on(std::env::consts::OS, std::env::consts::ARCH),
     repo,
   })
 }
 
 /// Fetches pages until enough cards were collected (or the budget of pages is spent).
-async fn browse(hw: &Hardware, sort: Sort, search: &str, only_fitting: bool, listing: Listing, cursor: Option<String>) -> Result<BrowsePage, String> {
+async fn browse(
+  hw: &Hardware,
+  sort: Sort,
+  search: &str,
+  only_fitting: bool,
+  listing: Listing,
+  cursor: Option<String>,
+) -> Result<BrowsePage, String> {
   let base = download::endpoint();
   let base = base.trim_end_matches('/');
   let mut url = match cursor {
@@ -327,15 +376,23 @@ async fn browse(hw: &Hardware, sort: Sort, search: &str, only_fitting: bool, lis
   let mut scanned = 0;
   let mut next = None;
   for _ in 0..MAX_PAGES {
-    let resp = client.get(&url).send().await.map_err(|e| format!("Hugging Face unreachable: {e}"))?;
+    let resp =
+      client.get(&url).send().await.map_err(|e| format!("Hugging Face unreachable: {e}"))?;
     if !resp.status().is_success() {
       return Err(format!("Hugging Face answered HTTP {}", resp.status().as_u16()));
     }
-    let link = resp.headers().get(reqwest::header::LINK).and_then(|h| h.to_str().ok()).and_then(next_link);
-    let page: Value = resp.json().await.map_err(|e| format!("unexpected answer from Hugging Face: {e}"))?;
+    let link =
+      resp.headers().get(reqwest::header::LINK).and_then(|h| h.to_str().ok()).and_then(next_link);
+    let page: Value =
+      resp.json().await.map_err(|e| format!("unexpected answer from Hugging Face: {e}"))?;
     let list = page.as_array().cloned().unwrap_or_default();
     scanned += list.len();
-    items.extend(list.iter().filter_map(|v| card_from_listing(hw, v)).filter(|c| !only_fitting || (c.estimate.fit != Fit::NotSuitable && c.runnable_here)));
+    items.extend(
+      list
+        .iter()
+        .filter_map(|v| card_from_listing(hw, v))
+        .filter(|c| !only_fitting || (c.estimate.fit != Fit::NotSuitable && c.runnable_here)),
+    );
     next = link;
     match &next {
       Some(n) if items.len() < WANT_CARDS => url = n.clone(),
@@ -359,7 +416,15 @@ pub async fn models_hf_browse(
   cursor: Option<String>,
 ) -> Result<BrowsePage, String> {
   let hw = hardware_snapshot(&app, &state, false).await?;
-  browse(&hw, sort.unwrap_or_default(), search.as_deref().unwrap_or(""), only_fitting.unwrap_or(false), listing.unwrap_or_default(), cursor).await
+  browse(
+    &hw,
+    sort.unwrap_or_default(),
+    search.as_deref().unwrap_or(""),
+    only_fitting.unwrap_or(false),
+    listing.unwrap_or_default(),
+    cursor,
+  )
+  .await
 }
 
 // --- exact assessment of one repository -----------------------------------------------------
@@ -394,7 +459,11 @@ pub struct AssessedFile {
 /// which engine it needs. Multi-file (sharded) GGUF models are left out until supported; an MLX
 /// checkpoint is one entry made of all its files; Strata packs are one entry per build.
 #[tauri::command]
-pub async fn models_hf_assess(app: AppHandle, state: State<'_, ModelsState>, repo: String) -> Result<HfAssessment, String> {
+pub async fn models_hf_assess(
+  app: AppHandle,
+  state: State<'_, ModelsState>,
+  repo: String,
+) -> Result<HfAssessment, String> {
   let hw = hardware_snapshot(&app, &state, false).await?;
   let info = custom::inspect(&repo).await?;
   let files: Vec<custom::HfFile> = info.files.iter().filter(|f| !f.sharded).cloned().collect();
@@ -414,22 +483,38 @@ pub async fn models_hf_assess(app: AppHandle, state: State<'_, ModelsState>, rep
   let model = custom::model_from_hf(&info, &files, header.as_ref(), config.as_ref());
   let dir = super::models_dir(&app)?;
   // A Strata model only counts as installed once it was added to the list, never when previewing.
-  let rec = recommend::recommend_model(&hw, &model, &|m, q| m.engine != Engine::Strata && download::is_installed(&dir, m, q));
+  let rec = recommend::recommend_model(&hw, &model, &|m, q| {
+    m.engine != Engine::Strata && download::is_installed(&dir, m, q)
+  });
   let assessed = match info.engine {
-    Engine::Omlx => model.quants.iter().map(|q| AssessedFile { quant_id: q.id.clone(), path: String::new() }).collect(),
+    Engine::Omlx => model
+      .quants
+      .iter()
+      .map(|q| AssessedFile { quant_id: q.id.clone(), path: String::new() })
+      .collect(),
     _ => model
       .quants
       .iter()
-      .filter_map(|q| files.iter().find(|f| f.path.rsplit('/').next() == Some(q.file.as_str()) || f.path == q.file).map(|f| AssessedFile { quant_id: q.id.clone(), path: f.path.clone() }))
+      .filter_map(|q| {
+        files
+          .iter()
+          .find(|f| f.path.rsplit('/').next() == Some(q.file.as_str()) || f.path == q.file)
+          .map(|f| AssessedFile { quant_id: q.id.clone(), path: f.path.clone() })
+      })
       .collect(),
   };
-  let architecture = header.as_ref().map(|h| h.architecture.clone()).or_else(|| info.gguf_arch.clone());
+  let architecture =
+    header.as_ref().map(|h| h.architecture.clone()).or_else(|| info.gguf_arch.clone());
   // The listing's architecture is authoritative for the routing; the header can only confirm it.
-  let arch_supported = info.arch_supported && architecture.as_deref().is_none_or(|a| info.engine != Engine::LlamaCpp || engines::llama_supports(a));
+  let arch_supported = info.arch_supported
+    && architecture
+      .as_deref()
+      .is_none_or(|a| info.engine != Engine::LlamaCpp || engines::llama_supports(a));
   Ok(HfAssessment {
     gated: info.gated,
     engine: info.engine,
-    runnable_here: arch_supported && info.engine.supported_on(std::env::consts::OS, std::env::consts::ARCH),
+    runnable_here: arch_supported
+      && info.engine.supported_on(std::env::consts::OS, std::env::consts::ARCH),
     launchable: info.engine != Engine::Strata || model.strata_family.is_some(),
     architecture,
     arch_supported,
@@ -453,7 +538,15 @@ mod tests {
       physical_cores: Some(12),
       ram_total_bytes: 24 << 30,
       ram_available_bytes: 16 << 30,
-      gpus: vec![Gpu { name: "Apple M4 Pro".into(), backend: Backend::Metal, unified: true, vram_total_bytes: None, vram_free_bytes: None, bandwidth_gbps: Some(273.0), bandwidth_approx: false }],
+      gpus: vec![Gpu {
+        name: "Apple M4 Pro".into(),
+        backend: Backend::Metal,
+        unified: true,
+        vram_total_bytes: None,
+        vram_free_bytes: None,
+        bandwidth_gbps: Some(273.0),
+        bandwidth_approx: false,
+      }],
       backend: Backend::Metal,
       disk_free_bytes: 500 << 30,
       models_dir: std::path::PathBuf::new(),
@@ -513,7 +606,8 @@ mod tests {
     assert!(card_from_listing(&hw, &json!({"id":"a/b","gguf":{}})).is_none());
     assert!(card_from_listing(&hw, &json!({"id":"a/b","gguf":{"total":1000}})).is_none());
     // Gated repositories are flagged.
-    let g = card_from_listing(&hw, &json!({"id":"a/b","gated":"auto","gguf":{"total":8e9}})).unwrap();
+    let g =
+      card_from_listing(&hw, &json!({"id":"a/b","gated":"auto","gguf":{"total":8e9}})).unwrap();
     assert!(g.gated);
   }
 
@@ -534,11 +628,20 @@ mod tests {
     assert_eq!(next_link(h).unwrap(), "https://huggingface.co/api/models?filter=gguf&cursor=XYZ");
     assert!(next_link("<https://x>; rel=\"prev\"").is_none());
     let u = list_url("https://huggingface.co/", Sort::Downloads, "qwen 3 <script>", Listing::Gguf);
-    assert!(u.contains("sort=downloads") && u.contains("search=qwen+3+script") && u.contains("filter=gguf"));
+    assert!(
+      u.contains("sort=downloads")
+        && u.contains("search=qwen+3+script")
+        && u.contains("filter=gguf")
+    );
     assert!(!u.contains('<'));
     // Each family is listed through its own Hugging Face tag.
-    assert!(list_url("https://huggingface.co", Sort::Trending, "", Listing::Mlx).contains("filter=mlx"));
-    assert!(list_url("https://huggingface.co", Sort::Trending, "", Listing::Strata).contains("filter=strata"));
+    assert!(
+      list_url("https://huggingface.co", Sort::Trending, "", Listing::Mlx).contains("filter=mlx")
+    );
+    assert!(
+      list_url("https://huggingface.co", Sort::Trending, "", Listing::Strata)
+        .contains("filter=strata")
+    );
   }
 
   /// The listing says which engine each repository needs. The official Strata repository (whose
@@ -565,7 +668,10 @@ mod tests {
 
     let newer = json!({"id":"someone/New-9B-GGUF","tags":["gguf"],"gguf":{"total":9e9,"architecture":"brand-new-arch"}});
     let c = card_from_listing(&hw, &newer).unwrap();
-    assert!(!c.arch_supported && !c.runnable_here, "an unknown architecture must not be offered as runnable");
+    assert!(
+      !c.arch_supported && !c.runnable_here,
+      "an unknown architecture must not be offered as runnable"
+    );
   }
 
   /// Smoke test against the real Hugging Face API and this machine's hardware (network needed):
@@ -576,9 +682,21 @@ mod tests {
     let hw = crate::models::hardware::detect(&std::env::temp_dir());
     for (sort, only) in [(Sort::Trending, false), (Sort::Downloads, true)] {
       let page = browse(&hw, sort, "", only, Listing::Gguf, None).await.unwrap();
-      println!("--- {sort:?} only_fitting={only}: {} cards from {} scanned, next={}", page.items.len(), page.scanned, page.next_cursor.is_some());
+      println!(
+        "--- {sort:?} only_fitting={only}: {} cards from {} scanned, next={}",
+        page.items.len(),
+        page.scanned,
+        page.next_cursor.is_some()
+      );
       for c in page.items.iter().take(8) {
-        println!("{:<55} {:>6.1}B {:?} {:?} {:?} tok/s", c.repo, c.params_b, c.estimate.fit, c.estimate.quant, c.estimate.tokens_per_s.map(|t| t.round()));
+        println!(
+          "{:<55} {:>6.1}B {:?} {:?} {:?} tok/s",
+          c.repo,
+          c.params_b,
+          c.estimate.fit,
+          c.estimate.quant,
+          c.estimate.tokens_per_s.map(|t| t.round())
+        );
       }
       assert!(!page.items.is_empty());
     }

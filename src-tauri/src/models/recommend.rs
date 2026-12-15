@@ -179,8 +179,14 @@ pub struct LaunchPlan {
 
 /// Plan for `context` tokens, `None` when it does not fit this computer even when idle.
 pub fn plan_at(hw: &Hardware, model: &Model, quant: &Quant, context: u64) -> Option<LaunchPlan> {
-  let need = quant.size_bytes as f64 + model.kv_bytes_per_token() as f64 * context as f64 + RUNTIME_OVERHEAD_BYTES;
-  place(&budget(hw), need).map(|(placement, gpu_share)| LaunchPlan { placement, need_bytes: need as u64, gpu_share })
+  let need = quant.size_bytes as f64
+    + model.kv_bytes_per_token() as f64 * context as f64
+    + RUNTIME_OVERHEAD_BYTES;
+  place(&budget(hw), need).map(|(placement, gpu_share)| LaunchPlan {
+    placement,
+    need_bytes: need as u64,
+    gpu_share,
+  })
 }
 
 /// Contexts the user may pick for `model`, largest first (see [`context_ladder`]).
@@ -207,7 +213,12 @@ fn context_ladder(max_context: u64) -> Vec<u64> {
 
 /// Assesses one quant of `model` on `hw`. `installed` is whether the file is already on disk
 /// (then the disk-space check is skipped: the bytes are already there).
-pub fn assess_quant(hw: &Hardware, model: &Model, quant: &Quant, installed: bool) -> QuantAssessment {
+pub fn assess_quant(
+  hw: &Hardware,
+  model: &Model,
+  quant: &Quant,
+  installed: bool,
+) -> QuantAssessment {
   let b = budget(hw);
   let size = quant.size_bytes as f64;
   let kv_per_tok = model.kv_bytes_per_token() as f64;
@@ -230,7 +241,8 @@ pub fn assess_quant(hw: &Hardware, model: &Model, quant: &Quant, installed: bool
       // Bytes read from memory for each generated token: active weights + the KV cache at a
       // realistic conversation depth. Mixture-of-experts reads only the active fraction.
       let active_fraction = (model.active_params_b / model.total_params_b).clamp(0.0, 1.0);
-      let bytes_per_token = size * active_fraction + kv_per_tok * SPEED_CONTEXT_DEPTH.min(ctx) as f64;
+      let bytes_per_token =
+        size * active_fraction + kv_per_tok * SPEED_CONTEXT_DEPTH.min(ctx) as f64;
       let (speed, approx) = estimate_speed(&b, placement, gpu_share, bytes_per_token);
       (Some(ctx), Some(need as u64), Some(placement), speed, approx)
     }
@@ -261,7 +273,12 @@ pub fn assess_quant(hw: &Hardware, model: &Model, quant: &Quant, installed: bool
 /// Decode speed in tokens/s for a bandwidth-bound workload: `bandwidth x efficiency / bytes
 /// read per token`. Returns `(speed, approximate)`; speed is `None` when the bandwidth of the
 /// device that has to do the work is unknown AND no generic fallback applies (GPU unknown).
-fn estimate_speed(b: &Budget, placement: Placement, gpu_share: f64, bytes_per_token: f64) -> (Option<f64>, bool) {
+fn estimate_speed(
+  b: &Budget,
+  placement: Placement,
+  gpu_share: f64,
+  bytes_per_token: f64,
+) -> (Option<f64>, bool) {
   let secs = |bytes: f64, gbps: f64, eff: f64| bytes / (gbps * 1e9 * eff);
   // CPU/host bandwidth: the table value, else a generic estimate (flagged approximate).
   let (host_bw, host_generic) = match b.host_bw {
@@ -302,7 +319,8 @@ pub fn choose_quant(quants: &[QuantAssessment]) -> Option<usize> {
     return Some(i);
   }
   // Rule 2: nothing reaches the target; take the largest within 90% of the fastest.
-  let fastest = fitting.iter().filter_map(|&i| quants[i].est_tokens_per_s).fold(f64::NEG_INFINITY, f64::max);
+  let fastest =
+    fitting.iter().filter_map(|&i| quants[i].est_tokens_per_s).fold(f64::NEG_INFINITY, f64::max);
   if fastest.is_finite() {
     return fitting
       .iter()
@@ -315,12 +333,13 @@ pub fn choose_quant(quants: &[QuantAssessment]) -> Option<usize> {
 }
 
 /// Recommendation for one model. `is_installed(model_id, quant)` tells which files exist.
-pub fn recommend_model(hw: &Hardware, model: &Model, is_installed: &dyn Fn(&Model, &Quant) -> bool) -> ModelRecommendation {
-  let quants: Vec<QuantAssessment> = model
-    .quants
-    .iter()
-    .map(|q| assess_quant(hw, model, q, is_installed(model, q)))
-    .collect();
+pub fn recommend_model(
+  hw: &Hardware,
+  model: &Model,
+  is_installed: &dyn Fn(&Model, &Quant) -> bool,
+) -> ModelRecommendation {
+  let quants: Vec<QuantAssessment> =
+    model.quants.iter().map(|q| assess_quant(hw, model, q, is_installed(model, q))).collect();
   let chosen = choose_quant(&quants);
   let fit = match chosen {
     None => Fit::NotSuitable,
@@ -337,7 +356,11 @@ pub fn recommend_model(hw: &Hardware, model: &Model, is_installed: &dyn Fn(&Mode
 
 /// Recommendations for the whole catalog, best first: Good, then Slow, then NotSuitable, each
 /// group by descending editorial rank (ties by name for a stable order).
-pub fn recommend_all(hw: &Hardware, catalog: &Catalog, is_installed: &dyn Fn(&Model, &Quant) -> bool) -> Vec<ModelRecommendation> {
+pub fn recommend_all(
+  hw: &Hardware,
+  catalog: &Catalog,
+  is_installed: &dyn Fn(&Model, &Quant) -> bool,
+) -> Vec<ModelRecommendation> {
   let mut out: Vec<(u32, String, ModelRecommendation)> = catalog
     .models
     .iter()
@@ -348,12 +371,7 @@ pub fn recommend_all(hw: &Hardware, catalog: &Catalog, is_installed: &dyn Fn(&Mo
     Fit::Slow => 1,
     Fit::NotSuitable => 2,
   };
-  out.sort_by(|a, b| {
-    class(a.2.fit)
-      .cmp(&class(b.2.fit))
-      .then(b.0.cmp(&a.0))
-      .then(a.1.cmp(&b.1))
-  });
+  out.sort_by(|a, b| class(a.2.fit).cmp(&class(b.2.fit)).then(b.0.cmp(&a.0)).then(a.1.cmp(&b.1)));
   out.into_iter().map(|(_, _, r)| r).collect()
 }
 
@@ -395,11 +413,27 @@ mod tests {
   }
 
   fn apple(bw: f64) -> Gpu {
-    Gpu { name: "Apple".into(), backend: Backend::Metal, unified: true, vram_total_bytes: None, vram_free_bytes: None, bandwidth_gbps: Some(bw), bandwidth_approx: false }
+    Gpu {
+      name: "Apple".into(),
+      backend: Backend::Metal,
+      unified: true,
+      vram_total_bytes: None,
+      vram_free_bytes: None,
+      bandwidth_gbps: Some(bw),
+      bandwidth_approx: false,
+    }
   }
 
   fn nvidia(vram_gib: u64, bw: Option<f64>) -> Gpu {
-    Gpu { name: "RTX".into(), backend: Backend::Cuda, unified: false, vram_total_bytes: Some(vram_gib * G), vram_free_bytes: None, bandwidth_gbps: bw, bandwidth_approx: false }
+    Gpu {
+      name: "RTX".into(),
+      backend: Backend::Cuda,
+      unified: false,
+      vram_total_bytes: Some(vram_gib * G),
+      vram_free_bytes: None,
+      bandwidth_gbps: bw,
+      bandwidth_approx: false,
+    }
   }
 
   fn rec<'a>(all: &'a [ModelRecommendation], id: &str) -> &'a ModelRecommendation {
@@ -450,7 +484,8 @@ mod tests {
     let all = run(&hw(8, None, 100));
     let small = rec(&all, "llama-3.2-3b-instruct");
     assert_ne!(small.fit, Fit::NotSuitable);
-    let chosen = small.quants.iter().find(|q| Some(&q.quant_id) == small.chosen_quant.as_ref()).unwrap();
+    let chosen =
+      small.quants.iter().find(|q| Some(&q.quant_id) == small.chosen_quant.as_ref()).unwrap();
     assert_eq!(chosen.placement, Some(Placement::Cpu));
     assert!(chosen.speed_approximate);
     assert_eq!(rec(&all, "qwen3-14b").fit, Fit::NotSuitable);
@@ -500,9 +535,16 @@ mod tests {
   #[test]
   fn rule_two_largest_within_ninety_percent_of_fastest() {
     let mk = |id: &str, speed: f64| QuantAssessment {
-      quant_id: id.into(), size_bytes: 1, fits: true, blocked_by: None, placement: Some(Placement::Cpu),
-      context_tokens: Some(32768), memory_needed_bytes: Some(1), est_tokens_per_s: Some(speed),
-      speed_approximate: false, installed: false,
+      quant_id: id.into(),
+      size_bytes: 1,
+      fits: true,
+      blocked_by: None,
+      placement: Some(Placement::Cpu),
+      context_tokens: Some(32768),
+      memory_needed_bytes: Some(1),
+      est_tokens_per_s: Some(speed),
+      speed_approximate: false,
+      installed: false,
     };
     let quants = vec![mk("a", 8.0), mk("b", 7.5), mk("c", 6.0)];
     // fastest = 8.0 -> threshold 7.2 -> "b" is the largest at or above it.
