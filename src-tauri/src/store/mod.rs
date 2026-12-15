@@ -74,7 +74,7 @@ impl From<std::io::Error> for StoreError {
 /// Result alias of the store.
 pub type Result<T> = std::result::Result<T, StoreError>;
 
-/// True for ids that are safe to use as a folder name under `files/` and as a database key:
+/// True for ids that are safe to use as a folder name under `sessions/` and as a database key:
 /// 1–64 characters of `[A-Za-z0-9_-]`. The UI chooses conversation ids itself, and the id
 /// becomes a directory name, so anything else (`..`, separators, drive letters) is refused.
 pub fn is_safe_id(id: &str) -> bool {

@@ -73,7 +73,7 @@ fn canon(path: &Path) -> PathBuf {
 /// Purely lexical (the file may not exist yet) and strict about the depth, so a session path can
 /// never point into `uploads/`, `workspace/` or outside `sessions/`. Used both before trusting a
 /// stored `pi_session` and before deleting a superseded file.
-fn is_context_location(sessions_root: &Path, path: &Path) -> bool {
+pub(crate) fn is_context_location(sessions_root: &Path, path: &Path) -> bool {
   if !layout::is_within(sessions_root, path) {
     return false;
   }

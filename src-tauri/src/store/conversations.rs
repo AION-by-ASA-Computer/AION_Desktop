@@ -31,14 +31,16 @@ pub fn now(conn: &Connection) -> Result<String> {
 pub struct DeleteOutcome {
   /// Ids of every deleted conversation: the chat itself first, then its branches.
   pub ids: Vec<String>,
-  /// pi session files (`conversations.pi_session`) of the deleted conversations.
+  /// pi session files (`conversations.pi_session`, `sessions/<dir>/.pi/<chat>.jsonl`) of the
+  /// deleted conversations. Deleting a branch removes only its own file this way.
   pub pi_sessions: Vec<String>,
-  /// Working folders (`files/<dir>`) that no remaining conversation uses.
+  /// Chat folders (`sessions/<dir>`, holding uploads, workspace and `.pi/`) that no remaining
+  /// conversation uses: the whole folder goes away once its last chat does.
   pub orphan_dirs: Vec<String>,
 }
 
 /// Creates an empty conversation when `id` is unknown (the UI chooses ids itself), validating the
-/// id first because it becomes a folder name under `files/`.
+/// id first because it becomes a folder name under `sessions/`.
 pub fn ensure(conn: &Connection, id: &str) -> Result<()> {
   if !is_safe_id(id) {
     return Err(StoreError::new("invalid_id", format!("invalid conversation id: {id:?}")));
@@ -173,7 +175,8 @@ pub fn delete(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
     dirs.insert(dir);
   }
   tx.execute("DELETE FROM conversations WHERE id = ?1", [id])?;
-  // A folder is orphaned only if no surviving conversation (e.g. the root of a deleted branch) shares it.
+  // A chat folder is orphaned only if no surviving conversation shares it: deleting a branch keeps
+  // the folder (its root still uses it), deleting a root removes it together with its branches.
   for dir in dirs {
     let used: i64 = tx.query_row("SELECT count(*) FROM conversations WHERE files_dir = ?1", [&dir], |r| r.get(0))?;
     if used == 0 {

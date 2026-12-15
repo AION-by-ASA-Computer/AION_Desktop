@@ -18,7 +18,7 @@ use super::{Result, StoreError};
 pub struct SessionRow {
   /// pi JSONL file of the chat, `None` until the first turn (root) or the first fork (branch).
   pub pi_session: Option<String>,
-  /// Working folder name under `files/` (the root's id; branches share their root's).
+  /// Chat folder name under `sessions/` (the root's id; branches share their root's).
   pub files_dir: String,
   pub forked_from_id: Option<String>,
   pub fork_seq: Option<i64>,

@@ -15,7 +15,7 @@ const MIGRATIONS: &[&str] = &[
   //
   // - Timestamps are ISO-8601 UTC text (`strftime`), which sorts chronologically as text and is
   //   the format the UI already expects.
-  // - `conversations.files_dir` names the folder under `files/`: a root chat uses its own id and
+  // - `conversations.files_dir` names the folder under `sessions/`: a root chat uses its own id and
   //   its branches share the root's folder (docs/piano-fase-6-storage.md, "Decisioni di progetto").
   // - `pi_session` / `messages.pi_entry_id` bind a chat to pi's JSONL session (T4); both stay NULL
   //   for chats that never ran a turn with a persisted session.
