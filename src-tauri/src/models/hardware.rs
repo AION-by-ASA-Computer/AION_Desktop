@@ -317,8 +317,36 @@ fn apple_silicon_gpu(chip: &str) -> Gpu {
 // Disk and fine-tuning
 // ---------------------------------------------------------------------------------------------
 
+/// Normalizes a path for comparing it with a disk mount point: drops the Windows verbatim prefix
+/// (`\\?\C:\x` -> `C:\x`) that `canonicalize` adds and the mount points never have, unifies the
+/// separators and ignores the case (Windows paths are case-insensitive; the cost on Linux is a
+/// theoretical false match between two mount points differing only by case).
+fn normalize_for_mount(p: &str) -> String {
+  let p = p.strip_prefix(r"\\?\UNC\").map(|rest| format!(r"\\{rest}")).unwrap_or_else(|| {
+    p.strip_prefix(r"\\?\").unwrap_or(p).to_owned()
+  });
+  p.replace('\\', "/").to_lowercase()
+}
+
+/// Picks, among `(mount point, available bytes)`, the disk that holds `probe`: the longest mount
+/// point that is a prefix of it. `None` when nothing matches.
+fn disk_for(probe: &str, disks: &[(String, u64)]) -> Option<u64> {
+  let probe = normalize_for_mount(probe);
+  disks
+    .iter()
+    .map(|(mount, avail)| (normalize_for_mount(mount), *avail))
+    .filter(|(mount, _)| probe.starts_with(mount.as_str()))
+    .max_by_key(|(mount, _)| mount.len())
+    .map(|(_, avail)| avail)
+}
+
 /// Free bytes on the disk holding `dir`. `dir` may not exist yet (first run), so we climb to the
 /// nearest existing ancestor and pick the mounted disk with the longest matching mount point.
+///
+/// Windows: `canonicalize` returns a verbatim path (`\\?\C:\...`) that never starts with the disk's
+/// mount point (`C:\`), which used to match no disk and report 0 bytes free. The comparison now
+/// normalizes both sides; if still nothing matches (unusual mounts) the largest free disk is used
+/// rather than reporting 0, since a wrong "no space" would block every download for nothing.
 pub fn free_disk_bytes(dir: &Path) -> u64 {
   let mut probe = dir.to_path_buf();
   while !probe.exists() {
@@ -328,12 +356,13 @@ pub fn free_disk_bytes(dir: &Path) -> u64 {
   }
   let probe = probe.canonicalize().unwrap_or(probe);
   let disks = Disks::new_with_refreshed_list();
-  disks
+  let list: Vec<(String, u64)> = disks
     .list()
     .iter()
-    .filter(|d| probe.starts_with(d.mount_point()))
-    .max_by_key(|d| d.mount_point().as_os_str().len())
-    .map(|d| d.available_space())
+    .map(|d| (d.mount_point().to_string_lossy().into_owned(), d.available_space()))
+    .collect();
+  disk_for(&probe.to_string_lossy(), &list)
+    .or_else(|| list.iter().map(|(_, a)| *a).max())
     .unwrap_or(0)
 }
 
@@ -414,6 +443,19 @@ pub fn detect(models_dir: &Path) -> Hardware {
 
 #[cfg(test)]
 mod tests {
+  /// Windows: a verbatim canonical path must still find its disk (it used to report 0 bytes).
+  #[test]
+  fn disk_lookup_handles_windows_verbatim_paths() {
+    let disks = vec![("C:\\".to_owned(), 25_000), ("D:\\".to_owned(), 7)];
+    assert_eq!(disk_for(r"\\?\C:\Users\me\AppData\models", &disks), Some(25_000));
+    assert_eq!(disk_for(r"c:\users\me", &disks), Some(25_000));
+    assert_eq!(disk_for(r"D:\data", &disks), Some(7));
+    // Longest mount point wins (a volume mounted inside another).
+    let nested = vec![("/".to_owned(), 1), ("/mnt/big".to_owned(), 99)];
+    assert_eq!(disk_for("/mnt/big/models", &nested), Some(99));
+    assert_eq!(disk_for("/home/x", &nested), Some(1));
+  }
+
   use super::*;
 
   /// A real-world `nvidia-smi` CSV: name, total MiB, free MiB; two GPUs plus a junk line.
