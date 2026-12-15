@@ -1,16 +1,30 @@
 //! pi session files of the conversations: creation, lookup and binding to the index.
 //!
-//! Role: T4 of docs/piano-fase-6-storage.md. pi keeps the model's context in a JSONL file per
-//! conversation; the shell decides where those files live (`<app data>/sessions/`) and what
-//! working folder each one points to (`<app data>/files/<files_dir>/`), because pi must never
-//! pick paths by itself. The UI's pi chat adapter (`ui/src/data/adapters/pi/session-sync.ts`) asks
-//! [`conv_session`] which file a chat uses, tells pi to `switch_session` to it, and reports back
-//! what pi created (`conv_set_session`) and which entry each user prompt became
-//! (`msg_set_pi_entry`). These three commands are deliberately not part of the UI ports.
+//! Role: T3 of the "one folder per chat" plan (T4 of docs/piano-fase-6-storage.md for the
+//! original design). pi keeps the model's context in a JSONL file per conversation; the shell
+//! decides where those files live and what working folder each one points to, because pi must
+//! never pick paths by itself. Paths come from [`crate::layout`]:
 //!
-//! Safety: conversation ids are validated with `store::is_safe_id`; every session path stays
-//! under `<data>/sessions` and every working folder under `<data>/files` (a corrupted row or a
-//! hostile argument can never make the shell write or delete elsewhere).
+//! ```text
+//! <app data>/sessions/<files_dir>/workspace/          cwd of the chat (header of the JSONL)
+//! <app data>/sessions/<files_dir>/.pi/<chat id>.jsonl  context of one chat (root or branch)
+//! <app data>/sessions/_pi/                             staging for files pi creates itself
+//! ```
+//!
+//! The UI's pi chat adapter (`ui/src/data/adapters/pi/session-sync.ts`) asks [`conv_session`]
+//! which file a chat uses, tells pi to `switch_session` to it, and reports back what pi created
+//! (`conv_set_session`) and which entry each user prompt became (`msg_set_pi_entry`). These three
+//! commands are deliberately not part of the UI ports.
+//!
+//! ASSUMPTION TO CONFIRM BY HAND (spike T0 was not completed): where pi writes the file made by
+//! its `fork` command when `PI_CODING_AGENT_SESSION_DIR` is set. [`set_session`] therefore accepts
+//! both outcomes, a file in the staging folder (it is moved into the chat's `.pi/`) and a file
+//! already in the chat's `.pi/`. After a move the adapter MUST `switch_session` to the path that
+//! `conv_set_session` returns, because pi still points at the old location.
+//!
+//! Safety: conversation ids are validated with `store::is_safe_id`; a stored or reported session
+//! path must be a `.jsonl` inside `sessions/<chat folder>/.pi/` or in `sessions/_pi/` and nowhere
+//! else (a corrupted row or a hostile argument can never make the shell write or delete elsewhere).
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -21,6 +35,7 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Manager, State};
 
+use crate::layout;
 use crate::store::sessions::{self, ParentFork, UserMessage};
 use crate::store::{IndexState, Result, StoreError, conversations, is_safe_id};
 
@@ -34,7 +49,7 @@ pub struct SessionInfo {
   /// File to `switch_session` to. `None` for a branch that has no session yet: pi's `fork`
   /// creates it from the parent's session (see `parent`).
   pub session_path: Option<String>,
-  /// Working folder of the chat (`files/<files_dir>`, canonical), also the `cwd` of the header.
+  /// Working folder of the chat (`sessions/<files_dir>/workspace`, canonical), also the `cwd` of the header.
   pub cwd: String,
   /// The file was created by this call (new chat, or a stored file that had disappeared).
   pub created: bool,
@@ -52,24 +67,59 @@ fn canon(path: &Path) -> PathBuf {
   std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// True when `path` is a place where a pi session file may live: `<sessions>/_pi/<file>.jsonl`
+/// (staging) or `<sessions>/<chat folder>/.pi/<file>.jsonl`. `sessions_root` must be canonical.
+///
+/// Purely lexical (the file may not exist yet) and strict about the depth, so a session path can
+/// never point into `uploads/`, `workspace/` or outside `sessions/`. Used both before trusting a
+/// stored `pi_session` and before deleting a superseded file.
+fn is_context_location(sessions_root: &Path, path: &Path) -> bool {
+  if !layout::is_within(sessions_root, path) {
+    return false;
+  }
+  let Ok(rel) = path.strip_prefix(sessions_root) else { return false };
+  let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+  let is_jsonl = |file: &str| file.ends_with(".jsonl") && file.len() > ".jsonl".len();
+  match parts.as_slice() {
+    [stage, file] => stage.eq_ignore_ascii_case(layout::STAGING_DIR) && is_jsonl(file),
+    [dir, ctx, file] => ctx == layout::CONTEXT_DIR && is_safe_id(dir) && !layout::is_reserved(dir) && is_jsonl(file),
+    _ => false,
+  }
+}
+
+/// `<dir>/<stem>.jsonl`, or `<dir>/<stem>-<8 random hex>.jsonl` when that name is taken (a
+/// leftover from an earlier run), so creating or moving a file never overwrites another one.
+fn unique_jsonl(dir: &Path, stem: &str) -> PathBuf {
+  let plain = dir.join(format!("{stem}.jsonl"));
+  if !plain.exists() {
+    return plain;
+  }
+  dir.join(format!("{stem}-{}.jsonl", &uuid::Uuid::new_v4().simple().to_string()[..8]))
+}
+
 /// Writes a session file that holds only pi's header line, refusing to overwrite an existing file.
 ///
-/// pi accepts such a file in `switch_session` and takes the tools' cwd from the header (spike T0).
+/// pi accepts such a file in `switch_session` and takes the tools' cwd from the header (spike T0
+/// of Phase 6). The parent folder (`.pi/` or `_pi/`) is created here because it may not exist yet.
 fn write_header(path: &Path, cwd: &Path, stamp: &str) -> Result<()> {
+  if let Some(parent) = path.parent() {
+    std::fs::create_dir_all(parent)?;
+  }
   let header = json!({ "type": "session", "version": SESSION_VERSION, "id": uuid::Uuid::new_v4().to_string(), "timestamp": stamp, "cwd": cwd.display().to_string() });
   let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
   file.write_all(format!("{header}\n").as_bytes())?;
   Ok(())
 }
 
-/// Creates a fresh header-only session for `conversation_id` in `sessions_dir` and returns its
-/// path. The name is `<id>.jsonl`; when that file is taken (a leftover) a random suffix is added.
-fn create_session_file(sessions_dir: &Path, conversation_id: &str, cwd: &Path, stamp: &str) -> Result<PathBuf> {
-  std::fs::create_dir_all(sessions_dir)?;
-  let mut path = sessions_dir.join(format!("{conversation_id}.jsonl"));
-  if path.exists() {
-    path = sessions_dir.join(format!("{conversation_id}-{}.jsonl", &uuid::Uuid::new_v4().simple().to_string()[..8]));
-  }
+/// Creates a fresh header-only session for `conversation_id` in the `.pi/` folder of the root
+/// chat `files_dir` and returns its canonical path. The name is `<id>.jsonl`, with a random
+/// suffix when that file is taken.
+fn create_session_file(data_dir: &Path, files_dir: &str, conversation_id: &str, cwd: &Path, stamp: &str) -> Result<PathBuf> {
+  // `context_file` validates the chat id (the folder id was validated by the caller's `workspace_dir`).
+  layout::context_file(data_dir, files_dir, conversation_id)?;
+  let ctx_dir = layout::context_dir(data_dir, files_dir)?;
+  std::fs::create_dir_all(&ctx_dir)?;
+  let path = unique_jsonl(&ctx_dir, conversation_id);
   write_header(&path, cwd, stamp)?;
   Ok(canon(&path))
 }
@@ -77,25 +127,24 @@ fn create_session_file(sessions_dir: &Path, conversation_id: &str, cwd: &Path, s
 /// Resolves the session of a conversation, creating the file when a root chat has none.
 ///
 /// - Known `pi_session`: returned as is (re-created as a header-only file if it vanished).
-/// - Root chat (or `force_new`) without session: creates `files/<files_dir>/` and
-///   `sessions/<id>.jsonl`, and binds it to the chat.
+/// - Root chat (or `force_new`) without session: creates `sessions/<files_dir>/workspace/` and
+///   `sessions/<files_dir>/.pi/<id>.jsonl`, and binds it to the chat.
 /// - Branch without session: nothing is created; `session_path` is `None` and `parent` says where
 ///   it forks from. The adapter then calls pi's `fork` and binds the result with [`set_session`].
 ///
 /// `force_new` is the fallback for a branch whose parent cannot be forked (parent never ran, its
-/// message is gone): the branch simply starts with an empty context of its own.
+/// message is gone): the branch simply starts with an empty context of its own, in the `.pi/`
+/// folder of its root chat like every other file of the group.
 pub fn session_info(conn: &Connection, data_dir: &Path, conversation_id: &str, force_new: bool) -> Result<SessionInfo> {
   // An unsent chat has no row yet (the user message is written in parallel): create it like an upsert would.
   conversations::ensure(conn, conversation_id)?;
   let row = sessions::get_row(conn, conversation_id)?.ok_or_else(|| StoreError::new("not_found", "conversation vanished"))?;
-  if !is_safe_id(&row.files_dir) {
-    return Err(StoreError::new("invalid_id", "invalid conversation folder"));
-  }
-  let cwd_dir = data_dir.join("files").join(&row.files_dir);
-  std::fs::create_dir_all(&cwd_dir)?;
-  let cwd = canon(&cwd_dir);
+  // Validates the folder name (and refuses the reserved `_pi` / `_debug`) before anything is created.
+  let workspace = layout::workspace_dir(data_dir, &row.files_dir)?;
+  std::fs::create_dir_all(&workspace)?;
+  let cwd = canon(&workspace);
   // Created up front so `canon` resolves it: stored paths are canonical, so the containment check must be too.
-  let sessions_dir = data_dir.join("sessions");
+  let sessions_dir = layout::sessions_root(data_dir);
   std::fs::create_dir_all(&sessions_dir)?;
   let sessions_root = canon(&sessions_dir);
   let user_messages = sessions::user_messages(conn, conversation_id)?;
@@ -110,14 +159,13 @@ pub fn session_info(conn: &Connection, data_dir: &Path, conversation_id: &str, f
 
   if let Some(stored) = &row.pi_session {
     let path = PathBuf::from(stored);
-    if !within(&sessions_root, &path) {
-      return Err(StoreError::new("invalid_input", "stored pi session is outside the sessions folder"));
+    if !is_context_location(&sessions_root, &path) {
+      return Err(StoreError::new("invalid_input", "stored pi session is outside the chat's .pi folder"));
     }
     if path.is_file() {
       return Ok(respond(Some(canon(&path)), false, None));
     }
     // The file was deleted behind our back: restart it empty at the same path so the chat keeps working.
-    std::fs::create_dir_all(&sessions_dir)?;
     write_header(&path, &cwd, &stamp)?;
     return Ok(respond(Some(canon(&path)), true, None));
   }
@@ -131,42 +179,77 @@ pub fn session_info(conn: &Connection, data_dir: &Path, conversation_id: &str, f
     return Ok(respond(None, false, parent));
   }
 
-  let path = create_session_file(&sessions_dir, conversation_id, &cwd, &stamp)?;
+  let path = create_session_file(data_dir, &row.files_dir, conversation_id, &cwd, &stamp)?;
   sessions::set_pi_session(conn, conversation_id, Some(&path.display().to_string()))?;
   Ok(respond(Some(path), true, None))
 }
 
-/// True when `path` is lexically inside `root` and has no `..` component (the file may not exist yet).
-fn within(root: &Path, path: &Path) -> bool {
-  path.starts_with(root) && !path.components().any(|c| c.as_os_str() == "..")
+/// Moves `from` to `to` (rename, falling back to copy + remove across file systems).
+fn move_file(from: &Path, to: &Path) -> Result<()> {
+  if std::fs::rename(from, to).is_ok() {
+    return Ok(());
+  }
+  std::fs::copy(from, to)?;
+  std::fs::remove_file(from)?;
+  Ok(())
 }
 
-/// Binds the session file pi created (via `fork` or realignment) to the conversation.
+/// Binds the session file pi created (via `fork` or realignment) to the conversation and returns
+/// the FINAL canonical path of that file.
 ///
-/// The path must be an existing file inside `<data>/sessions` (checked after `canonicalize`, so a
-/// symlink cannot lead out). A superseded file of the same chat is deleted when nobody else uses
-/// it: rewinding a chat replaces its file, and keeping the old ones would only leak disk space.
-pub fn set_session(conn: &Connection, data_dir: &Path, conversation_id: &str, path: &str) -> Result<()> {
+/// `path` must be an existing `.jsonl` that, after `canonicalize` (so a symlink cannot lead out),
+/// sits either in the staging folder `sessions/_pi/` or in the `.pi/` folder of THIS chat's own
+/// root folder; anything else is refused with `invalid_input`. A file found in staging is MOVED
+/// into the chat's `.pi/` (a free name is picked there), so every context of a chat group ends up
+/// next to its files. The returned path differs from `path` in that case and the adapter must
+/// `switch_session` to it.
+///
+/// A superseded file of the same chat is deleted when it sits in some `.pi/` or in `_pi/` and
+/// nobody else uses it: rewinding a chat replaces its file, and keeping the old ones would only
+/// leak disk space. Paths anywhere else are never deleted.
+pub fn set_session(conn: &Connection, data_dir: &Path, conversation_id: &str, path: &str) -> Result<String> {
   if !is_safe_id(conversation_id) {
     return Err(StoreError::new("invalid_id", "invalid conversation id"));
   }
-  let sessions_root = canon(&data_dir.join("sessions"));
+  let row = sessions::get_row(conn, conversation_id)?.ok_or_else(|| StoreError::new("not_found", format!("unknown conversation {conversation_id}")))?;
+  // Validates the chat folder name; the canonical locations are rebuilt below from the canonical root.
+  layout::context_dir(data_dir, &row.files_dir)?;
+  let sessions_dir = layout::sessions_root(data_dir);
+  std::fs::create_dir_all(&sessions_dir)?;
+  let sessions_root = canon(&sessions_dir);
+  let own_context = sessions_root.join(&row.files_dir).join(layout::CONTEXT_DIR);
+  let staging = sessions_root.join(layout::STAGING_DIR);
+
   let canonical = std::fs::canonicalize(path).map_err(|_| StoreError::new("invalid_input", "pi session file does not exist"))?;
-  if !canonical.starts_with(&sessions_root) || !canonical.is_file() {
-    return Err(StoreError::new("invalid_input", "pi session must be a file inside the sessions folder"));
+  let parent = canonical.parent().map(Path::to_path_buf).unwrap_or_default();
+  let in_staging = parent == staging;
+  if !canonical.is_file() || !is_context_location(&sessions_root, &canonical) || !(in_staging || parent == own_context) {
+    return Err(StoreError::new("invalid_input", "pi session must be a .jsonl in this chat's .pi folder or in the staging folder"));
   }
-  let canonical_text = canonical.display().to_string();
-  let previous = sessions::get_row(conn, conversation_id)?.and_then(|r| r.pi_session);
-  sessions::set_pi_session(conn, conversation_id, Some(&canonical_text))?;
+
+  // A file pi wrote in staging is adopted: moved next to the other contexts of the chat group.
+  let final_path = if in_staging {
+    std::fs::create_dir_all(&own_context)?;
+    let stem = canonical.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| conversation_id.to_string());
+    let target = unique_jsonl(&own_context, &stem);
+    move_file(&canonical, &target)?;
+    canon(&target)
+  } else {
+    canonical
+  };
+
+  let final_text = final_path.display().to_string();
+  let previous = row.pi_session;
+  sessions::set_pi_session(conn, conversation_id, Some(&final_text))?;
   if let Some(old) = previous
-    && old != canonical_text
+    && old != final_text
   {
-    let old_path = PathBuf::from(&old);
-    if within(&sessions_root, &canon(&old_path)) && !sessions::session_in_use(conn, &old, conversation_id)? {
+    let old_path = canon(Path::new(&old));
+    if is_context_location(&sessions_root, &old_path) && !sessions::session_in_use(conn, &old, conversation_id)? {
       let _ = std::fs::remove_file(&old_path);
     }
   }
-  Ok(())
+  Ok(final_text)
 }
 
 /// `<app data>` of the running app.
@@ -182,9 +265,11 @@ pub async fn conv_session(app: AppHandle, state: State<'_, IndexState>, id: Stri
   state.with(|c| session_info(c, &data, &id, force_new.unwrap_or(false)))
 }
 
-/// Records the session file pi created for a conversation (after `fork`).
+/// Records the session file pi created for a conversation (after `fork`) and returns the FINAL
+/// path of that file: when pi wrote it in the staging folder the shell moves it into the chat's
+/// `.pi/` folder, so the caller must `switch_session` pi to the returned path (see [`set_session`]).
 #[tauri::command]
-pub async fn conv_set_session(app: AppHandle, state: State<'_, IndexState>, id: String, path: String) -> Result<()> {
+pub async fn conv_set_session(app: AppHandle, state: State<'_, IndexState>, id: String, path: String) -> Result<String> {
   let data = data_dir(&app)?;
   state.with(|c| set_session(c, &data, &id, &path))
 }
@@ -210,7 +295,14 @@ mod tests {
     dir
   }
 
-  /// Scenario: a new root chat gets its folder and a header-only session file bound to it; asking again returns the same file.
+  /// Writes a dummy session file (creating its folder) and returns its path.
+  fn write_session(path: &Path) -> PathBuf {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "{}\n").unwrap();
+    path.to_path_buf()
+  }
+
+  /// Scenario: a new root chat gets `workspace/` as cwd and a header-only file in its `.pi/`, bound to it; asking again returns the same file.
   #[test]
   fn creates_a_root_session_once() {
     let data = data_dir("root");
@@ -218,45 +310,75 @@ mod tests {
     let first = session_info(&conn, &data, "c1", false).unwrap();
     assert!(first.created && first.parent.is_none());
     let path = PathBuf::from(first.session_path.clone().unwrap());
-    assert!(path.starts_with(canon(&data.join("sessions"))));
+    let root = canon(&data.join("sessions"));
+    assert_eq!(path, root.join("c1/.pi/c1.jsonl"));
+    assert!(Path::new(&first.cwd).ends_with("sessions/c1/workspace"));
+    assert!(Path::new(&first.cwd).is_dir());
     let lines: Vec<_> = std::fs::read_to_string(&path).unwrap().lines().map(str::to_string).collect();
     assert_eq!(lines.len(), 1);
     let header: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
     assert_eq!((header["type"].as_str(), header["version"].as_i64()), (Some("session"), Some(3)));
     assert_eq!(header["cwd"].as_str().unwrap(), first.cwd);
-    assert!(Path::new(&first.cwd).ends_with("files/c1"));
 
     let second = session_info(&conn, &data, "c1", false).unwrap();
     assert_eq!((second.created, second.session_path), (false, first.session_path));
     let _ = std::fs::remove_dir_all(&data);
   }
 
-  /// Scenario: a stored session file that was deleted is re-created empty at the same path.
+  /// Scenario: a leftover file with the wanted name is never overwritten; the new session gets a suffixed name.
+  #[test]
+  fn does_not_overwrite_a_leftover_context_file() {
+    let data = data_dir("taken");
+    let conn = open_in_memory().unwrap();
+    write_session(&data.join("sessions/c1/.pi/c1.jsonl"));
+    let info = session_info(&conn, &data, "c1", false).unwrap();
+    let name = Path::new(info.session_path.as_ref().unwrap()).file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with("c1-") && name.ends_with(".jsonl"), "{name}");
+    assert_eq!(std::fs::read_to_string(data.join("sessions/c1/.pi/c1.jsonl")).unwrap(), "{}\n");
+    let _ = std::fs::remove_dir_all(&data);
+  }
+
+  /// Scenario: a stored session file that was deleted (even with its `.pi/` folder) is re-created empty at the same path.
   #[test]
   fn recreates_a_vanished_session_file() {
     let data = data_dir("vanished");
     let conn = open_in_memory().unwrap();
     let first = session_info(&conn, &data, "c1", false).unwrap();
-    std::fs::remove_file(first.session_path.as_ref().unwrap()).unwrap();
+    std::fs::remove_dir_all(data.join("sessions/c1/.pi")).unwrap();
     let again = session_info(&conn, &data, "c1", false).unwrap();
     assert!(again.created);
+    assert_eq!(again.session_path, first.session_path);
     assert!(Path::new(again.session_path.as_ref().unwrap()).is_file());
     let _ = std::fs::remove_dir_all(&data);
   }
 
-  /// Scenario: unsafe conversation ids never reach the file system.
+  /// Scenario: unsafe or reserved conversation ids never reach the file system.
   #[test]
   fn rejects_unsafe_ids() {
     let data = data_dir("unsafe");
     let conn = open_in_memory().unwrap();
-    for bad in ["..", "a/b", ""] {
-      assert_eq!(session_info(&conn, &data, bad, false).unwrap_err().code, "invalid_id");
+    for bad in ["..", "a/b", "", "_pi", "_debug"] {
+      assert_eq!(session_info(&conn, &data, bad, false).unwrap_err().code, "invalid_id", "{bad:?}");
     }
     assert!(!data.join("sessions").exists());
     let _ = std::fs::remove_dir_all(&data);
   }
 
-  /// Scenario: a branch has no session of its own (pi's fork creates it) and shares the root's working folder; force_new gives it an empty one.
+  /// Scenario: a stored pi_session outside `.pi/`/`_pi/` (the old flat `sessions/<id>.jsonl`, the workspace, another place) is refused, not trusted.
+  #[test]
+  fn refuses_a_stored_session_outside_the_context_folders() {
+    let data = data_dir("stored-outside");
+    let conn = open_in_memory().unwrap();
+    session_info(&conn, &data, "c1", false).unwrap();
+    let root = canon(&data.join("sessions"));
+    for bad in [root.join("c1.jsonl"), root.join("c1/workspace/x.jsonl"), root.join("c1/.pi/sub/x.jsonl"), data.join("outside.jsonl"), root.join("c1/.pi/../../x.jsonl")] {
+      sessions::set_pi_session(&conn, "c1", Some(&bad.display().to_string())).unwrap();
+      assert_eq!(session_info(&conn, &data, "c1", false).unwrap_err().code, "invalid_input", "{bad:?}");
+    }
+    let _ = std::fs::remove_dir_all(&data);
+  }
+
+  /// Scenario: a branch has no session of its own (pi's fork creates it) and shares the root's workspace; force_new gives it an empty file in the ROOT's `.pi/`.
   #[test]
   fn branch_defers_to_pi_fork_and_force_new_starts_empty() {
     let data = data_dir("branch");
@@ -271,7 +393,7 @@ mod tests {
     let info = session_info(&conn, &data, &branch, false).unwrap();
     assert_eq!(info.session_path, None);
     assert!(!info.created);
-    assert_eq!(info.cwd, root.cwd, "branches share the root's working folder");
+    assert_eq!(info.cwd, root.cwd, "branches share the root's workspace");
     let parent = info.parent.unwrap();
     assert_eq!((parent.id.as_str(), parent.fork_entry_id.as_deref(), parent.fork_ordinal), ("a", Some("e1"), 0));
     assert_eq!(parent.session_path, root.session_path);
@@ -279,29 +401,104 @@ mod tests {
     let fresh = session_info(&conn, &data, &branch, true).unwrap();
     assert!(fresh.created);
     assert_ne!(fresh.session_path, root.session_path);
+    assert_eq!(fresh.cwd, root.cwd);
+    let fresh_path = PathBuf::from(fresh.session_path.unwrap());
+    assert_eq!(fresh_path, canon(&data.join("sessions")).join(format!("a/.pi/{branch}.jsonl")));
     let _ = std::fs::remove_dir_all(&data);
   }
 
-  /// Scenario: binding a pi-created session replaces and deletes the old file, and refuses paths outside sessions/.
+  /// Scenario: a file pi wrote in `_pi/` is MOVED into the chat's `.pi/` (even if the name is taken), the final path is returned and stored, and the superseded file is removed.
   #[test]
-  fn set_session_validates_the_path_and_removes_the_superseded_file() {
-    let data = data_dir("set");
+  fn set_session_moves_a_staged_file_into_the_chat_context_folder() {
+    let data = data_dir("move");
     let conn = open_in_memory().unwrap();
     let first = session_info(&conn, &data, "c1", false).unwrap();
     let old = first.session_path.unwrap();
-    let new = data.join("sessions/forked.jsonl");
-    std::fs::write(&new, "{}\n").unwrap();
-    set_session(&conn, &data, "c1", &new.display().to_string()).unwrap();
+    let root = canon(&data.join("sessions"));
+    let staged = write_session(&root.join("_pi/forked.jsonl"));
+    // A file with the target name already exists: the move must pick another name, not overwrite it.
+    write_session(&root.join("c1/.pi/forked.jsonl"));
+
+    let final_path = set_session(&conn, &data, "c1", &staged.display().to_string()).unwrap();
+    let final_path = PathBuf::from(final_path);
+    assert!(!staged.exists(), "staging file moved away");
+    assert!(final_path.is_file());
+    assert_eq!(final_path.parent().unwrap(), root.join("c1/.pi"));
+    assert_ne!(final_path, root.join("c1/.pi/forked.jsonl"));
     assert!(!Path::new(&old).exists(), "the superseded file is removed");
     let stored = sessions::get_row(&conn, "c1").unwrap().unwrap().pi_session.unwrap();
-    assert_eq!(PathBuf::from(&stored), canon(&new));
+    assert_eq!(PathBuf::from(stored), final_path);
+    let _ = std::fs::remove_dir_all(&data);
+  }
 
-    let outside = data.join("outside.jsonl");
-    std::fs::write(&outside, "x").unwrap();
-    assert_eq!(set_session(&conn, &data, "c1", &outside.display().to_string()).unwrap_err().code, "invalid_input");
-    assert_eq!(set_session(&conn, &data, "c1", &data.join("sessions/missing.jsonl").display().to_string()).unwrap_err().code, "invalid_input");
-    assert_eq!(set_session(&conn, &data, "../x", &new.display().to_string()).unwrap_err().code, "invalid_id");
+  /// Scenario: a file pi already wrote in the chat's own `.pi/` is bound as is (no move) and the old one is removed.
+  #[test]
+  fn set_session_accepts_a_file_already_in_the_context_folder() {
+    let data = data_dir("in-place");
+    let conn = open_in_memory().unwrap();
+    let old = session_info(&conn, &data, "c1", false).unwrap().session_path.unwrap();
+    let new = write_session(&data.join("sessions/c1/.pi/forked.jsonl"));
+    let final_path = set_session(&conn, &data, "c1", &new.display().to_string()).unwrap();
+    assert_eq!(PathBuf::from(final_path), canon(&new));
+    assert!(!Path::new(&old).exists());
+    let _ = std::fs::remove_dir_all(&data);
+  }
+
+  /// Scenario: paths outside sessions/, in another chat's `.pi/`, in the workspace, missing files and unsafe ids are all refused and nothing is touched.
+  #[test]
+  fn set_session_refuses_paths_outside_this_chats_folders() {
+    let data = data_dir("refuse");
+    let conn = open_in_memory().unwrap();
+    session_info(&conn, &data, "c1", false).unwrap();
+    session_info(&conn, &data, "c2", false).unwrap();
+    let outside = write_session(&data.join("outside.jsonl"));
+    let other_chat = write_session(&data.join("sessions/c2/.pi/x.jsonl"));
+    let in_workspace = write_session(&data.join("sessions/c1/workspace/x.jsonl"));
+    let not_jsonl = write_session(&data.join("sessions/_pi/notes.txt"));
+    for bad in [&outside, &other_chat, &in_workspace, &not_jsonl, &data.join("sessions/_pi/missing.jsonl")] {
+      assert_eq!(set_session(&conn, &data, "c1", &bad.display().to_string()).unwrap_err().code, "invalid_input", "{bad:?}");
+    }
+    assert_eq!(set_session(&conn, &data, "../x", &outside.display().to_string()).unwrap_err().code, "invalid_id");
+    assert_eq!(set_session(&conn, &data, "ghost", &outside.display().to_string()).unwrap_err().code, "not_found");
+    assert!(outside.exists() && other_chat.exists() && in_workspace.exists() && not_jsonl.exists());
+    let _ = std::fs::remove_dir_all(&data);
+  }
+
+  /// Scenario: a symlink in staging that points outside sessions/ is refused (the check is on the canonical path) and its target is untouched.
+  #[cfg(unix)]
+  #[test]
+  fn set_session_refuses_a_staging_symlink_that_escapes() {
+    let data = data_dir("symlink");
+    let conn = open_in_memory().unwrap();
+    session_info(&conn, &data, "c1", false).unwrap();
+    let outside = write_session(&data.join("outside.jsonl"));
+    std::fs::create_dir_all(data.join("sessions/_pi")).unwrap();
+    let link = data.join("sessions/_pi/link.jsonl");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    assert_eq!(set_session(&conn, &data, "c1", &link.display().to_string()).unwrap_err().code, "invalid_input");
     assert!(outside.exists());
+    let _ = std::fs::remove_dir_all(&data);
+  }
+
+  /// Scenario: the superseded file is kept when another chat still uses it, and never deleted when it is not in a `.pi/`/`_pi/` folder.
+  #[test]
+  fn set_session_deletes_the_superseded_file_only_when_safe() {
+    let data = data_dir("superseded");
+    let conn = open_in_memory().unwrap();
+    let old = session_info(&conn, &data, "c1", false).unwrap().session_path.unwrap();
+    session_info(&conn, &data, "c2", false).unwrap();
+    // c2 (wrongly) shares c1's file: it must survive the rewind of c1.
+    sessions::set_pi_session(&conn, "c2", Some(&old)).unwrap();
+    let new = write_session(&data.join("sessions/c1/.pi/new1.jsonl"));
+    set_session(&conn, &data, "c1", &new.display().to_string()).unwrap();
+    assert!(Path::new(&old).exists(), "still used by c2");
+
+    // A stored path outside the context folders is never removed, even if it exists.
+    let outside = write_session(&data.join("outside.jsonl"));
+    sessions::set_pi_session(&conn, "c1", Some(&outside.display().to_string())).unwrap();
+    let newer = write_session(&data.join("sessions/c1/.pi/new2.jsonl"));
+    set_session(&conn, &data, "c1", &newer.display().to_string()).unwrap();
+    assert!(outside.exists(), "outside files are never deleted");
     let _ = std::fs::remove_dir_all(&data);
   }
 }
