@@ -88,7 +88,7 @@ pub fn debug_dir(data: &Path) -> PathBuf {
   sessions_root(data).join(DEBUG_DIR)
 }
 
-/// `<data>/sessions/<dir>`: folder of a root chat; `dir` is `conversations.files_dir` of the index.
+/// `<data>/sessions/<dir>`: folder of a root chat; `dir` is `conversations.session_dir` of the index.
 ///
 /// Fails with `invalid_id` when `dir` is empty, too long, has separators or dots, or is reserved.
 pub fn session_root(data: &Path, dir: &str) -> Result<PathBuf> {

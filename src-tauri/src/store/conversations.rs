@@ -46,9 +46,9 @@ pub fn ensure(conn: &Connection, id: &str) -> Result<()> {
     return Err(StoreError::new("invalid_id", format!("invalid conversation id: {id:?}")));
   }
   let stamp = now(conn)?;
-  // OR IGNORE: the row may exist already; `files_dir` of a root chat is its own id.
+  // OR IGNORE: the row may exist already; `session_dir` of a root chat is its own id.
   conn.execute(
-    "INSERT OR IGNORE INTO conversations (id, profile_slug, created_at, updated_at, files_dir) VALUES (?1, ?2, ?3, ?3, ?1)",
+    "INSERT OR IGNORE INTO conversations (id, profile_slug, created_at, updated_at, session_dir) VALUES (?1, ?2, ?3, ?3, ?1)",
     params![id, DEFAULT_PROFILE, stamp],
   )?;
   Ok(())
@@ -160,7 +160,7 @@ pub fn delete(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
        UNION ALL
        SELECT c.id, t.depth + 1 FROM conversations c JOIN tree t ON c.forked_from_id = t.id
      )
-     SELECT c.id, c.pi_session, c.files_dir FROM tree t JOIN conversations c ON c.id = t.id ORDER BY t.depth, c.rowid",
+     SELECT c.id, c.pi_session, c.session_dir FROM tree t JOIN conversations c ON c.id = t.id ORDER BY t.depth, c.rowid",
   )?;
   let rows = stmt
     .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?
@@ -178,7 +178,7 @@ pub fn delete(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
   // A chat folder is orphaned only if no surviving conversation shares it: deleting a branch keeps
   // the folder (its root still uses it), deleting a root removes it together with its branches.
   for dir in dirs {
-    let used: i64 = tx.query_row("SELECT count(*) FROM conversations WHERE files_dir = ?1", [&dir], |r| r.get(0))?;
+    let used: i64 = tx.query_row("SELECT count(*) FROM conversations WHERE session_dir = ?1", [&dir], |r| r.get(0))?;
     if used == 0 {
       outcome.orphan_dirs.push(dir);
     }

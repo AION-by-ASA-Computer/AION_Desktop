@@ -19,7 +19,7 @@ pub struct SessionRow {
   /// pi JSONL file of the chat, `None` until the first turn (root) or the first fork (branch).
   pub pi_session: Option<String>,
   /// Chat folder name under `sessions/` (the root's id; branches share their root's).
-  pub files_dir: String,
+  pub session_dir: String,
   pub forked_from_id: Option<String>,
   pub fork_seq: Option<i64>,
 }
@@ -38,8 +38,8 @@ pub struct UserMessage {
 /// Reads the session columns of a conversation; `None` when it does not exist.
 pub fn get_row(conn: &Connection, conversation_id: &str) -> Result<Option<SessionRow>> {
   Ok(conn
-    .query_row("SELECT pi_session, files_dir, forked_from_id, fork_seq FROM conversations WHERE id = ?1", [conversation_id], |r| {
-      Ok(SessionRow { pi_session: r.get(0)?, files_dir: r.get(1)?, forked_from_id: r.get(2)?, fork_seq: r.get(3)? })
+    .query_row("SELECT pi_session, session_dir, forked_from_id, fork_seq FROM conversations WHERE id = ?1", [conversation_id], |r| {
+      Ok(SessionRow { pi_session: r.get(0)?, session_dir: r.get(1)?, forked_from_id: r.get(2)?, fork_seq: r.get(3)? })
     })
     .optional()?)
 }

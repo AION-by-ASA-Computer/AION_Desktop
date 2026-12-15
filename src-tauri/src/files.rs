@@ -1,10 +1,10 @@
 //! Chat files on disk (Phase 6, T2): uploads, listings, reads and orphan cleanup.
 //!
-//! Every ROOT chat owns a folder `<app data>/sessions/<files_dir>/` (layout in [`crate::layout`],
+//! Every ROOT chat owns a folder `<app data>/sessions/<session_dir>/` (layout in [`crate::layout`],
 //! the only module that knows the paths): user uploads live under `uploads/<uuid>/<name>`, files
 //! written by the agent under `workspace/` (pi's cwd), and pi's own JSONL contexts under `.pi/`.
 //! Branches share the folder of their root chat, which is why the folder name comes from
-//! `conversations.files_dir` in the SQLite index and not from the conversation id.
+//! `conversations.session_dir` in the SQLite index and not from the conversation id.
 //!
 //! The UI reaches this module through the `files_*` Tauri commands (adapter: `ui/src/data/files.ts`
 //! port) and shows previews through the asset protocol. Listed paths are relative to the chat
@@ -111,17 +111,17 @@ pub fn sanitize_file_name(name: &str) -> String {
   if short.is_empty() { "file".to_string() } else { short.to_string() }
 }
 
-/// Reads `files_dir` of a conversation from the index.
+/// Reads `session_dir` of a conversation from the index.
 ///
 /// A chat that has no row yet (an upload before the first message) uses its own id, which is what
-/// a root chat gets as `files_dir` when `ensure` creates it later.
-fn lookup_files_dir(index: &IndexState, conversation_id: &str) -> Result<String> {
+/// a root chat gets as `session_dir` when `ensure` creates it later.
+fn lookup_session_dir(index: &IndexState, conversation_id: &str) -> Result<String> {
   if !is_safe_id(conversation_id) {
     return Err(StoreError::new("invalid_id", "invalid conversation id"));
   }
   index.with(|conn| {
     let dir: Option<String> = conn
-      .query_row("SELECT files_dir FROM conversations WHERE id = ?1", [conversation_id], |r| r.get(0))
+      .query_row("SELECT session_dir FROM conversations WHERE id = ?1", [conversation_id], |r| r.get(0))
       .map(Some)
       .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e) })?;
     Ok(dir.unwrap_or_else(|| conversation_id.to_string()))
@@ -136,15 +136,15 @@ fn lookup_files_dir(index: &IndexState, conversation_id: &str) -> Result<String>
 ///
 /// The upload id is validated like any id (it becomes a folder name). `create_new` refuses to
 /// overwrite or follow an existing file/symlink at the destination.
-fn store_upload(data: &Path, files_dir: &str, upload_id: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<AttachmentRef> {
+fn store_upload(data: &Path, session_dir: &str, upload_id: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<AttachmentRef> {
   if !is_safe_id(upload_id) {
     return Err(StoreError::new("invalid_id", "invalid upload id"));
   }
-  let root = layout::session_root(data, files_dir)?;
+  let root = layout::session_root(data, session_dir)?;
   let safe_name = sanitize_file_name(name);
   // Create level by level and verify each one BEFORE creating the next: `uploads` may be a
   // symlink pointing out, and creating `uploads/<id>` through it would already write outside.
-  let uploads = layout::uploads_dir(data, files_dir)?;
+  let uploads = layout::uploads_dir(data, session_dir)?;
   fs::create_dir_all(&uploads)?;
   let real_uploads = layout::resolve_inside(&root, &uploads)?;
   let target_dir = real_uploads.join(upload_id);
@@ -163,8 +163,8 @@ fn store_upload(data: &Path, files_dir: &str, upload_id: &str, name: &str, mime:
 ///
 /// Only paths under `uploads/` or `workspace/` are readable: anything else (notably `.pi/`, which
 /// holds pi's model context) is refused, as is a link whose target leaves that sub-folder.
-fn read_file(data: &Path, files_dir: &str, relative: &str) -> Result<Vec<u8>> {
-  let root = layout::session_root(data, files_dir)?;
+fn read_file(data: &Path, session_dir: &str, relative: &str) -> Result<Vec<u8>> {
+  let root = layout::session_root(data, session_dir)?;
   let rel = validate_relative(relative)?;
   // First component decides the area; allow-list instead of a deny-list so new folders stay private.
   let area = match rel.components().next() {
@@ -188,9 +188,9 @@ fn read_file(data: &Path, files_dir: &str, relative: &str) -> Result<Vec<u8>> {
 /// files (hidden entries skipped), empty = both. Unknown values give an empty list.
 ///
 /// Returned paths are relative to the chat folder and keep the `uploads/` / `workspace/` prefix.
-fn list_files(data: &Path, files_dir: &str, subdir: &str) -> Result<Vec<SessionFileRow>> {
-  let uploads = layout::uploads_dir(data, files_dir)?;
-  let workspace = layout::workspace_dir(data, files_dir)?;
+fn list_files(data: &Path, session_dir: &str, subdir: &str) -> Result<Vec<SessionFileRow>> {
+  let uploads = layout::uploads_dir(data, session_dir)?;
+  let workspace = layout::workspace_dir(data, session_dir)?;
   let want = subdir.trim_matches('/');
   let mut rows = Vec::new();
   if matches!(want, "uploads" | "") {
@@ -282,13 +282,53 @@ pub fn cleanup_at_startup(data_dir: &Path, index: &IndexState) {
     // On index errors answer "has a conversation" so nothing is deleted by mistake.
     index
       .with(|conn| {
-        let n: i64 = conn.query_row("SELECT count(*) FROM conversations WHERE files_dir = ?1 OR id = ?1", [dir], |r| r.get(0))?;
+        let n: i64 = conn.query_row("SELECT count(*) FROM conversations WHERE session_dir = ?1 OR id = ?1", [dir], |r| r.get(0))?;
         Ok(n > 0)
       })
       .unwrap_or(true)
   });
   if !removed.is_empty() {
     log::info!("removed {} orphan chat folder(s): {}", removed.len(), removed.join(", "));
+  }
+}
+
+/// One-off removal of the pre-`sessions/<dir>` layout, run right after the index was reset by
+/// migration v2 (see `IndexState::legacy_layout_reset`). The reset dropped every conversation row,
+/// so what the old layout left on disk can never be reached again:
+///
+/// - `<data>/files/`: the old uploads/agent files (a symlink there is unlinked, never followed);
+/// - flat `<data>/sessions/<id>.jsonl`: the old pi contexts. Only REGULAR `.jsonl` files directly
+///   in `sessions/` go: the chat folders, `_pi` and `_debug` and any symlink are never touched.
+///
+/// Nothing outside `data_dir` is ever deleted. Failures are only logged (the files are harmless
+/// leftovers). Known small window: a crash between the migration and this cleanup leaves the old
+/// files for good, because the next start no longer sees a migration; they only cost disk space.
+pub fn remove_legacy_layout(data_dir: &Path) {
+  let old_files = data_dir.join("files");
+  match fs::symlink_metadata(&old_files) {
+    Ok(meta) if meta.file_type().is_symlink() => {
+      if let Err(e) = fs::remove_file(&old_files) {
+        log::warn!("cannot unlink legacy {}: {e}", old_files.display());
+      }
+    }
+    Ok(meta) if meta.is_dir() => {
+      if let Err(e) = fs::remove_dir_all(&old_files) {
+        log::warn!("cannot remove legacy {}: {e}", old_files.display());
+      }
+    }
+    _ => {}
+  }
+
+  let Ok(entries) = fs::read_dir(layout::sessions_root(data_dir)) else { return };
+  for entry in entries.flatten() {
+    let path = entry.path();
+    let is_legacy_context = path.extension().is_some_and(|e| e == "jsonl")
+      && fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file());
+    if is_legacy_context {
+      if let Err(e) = fs::remove_file(&path) {
+        log::warn!("cannot remove legacy context {}: {e}", path.display());
+      }
+    }
   }
 }
 
@@ -340,23 +380,23 @@ pub async fn files_upload(app: AppHandle, index: State<'_, IndexState>, request:
   let name = percent_decode(&header(&request, "x-file-name"));
   let mime = header(&request, "x-file-mime");
   let upload_id = Some(header(&request, "x-upload-id")).filter(|s| !s.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-  let files_dir = lookup_files_dir(&index, &conversation_id)?;
+  let session_dir = lookup_session_dir(&index, &conversation_id)?;
   let mime = if mime.is_empty() { guess_mime(&name) } else { mime };
-  store_upload(&data_dir(&app)?, &files_dir, &upload_id, &name, &mime, bytes)
+  store_upload(&data_dir(&app)?, &session_dir, &upload_id, &name, &mime, bytes)
 }
 
 /// Lists files of a chat: `uploads`, `workspace` or empty (both). See [`list_files`].
 #[tauri::command]
 pub async fn files_list(app: AppHandle, index: State<'_, IndexState>, conversation_id: String, subdir: Option<String>) -> Result<Vec<SessionFileRow>> {
-  let files_dir = lookup_files_dir(&index, &conversation_id)?;
-  list_files(&data_dir(&app)?, &files_dir, subdir.as_deref().unwrap_or(""))
+  let session_dir = lookup_session_dir(&index, &conversation_id)?;
+  list_files(&data_dir(&app)?, &session_dir, subdir.as_deref().unwrap_or(""))
 }
 
 /// Returns the bytes of one file of the chat (binary IPC response, no JSON/base64 overhead).
 #[tauri::command]
 pub async fn files_read(app: AppHandle, index: State<'_, IndexState>, conversation_id: String, relative_path: String) -> Result<Response> {
-  let files_dir = lookup_files_dir(&index, &conversation_id)?;
-  Ok(Response::new(read_file(&data_dir(&app)?, &files_dir, &relative_path)?))
+  let session_dir = lookup_session_dir(&index, &conversation_id)?;
+  Ok(Response::new(read_file(&data_dir(&app)?, &session_dir, &relative_path)?))
 }
 
 /// App data folder, so the UI can build `convertFileSrc(<data>/sessions/<dir>/<rel>)` URLs.
@@ -525,20 +565,20 @@ mod tests {
     let _ = fs::remove_dir_all(&r);
   }
 
-  /// Scenario: the files_dir lookup uses the index (branches share the root folder) and falls back
+  /// Scenario: the session_dir lookup uses the index (branches share the root folder) and falls back
   /// to the id for a chat without a row yet.
   #[test]
-  fn files_dir_comes_from_the_index() {
+  fn session_dir_comes_from_the_index() {
     let state = IndexState::open(Path::new(":memory:"));
     state
       .with(|c| {
-        c.execute("INSERT INTO conversations (id, profile_slug, created_at, updated_at, files_dir) VALUES ('branch', 'p', 't', 't', 'root')", [])?;
+        c.execute("INSERT INTO conversations (id, profile_slug, created_at, updated_at, session_dir) VALUES ('branch', 'p', 't', 't', 'root')", [])?;
         Ok(())
       })
       .unwrap();
-    assert_eq!(lookup_files_dir(&state, "branch").unwrap(), "root");
-    assert_eq!(lookup_files_dir(&state, "fresh").unwrap(), "fresh");
-    assert!(lookup_files_dir(&state, "../x").is_err());
+    assert_eq!(lookup_session_dir(&state, "branch").unwrap(), "root");
+    assert_eq!(lookup_session_dir(&state, "fresh").unwrap(), "fresh");
+    assert!(lookup_session_dir(&state, "../x").is_err());
   }
 
   /// Scenario: header names are percent-decoded, bad escapes are left alone.
@@ -547,5 +587,53 @@ mod tests {
     assert_eq!(percent_decode("caff%C3%A8.txt"), "caffè.txt");
     assert_eq!(percent_decode("100%"), "100%");
     assert_eq!(percent_decode("a%zzb"), "a%zzb");
+  }
+
+  /// Scenario: the legacy cleanup removes the old `files/` folder and flat `sessions/*.jsonl`, but
+  /// leaves chat folders, `_pi`, `_debug`, non-jsonl files and symlinks (and their targets) alone.
+  #[test]
+  fn remove_legacy_layout_only_touches_old_artifacts() {
+    let data = root("legacy");
+    fs::create_dir_all(data.join("files/old/uploads")).unwrap();
+    fs::write(data.join("files/old/uploads/a.txt"), "x").unwrap();
+    let sessions = data.join("sessions");
+    for d in ["chat1/.pi", "_pi", "_debug"] {
+      fs::create_dir_all(sessions.join(d)).unwrap();
+    }
+    fs::write(sessions.join("chat1/.pi/chat1.jsonl"), "keep").unwrap();
+    fs::write(sessions.join("_pi/staged.jsonl"), "keep").unwrap();
+    fs::write(sessions.join("old-chat.jsonl"), "drop").unwrap();
+    fs::write(sessions.join("notes.txt"), "keep").unwrap();
+    // A symlinked .jsonl pointing outside the sessions folder must be left alone.
+    let outside = root("legacy-outside");
+    fs::write(outside.join("target.jsonl"), "keep").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.join("target.jsonl"), sessions.join("link.jsonl")).unwrap();
+
+    remove_legacy_layout(&data);
+
+    assert!(!data.join("files").exists());
+    assert!(!sessions.join("old-chat.jsonl").exists());
+    assert!(sessions.join("chat1/.pi/chat1.jsonl").exists());
+    assert!(sessions.join("_pi/staged.jsonl").exists());
+    assert!(sessions.join("notes.txt").exists());
+    assert!(outside.join("target.jsonl").exists());
+    #[cfg(unix)]
+    assert!(fs::symlink_metadata(sessions.join("link.jsonl")).is_ok());
+  }
+
+  /// Scenario: a symlink named `files` is unlinked without deleting what it points to.
+  #[cfg(unix)]
+  #[test]
+  fn remove_legacy_layout_unlinks_a_files_symlink() {
+    let data = root("legacy-symlink");
+    let outside = root("legacy-symlink-target");
+    fs::write(outside.join("keep.txt"), "x").unwrap();
+    std::os::unix::fs::symlink(&outside, data.join("files")).unwrap();
+
+    remove_legacy_layout(&data);
+
+    assert!(fs::symlink_metadata(data.join("files")).is_err());
+    assert!(outside.join("keep.txt").exists());
   }
 }

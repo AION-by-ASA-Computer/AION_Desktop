@@ -85,7 +85,14 @@ pub fn is_safe_id(id: &str) -> bool {
 ///
 /// WAL keeps readers from blocking the single writer; foreign keys are off by default in SQLite
 /// and the cascades of the schema depend on them.
+#[cfg(test)]
 pub fn open(path: &Path) -> Result<Connection> {
+  open_reporting(path).map(|(conn, _)| conn)
+}
+
+/// Like [`open`], also returning the schema version the file had before migrating (0 for a new
+/// file), so the caller can tell that a migration with file system side effects just ran.
+fn open_reporting(path: &Path) -> Result<(Connection, i64)> {
   let conn = Connection::open(path)?;
   conn.pragma_update(None, "journal_mode", "WAL")?;
   prepare(conn)
@@ -94,14 +101,15 @@ pub fn open(path: &Path) -> Result<Connection> {
 /// In-memory database with the same schema, for tests.
 #[cfg(test)]
 pub fn open_in_memory() -> Result<Connection> {
-  prepare(Connection::open_in_memory()?)
+  prepare(Connection::open_in_memory()?).map(|(conn, _)| conn)
 }
 
-/// Shared setup of [`open`] and [`open_in_memory`].
-fn prepare(conn: Connection) -> Result<Connection> {
+/// Shared setup of [`open_reporting`] and [`open_in_memory`]: returns the connection and the
+/// schema version it had before the migrations ran.
+fn prepare(conn: Connection) -> Result<(Connection, i64)> {
   conn.pragma_update(None, "foreign_keys", true)?;
-  schema::migrate(&conn)?;
-  Ok(conn)
+  let from = schema::migrate(&conn)?;
+  Ok((conn, from))
 }
 
 /// Managed Tauri state: the open database, or the reason it could not be opened.
@@ -110,16 +118,29 @@ fn prepare(conn: Connection) -> Result<Connection> {
 /// command, so the UI can show it instead of the window failing to appear.
 pub struct IndexState {
   slot: std::result::Result<Mutex<Connection>, String>,
+  /// The index was opened from a schema older than [`schema::SESSION_LAYOUT_VERSION`] (or was new)
+  /// and has just been reset: the old `files/` folder and flat `sessions/*.jsonl` are now orphans.
+  /// True only for the run that performed the migration, so the cleanup happens once.
+  legacy_layout: bool,
 }
 
 impl IndexState {
   /// Opens `<app data>/index.db`. Called once from the Tauri `setup` hook.
   pub fn open(path: &Path) -> Self {
-    let slot = open(path).map(Mutex::new).map_err(|e| e.message);
+    let (slot, legacy_layout) = match open_reporting(path) {
+      Ok((conn, from)) => (Ok(Mutex::new(conn)), from < schema::SESSION_LAYOUT_VERSION),
+      Err(e) => (Err(e.message), false),
+    };
     if let Err(err) = &slot {
       log::error!("cannot open the conversation index {}: {err}", path.display());
     }
-    Self { slot }
+    Self { slot, legacy_layout }
+  }
+
+  /// True when this run migrated the index to the `sessions/<dir>` layout, i.e. the old `files/`
+  /// folder and flat `sessions/*.jsonl` must be removed (see `files::remove_legacy_layout`).
+  pub fn legacy_layout_reset(&self) -> bool {
+    self.legacy_layout
   }
 
   /// Runs `f` with exclusive access to the connection.

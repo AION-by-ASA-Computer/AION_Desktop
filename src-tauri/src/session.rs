@@ -6,8 +6,8 @@
 //! never pick paths by itself. Paths come from [`crate::layout`]:
 //!
 //! ```text
-//! <app data>/sessions/<files_dir>/workspace/          cwd of the chat (header of the JSONL)
-//! <app data>/sessions/<files_dir>/.pi/<chat id>.jsonl  context of one chat (root or branch)
+//! <app data>/sessions/<session_dir>/workspace/          cwd of the chat (header of the JSONL)
+//! <app data>/sessions/<session_dir>/.pi/<chat id>.jsonl  context of one chat (root or branch)
 //! <app data>/sessions/_pi/                             staging for files pi creates itself
 //! ```
 //!
@@ -49,7 +49,7 @@ pub struct SessionInfo {
   /// File to `switch_session` to. `None` for a branch that has no session yet: pi's `fork`
   /// creates it from the parent's session (see `parent`).
   pub session_path: Option<String>,
-  /// Working folder of the chat (`sessions/<files_dir>/workspace`, canonical), also the `cwd` of the header.
+  /// Working folder of the chat (`sessions/<session_dir>/workspace`, canonical), also the `cwd` of the header.
   pub cwd: String,
   /// The file was created by this call (new chat, or a stored file that had disappeared).
   pub created: bool,
@@ -112,12 +112,12 @@ fn write_header(path: &Path, cwd: &Path, stamp: &str) -> Result<()> {
 }
 
 /// Creates a fresh header-only session for `conversation_id` in the `.pi/` folder of the root
-/// chat `files_dir` and returns its canonical path. The name is `<id>.jsonl`, with a random
+/// chat `session_dir` and returns its canonical path. The name is `<id>.jsonl`, with a random
 /// suffix when that file is taken.
-fn create_session_file(data_dir: &Path, files_dir: &str, conversation_id: &str, cwd: &Path, stamp: &str) -> Result<PathBuf> {
+fn create_session_file(data_dir: &Path, session_dir: &str, conversation_id: &str, cwd: &Path, stamp: &str) -> Result<PathBuf> {
   // `context_file` validates the chat id (the folder id was validated by the caller's `workspace_dir`).
-  layout::context_file(data_dir, files_dir, conversation_id)?;
-  let ctx_dir = layout::context_dir(data_dir, files_dir)?;
+  layout::context_file(data_dir, session_dir, conversation_id)?;
+  let ctx_dir = layout::context_dir(data_dir, session_dir)?;
   std::fs::create_dir_all(&ctx_dir)?;
   let path = unique_jsonl(&ctx_dir, conversation_id);
   write_header(&path, cwd, stamp)?;
@@ -127,8 +127,8 @@ fn create_session_file(data_dir: &Path, files_dir: &str, conversation_id: &str, 
 /// Resolves the session of a conversation, creating the file when a root chat has none.
 ///
 /// - Known `pi_session`: returned as is (re-created as a header-only file if it vanished).
-/// - Root chat (or `force_new`) without session: creates `sessions/<files_dir>/workspace/` and
-///   `sessions/<files_dir>/.pi/<id>.jsonl`, and binds it to the chat.
+/// - Root chat (or `force_new`) without session: creates `sessions/<session_dir>/workspace/` and
+///   `sessions/<session_dir>/.pi/<id>.jsonl`, and binds it to the chat.
 /// - Branch without session: nothing is created; `session_path` is `None` and `parent` says where
 ///   it forks from. The adapter then calls pi's `fork` and binds the result with [`set_session`].
 ///
@@ -140,7 +140,7 @@ pub fn session_info(conn: &Connection, data_dir: &Path, conversation_id: &str, f
   conversations::ensure(conn, conversation_id)?;
   let row = sessions::get_row(conn, conversation_id)?.ok_or_else(|| StoreError::new("not_found", "conversation vanished"))?;
   // Validates the folder name (and refuses the reserved `_pi` / `_debug`) before anything is created.
-  let workspace = layout::workspace_dir(data_dir, &row.files_dir)?;
+  let workspace = layout::workspace_dir(data_dir, &row.session_dir)?;
   std::fs::create_dir_all(&workspace)?;
   let cwd = canon(&workspace);
   // Created up front so `canon` resolves it: stored paths are canonical, so the containment check must be too.
@@ -179,7 +179,7 @@ pub fn session_info(conn: &Connection, data_dir: &Path, conversation_id: &str, f
     return Ok(respond(None, false, parent));
   }
 
-  let path = create_session_file(data_dir, &row.files_dir, conversation_id, &cwd, &stamp)?;
+  let path = create_session_file(data_dir, &row.session_dir, conversation_id, &cwd, &stamp)?;
   sessions::set_pi_session(conn, conversation_id, Some(&path.display().to_string()))?;
   Ok(respond(Some(path), true, None))
 }
@@ -213,11 +213,11 @@ pub fn set_session(conn: &Connection, data_dir: &Path, conversation_id: &str, pa
   }
   let row = sessions::get_row(conn, conversation_id)?.ok_or_else(|| StoreError::new("not_found", format!("unknown conversation {conversation_id}")))?;
   // Validates the chat folder name; the canonical locations are rebuilt below from the canonical root.
-  layout::context_dir(data_dir, &row.files_dir)?;
+  layout::context_dir(data_dir, &row.session_dir)?;
   let sessions_dir = layout::sessions_root(data_dir);
   std::fs::create_dir_all(&sessions_dir)?;
   let sessions_root = canon(&sessions_dir);
-  let own_context = sessions_root.join(&row.files_dir).join(layout::CONTEXT_DIR);
+  let own_context = sessions_root.join(&row.session_dir).join(layout::CONTEXT_DIR);
   let staging = sessions_root.join(layout::STAGING_DIR);
 
   let canonical = std::fs::canonicalize(path).map_err(|_| StoreError::new("invalid_input", "pi session file does not exist"))?;

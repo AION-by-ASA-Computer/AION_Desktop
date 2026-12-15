@@ -3,7 +3,7 @@
 //! Role: Rust port of `fork` and `branchInfo` of `ui/src/data/adapters/store/memory.ts`. A branch
 //! is a conversation with `forked_from_id`, `root_id` and `fork_seq`: it holds a copy of the
 //! messages before the edited one, then the edited message. Branches share the root's working
-//! folder (`files_dir`), because pi's `fork` keeps the source session's cwd
+//! folder (`session_dir`), because pi's `fork` keeps the source session's cwd
 //! (docs/piano-fase-6-storage.md, "Decisioni di progetto").
 //! Called by: [`super::conversations::history`] (navigator data) and [`super::commands`] (fork).
 
@@ -80,7 +80,7 @@ pub fn fork(conn: &Connection, conversation_id: &str, source_message_id: &str, n
   let tx = conn.unchecked_transaction()?;
   let source = tx
     .query_row(
-      "SELECT title, profile_slug, metadata, folder_id, root_id, files_dir FROM conversations WHERE id = ?1",
+      "SELECT title, profile_slug, metadata, folder_id, root_id, session_dir FROM conversations WHERE id = ?1",
       [conversation_id],
       |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?)),
     )
@@ -92,7 +92,7 @@ pub fn fork(conn: &Connection, conversation_id: &str, source_message_id: &str, n
       |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
     )
     .optional()?;
-  let (Some((title, profile, metadata, folder, root, files_dir)), Some((at_seq, role, body))) = (source, at) else {
+  let (Some((title, profile, metadata, folder, root, session_dir)), Some((at_seq, role, body))) = (source, at) else {
     return Err(StoreError::new("not_found", format!("cannot fork {conversation_id}: message {source_message_id} not found")));
   };
 
@@ -101,9 +101,9 @@ pub fn fork(conn: &Connection, conversation_id: &str, source_message_id: &str, n
   let stamp = now(&tx)?;
   let root_id = root.unwrap_or_else(|| conversation_id.to_string());
   tx.execute(
-    "INSERT INTO conversations (id, title, profile_slug, metadata, folder_id, created_at, updated_at, forked_from_id, root_id, fork_seq, files_dir)
+    "INSERT INTO conversations (id, title, profile_slug, metadata, folder_id, created_at, updated_at, forked_from_id, root_id, fork_seq, session_dir)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
-    params![branch_id, title, profile, metadata, folder, stamp, conversation_id, root_id, at_seq, files_dir],
+    params![branch_id, title, profile, metadata, folder, stamp, conversation_id, root_id, at_seq, session_dir],
   )?;
   // Everything before the edited message is shared history; `pi_entry_id` is deliberately not copied.
   tx.execute(
@@ -151,7 +151,7 @@ mod tests {
     assert_ne!(msgs[2]["id"], "m3");
     assert!(msgs[2]["timeline"].is_null());
     // The branch shares the root's working folder.
-    let dir: String = conn.query_row("SELECT files_dir FROM conversations WHERE id = ?1", [branch], |r| r.get(0)).unwrap();
+    let dir: String = conn.query_row("SELECT session_dir FROM conversations WHERE id = ?1", [branch], |r| r.get(0)).unwrap();
     assert_eq!(dir, "a");
   }
 

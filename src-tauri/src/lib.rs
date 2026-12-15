@@ -39,6 +39,11 @@ pub fn run() {
       std::fs::create_dir_all(&data_dir)?;
       app.manage(store::IndexState::open(&data_dir.join("index.db")));
 
+      // The index was just reset to the per-chat layout: delete what the old layout left behind.
+      if app.state::<store::IndexState>().legacy_layout_reset() {
+        files::remove_legacy_layout(&data_dir);
+      }
+
       // Drop chat folders whose chat was never created (uploads in an unsent chat) after 24 h.
       files::cleanup_at_startup(&data_dir, &app.state::<store::IndexState>());
       Ok(())
