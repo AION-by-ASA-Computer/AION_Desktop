@@ -7,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   MAX_IMAGE_BYTES,
   STORAGE_KEYS,
+  MAX_TEXT_BYTES,
   isAttachableImage,
+  isAttachableText,
+  isUnreadableDocument,
   parseEffort,
   rememberComposerSettings,
   resolveComposerSettings,
@@ -60,5 +63,35 @@ describe('isAttachableImage', () => {
     expect(isAttachableImage({ type: 'image/png', size: 10 })).toBe(true)
     expect(isAttachableImage({ type: 'application/pdf', size: 10 })).toBe(false)
     expect(isAttachableImage({ type: 'image/png', size: MAX_IMAGE_BYTES + 1 })).toBe(false)
+  })
+})
+
+describe('isAttachableText', () => {
+  const f = (name: string, type: string, size = 10) => ({ name, type, size })
+
+  /** Scenario: text mimes, json and code extensions (even with a wrong/empty mime) are accepted. */
+  it('accepts text, json and code files', () => {
+    expect(isAttachableText(f('a.txt', 'text/plain'))).toBe(true)
+    expect(isAttachableText(f('a.json', 'application/json'))).toBe(true)
+    expect(isAttachableText(f('README.md', ''))).toBe(true)
+    // Browsers report `.ts` as MPEG transport stream.
+    expect(isAttachableText(f('main.ts', 'video/mp2t'))).toBe(true)
+    expect(isAttachableText(f('data.CSV', ''))).toBe(true)
+  })
+
+  /** Scenario: binaries, unknown types and oversized files are refused. */
+  it('rejects binaries, unknown types and files over the cap', () => {
+    expect(isAttachableText(f('a.zip', 'application/zip'))).toBe(false)
+    expect(isAttachableText(f('noext', ''))).toBe(false)
+    expect(isAttachableText(f('big.txt', 'text/plain', MAX_TEXT_BYTES + 1))).toBe(false)
+  })
+
+  /** Scenario: PDF/Office are never text, and are flagged for their dedicated message. */
+  it('flags PDF and Office documents as unreadable', () => {
+    expect(isUnreadableDocument(f('a.pdf', 'application/pdf'))).toBe(true)
+    expect(isUnreadableDocument(f('a.docx', ''))).toBe(true)
+    expect(isUnreadableDocument(f('a', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'))).toBe(true)
+    expect(isUnreadableDocument(f('a.md', 'text/markdown'))).toBe(false)
+    expect(isAttachableText(f('a.pdf', 'text/plain'))).toBe(false)
   })
 })

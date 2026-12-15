@@ -87,6 +87,20 @@ function base64ToBytes(b64: string): Uint8Array | null {
   }
 }
 
+/**
+ * Prompt sent to pi: the user's text plus the relative paths of the attached files pi cannot take
+ * inline (everything but images). pi's cwd is the chat folder (`session.rs` writes it in the
+ * session header), and uploads live in `<cwd>/uploads/<uuid>/<name>`, so the stored relative path
+ * is directly valid for pi's `read` tool. Paths are quoted because names may contain spaces.
+ * The stored user message keeps the original text: the chips come from `attachments`.
+ */
+export function promptWithAttachments(prompt: string, attachments: RunTurnInput['attachments']): string {
+  const files = (attachments ?? []).filter((a) => !a.mime?.toLowerCase().startsWith('image/'))
+  if (files.length === 0) return prompt
+  const list = files.map((a) => `- "${a.relative_path}"`).join('\n')
+  return `${prompt}\n\nAttached files (read them with the read tool):\n${list}`
+}
+
 /** Create the `chat` port on top of pi. One instance per app (it owns the single-turn lock). */
 export function createPiChat(deps: PiChatDeps): ChatPort {
   const { client, conversations, models, files, session } = deps
@@ -253,7 +267,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
           await applyRuntimeSettings(input)
           const data = await client.request<{ disposition?: string }>({
             type: 'prompt',
-            message: input.prompt,
+            message: promptWithAttachments(input.prompt, input.attachments),
             // pi's inline attachments are images only (see `RunTurnInput.images`).
             ...(input.images?.length ? { images: input.images.map((i) => ({ type: 'image', ...i })) } : {}),
           })

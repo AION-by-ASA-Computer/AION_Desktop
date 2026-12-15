@@ -51,7 +51,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
 
   const convo = useConversation(conversationId)
   const { settings, update: updateSettings } = useComposerSettings(conversationId, convo.conversation, convo.loading)
-  const attachments = useComposerAttachments()
+  const attachments = useComposerAttachments(conversationId, files)
   const [models, setModels] = useState<ModelOption[]>([])
   const [modelsLoading, setModelsLoading] = useState(true)
   const [profiles, setProfiles] = useState<ProfileRow[]>([])

@@ -188,6 +188,27 @@ describe('attachments and images', () => {
     expect(history[0].attachments).toEqual(attachments)
   })
 
+  /**
+   * Scenario: a text file attachment is cited in the prompt sent to pi (path relative to the chat
+   * folder, quoted) while the stored user message keeps the original text and the chip.
+   */
+  it('cites non-image attachments in the pi prompt but stores the original text', async () => {
+    const { pi, store, chat } = setup({ script: helloTurn })
+    const attachments = [
+      { relative_path: 'uploads/u1/my notes.md', original_name: 'my notes.md', mime: 'text/markdown' },
+      { relative_path: 'uploads/u2/a.png', original_name: 'a.png', mime: 'image/png' },
+    ]
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'summarize', attachments }))
+    const prompt = pi.sent.find((c) => c.type === 'prompt') as unknown as { message: string }
+    expect(prompt.message).toContain('summarize')
+    expect(prompt.message).toContain('- "uploads/u1/my notes.md"')
+    // Images travel inline, so they are not listed for `read`.
+    expect(prompt.message).not.toContain('a.png')
+    const history = await store.conversations.history('c1')
+    expect(history[0].content).toBe('summarize')
+    expect(history[0].attachments).toEqual(attachments)
+  })
+
   /** Scenario: a text-only turn sends no `images` key at all. */
   it('omits images when there are none', async () => {
     const { pi, chat } = setup({ script: helloTurn })

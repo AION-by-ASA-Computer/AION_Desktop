@@ -105,7 +105,55 @@ export function rememberComposerSettings(next: Partial<ComposerSettings>): void 
 /** Largest image the composer accepts (it travels base64 through the pi pipe). */
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
-/** Whether a file can be attached: pi takes images inline, nothing else without a workspace adapter. */
+/** Whether an image can be attached: pi takes images inline (base64) and stores them as chat uploads too. */
 export function isAttachableImage(file: { type: string; size: number }): boolean {
   return /^image\/(png|jpe?g|gif|webp)$/i.test(file.type) && file.size <= MAX_IMAGE_BYTES
+}
+
+/**
+ * Largest text/code file the composer accepts. Text is not sent inline: it is saved in the chat
+ * folder and the agent reads it with pi's `read` tool, which pages through big files. 1 MB is
+ * already ~250k tokens, more than most context windows, so a bigger file would only waste a turn
+ * (and a wider IPC upload) without ever being read in full.
+ */
+export const MAX_TEXT_BYTES = 1024 * 1024
+
+/** Extensions read as text even when the browser reports no mime or a wrong one (`.ts` → `video/mp2t`). */
+const TEXT_EXTENSIONS = new Set([
+  'txt', 'text', 'md', 'markdown', 'mdx', 'rst', 'csv', 'tsv', 'log', 'json', 'jsonl', 'yaml', 'yml', 'toml',
+  'ini', 'cfg', 'conf', 'env', 'xml', 'html', 'htm', 'css', 'scss', 'sass', 'less', 'svg', 'sql', 'sh', 'bash',
+  'zsh', 'ps1', 'bat', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'rb', 'rs', 'go', 'java', 'kt', 'swift',
+  'c', 'h', 'cpp', 'hpp', 'cc', 'cs', 'php', 'lua', 'r', 'pl', 'scala', 'dart', 'vue', 'svelte', 'tex', 'diff',
+  'patch', 'gitignore', 'dockerfile', 'makefile',
+])
+
+/** PDF and Office extensions: binary formats `read` cannot open until `aion-extract` exists. */
+const UNREADABLE_EXTENSIONS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf'])
+
+/** Lowercase extension of a file name (`''` when none; `Makefile` style names count as the extension). */
+function extensionOf(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? name
+  const dot = base.lastIndexOf('.')
+  return (dot >= 0 ? base.slice(dot + 1) : base).toLowerCase()
+}
+
+/**
+ * Whether a file is a PDF or Office document. They get their own "not readable yet" message
+ * because the user expects them to work; they will be accepted once `aion-extract` converts them.
+ */
+export function isUnreadableDocument(file: { name: string; type: string }): boolean {
+  return (
+    UNREADABLE_EXTENSIONS.has(extensionOf(file.name)) ||
+    /^application\/(pdf|msword|rtf|vnd\.(ms-|openxmlformats-|oasis\.opendocument))/i.test(file.type)
+  )
+}
+
+/** Whether a file can be attached as text for the agent's `read` tool (mime or extension, size capped). */
+export function isAttachableText(file: { name: string; type: string; size: number }): boolean {
+  if (file.size > MAX_TEXT_BYTES || isUnreadableDocument(file)) return false
+  return (
+    /^text\//i.test(file.type) ||
+    /^application\/(json|[\w.+-]*\+json|xml|[\w.+-]*\+xml|x-yaml|yaml|toml|sql|x-sh)$/i.test(file.type) ||
+    TEXT_EXTENSIONS.has(extensionOf(file.name))
+  )
 }

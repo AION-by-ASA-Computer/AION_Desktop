@@ -22,8 +22,9 @@ export interface RunTurnInput {
   attachments?: AttachmentRef[]
   /**
    * Image bytes sent to the model with the prompt (pi's `images`, base64 without the data-URL
-   * prefix). pi accepts nothing but images inline; other file types need a workspace files adapter
-   * that does not exist yet, so the composer only offers images.
+   * prefix). pi accepts nothing but images inline; the other attachments (text/code) are already
+   * stored in the chat folder and the adapter cites their paths in the prompt for pi's `read`.
+   * `images[i]` pairs with `attachments[i]` for the leading image entries (images come first).
    */
   images?: { data: string; mimeType: string }[]
   /** Model slug (`provider/modelId`); omitted or `"__default__"` keeps the runtime's current model. */

@@ -1122,7 +1122,9 @@
       "error_generic": "Non è stato possibile inviare la risposta. Riprova."
     },
     "attach": {
-      "images_only": "Per ora si possono allegare solo immagini (PNG, JPEG, GIF o WebP, fino a 8 MB)."
+      "unsupported": "Tipo di file non supportato. Puoi allegare immagini (PNG, JPEG, GIF o WebP, fino a 8 MB) e file di testo o codice (fino a 1 MB).",
+      "not_readable": "PDF e documenti Office non sono ancora leggibili dall'agente: allega un file di testo o esporta il contenuto in testo.",
+      "upload_failed": "Impossibile salvare il file nella cartella della chat. Riprova."
     }
   },
   "login": {

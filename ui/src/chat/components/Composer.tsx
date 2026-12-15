@@ -118,6 +118,16 @@ function Choice({
   )
 }
 
+/**
+ * File picker filter: images pi takes inline plus the text/code types the agent reads from the
+ * chat folder. The authoritative check is `partitionAttachable` (pickers and drops differ).
+ */
+const ACCEPT_ATTR = [
+  'image/png,image/jpeg,image/gif,image/webp',
+  'text/*,application/json',
+  '.md,.markdown,.csv,.tsv,.log,.yaml,.yml,.toml,.xml,.sql,.sh,.js,.jsx,.ts,.tsx,.py,.rs,.go,.java,.c,.h,.cpp,.cs,.rb,.php',
+].join(',')
+
 const TOOLS_VIEW_LABELS: { mode: ToolsViewMode; label: string; desc?: string }[] = [
   { mode: 'compact', label: 'chat.tools.compact', desc: 'chat.tools.compact_desc' },
   { mode: 'partial', label: 'chat.tools.partial' },
@@ -378,7 +388,9 @@ export function Composer({
               item.status === 'done'
                 ? t('chat.upload.done')
                 : item.status === 'error'
-                  ? t('chat.upload.failed')
+                  ? item.error === 'upload'
+                    ? t('chat.attach.upload_failed')
+                    : t('chat.upload.failed')
                   : t('chat.upload.uploading', { progress: item.progress })
             return (
               <span
@@ -419,9 +431,14 @@ export function Composer({
           })}
         </div>
       ) : null}
-      {attachments.rejectedCount > 0 ? (
+      {attachments.rejected.unsupported > 0 ? (
         <p role="status" className="mb-3 text-xs text-muted-foreground">
-          {t('chat.attach.images_only')}
+          {t('chat.attach.unsupported')}
+        </p>
+      ) : null}
+      {attachments.rejected.notReadable > 0 ? (
+        <p role="status" className="mb-3 text-xs text-muted-foreground">
+          {t('chat.attach.not_readable')}
         </p>
       ) : null}
 
@@ -438,7 +455,7 @@ export function Composer({
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/png,image/jpeg,image/gif,image/webp"
+          accept={ACCEPT_ATTR}
           className="hidden"
           onChange={(e) => {
             attachments.add(Array.from(e.target.files || []))
