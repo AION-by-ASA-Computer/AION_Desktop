@@ -21,6 +21,10 @@ export default defineConfig({
     apply: 'serve',
   },
   plugins: [tailwindcss(), react()],
+  // The copied `domain/sse/reducer.ts` reads a Next.js build-time flag through `process.env`, which
+  // does not exist in a browser/WebView. Pin it ("0": the legacy <plan> text parser is off; pi has
+  // no Plan mode) instead of editing the copied file.
+  define: { 'process.env.NEXT_PUBLIC_AION_PLAN_TEXT_PARSER': JSON.stringify('0') },
   resolve: {
     // One React copy only.
     dedupe: ['react', 'react-dom'],

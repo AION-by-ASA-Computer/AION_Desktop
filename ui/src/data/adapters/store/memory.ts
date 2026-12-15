@@ -135,7 +135,8 @@ export function createMemoryStore(newId: () => string = () => crypto.randomUUID(
     const messageAt = (c: StoredConversation) => c.messages[seq - 1]?.id ?? ''
     return {
       total: variants.length,
-      current_index: current,
+      // 1-based position: the ported BranchNavigator prints it as is ("1 / 2"), like the web backend.
+      current_index: current + 1,
       prev_branch_conversation_id: current > 0 ? variants[current - 1].id : null,
       next_branch_conversation_id: current < variants.length - 1 ? variants[current + 1].id : null,
       variants: variants.map((v, index) => ({ conversation_id: v.id, message_id: messageAt(v), index })),

@@ -119,6 +119,37 @@ describe('full turn', () => {
   })
 })
 
+describe('attachments and images', () => {
+  /**
+   * Scenario: image attachments travel in the pi `prompt` request as `images` (type 'image'), and the
+   * stored user message keeps the chips so a reopened chat still shows them.
+   */
+  it('forwards images to pi and persists the attachment chips', async () => {
+    const { pi, store, chat } = setup({ script: helloTurn })
+    const attachments = [{ relative_path: 'inline/1/a.png', original_name: 'a.png', mime: 'image/png' }]
+    await drain(
+      chat.runTurn({
+        conversationId: 'c1',
+        prompt: 'look',
+        attachments,
+        images: [{ data: 'QUJD', mimeType: 'image/png' }],
+      }),
+    )
+    const prompt = pi.sent.find((c) => c.type === 'prompt') as unknown as { images?: unknown[] }
+    expect(prompt.images).toEqual([{ type: 'image', data: 'QUJD', mimeType: 'image/png' }])
+    const history = await store.conversations.history('c1')
+    expect(history[0].attachments).toEqual(attachments)
+  })
+
+  /** Scenario: a text-only turn sends no `images` key at all. */
+  it('omits images when there are none', async () => {
+    const { pi, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'plain' }))
+    const prompt = pi.sent.find((c) => c.type === 'prompt') as unknown as Record<string, unknown>
+    expect('images' in prompt).toBe(false)
+  })
+})
+
 describe('failure and edge paths', () => {
   /** Scenario: a second turn is requested while one is running; it is refused, not queued. */
   it('refuses a concurrent turn with a busy error', async () => {

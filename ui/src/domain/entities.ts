@@ -51,6 +51,7 @@ export interface MessageBranchVariant {
 /** Branch navigator data of a message that exists in several versions. */
 export interface MessageBranchInfo {
   total: number
+  /** 1-based position of this version (shown as "current_index / total"). */
   current_index: number
   prev_branch_conversation_id: string | null
   next_branch_conversation_id: string | null
@@ -101,6 +102,8 @@ export interface ChatHistoryMessage {
   archived?: boolean
   archived_reason?: string | null
   branches?: MessageBranchInfo
+  /** Files attached to a user message (chips under the bubble). */
+  attachments?: AttachmentRef[]
 }
 
 /** A message to store: `seq` and (optionally) `created_at` are assigned by the store. */

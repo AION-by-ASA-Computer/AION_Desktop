@@ -89,8 +89,8 @@ describe('fork and branches', () => {
     const original = await store.conversations.history('root')
     const branch = await store.conversations.history(res.conversation_id)
     expect(original[0].branches).toBeUndefined()
-    expect(original[2].branches).toMatchObject({ total: 2, current_index: 0, next_branch_conversation_id: res.conversation_id })
-    expect(branch[2].branches).toMatchObject({ total: 2, current_index: 1, prev_branch_conversation_id: 'root' })
+    expect(original[2].branches).toMatchObject({ total: 2, current_index: 1, next_branch_conversation_id: res.conversation_id })
+    expect(branch[2].branches).toMatchObject({ total: 2, current_index: 2, prev_branch_conversation_id: 'root' })
   })
 
   /** Scenario: deleting the root removes its branches too and reports every removed id. */

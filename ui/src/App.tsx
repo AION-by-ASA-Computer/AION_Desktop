@@ -2,18 +2,19 @@
  * Root component: composition root of the data ports, the app frame and the route table.
  *
  * Routes: `/` redirects to a fresh `/c/<uuid>` (a new, empty conversation); `/c/:id` is the chat
- * (placeholder until Phase 4); `/models`, `/settings`, `/settings/providers` and `/debug` are the
+ * (`ChatView`); `/models`, `/settings`, `/settings/providers` and `/debug` are the
  * desktop screens. Everything renders inside `MainShell` so the conversation sidebar is always
  * there. Unknown paths fall back to a new chat, like the web app.
  */
 import { useEffect } from 'react'
 import { DataProvider } from '@/data/DataProvider'
 import { MainShell } from '@/shell/MainShell'
-import ChatPlaceholder from '@/screens/ChatPlaceholder'
+import { ChatView } from '@/chat/ChatView'
 import Models from '@/screens/Models'
 import PiDebug from '@/screens/PiDebug'
 import ProviderKeys from '@/screens/ProviderKeys'
 import Settings from '@/screens/Settings'
+import { useConversationIdFromPath } from '@/shell/use-conversation-threads'
 import { usePathname, useRouter } from '@/router'
 import { randomUUID } from '@/lib/uuid'
 
@@ -26,10 +27,16 @@ function RedirectToNewChat() {
   return null
 }
 
+/** The chat of the id in the URL; `key` remounts it per chat so no state leaks between chats. */
+function ChatRoute() {
+  const id = useConversationIdFromPath()
+  return id ? <ChatView key={id} conversationId={id} /> : null
+}
+
 /** Pick the screen for a pathname. */
 function Routes() {
   const pathname = usePathname()
-  if (pathname.startsWith('/c/')) return <ChatPlaceholder />
+  if (pathname.startsWith('/c/')) return <ChatRoute />
   if (pathname === '/settings/providers') return <ProviderKeys />
   if (pathname === '/settings') return <Settings />
   if (pathname === '/models') return <Models />

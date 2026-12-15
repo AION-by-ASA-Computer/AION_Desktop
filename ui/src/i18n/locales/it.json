@@ -1158,6 +1158,9 @@
       "error_expired": "La richiesta è scaduta. Chiedi di nuovo all'agente.",
       "error_answered": "Hai già risposto a questa richiesta.",
       "error_generic": "Non è stato possibile inviare la risposta. Riprova."
+    },
+    "attach": {
+      "images_only": "Per ora si possono allegare solo immagini (PNG, JPEG, GIF o WebP, fino a 8 MB)."
     }
   },
   "login": {

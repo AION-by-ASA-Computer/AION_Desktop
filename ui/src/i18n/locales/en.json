@@ -1158,6 +1158,9 @@
       "error_expired": "The request expired. Ask the agent again.",
       "error_answered": "You already answered this request.",
       "error_generic": "Your answer could not be sent. Try again."
+    },
+    "attach": {
+      "images_only": "Only images can be attached for now (PNG, JPEG, GIF or WebP, up to 8 MB)."
     }
   },
   "login": {

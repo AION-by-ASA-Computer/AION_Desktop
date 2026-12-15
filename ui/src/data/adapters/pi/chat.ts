@@ -175,7 +175,12 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
 
       void (async () => {
         emit({ type: 'turn_started', user_message_id: userMessageId, assistant_message_id: assistantMessageId })
-        void conversations.upsertMessage(conversationId, { id: userMessageId, role: 'user', content: input.prompt })
+        void conversations.upsertMessage(conversationId, {
+          id: userMessageId,
+          role: 'user',
+          content: input.prompt,
+          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        })
         try {
           // pi holds one session: start a fresh one when the user moved to another conversation.
           if (piConversationId !== conversationId) {
@@ -183,7 +188,12 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
             piConversationId = conversationId
           }
           await applyRuntimeSettings(input)
-          const data = await client.request<{ disposition?: string }>({ type: 'prompt', message: input.prompt })
+          const data = await client.request<{ disposition?: string }>({
+            type: 'prompt',
+            message: input.prompt,
+            // pi's inline attachments are images only (see `RunTurnInput.images`).
+            ...(input.images?.length ? { images: input.images.map((i) => ({ type: 'image', ...i })) } : {}),
+          })
           // "handled": an extension consumed the prompt, so no run starts and no agent_settled comes.
           if (data?.disposition === 'handled') {
             emit({ type: 'final' })

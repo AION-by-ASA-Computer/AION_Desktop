@@ -1,0 +1,259 @@
+/**
+ * The chat screen of the desktop app (`/c/:id`): transcript, live turn and composer.
+ *
+ * Role: replaces the vendor `ChatWorkspace` (6.6k lines) with a view that talks ONLY to the data
+ * ports. It wires `useConversation` (stored transcript), `useChatTurn` (turn lifecycle through the
+ * module-level turn store), the composer (settings, attachments, models, agents) and the message
+ * actions (edit → branch, regenerate, rating). Header and dock: the shell's default header already
+ * shows the title / rename / dock toggle, so this view does not call `setHeader`; the right dock is
+ * Phase 5 and nothing is rendered there (the shell exposes `setDock*`).
+ *
+ * Desktop limits worth knowing: attachments are images only (pi `prompt.images`); editing a message
+ * re-sends only the new text (original image bytes are not stored); regenerate deletes the last
+ * exchange from the stored transcript, but pi's own session keeps it in the model context.
+ * Used by: `App` (route `/c/:id`, mounted with `key={id}` so each chat starts from clean state).
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+
+import { ChatDragDrop } from '@/chat/components/ChatDragDrop'
+import { ChatEmptyState } from '@/chat/components/ChatEmptyState'
+import { Composer } from '@/chat/components/Composer'
+import { MessageList } from '@/chat/components/MessageList'
+import type { ChatMessage } from '@/chat/lib/chat-message'
+import { thinkingLevelFor } from '@/chat/lib/composer-settings'
+import { useChatTurn } from '@/chat/useChatTurn'
+import { useComposerAttachments, type ComposerAttachments } from '@/chat/useComposerAttachments'
+import { useComposerSettings } from '@/chat/useComposerSettings'
+import { useConversation } from '@/chat/useConversation'
+import { buildFeed } from '@/chat/lib/build-feed'
+import { getTurnMeta } from '@/chat/turn-store'
+import { useData } from '@/data/data-context'
+import type { ModelOption, ProfileRow } from '@/domain/entities'
+import { useT } from '@/i18n/use-t'
+import { toggleMessageRating, type MessageRating } from '@/lib/message-feedback'
+import { cn } from '@/lib/cn'
+import { useRouter } from '@/router'
+import { useShellActions } from '@/shell/shell-context'
+
+/** Delay before the sidebar is refreshed after a send: the adapter stores the chat a moment later. */
+const SIDEBAR_REFRESH_DELAY_MS = 400
+
+/** The chat screen for `conversationId`. */
+export function ChatView({ conversationId }: { conversationId: string }) {
+  const t = useT()
+  const router = useRouter()
+  const { conversations, models: modelsPort, profiles: profilesPort, identity } = useData()
+  const { refreshThreads } = useShellActions()
+
+  const convo = useConversation(conversationId)
+  const { settings, update: updateSettings } = useComposerSettings(conversationId, convo.conversation, convo.loading)
+  const attachments = useComposerAttachments()
+  const [models, setModels] = useState<ModelOption[]>([])
+  const [modelsLoading, setModelsLoading] = useState(true)
+  const [profiles, setProfiles] = useState<ProfileRow[]>([])
+  const [editingId, setEditingId] = useState<string | null>(null)
+  // Bumped on every send / chat open to force the list to jump to the newest message.
+  const [scrollKey, setScrollKey] = useState(0)
+
+  // Models and agents are loaded once per mounted chat; both degrade to "nothing to choose".
+  useEffect(() => {
+    let cancelled = false
+    void modelsPort
+      .list()
+      .then((list) => !cancelled && setModels(list))
+      .catch(() => {})
+      .finally(() => !cancelled && setModelsLoading(false))
+    void profilesPort
+      .list()
+      .then((list) => !cancelled && setProfiles(list))
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [modelsPort, profilesPort])
+
+  // Once a turn settles, re-read the stored transcript (the adapter persisted both messages).
+  const turnApi = useChatTurn(conversationId, async (turn) => {
+    await convo.reload({ expectMessageId: turn.assistantMessageId })
+    refreshThreads()
+  })
+  const { turn, streaming, send, stop } = turnApi
+
+  const feed = useMemo(() => buildFeed(convo.messages, turn, getTurnMeta), [convo.messages, turn])
+
+  /** Start a turn with the current model / thinking settings. */
+  const startTurn = useCallback(
+    (
+      prompt: string,
+      extra: { userMessageId?: string; attachments?: ReturnType<ComposerAttachments['forTurn']> } = {},
+      targetConversationId?: string,
+    ) => {
+      void send(
+        {
+          prompt,
+          attachments: extra.attachments?.attachments,
+          images: extra.attachments?.images,
+          model: settings.model ?? undefined,
+          thinking: thinkingLevelFor(settings.thinkingEnabled, settings.effort),
+          userMessageId: extra.userMessageId,
+        },
+        targetConversationId,
+      )
+      // The conversation row appears when the adapter stores the first message.
+      window.setTimeout(refreshThreads, SIDEBAR_REFRESH_DELAY_MS)
+    },
+    [send, settings, refreshThreads],
+  )
+
+  const handleSend = useCallback(
+    (text: string) => {
+      const prompt = text.trim()
+      if (!prompt || streaming) return
+      const forTurn = attachments.forTurn()
+      attachments.clear()
+      setScrollKey((k) => k + 1)
+      startTurn(prompt, { attachments: forTurn })
+    },
+    [attachments, startTurn, streaming],
+  )
+
+  /**
+   * Edit a user message = branch: fork the chat before it with the new text, open the branch and
+   * run the turn there. The adapter's user upsert is idempotent on `forkRes.message_id`.
+   */
+  const handleSaveEdit = useCallback(
+    async (messageId: string, text: string) => {
+      const newText = text.trim()
+      setEditingId(null)
+      if (!newText || streaming) return
+      const idx = convo.messages.findIndex((m) => m.id === messageId)
+      // Optimistic: the old branch visibly ends before the edited message while the fork is made.
+      if (idx >= 0) convo.setMessages((prev) => prev.slice(0, idx))
+      try {
+        const res = await conversations.fork(conversationId, messageId, newText)
+        // Start the turn first so the new view mounts with the live record already in the store.
+        startTurn(newText, { userMessageId: res.message_id }, res.conversation_id)
+        router.push(`/c/${res.conversation_id}`)
+        refreshThreads()
+      } catch {
+        // Fork failed: restore the stored transcript.
+        void convo.reload()
+      }
+    },
+    [conversations, conversationId, convo, refreshThreads, router, startTurn, streaming],
+  )
+
+  /** Regenerate the last answer: drop the last exchange from the transcript and ask again. */
+  const handleRegenerate = useCallback(async () => {
+    if (streaming) return
+    const list = convo.messages
+    let lastUser = -1
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (list[i]!.role === 'user') {
+        lastUser = i
+        break
+      }
+    }
+    if (lastUser < 0) return
+    const prompt = list[lastUser]!.content
+    const doomed = list.slice(lastUser)
+    convo.setMessages((prev) => prev.slice(0, lastUser))
+    try {
+      // Assistant first, so a failure in between never leaves an answer without its question.
+      for (const m of [...doomed].reverse()) await conversations.deleteMessage(conversationId, m.id)
+    } catch {
+      void convo.reload()
+      return
+    }
+    setScrollKey((k) => k + 1)
+    startTurn(prompt)
+  }, [conversations, conversationId, convo, startTurn, streaming])
+
+  const handleRate = useCallback(
+    (messageId: string, rating: MessageRating | null) => {
+      // `toggleMessageRating` stores the new state in localStorage; mirror it in the list.
+      const next = rating === null ? null : toggleMessageRating(messageId, rating)
+      convo.setMessages((prev) => prev.map((m: ChatMessage) => (m.id === messageId ? { ...m, rating: next } : m)))
+    },
+    [convo],
+  )
+
+  const profileSlug = convo.conversation?.profile_slug ?? profiles[0]?.slug ?? 'aion_std'
+  const handleProfileChange = useCallback(
+    (slug: string) => void conversations.setProfile(conversationId, slug).catch(() => {}),
+    [conversations, conversationId],
+  )
+
+  const showEmptyState = !convo.loading && !convo.error && feed.messages.length === 0 && !feed.live
+  const composer = (
+    <Composer
+      streaming={streaming}
+      settings={settings}
+      onSettingsChange={updateSettings}
+      models={models}
+      modelsLoading={modelsLoading}
+      profiles={profiles}
+      profileSlug={profileSlug}
+      onProfileChange={handleProfileChange}
+      contextBudget={turn?.state.contextBudget ?? null}
+      attachments={attachments}
+      onSend={handleSend}
+      onStop={() => void stop()}
+    />
+  )
+  const activeProfile = profiles.find((p) => (p.slug ?? p.name) === profileSlug)
+
+  return (
+    <ChatDragDrop onFilesDropped={attachments.add}>
+      <div
+        id="chat-pane"
+        className={cn(
+          'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden transition-colors duration-500',
+          showEmptyState &&
+            'bg-[radial-gradient(ellipse_80%_60%_at_50%_38%,color-mix(in_srgb,var(--color-rose-600)_12%,transparent),color-mix(in_srgb,var(--color-rose-800)_4%,transparent)_45%,transparent_75%)] dark:bg-[radial-gradient(ellipse_80%_60%_at_50%_38%,color-mix(in_srgb,var(--color-rose-600)_18%,transparent),color-mix(in_srgb,var(--color-rose-800)_6%,transparent)_48%,transparent_80%)]',
+        )}
+      >
+        {showEmptyState ? (
+          <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 animate-in flex-col items-center justify-center px-4 py-8 duration-300 fade-in-0 sm:py-12">
+            <div className="flex w-full -translate-y-4 flex-col items-center gap-6 sm:-translate-y-8 sm:gap-8">
+              <ChatEmptyState
+                profileName={activeProfile?.name}
+                userDisplayName={identity.currentUser().display_name}
+              />
+              <div className="w-full">{composer}</div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {convo.error ? (
+              <div
+                role="alert"
+                className="mx-auto mt-4 w-full max-w-3xl rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              >
+                {t('chat.history_load_error')}
+              </div>
+            ) : null}
+            <MessageList
+              conversationId={conversationId}
+              messages={feed.messages}
+              turn={feed.live}
+              streaming={streaming}
+              toolsView={settings.toolsView}
+              editingMessageId={editingId}
+              scrollKey={scrollKey}
+              onStartEdit={(m) => setEditingId(m.id)}
+              onCancelEdit={() => setEditingId(null)}
+              onSaveEdit={(id, text) => void handleSaveEdit(id, text)}
+              onNavigateBranch={(id) => router.push(`/c/${id}`)}
+              onRate={handleRate}
+              onRegenerate={() => void handleRegenerate()}
+            />
+            <div className="relative z-20 min-w-0 shrink-0 bg-transparent p-3 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4 sm:pb-6">
+              <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col items-center">{composer}</div>
+            </div>
+          </div>
+        )}
+      </div>
+    </ChatDragDrop>
+  )
+}

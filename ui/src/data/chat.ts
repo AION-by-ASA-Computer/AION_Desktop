@@ -18,8 +18,14 @@ export interface RunTurnInput {
   /** Ids chosen by the UI so its optimistic messages match the stored ones (generated if omitted). */
   userMessageId?: string
   assistantMessageId?: string
-  /** Files attached to this turn. */
+  /** Files attached to this turn (stored on the user message and shown as chips). */
   attachments?: AttachmentRef[]
+  /**
+   * Image bytes sent to the model with the prompt (pi's `images`, base64 without the data-URL
+   * prefix). pi accepts nothing but images inline; other file types need a workspace files adapter
+   * that does not exist yet, so the composer only offers images.
+   */
+  images?: { data: string; mimeType: string }[]
   /** Model slug (`provider/modelId`); omitted or `"__default__"` keeps the runtime's current model. */
   model?: string
   /** Reasoning level for this turn; omitted keeps the runtime's current level. */
