@@ -109,21 +109,29 @@ pub fn check(
           if plan.placement == Placement::Unified { "unified" } else { "ram" },
         )
       }
-      Placement::Gpu => {
-        // Free VRAM when the driver says it, else assume the full budget is free.
-        let free =
-          (live.vram_free_bytes.unwrap_or(live.vram_total_bytes.unwrap_or(0)) + reclaimable) as f64;
-        (level_for(need, free), free, "vram")
-      }
-      Placement::Hybrid => {
-        // Both pools must hold their share; the worse of the two decides.
-        let vram_free =
-          (live.vram_free_bytes.unwrap_or(live.vram_total_bytes.unwrap_or(0)) + reclaimable) as f64;
-        let ram_free = (live.ram_available_bytes) as f64;
-        let on_gpu = level_for(need * plan.gpu_share, vram_free);
-        let on_cpu = level_for(need * (1.0 - plan.gpu_share), ram_free);
-        let worst = [on_gpu, on_cpu].into_iter().max_by_key(|l| *l as u8).unwrap_or(Level::Ok);
-        (worst, vram_free, "vram")
+      Placement::Gpu | Placement::Hybrid => {
+        // Discrete GPU: llama.cpp's own memory fit (we pass no `-ngl`) puts in VRAM what is free
+        // right now and spills the rest to system RAM. So the check mirrors that instead of the
+        // idle-time plan: on Windows the desktop and other apps always hold some VRAM, and
+        // demanding the plan's GPU share from the FREE VRAM would flag nearly every model.
+        //
+        // VRAM readings missing (driver tool did not answer this time): assume the budget the plan
+        // was made with, never 0 (that would turn a transient read failure into "insufficient").
+        let vram_free = (live
+          .vram_free_bytes
+          .or(live.vram_total_bytes)
+          .unwrap_or((need * plan.gpu_share) as u64)
+          + reclaimable) as f64;
+        let ram_free = (live.ram_available_bytes + reclaimable) as f64;
+        // Keep 10% of the free VRAM as headroom for the driver and the display.
+        let gpu_part = need.min(vram_free * 0.90);
+        let cpu_part = need - gpu_part;
+        if cpu_part <= 0.0 {
+          (level_for(need, vram_free), vram_free, "vram")
+        } else {
+          // Whatever does not fit in VRAM must fit in the free system RAM.
+          (level_for(cpu_part, ram_free), ram_free, "ram")
+        }
       }
     };
     (level, Some(plan), free as u64, pool)
@@ -232,5 +240,36 @@ mod tests {
     let r = check(&hw, &live(8), m, m.quant("Q4_K_M").unwrap(), 32_768, 0);
     assert_eq!(r.level, Level::Insufficient);
     assert!(r.placement.is_none());
+  }
+
+  /// A discrete GPU whose VRAM is partly used by the desktop must not make a small model
+  /// "insufficient": what does not fit in free VRAM goes to system RAM.
+  #[test]
+  fn discrete_gpu_with_busy_vram_spills_to_ram() {
+    let mut hw = mac(16);
+    hw.gpus = vec![Gpu {
+      name: "RTX".into(),
+      backend: Backend::Cuda,
+      unified: false,
+      vram_total_bytes: Some(6 * G),
+      vram_free_bytes: Some(6 * G),
+      bandwidth_gbps: None,
+      bandwidth_approx: false,
+    }];
+    let c = Catalog::embedded();
+    let m = c.model("qwen3-8b").unwrap();
+    let q = m.quant("Q4_K_M").unwrap();
+    // Only 3 GiB of VRAM free (the desktop holds the rest), plenty of RAM.
+    let busy = LiveResources {
+      ram_total_bytes: 16 * G,
+      ram_available_bytes: 10 * G,
+      vram_total_bytes: Some(6 * G),
+      vram_free_bytes: Some(3 * G),
+      engine_rss_bytes: None,
+    };
+    assert_ne!(check(&hw, &busy, m, q, 16_384, 0).level, Level::Insufficient);
+    // The driver tool failed this time: no VRAM reading must not mean "no VRAM".
+    let unknown = LiveResources { ram_total_bytes: 16 * G, ram_available_bytes: 10 * G, ..Default::default() };
+    assert_ne!(check(&hw, &unknown, m, q, 16_384, 0).level, Level::Insufficient);
   }
 }
