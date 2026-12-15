@@ -3,8 +3,9 @@
  * provider keys screen.
  *
  * Role: first version of the Models section of docs/architettura.md ("Modelli LLM"). It only
- * lists what pi reports (`get_available_models`, i.e. the providers whose key is configured);
- * key verification, local models and downloads arrive in later phases. Rendered by `App` at
+ * lists what pi reports (`get_available_models`, i.e. the providers whose key is configured),
+ * followed by the local-models section (hardware, recommended catalog, downloads: `LocalModels`);
+ * key verification and starting llama-server arrive in later phases. Rendered by `App` at
  * `/models`, inside `DesktopMainShell` so the conversation sidebar stays visible.
  */
 import { useEffect, useState } from 'react'
@@ -13,6 +14,7 @@ import Link from 'next/link'
 import { SecondaryPageLayout } from '@/components/layout/SecondaryPageLayout'
 import { piClient } from '../backend/pi/client'
 import { useDesktopT } from '../i18n/desktop'
+import LocalModels from './LocalModels'
 
 /** The parts of pi's model object this screen reads (same shape as in `local/routes.ts`). */
 interface PiModel {
@@ -101,6 +103,10 @@ export default function Models() {
             ))}
           </div>
         )}
+
+        {/* Local models: hardware, recommendations and downloads (own loading/error states). */}
+        <h2 className="mb-3 mt-8 text-base font-semibold">{t('desktop.models.local.title')}</h2>
+        <LocalModels />
       </SecondaryPageLayout>
     </div>
   )

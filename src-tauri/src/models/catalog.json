@@ -1,0 +1,444 @@
+{
+  "schema": 1,
+  "models": [
+    {
+      "id": "qwen3-30b-a3b-instruct-2507",
+      "name": "Qwen3 30B-A3B Instruct 2507",
+      "developer": "Alibaba (Qwen)",
+      "license": {
+        "id": "apache-2.0",
+        "requires_acceptance": false
+      },
+      "total_params_b": 30.5,
+      "active_params_b": 3.3,
+      "capabilities": [
+        "tools"
+      ],
+      "tool_tested": false,
+      "editorial_rank": 72,
+      "source": {
+        "repo": "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF",
+        "revision": "eea7b2be5805a5f151f8847ede8e5f9a9284bf77"
+      },
+      "arch": {
+        "layers": 48,
+        "kv_heads": 4,
+        "head_dim": 128,
+        "max_context": 262144
+      },
+      "quants": [
+        {
+          "id": "Q3_K_M",
+          "bits": 3,
+          "file": "Qwen3-30B-A3B-Instruct-2507-Q3_K_M.gguf",
+          "size_bytes": 14711847328,
+          "sha256": "e145c9d2f5d11c9583eb099aa75100b7ab943e77d5240c9a2cd936f81c89ef43"
+        },
+        {
+          "id": "Q4_K_M",
+          "bits": 4,
+          "file": "Qwen3-30B-A3B-Instruct-2507-Q4_K_M.gguf",
+          "size_bytes": 18556686752,
+          "sha256": "6c997b8af17debdfb01d890214400ccbab00db6acc0ba8da5de1cc906c4774d0"
+        },
+        {
+          "id": "Q5_K_M",
+          "bits": 5,
+          "file": "Qwen3-30B-A3B-Instruct-2507-Q5_K_M.gguf",
+          "size_bytes": 21725581728,
+          "sha256": "74cf6e525344a184e59f8dbd1d18e59587f1a03eaff66f6b1fbd0ee3a53a3d68"
+        },
+        {
+          "id": "Q6_K",
+          "bits": 6,
+          "file": "Qwen3-30B-A3B-Instruct-2507-Q6_K.gguf",
+          "size_bytes": 25092532640,
+          "sha256": "b1a3ed3bc584d58d25253c408cbbf894f974dffa2df74e016469289e686ef701"
+        },
+        {
+          "id": "Q8_0",
+          "bits": 8,
+          "file": "Qwen3-30B-A3B-Instruct-2507-Q8_0.gguf",
+          "size_bytes": 32483932576,
+          "sha256": "47514861adaa7ae7f32818fe54595c7cbed2753417ba78df53054fcf7b9dcd88"
+        }
+      ]
+    },
+    {
+      "id": "qwen3-14b",
+      "name": "Qwen3 14B",
+      "developer": "Alibaba (Qwen)",
+      "license": {
+        "id": "apache-2.0",
+        "requires_acceptance": false
+      },
+      "total_params_b": 14.8,
+      "active_params_b": 14.8,
+      "capabilities": [
+        "tools",
+        "reasoning"
+      ],
+      "tool_tested": false,
+      "editorial_rank": 66,
+      "source": {
+        "repo": "unsloth/Qwen3-14B-GGUF",
+        "revision": "a04a82c4739b3ef5fa6da7d10261db2c67dd1985"
+      },
+      "arch": {
+        "layers": 40,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "max_context": 40960
+      },
+      "quants": [
+        {
+          "id": "Q3_K_M",
+          "bits": 3,
+          "file": "Qwen3-14B-Q3_K_M.gguf",
+          "size_bytes": 7321313664,
+          "sha256": "9694f1db203d5a18bea6f19a36be01b2d2c79bf9b7f8df553a4cc5cff870b47e"
+        },
+        {
+          "id": "Q4_K_M",
+          "bits": 4,
+          "file": "Qwen3-14B-Q4_K_M.gguf",
+          "size_bytes": 9001753984,
+          "sha256": "5eaa0870bd81ed3b58a630a271234cfa604e43ffb3a19cd68e54a80dd9d52a66"
+        },
+        {
+          "id": "Q5_K_M",
+          "bits": 5,
+          "file": "Qwen3-14B-Q5_K_M.gguf",
+          "size_bytes": 10514570624,
+          "sha256": "305309039ea44df963c01f66d65e949f8eebca238554916df437f02295a3a413"
+        },
+        {
+          "id": "Q6_K",
+          "bits": 6,
+          "file": "Qwen3-14B-Q6_K.gguf",
+          "size_bytes": 12121938304,
+          "sha256": "c34d749069d5f19b998498ce84884975c551529548fa6a56b883345d166289c2"
+        },
+        {
+          "id": "Q8_0",
+          "bits": 8,
+          "file": "Qwen3-14B-Q8_0.gguf",
+          "size_bytes": 15698534784,
+          "sha256": "90224247d4a8076c0a689e833910f4291bce05dec81f472ebcba321607168ea1"
+        }
+      ]
+    },
+    {
+      "id": "gemma-3-12b-it",
+      "name": "Gemma 3 12B Instruct",
+      "developer": "Google",
+      "license": {
+        "id": "gemma",
+        "requires_acceptance": true
+      },
+      "total_params_b": 12.2,
+      "active_params_b": 12.2,
+      "capabilities": [],
+      "tool_tested": false,
+      "editorial_rank": 58,
+      "source": {
+        "repo": "unsloth/gemma-3-12b-it-GGUF",
+        "revision": "d15e4c7dc21dc55d56bf8549db57a71ad8a2a35d"
+      },
+      "arch": {
+        "layers": 48,
+        "kv_heads": 8,
+        "head_dim": 256,
+        "max_context": 131072
+      },
+      "quants": [
+        {
+          "id": "Q3_K_M",
+          "bits": 3,
+          "file": "gemma-3-12b-it-Q3_K_M.gguf",
+          "size_bytes": 6008818016,
+          "sha256": "d8ab409bfc66b1d48ed7d651cc1a8c56fcc9b347d03aa0ee833f5654b576a885"
+        },
+        {
+          "id": "Q4_K_M",
+          "bits": 4,
+          "file": "gemma-3-12b-it-Q4_K_M.gguf",
+          "size_bytes": 7300778336,
+          "sha256": "15b8fd9d8672cd4240c178c217ca781409291f34e353d2e913b29c7602ceb3ff"
+        },
+        {
+          "id": "Q5_K_M",
+          "bits": 5,
+          "file": "gemma-3-12b-it-Q5_K_M.gguf",
+          "size_bytes": 8445036896,
+          "sha256": "ea6d227c4983534b4661a0ada08328c21afa07c1e3c316fb55c172776cc808b3"
+        },
+        {
+          "id": "Q6_K",
+          "bits": 6,
+          "file": "gemma-3-12b-it-Q6_K.gguf",
+          "size_bytes": 9660811616,
+          "sha256": "5a99903816f50b6b7d63fe96e1ed51d6e03c795051e99146719f3e066a863069"
+        },
+        {
+          "id": "Q8_0",
+          "bits": 8,
+          "file": "gemma-3-12b-it-Q8_0.gguf",
+          "size_bytes": 12510212576,
+          "sha256": "a774cd9c6f289a6159f4a3f92a7ebca887e15073f92016d53c3593cb440a5982"
+        }
+      ]
+    },
+    {
+      "id": "qwen3-8b",
+      "name": "Qwen3 8B",
+      "developer": "Alibaba (Qwen)",
+      "license": {
+        "id": "apache-2.0",
+        "requires_acceptance": false
+      },
+      "total_params_b": 8.2,
+      "active_params_b": 8.2,
+      "capabilities": [
+        "tools",
+        "reasoning"
+      ],
+      "tool_tested": false,
+      "editorial_rank": 58,
+      "source": {
+        "repo": "unsloth/Qwen3-8B-GGUF",
+        "revision": "a6adef130ffb23ddaf1a62fec9dced968c9bc482"
+      },
+      "arch": {
+        "layers": 36,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "max_context": 40960
+      },
+      "quants": [
+        {
+          "id": "Q3_K_M",
+          "bits": 3,
+          "file": "Qwen3-8B-Q3_K_M.gguf",
+          "size_bytes": 4124161856,
+          "sha256": "4924cf38a3b3c4b27ead5ccb93e27027f9418738506ac50a24a70dfe8581a007"
+        },
+        {
+          "id": "Q4_K_M",
+          "bits": 4,
+          "file": "Qwen3-8B-Q4_K_M.gguf",
+          "size_bytes": 5027784512,
+          "sha256": "120307ba529eb2439d6c430d94104dabd578497bc7bfe7e322b5d9933b449bd4"
+        },
+        {
+          "id": "Q5_K_M",
+          "bits": 5,
+          "file": "Qwen3-8B-Q5_K_M.gguf",
+          "size_bytes": 5851113280,
+          "sha256": "159c694b93271e4edc1dc2a305b10cf981032c8f3035a7da00973312f0331504"
+        },
+        {
+          "id": "Q6_K",
+          "bits": 6,
+          "file": "Qwen3-8B-Q6_K.gguf",
+          "size_bytes": 6725900096,
+          "sha256": "0eaec718fdeab0f429dfa0ec481c090388811f5e63785ddb582292f4ef3c3827"
+        },
+        {
+          "id": "Q8_0",
+          "bits": 8,
+          "file": "Qwen3-8B-Q8_0.gguf",
+          "size_bytes": 8709519168,
+          "sha256": "0cfbf745760f07a76ddeb358dd025a27f2e11d1ca9c9a4169a373d52990fe86e"
+        }
+      ]
+    },
+    {
+      "id": "qwen3-4b-instruct-2507",
+      "name": "Qwen3 4B Instruct 2507",
+      "developer": "Alibaba (Qwen)",
+      "license": {
+        "id": "apache-2.0",
+        "requires_acceptance": false
+      },
+      "total_params_b": 4.0,
+      "active_params_b": 4.0,
+      "capabilities": [
+        "tools"
+      ],
+      "tool_tested": false,
+      "editorial_rank": 52,
+      "source": {
+        "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+        "revision": "a06e946bb6b655725eafa393f4a9745d460374c9"
+      },
+      "arch": {
+        "layers": 36,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "max_context": 262144
+      },
+      "quants": [
+        {
+          "id": "Q3_K_M",
+          "bits": 3,
+          "file": "Qwen3-4B-Instruct-2507-Q3_K_M.gguf",
+          "size_bytes": 2075618400,
+          "sha256": "9c6e0763577125a994a9bea0bbd7a737ac4498b8a6a4e0f788727553af1806c9"
+        },
+        {
+          "id": "Q4_K_M",
+          "bits": 4,
+          "file": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+          "size_bytes": 2497281120,
+          "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+        },
+        {
+          "id": "Q5_K_M",
+          "bits": 5,
+          "file": "Qwen3-4B-Instruct-2507-Q5_K_M.gguf",
+          "size_bytes": 2889514080,
+          "sha256": "5bde5e9d883622acb02bf77fe7dcbc56a8b9a9ad4be78a72ca23a532658b4ecb"
+        },
+        {
+          "id": "Q6_K",
+          "bits": 6,
+          "file": "Qwen3-4B-Instruct-2507-Q6_K.gguf",
+          "size_bytes": 3306261600,
+          "sha256": "cd7b21b38b3e71400587c184b6a9b04d3beb4d13fdae6464d4075dee4f1bc5ad"
+        },
+        {
+          "id": "Q8_0",
+          "bits": 8,
+          "file": "Qwen3-4B-Instruct-2507-Q8_0.gguf",
+          "size_bytes": 4280405600,
+          "sha256": "391c1e410fd9f4cf2de2b510273b56a84c19ce18f4fa3bfb3774031dac4ef068"
+        }
+      ]
+    },
+    {
+      "id": "gemma-3-4b-it",
+      "name": "Gemma 3 4B Instruct",
+      "developer": "Google",
+      "license": {
+        "id": "gemma",
+        "requires_acceptance": true
+      },
+      "total_params_b": 4.3,
+      "active_params_b": 4.3,
+      "capabilities": [],
+      "tool_tested": false,
+      "editorial_rank": 40,
+      "source": {
+        "repo": "unsloth/gemma-3-4b-it-GGUF",
+        "revision": "5a3566e716d80f709ed7b79817eaf7733d2a1fce"
+      },
+      "arch": {
+        "layers": 34,
+        "kv_heads": 4,
+        "head_dim": 256,
+        "max_context": 131072
+      },
+      "quants": [
+        {
+          "id": "Q3_K_M",
+          "bits": 3,
+          "file": "gemma-3-4b-it-Q3_K_M.gguf",
+          "size_bytes": 2098459776,
+          "sha256": "cd0dc2ce517f0c2764a7a7d1274c935335fa56092bb62b39e06546fb599c382d"
+        },
+        {
+          "id": "Q4_K_M",
+          "bits": 4,
+          "file": "gemma-3-4b-it-Q4_K_M.gguf",
+          "size_bytes": 2489894016,
+          "sha256": "04a43a22e8d2003deda5acc262f68ec1005fa76c735a9962a8c77042a74a7d19"
+        },
+        {
+          "id": "Q5_K_M",
+          "bits": 5,
+          "file": "gemma-3-4b-it-Q5_K_M.gguf",
+          "size_bytes": 2829698176,
+          "sha256": "974e5c2f13c321fc3258b6fbf2ce326a09d8ace511aa6846df1db62baf7df7d4"
+        },
+        {
+          "id": "Q6_K",
+          "bits": 6,
+          "file": "gemma-3-4b-it-Q6_K.gguf",
+          "size_bytes": 3190740096,
+          "sha256": "df3fb9a1449296d26258c0771d5280ceb71559ad98e2db658799a05218ed9fa1"
+        },
+        {
+          "id": "Q8_0",
+          "bits": 8,
+          "file": "gemma-3-4b-it-Q8_0.gguf",
+          "size_bytes": 4130402176,
+          "sha256": "81bf0583ab5bad155a5a3b15d155a880a1a1e4f7de2de5c06f10f64ac49f8336"
+        }
+      ]
+    },
+    {
+      "id": "llama-3.2-3b-instruct",
+      "name": "Llama 3.2 3B Instruct",
+      "developer": "Meta",
+      "license": {
+        "id": "llama3.2",
+        "requires_acceptance": true
+      },
+      "total_params_b": 3.2,
+      "active_params_b": 3.2,
+      "capabilities": [
+        "tools"
+      ],
+      "tool_tested": false,
+      "editorial_rank": 34,
+      "source": {
+        "repo": "unsloth/Llama-3.2-3B-Instruct-GGUF",
+        "revision": "e7d0997e49c9cb00d88b4c1a6a16aa894b0bbc31"
+      },
+      "arch": {
+        "layers": 28,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "max_context": 131072
+      },
+      "quants": [
+        {
+          "id": "Q3_K_M",
+          "bits": 3,
+          "file": "Llama-3.2-3B-Instruct-Q3_K_M.gguf",
+          "size_bytes": 1687159232,
+          "sha256": "aa48f1dfafebc0bd0631ffff625804e3641f5e61e8c91c465a556195fbd80376"
+        },
+        {
+          "id": "Q4_K_M",
+          "bits": 4,
+          "file": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+          "size_bytes": 2019377600,
+          "sha256": "6c99cc00ae910f6a532a80022cb4bc1939094527a089c29294b841c0bd87f74d"
+        },
+        {
+          "id": "Q5_K_M",
+          "bits": 5,
+          "file": "Llama-3.2-3B-Instruct-Q5_K_M.gguf",
+          "size_bytes": 2322153920,
+          "sha256": "8d422c0d21ed241ed701e2a5d4a1d2b580b0d406ba8b3e09605ffe980f2836ed"
+        },
+        {
+          "id": "Q6_K",
+          "bits": 6,
+          "file": "Llama-3.2-3B-Instruct-Q6_K.gguf",
+          "size_bytes": 2643853760,
+          "sha256": "a48f9d72a278835e0b0c00c6c115a3edd1703f5f15713b5f3194bc8b392ea631"
+        },
+        {
+          "id": "Q8_0",
+          "bits": 8,
+          "file": "Llama-3.2-3B-Instruct-Q8_0.gguf",
+          "size_bytes": 3421898816,
+          "sha256": "f34112a11b7dad74ab517dedf6dcf00d624c9adac2dc0c72c719ca0478554ef2"
+        }
+      ]
+    }
+  ]
+}

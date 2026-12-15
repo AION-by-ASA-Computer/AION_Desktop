@@ -27,3 +27,16 @@ tauri-plugin-log = "2"
 # OS keychain for provider API keys (MIT/Apache-2.0). The platform features are mandatory:
 # without one, keyring falls back to a non-persistent mock store.
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
+# Local models (src/models). All permissive licenses (MIT/Apache-2.0), compatible with a closed product.
+# sysinfo: RAM, CPU and disk detection.
+sysinfo = { version = "0.38", default-features = false, features = ["system", "disk"] }
+# reqwest: Hugging Face downloads. default-tls = the OS certificate store (SChannel / Security.framework),
+# so corporate proxies with TLS inspection work, as for the Python environment (docs: "Proxy aziendali").
+reqwest = { version = "0.12", default-features = false, features = ["default-tls", "stream", "http2", "system-proxy"] }
+futures-util = "0.3"
+sha2 = "0.10"
+tokio = { version = "1", features = ["fs", "io-util"] }
+
+[dev-dependencies]
+# Local test HTTP server for the download resume tests.
+tokio = { version = "1", features = ["fs", "io-util", "net", "macros", "rt-multi-thread"] }
