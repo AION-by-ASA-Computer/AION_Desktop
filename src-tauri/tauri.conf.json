@@ -25,7 +25,7 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/files/**"]
+        "scope": ["$APPDATA/sessions/*/uploads/**", "$APPDATA/sessions/*/workspace/**"]
       }
     }
   },
