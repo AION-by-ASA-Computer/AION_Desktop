@@ -3,3 +3,8 @@
 # 2-space indentation; keeping it avoids a repo-wide reformat that would touch
 # every file. Keep this in sync with the *.rs rule in .editorconfig.
 tab_spaces = 2
+# The existing code keeps short structs, closures and call chains on one line up
+# to 100 columns instead of splitting them (rustfmt's default heuristics are
+# stricter). Matching it keeps `cargo fmt --check` green without rewriting files.
+max_width = 100
+use_small_heuristics = "Max"
