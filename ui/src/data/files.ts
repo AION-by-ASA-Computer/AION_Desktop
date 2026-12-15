@@ -4,7 +4,7 @@
  * Role: replaces the vendor session-file calls (`listSessionUploads`, `listSessionFilesSubdir`,
  * `uploadSessionFileWithProgress`, `sessionDownloadUrl`, `fetchKhubFileContent`,
  * `fetchToolLedger`). Feeds the composer's attachments and the dock's artifacts/preview panels.
- * Implementations: Tauri shell (`adapters/shell/files.ts`, files in `files/<conversation>/` on
+ * Implementations: Tauri shell (`adapters/shell/files.ts`, files in `sessions/<root>/` on
  * disk) and in-memory (`adapters/store/files.ts`, browser preview and tests).
  * Interfaces only: no behaviour here.
  */

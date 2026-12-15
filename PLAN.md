@@ -51,7 +51,7 @@ Derivata da `ChatWorkspace`, `ThreadSidebar`, `lib/shell/*` e dai pannelli del d
 | `folders` | list/create/rename/delete, move chat | indice shell |
 | `models` | list modelli, selezione per chat, livello di ragionamento | pi `get_available_models`, `set_model`, `set_thinking_level` |
 | `profiles` | list (+ get); editor in fase successiva | `agents/<slug>/` via shell |
-| `files` | upload/lista file della chat, URL di download/anteprima, tool ledger per l'ArtifactsPanel | `files/<conversazione>/` via shell |
+| `files` | upload/lista file della chat, URL di download/anteprima, tool ledger per l'ArtifactsPanel | `sessions/<radice>/{uploads,workspace}/` via shell |
 | `sideThreads` / `subagent` | list/create side thread, storia di una sub-conversazione | indice shell + fork di sessione pi (da verificare) |
 | `identity` | utente locale fisso (nessuna chiamata) | costante |
 
@@ -100,7 +100,7 @@ Ordine di porting, ogni passo con la chat funzionante:
 - Gate: ogni tab confrontato con baseline; apertura automatica degli artifact durante lo stream.
 
 **Fase 6 – Persistenza (Rust, parallelizzabile con 3–5)** — piano di implementazione dettagliato: `docs/piano-fase-6-storage.md` (scope: SQLite senza FTS5, file su disco, ripresa sessione pi con un solo processo, allegati di testo generici)
-- Comandi Tauri per l'indice conversazioni/cartelle (SQLite in `index.db`) e per `files/<radice>/`; gli adapter `shell/*` implementano i porti su IPC, lo store in memoria resta come ripiego browser/test. Riferimento: sezione "Dove stanno i dati" di `docs/architettura.md`.
+- Comandi Tauri per l'indice conversazioni/cartelle (SQLite in `index.db`) e per `sessions/<radice>/`; gli adapter `shell/*` implementano i porti su IPC, lo store in memoria resta come ripiego browser/test. Riferimento: sezione "Dove stanno i dati" di `docs/architettura.md`.
 - **Stato (2026-12-15)**: T0–T5 fatti su `UI` (spike sessioni pi, indice SQLite, file su disco, adapter TS, sessione pi per conversazione, allegati di testo). T6 = documentazione e pulizia (vedi sezione "Esito" del piano). Resta: verifica manuale con chiave provider di `fork` e `get_fork_messages` (T0 punti 3b e 4) e dei passi con `pnpm tauri dev`; FTS5 rimandato a una migrazione futura.
 
 **Fase 7 – Cutover e pulizia**

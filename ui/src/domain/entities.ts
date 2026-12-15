@@ -12,7 +12,7 @@
  */
 import type { TurnSegment } from '@/domain/sse/types'
 
-/** Reference to a file attached to a chat (path is relative to the chat's `files/` folder). */
+/** Reference to a file attached to a chat (path is relative to the chat's `sessions/<root>/` folder: `uploads/…` or `workspace/…`). */
 export interface AttachmentRef {
   relative_path: string
   original_name?: string | null
