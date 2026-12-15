@@ -1,0 +1,5 @@
+{
+  "_comment": "llama.cpp build the shell installs. Pinned like pi: change it deliberately, after testing the new build. Override for experiments with AION_LLAMA_TAG.",
+  "repo": "ggml-org/llama.cpp",
+  "tag": "b13304"
+}

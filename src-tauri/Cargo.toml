@@ -32,10 +32,18 @@ keyring = { version = "3", features = ["apple-native", "windows-native"] }
 sysinfo = { version = "0.38", default-features = false, features = ["system", "disk"] }
 # reqwest: Hugging Face downloads. default-tls = the OS certificate store (SChannel / Security.framework),
 # so corporate proxies with TLS inspection work, as for the Python environment (docs: "Proxy aziendali").
-reqwest = { version = "0.12", default-features = false, features = ["default-tls", "stream", "http2", "system-proxy"] }
+reqwest = { version = "0.12", default-features = false, features = ["default-tls", "stream", "json", "http2", "system-proxy"] }
+flate2 = "1"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 futures-util = "0.3"
+# Native file picker (import a local GGUF): MIT/Apache-2.0.
+tauri-plugin-dialog = "2"
 sha2 = "0.10"
-tokio = { version = "1", features = ["fs", "io-util"] }
+# net/rt: the local API gateway (models/gateway.rs) is a small TCP proxy.
+tokio = { version = "1", features = ["fs", "io-util", "time", "net", "rt"] }
+# OS secure random source for the API keys the gateway hands out (MIT/Apache-2.0).
+getrandom = "0.3"
 
 [dev-dependencies]
 # Local test HTTP server for the download resume tests.

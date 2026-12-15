@@ -16,6 +16,11 @@
 //! * `HF_ENDPOINT` (the Hugging Face standard variable) selects a mirror, and the system proxy /
 //!   `HTTPS_PROXY` are honoured by the HTTP client (docs: "rispettano proxy e mirror").
 //!
+//! A quantization is normally one GGUF file, but an MLX checkpoint (oMLX) is a folder of files:
+//! [`items`] turns either into the list of files to fetch, and every file goes through the same
+//! resumable, verified path. Strata models have no files here at all: Strata downloads and
+//! verifies its own packs when the model is launched.
+//!
 //! Progress is pushed to the UI as the Tauri event `models://download` (no polling).
 
 use std::collections::HashMap;
@@ -30,7 +35,8 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 
-use super::catalog::{Model, Quant};
+use super::catalog::{Model, Quant, is_safe_rel_path};
+use super::engines::Engine;
 
 /// Name of the event carrying [`Progress`] to the UI.
 pub const EVENT: &str = "models://download";
@@ -82,10 +88,26 @@ fn key(model_id: &str, quant_id: &str) -> String {
   format!("{model_id}/{quant_id}")
 }
 
-/// Final location of a quant: `<models_dir>/<model_id>/<file>`. The file name comes from the
-/// catalog (validated by its unit test to contain no separators), never from the UI.
+/// Folder that holds every MLX checkpoint: oMLX serves each sub-folder of one directory.
+pub fn mlx_root(models_dir: &Path) -> PathBuf {
+  models_dir.join("mlx")
+}
+
+/// Final location of a quant: `<models_dir>/<model_id>/<file>` for a GGUF, the model folder
+/// `<models_dir>/mlx/<model_id>` for an MLX checkpoint. The names come from the catalog (file
+/// names validated to contain no separators, multi-file paths by [`is_safe_rel_path`]), never
+/// from the UI.
 pub fn final_path(models_dir: &Path, model: &Model, quant: &Quant) -> PathBuf {
-  models_dir.join(&model.id).join(&quant.file)
+  // A file imported from disk is used where it is.
+  if let Some(local) = &model.local_path {
+    return PathBuf::from(local);
+  }
+  match model.engine {
+    Engine::Omlx => mlx_root(models_dir).join(&model.id),
+    // Strata keeps its own files; this path is only a placeholder that is never read.
+    Engine::Strata => models_dir.join(&model.id),
+    Engine::LlamaCpp => models_dir.join(&model.id).join(&quant.file),
+  }
 }
 
 fn part_path(final_path: &Path) -> PathBuf {
@@ -94,10 +116,61 @@ fn part_path(final_path: &Path) -> PathBuf {
   final_path.with_file_name(name)
 }
 
-/// True when the verified file is on disk. Verified files only ever get their final name, so a
-/// size match is enough here (a cheap check the UI can do on every refresh).
+/// True when the model's files are on disk. Verified files only ever get their final name, so a
+/// size match is enough here (a cheap check the UI can do on every refresh). A Strata model has
+/// nothing to download: the engine fetches its own files at the first launch, so it counts as
+/// installed (the launch reports when Strata itself is missing).
 pub fn is_installed(models_dir: &Path, model: &Model, quant: &Quant) -> bool {
-  std::fs::metadata(final_path(models_dir, model, quant)).is_ok_and(|m| m.len() == quant.size_bytes)
+  match model.engine {
+    Engine::Strata => true,
+    Engine::Omlx => {
+      let root = final_path(models_dir, model, quant);
+      !quant.parts.is_empty() && quant.parts.iter().all(|p| is_safe_rel_path(&p.path) && std::fs::metadata(root.join(&p.path)).is_ok_and(|m| m.len() == p.size_bytes))
+    }
+    Engine::LlamaCpp => std::fs::metadata(final_path(models_dir, model, quant)).is_ok_and(|m| m.len() == quant.size_bytes),
+  }
+}
+
+/// One file to fetch for a quantization.
+#[derive(Debug, Clone)]
+pub struct Item {
+  pub url: String,
+  pub dest: PathBuf,
+  pub part: PathBuf,
+  pub size: u64,
+  /// Expected SHA-256; empty when the repository publishes none (the size is then the check).
+  pub sha256: String,
+}
+
+/// Files that make up a quant, with their pinned URLs and destinations. One item for a GGUF,
+/// one per part for an MLX checkpoint, none for a Strata model. Parts with an unsafe path are
+/// skipped (the whole install then fails its size check) rather than written outside the folder.
+pub fn items(models_dir: &Path, endpoint: &str, model: &Model, quant: &Quant) -> Vec<Item> {
+  match model.engine {
+    Engine::Strata => Vec::new(),
+    Engine::Omlx => {
+      let root = final_path(models_dir, model, quant);
+      quant
+        .parts
+        .iter()
+        .filter(|p| is_safe_rel_path(&p.path))
+        .map(|p| {
+          let dest = root.join(&p.path);
+          Item {
+            url: format!("{}/{}/resolve/{}/{}", endpoint.trim_end_matches('/'), model.source.repo, model.source.revision, p.path),
+            part: part_path(&dest),
+            dest,
+            size: p.size_bytes,
+            sha256: p.sha256.clone(),
+          }
+        })
+        .collect()
+    }
+    Engine::LlamaCpp => {
+      let dest = final_path(models_dir, model, quant);
+      vec![Item { url: download_url(endpoint, model, quant), part: part_path(&dest), dest, size: quant.size_bytes, sha256: quant.sha256.clone() }]
+    }
+  }
 }
 
 /// Download URL for a quant, pinned to the catalog's commit.
@@ -272,12 +345,15 @@ impl DownloadManager {
     free_disk_bytes: u64,
   ) -> Result<(), String> {
     let k = key(&model.id, &quant.id);
-    let dest = final_path(&models_dir, &model, &quant);
-    let part = part_path(&dest);
-    let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0).min(quant.size_bytes);
+    let list = items(&models_dir, &endpoint(), &model, &quant);
+    if list.is_empty() {
+      return Err("managed_by_engine: this model's files are downloaded by its engine when it is launched".into());
+    }
+    let total: u64 = list.iter().map(|i| i.size).sum();
+    let have = on_disk_bytes(&list);
 
     // Disk preflight on the REMAINING bytes, keeping 1 GiB free for the system.
-    let remaining = quant.size_bytes - have;
+    let remaining = total.saturating_sub(have);
     if remaining + (1 << 30) > free_disk_bytes {
       return Err(format!(
         "not enough disk space: {remaining} bytes needed, {free_disk_bytes} free"
@@ -301,7 +377,7 @@ impl DownloadManager {
             quant_id: quant.id.clone(),
             state: State::Downloading,
             downloaded_bytes: have,
-            total_bytes: quant.size_bytes,
+            total_bytes: total,
             error: None,
           },
         },
@@ -315,71 +391,65 @@ impl DownloadManager {
         quant_id: quant.id.clone(),
         state,
         downloaded_bytes: downloaded,
-        total_bytes: quant.size_bytes,
+        total_bytes: total,
         error,
       };
-      let outcome = manager.run(&app, &model, &quant, &dest, &part, &stop).await;
+      let outcome = manager.run(&app, &model, &quant, &list, &stop).await;
       let last = match outcome {
-        Ok(state) => mk(state, if state == State::Done { quant.size_bytes } else { have_on_disk(&part) }, None),
-        Err(e) => mk(State::Failed, have_on_disk(&part), Some(e)),
+        Ok(state) => mk(state, if state == State::Done { total } else { on_disk_bytes(&list) }, None),
+        Err(e) => mk(State::Failed, on_disk_bytes(&list), Some(e)),
       };
       manager.set(&app, last);
     });
     Ok(())
   }
 
-  /// Transfer + verification + final rename for one quant. Returns the terminal [`State`].
-  async fn run(
-    &self,
-    app: &AppHandle,
-    model: &Model,
-    quant: &Quant,
-    dest: &Path,
-    part: &Path,
-    stop: &AtomicU8,
-  ) -> Result<State, String> {
-    if let Some(dir) = dest.parent() {
-      tokio::fs::create_dir_all(dir).await.map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
+  /// Transfer + verification + final rename of every file of one quant, one after the other.
+  /// Returns the terminal [`State`]. Files already complete from an earlier run are skipped.
+  async fn run(&self, app: &AppHandle, model: &Model, quant: &Quant, list: &[Item], stop: &AtomicU8) -> Result<State, String> {
     let client = build_client()?;
-    let url = download_url(&endpoint(), model, quant);
     let (m, q) = (model.id.clone(), quant.id.clone());
-    let total = quant.size_bytes;
+    let total: u64 = list.iter().map(|i| i.size).sum();
+    let report = |state: State, done: u64| {
+      self.set(app, Progress { model_id: m.clone(), quant_id: q.clone(), state, downloaded_bytes: done, total_bytes: total, error: None });
+    };
 
-    let transfer = fetch_to_part(&client, &url, part, total, stop, |done, total| {
-      self.set(
-        app,
-        Progress { model_id: m.clone(), quant_id: q.clone(), state: State::Downloading, downloaded_bytes: done, total_bytes: total, error: None },
-      );
-    })
-    .await?;
+    // Bytes of the files before the current one: progress is reported over the whole quant.
+    let mut before: u64 = 0;
+    for item in list {
+      if let Some(dir) = item.dest.parent() {
+        tokio::fs::create_dir_all(dir).await.map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+      }
+      // A file that is already complete (earlier run, or a part of a multi-file model that
+      // finished before a pause) is not fetched again.
+      if std::fs::metadata(&item.dest).is_ok_and(|md| md.len() == item.size) {
+        before += item.size;
+        continue;
+      }
 
-    if transfer == Transfer::Stopped {
-      return Ok(match stop.load(Ordering::Relaxed) {
-        CANCEL => {
-          let _ = tokio::fs::remove_file(part).await;
-          State::Cancelled
-        }
-        _ => State::Paused,
-      });
+      let transfer = fetch_to_part(&client, &item.url, &item.part, item.size, stop, |done, _| report(State::Downloading, before + done)).await?;
+      if transfer == Transfer::Stopped {
+        return Ok(match stop.load(Ordering::Relaxed) {
+          CANCEL => {
+            // Cancel discards everything this quant has fetched so far, not just the current file.
+            for i in list {
+              let _ = tokio::fs::remove_file(&i.part).await;
+              if model.engine == Engine::Omlx {
+                let _ = tokio::fs::remove_file(&i.dest).await;
+              }
+            }
+            State::Cancelled
+          }
+          _ => State::Paused,
+        });
+      }
+
+      // All bytes of this file arrived: verify it before it gets its final name.
+      report(State::Verifying, before + item.size);
+      verify(&item.part, item.size, &item.sha256).await?;
+      tokio::fs::rename(&item.part, &item.dest).await.map_err(|e| format!("cannot finalize the file: {e}"))?;
+      before += item.size;
     }
-
-    // All bytes arrived: verify the whole file before it gets its final name.
-    self.set(
-      app,
-      Progress { model_id: m.clone(), quant_id: q.clone(), state: State::Verifying, downloaded_bytes: total, total_bytes: total, error: None },
-    );
-    let part_owned = part.to_path_buf();
-    let digest = tauri::async_runtime::spawn_blocking(move || sha256_file(&part_owned))
-      .await
-      .map_err(|e| format!("verification task failed: {e}"))?
-      .map_err(|e| format!("cannot read the downloaded file: {e}"))?;
-    if !digest.eq_ignore_ascii_case(&quant.sha256) {
-      // Corrupted or tampered: never keep it, and never resume from it.
-      let _ = tokio::fs::remove_file(part).await;
-      return Err("the downloaded file failed the SHA-256 check and was deleted; try again".into());
-    }
-    tokio::fs::rename(part, dest).await.map_err(|e| format!("cannot finalize the file: {e}"))?;
     Ok(State::Done)
   }
 
@@ -398,25 +468,71 @@ impl DownloadManager {
   }
 }
 
-fn have_on_disk(part: &Path) -> u64 {
-  std::fs::metadata(part).map(|m| m.len()).unwrap_or(0)
+/// Bytes already on disk for these items: finished files count in full, partial ones by size.
+fn on_disk_bytes(list: &[Item]) -> u64 {
+  list
+    .iter()
+    .map(|i| match std::fs::metadata(&i.dest) {
+      Ok(m) if m.len() == i.size => i.size,
+      _ => std::fs::metadata(&i.part).map(|m| m.len()).unwrap_or(0).min(i.size),
+    })
+    .sum()
 }
 
-/// Deletes an installed model file (and any leftover partial file). Removes the model folder
-/// when it becomes empty. Missing files are not an error.
-pub fn delete_files(models_dir: &Path, model: &Model, quant: &Quant) -> std::io::Result<()> {
-  let dest = final_path(models_dir, model, quant);
-  for p in [dest.clone(), part_path(&dest)] {
-    match std::fs::remove_file(&p) {
-      Ok(()) => {}
-      Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-      Err(e) => return Err(e),
+/// Checks a fetched file: SHA-256 when the repository published one, else its size. A file that
+/// fails is deleted so a retry starts clean instead of resuming from corrupt bytes.
+async fn verify(part: &Path, size: u64, sha256: &str) -> Result<(), String> {
+  if sha256.is_empty() {
+    let got = tokio::fs::metadata(part).await.map(|m| m.len()).unwrap_or(0);
+    if got != size {
+      let _ = tokio::fs::remove_file(part).await;
+      return Err(format!("a downloaded file has the wrong size ({got} instead of {size} bytes) and was deleted; try again"));
     }
+    return Ok(());
   }
-  if let Some(dir) = dest.parent() {
-    let _ = std::fs::remove_dir(dir); // fails (and is ignored) when other quants remain
+  let part_owned = part.to_path_buf();
+  let digest = tauri::async_runtime::spawn_blocking(move || sha256_file(&part_owned))
+    .await
+    .map_err(|e| format!("verification task failed: {e}"))?
+    .map_err(|e| format!("cannot read the downloaded file: {e}"))?;
+  if !digest.eq_ignore_ascii_case(sha256) {
+    // Corrupted or tampered: never keep it, and never resume from it.
+    let _ = tokio::fs::remove_file(part).await;
+    return Err("the downloaded file failed the SHA-256 check and was deleted; try again".into());
   }
   Ok(())
+}
+
+/// Deletes an installed model (and any leftover partial files). Removes the model folder when it
+/// becomes empty. Missing files are not an error.
+pub fn delete_files(models_dir: &Path, model: &Model, quant: &Quant) -> std::io::Result<()> {
+  // The user's own file is never deleted by the app (it is only unregistered, see `custom.rs`).
+  if model.local_path.is_some() {
+    return Ok(());
+  }
+  match model.engine {
+    // Strata owns those files; AION cannot know where they are or whether another build needs them.
+    Engine::Strata => Ok(()),
+    // The whole checkpoint folder belongs to this model (it is created by the downloader).
+    Engine::Omlx => match std::fs::remove_dir_all(final_path(models_dir, model, quant)) {
+      Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+      _ => Ok(()),
+    },
+    Engine::LlamaCpp => {
+      let dest = final_path(models_dir, model, quant);
+      for p in [dest.clone(), part_path(&dest)] {
+        match std::fs::remove_file(&p) {
+          Ok(()) => {}
+          Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+          Err(e) => return Err(e),
+        }
+      }
+      if let Some(dir) = dest.parent() {
+        let _ = std::fs::remove_dir(dir); // fails (and is ignored) when other quants remain
+      }
+      Ok(())
+    }
+  }
 }
 
 #[cfg(test)]
@@ -560,5 +676,83 @@ mod tests {
     assert!(is_installed(&dir, m, q));
     delete_files(&dir, m, q).unwrap();
     assert!(!f.exists() && !f.parent().unwrap().exists());
+  }
+
+  /// An MLX checkpoint model with two files, built from a curated model so the test needs no
+  /// network: the engine and the file list are what matter.
+  fn mlx_model() -> (Model, Quant) {
+    let c = super::super::catalog::Catalog::embedded();
+    let mut m = c.model("qwen3-8b").unwrap().clone();
+    m.id = "hf-x-mlx".into();
+    m.engine = Engine::Omlx;
+    m.source.repo = "mlx-community/X-4bit".into();
+    let parts = vec![
+      super::super::catalog::Part { path: "config.json".into(), size_bytes: 5, sha256: String::new() },
+      super::super::catalog::Part { path: "sub/model.safetensors".into(), size_bytes: 8, sha256: String::new() },
+    ];
+    let q = Quant { id: "4bit".into(), bits: 4, file: String::new(), size_bytes: 13, sha256: String::new(), parts };
+    m.quants = vec![q.clone()];
+    (m, q)
+  }
+
+  /// A multi-file MLX quant resolves to one pinned URL per file under `<models>/mlx/<id>/`, and an
+  /// unsafe path from a hostile listing is dropped instead of escaping the folder.
+  #[test]
+  fn mlx_items_are_pinned_and_confined() {
+    let (m, mut q) = mlx_model();
+    let dir = temp_dir("mlx-items");
+    let list = items(&dir, "https://hf.example/", &m, &q);
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[1].url, format!("https://hf.example/mlx-community/X-4bit/resolve/{}/sub/model.safetensors", m.source.revision));
+    assert_eq!(list[1].dest, dir.join("mlx").join("hf-x-mlx").join("sub/model.safetensors"));
+    q.parts.push(super::super::catalog::Part { path: "../../evil".into(), size_bytes: 1, sha256: String::new() });
+    assert_eq!(items(&dir, "https://hf.example", &m, &q).len(), 2, "the unsafe path is skipped");
+  }
+
+  /// Installed means every file is there with its exact size; deleting removes the whole folder.
+  #[test]
+  fn mlx_installed_detection_and_delete() {
+    let (m, q) = mlx_model();
+    let dir = temp_dir("mlx-inst");
+    assert!(!is_installed(&dir, &m, &q));
+    let root = final_path(&dir, &m, &q);
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(root.join("config.json"), b"12345").unwrap();
+    std::fs::write(root.join("sub/model.safetensors"), b"1234567").unwrap(); // 7 bytes instead of 8
+    assert!(!is_installed(&dir, &m, &q), "a wrong size must not count as installed");
+    std::fs::write(root.join("sub/model.safetensors"), b"12345678").unwrap();
+    assert!(is_installed(&dir, &m, &q));
+    delete_files(&dir, &m, &q).unwrap();
+    assert!(!root.exists());
+  }
+
+  /// Strata models have nothing to download here (the engine does it): they count as installed,
+  /// a download request is refused with a clear code, and deleting touches no file.
+  #[test]
+  fn strata_models_are_managed_by_their_engine() {
+    let mut m = super::super::catalog::Catalog::embedded().model("qwen3-8b").unwrap().clone();
+    m.engine = Engine::Strata;
+    let q = m.quants[0].clone();
+    let dir = temp_dir("strata-managed");
+    assert!(is_installed(&dir, &m, &q));
+    assert!(items(&dir, "https://hf.example", &m, &q).is_empty());
+    delete_files(&dir, &m, &q).unwrap();
+  }
+
+  /// Verification: with a SHA-256 the content must match; without one the size decides; a bad
+  /// file is deleted so a retry starts clean.
+  #[tokio::test]
+  async fn verify_by_hash_or_by_size() {
+    let d = temp_dir("verify");
+    let f = d.join("a.part");
+    std::fs::write(&f, b"abc").unwrap();
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert!(verify(&f, 3, abc).await.is_ok());
+    assert!(verify(&f, 3, "").await.is_ok());
+    assert!(verify(&f, 4, "").await.is_err());
+    assert!(!f.exists(), "a file of the wrong size is deleted");
+    std::fs::write(&f, b"abd").unwrap();
+    assert!(verify(&f, 3, abc).await.unwrap_err().contains("SHA-256"));
+    assert!(!f.exists());
   }
 }

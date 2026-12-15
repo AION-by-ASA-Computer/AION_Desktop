@@ -15,6 +15,7 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
+    .plugin(tauri_plugin_dialog::init())
     .setup(|app| {
       // Log plugin only in debug builds: release logging will go to the exportable
       // diagnostics folder instead (see "Ciclo di vita di pi" in the architecture doc).
@@ -30,7 +31,7 @@ pub fn run() {
       // the whole app). A start failure is kept in the state and reported by `pi_send`.
       app.manage(pi::PiState::start(app.handle()));
       // Local models: catalog, hardware cache and downloads (see `models/`).
-      app.manage(models::ModelsState::new());
+      app.manage(models::ModelsState::new(app.handle()));
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
@@ -46,16 +47,49 @@ pub fn run() {
       models::models_download_pause,
       models::models_download_cancel,
       models::models_download_status,
-      models::models_delete
+      models::models_delete,
+      models::models_ready,
+      models::models_resources,
+      models::models_resources_watch,
+      models::models_resource_check,
+      models::models_engine,
+      models::models_engines,
+      models::models_strata_plan,
+      models::models_engine_plan,
+      models::models_engine_install,
+      models::models_engine_install_status,
+      models::external::models_external_status,
+      models::external::models_external_connect,
+      models::discover::models_hf_browse,
+      models::discover::models_hf_assess,
+      models::models_runtime_start,
+      models::models_runtime_stop,
+      models::models_runtime_status,
+      models::models_runtime_logs,
+      models::gateway::models_gateway_info,
+      models::gateway::models_gateway_key_create,
+      models::gateway::models_gateway_key_delete,
+      models::gateway::models_gateway_key_reveal,
+      models::gateway::models_gateway_set_port,
+      models::models_runtime_benchmark,
+      models::models_hf_search,
+      models::models_hf_inspect,
+      models::models_custom_add_hf,
+      models::models_custom_import_local,
+      models::models_custom_remove
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
     .run(|app, event| {
       // Stop pi before the shell exits so no orphan process is left behind.
-      if let tauri::RunEvent::Exit = event
-        && let Some(state) = app.try_state::<pi::PiState>()
-      {
-        state.shutdown();
+      if let tauri::RunEvent::Exit = event {
+        if let Some(state) = app.try_state::<pi::PiState>() {
+          state.shutdown();
+        }
+        // Same for the local inference engine.
+        if let Some(models) = app.try_state::<models::ModelsState>() {
+          models.shutdown();
+        }
       }
     });
 }

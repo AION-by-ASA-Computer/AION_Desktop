@@ -13,6 +13,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::engines::Engine;
+
 /// Raw catalog embedded at compile time. Regenerate with `python3 -I build/catalog/gen_catalog.py`.
 const EMBEDDED: &str = include_str!("catalog.json");
 
@@ -50,6 +52,26 @@ pub struct Model {
   pub arch: Arch,
   /// Quantizations ordered from the smallest to the largest file.
   pub quants: Vec<Quant>,
+  /// True for models added by the user (from Hugging Face or a local file); false for the
+  /// embedded catalog. Custom entries are stored in `custom.json` (see `custom.rs`).
+  #[serde(default)]
+  pub custom: bool,
+  /// True when `arch` could not be read from the GGUF header and is a conservative guess:
+  /// the UI then labels memory and speed figures as rough.
+  #[serde(default)]
+  pub arch_estimated: bool,
+  /// For a model imported from a local file: where the file lives. It is used in place (never
+  /// copied or deleted by the app). `None` for downloaded models, whose path is derived.
+  #[serde(default)]
+  pub local_path: Option<String>,
+  /// Engine that runs the model. Curated entries are GGUF on llama.cpp (the default); models added
+  /// from Hugging Face carry the engine their files need (see [`super::engines::route`]).
+  #[serde(default)]
+  pub engine: Engine,
+  /// For Strata models: the `--family` Strata knows the model by (`qwen4-35b-a3b`). `None` when
+  /// the repository is Strata's but AION does not know how to launch that family yet.
+  #[serde(default)]
+  pub strata_family: Option<String>,
 }
 
 /// License of a model and whether the user must accept it before downloading.
@@ -69,7 +91,7 @@ pub struct Source {
 }
 
 /// Geometry needed to size the KV cache and the served context.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Arch {
   pub layers: u64,
   pub kv_heads: u64,
@@ -88,8 +110,36 @@ pub struct Quant {
   /// File name inside the Hugging Face repository (and on disk).
   pub file: String,
   pub size_bytes: u64,
-  /// Expected SHA-256 (hex) of the whole file, verified after the download.
+  /// Expected SHA-256 (hex) of the whole file, verified after the download. Empty for a file
+  /// imported from disk (nothing to compare it with).
+  #[serde(default)]
   pub sha256: String,
+  /// Files of a multi-file model (an MLX checkpoint: weights, config, tokenizer), with paths
+  /// relative to the model folder. Empty for a single-file GGUF, whose file is `file`.
+  #[serde(default)]
+  pub parts: Vec<Part>,
+}
+
+/// One file of a multi-file quantization.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Part {
+  /// Path inside the repository and inside the model folder (`model-00001-of-00002.safetensors`).
+  /// Checked by [`is_safe_rel_path`] before it is ever joined to a directory.
+  pub path: String,
+  pub size_bytes: u64,
+  /// SHA-256 of the file when Hugging Face publishes one (large files stored with LFS); empty for
+  /// small plain files, which are verified by size only.
+  #[serde(default)]
+  pub sha256: String,
+}
+
+/// True for a relative path made only of normal components (no `..`, no root, no drive prefix):
+/// remote file names are joined to a local folder, so they must never be able to escape it.
+pub fn is_safe_rel_path(path: &str) -> bool {
+  use std::path::{Component, Path};
+  !path.is_empty()
+    && !path.contains('\\')
+    && Path::new(path).components().all(|c| matches!(c, Component::Normal(_)))
 }
 
 impl Catalog {
@@ -104,6 +154,10 @@ impl Catalog {
     self.models.iter().find(|m| m.id == id)
   }
 }
+
+/// Conservative KV geometry for custom models whose GGUF header could not be read:
+/// 36 layers x 8 KV heads x 128 dims (a mid-size dense model), i.e. ~144 KiB per token.
+pub const FALLBACK_ARCH: Arch = Arch { layers: 36, kv_heads: 8, head_dim: 128, max_context: 32_768 };
 
 impl Model {
   /// Finds one of the model's quantizations by id.

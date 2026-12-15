@@ -287,6 +287,19 @@ fn detect_amd_linux() -> Vec<Gpu> {
   gpus
 }
 
+/// Fresh readings of the discrete GPUs (free VRAM changes with every app that uses the GPU).
+/// Empty on Apple Silicon (unified memory is read from the system RAM numbers) and when no
+/// supported driver tool answers. Blocking: spawns `nvidia-smi`.
+pub fn live_gpus() -> Vec<Gpu> {
+  #[allow(unused_mut)]
+  let mut gpus = detect_nvidia();
+  #[cfg(target_os = "linux")]
+  if gpus.is_empty() {
+    gpus.extend(detect_amd_linux());
+  }
+  gpus
+}
+
 /// Apple Silicon: the GPU is the chip's own and shares the unified memory pool.
 fn apple_silicon_gpu(chip: &str) -> Gpu {
   let bw = bandwidth_for(chip);

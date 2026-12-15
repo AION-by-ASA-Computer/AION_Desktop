@@ -149,6 +149,45 @@ fn budget(hw: &Hardware) -> Budget {
   }
 }
 
+/// Where a workload of `need` bytes can live given the memory budget, and the share of it that
+/// runs on the accelerator (1.0 = all, 0.0 = CPU only). `None` when it fits nowhere.
+fn place(b: &Budget, need: f64) -> Option<(Placement, f64)> {
+  if b.unified {
+    (need <= b.accel_bytes).then_some((Placement::Unified, 1.0))
+  } else if b.has_accel && need <= b.accel_bytes {
+    Some((Placement::Gpu, 1.0))
+  } else if b.has_accel && need <= b.accel_bytes + b.host_bytes {
+    // Partial offload: the share of the model that fits in VRAM runs on the GPU.
+    Some((Placement::Hybrid, (b.accel_bytes / need).clamp(0.0, 1.0)))
+  } else if !b.has_accel && need <= b.host_bytes {
+    Some((Placement::Cpu, 0.0))
+  } else {
+    None
+  }
+}
+
+/// How one quant would run at a chosen context: used to launch llama-server and to check the
+/// resources that are free right now.
+#[derive(Debug, Clone, Copy)]
+pub struct LaunchPlan {
+  pub placement: Placement,
+  /// Total bytes needed (weights + KV cache + runtime overhead).
+  pub need_bytes: u64,
+  /// Share of the model on the accelerator, 0.0..=1.0.
+  pub gpu_share: f64,
+}
+
+/// Plan for `context` tokens, `None` when it does not fit this computer even when idle.
+pub fn plan_at(hw: &Hardware, model: &Model, quant: &Quant, context: u64) -> Option<LaunchPlan> {
+  let need = quant.size_bytes as f64 + model.kv_bytes_per_token() as f64 * context as f64 + RUNTIME_OVERHEAD_BYTES;
+  place(&budget(hw), need).map(|(placement, gpu_share)| LaunchPlan { placement, need_bytes: need as u64, gpu_share })
+}
+
+/// Contexts the user may pick for `model`, largest first (see [`context_ladder`]).
+pub fn context_options(model: &Model) -> Vec<u64> {
+  context_ladder(model.arch.max_context)
+}
+
 /// Candidate contexts, largest first: the model's own (capped) context, then halvings of the
 /// largest power of two below it, down to [`MIN_SERVED_CONTEXT`].
 fn context_ladder(max_context: u64) -> Vec<u64> {
@@ -180,19 +219,7 @@ pub fn assess_quant(hw: &Hardware, model: &Model, quant: &Quant, installed: bool
   let mut found: Option<(u64, f64, Placement, f64)> = None; // (ctx, needed, placement, gpu_share)
   for ctx in context_ladder(model.arch.max_context) {
     let need = size + kv_per_tok * ctx as f64 + RUNTIME_OVERHEAD_BYTES;
-    let placed = if b.unified {
-      (need <= b.accel_bytes).then_some((Placement::Unified, 1.0))
-    } else if b.has_accel && need <= b.accel_bytes {
-      Some((Placement::Gpu, 1.0))
-    } else if b.has_accel && need <= b.accel_bytes + b.host_bytes {
-      // Partial offload: the share of the model that fits in VRAM runs on the GPU.
-      Some((Placement::Hybrid, (b.accel_bytes / need).clamp(0.0, 1.0)))
-    } else if !b.has_accel && need <= b.host_bytes {
-      Some((Placement::Cpu, 0.0))
-    } else {
-      None
-    };
-    if let Some((placement, share)) = placed {
+    if let Some((placement, share)) = place(&b, need) {
       found = Some((ctx, need, placement, share));
       break;
     }
