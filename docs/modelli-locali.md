@@ -56,10 +56,10 @@ l'elenco (`python3 -I build/catalog/gen_llama_archs.py`); un test lo verifica.
 - **oMLX**: `omlx serve --model-dir <modelli>/mlx --host 127.0.0.1 --port P --api-key K --headless`; il server
   scopre da solo le cartelle dei modelli e si legge da `/v1/models`. I file MLX si scaricano come cartella
   (ogni file con la dimensione, e lo SHA-256 quando Hugging Face lo fornisce).
-- **Collegamento a pi**: llama.cpp usa il provider integrato (`LLAMA_BASE_URL`/`LLAMA_API_KEY`); gli altri
-  motori sono esposti come provider `aion-local` in `models.json`, con `apiKey` uguale al **nome** della
-  variabile `AION_LOCAL_API_KEY` (la chiave passa solo per ambiente, mai su disco). Il file si aggiorna prima
-  del riavvio di pi.
+- **Collegamento a pi**: tutti i motori (llama.cpp compreso) passano da un unico provider personalizzato `aion-local` (OpenAI-compatibile, `/v1`) con la chiave in `AION_LOCAL_API_KEY`; il provider integrato llama.cpp di pi punta al router multi-modello e non funziona con il `llama-server -m` di AION.
+  Il provider sta in `models.json` con `apiKey` = `${AION_LOCAL_API_KEY}` (interpolazione di pi: la chiave passa
+  solo per ambiente, mai su disco; senza `${}` pi la userebbe come testo letterale). Il file si aggiorna prima
+  del riavvio di pi e si ripulisce all'avvio e alla chiusura dell'app.
 - **Non verificato**: Strata e oMLX non sono installati nell'ambiente di sviluppo, quindi il contratto reale
   (flag, JSON, `/health`, `--stop`) è provato solo contro script finti scritti dalla loro documentazione, e non
   è provato che pi risolva il nome della variabile in `apiKey`. Va fatto un giro con i motori veri.
@@ -153,7 +153,7 @@ mentre il selettore sopra decide cosa restituisce l'Hub.
   è troppo bassa il backend Metal/CUDA va in out-of-memory. Succede davvero: il GGUF di Nanbeige 4.3 3B dichiara 22 blocchi
   ma llama.cpp carica 44 layer, quindi a 128K la cache KV pesa 22 GiB invece dei ~11 stimati, più dei 18 GiB che Metal
   concede su un Mac da 24 GiB. Senza `-ngl` lo stesso avvio non si blocca (la parte che non entra va in RAM).
-- **Collegamento a pi**: finché il motore è `ready`, la shell avvia pi con `LLAMA_BASE_URL` e `LLAMA_API_KEY` (provider llama.cpp integrato di pi). Se pi è inattivo viene riavviato quando il motore diventa pronto o si ferma; la chiave non viene mai scritta su disco né vista dal WebView.
+- **Collegamento a pi**: finché il motore è `ready`, la shell scrive il provider `aion-local` in `models.json` e avvia pi con `AION_LOCAL_API_KEY`. Se pi è inattivo viene riavviato quando il motore diventa pronto o si ferma; la chiave non viene mai scritta su disco né vista dal WebView.
 - **Benchmark**: un completamento breve (96 token) misura token/s in generazione e in lettura del prompt, da confrontare con la stima.
 - **Chiusura**: il motore viene fermato all'uscita dall'app.
 

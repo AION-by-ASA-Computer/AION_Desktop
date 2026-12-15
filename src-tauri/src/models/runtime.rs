@@ -16,9 +16,8 @@
 //!
 //! Security: the server binds `127.0.0.1` only, on a random free port, and requires a random
 //! API key generated at each start and kept in memory (never written to disk, per CLAUDE.md
-//! "Secrets"): another local process cannot use the model without it. llama.cpp's endpoint and key
-//! reach pi through `LLAMA_BASE_URL` / `LLAMA_API_KEY` (pi's built-in llama.cpp provider); the
-//! other engines are exposed as a custom provider whose key is passed in `AION_LOCAL_API_KEY`
+//! "Secrets"): another local process cannot use the model without it. The engine reaches pi as one
+//! custom OpenAI-compatible provider (`aion-local`) whose key is passed in `AION_LOCAL_API_KEY`
 //! (see [`RuntimeManager::pi_env`] and [`RuntimeManager::local_provider`]).
 //!
 //! The core is independent of Tauri: state changes go through an `emit` callback, so the
@@ -407,28 +406,30 @@ impl RuntimeManager {
     self.inner.lock().unwrap().log.iter().cloned().collect()
   }
 
-  /// Environment for pi while a model is ready. llama.cpp is wired through pi's built-in
-  /// provider; any other engine only needs its key, which the `aion-local` provider written by
-  /// [`RuntimeManager::local_provider`]'s caller reads from [`LOCAL_KEY_ENV`].
+  /// Environment for pi while a model is ready: only the engine's key, under [`LOCAL_KEY_ENV`];
+  /// the `aion-local` provider written from [`RuntimeManager::local_provider`] refers to it as
+  /// `${AION_LOCAL_API_KEY}`, so the key never reaches a file.
+  ///
+  /// Every engine goes through that one custom OpenAI-compatible provider, llama.cpp included. pi's
+  /// built-in llama.cpp provider targets llama.cpp's multi-model router and does not list (or does not
+  /// drive correctly) the single-model `llama-server -m` AION starts: the model never showed up for
+  /// pi, or turns went out and nothing came back. Through `/v1/chat/completions` the same server
+  /// streams normally (checked against a real run with a draft model).
   pub fn pi_env(&self) -> Vec<(String, String)> {
     let g = self.inner.lock().unwrap();
     match (g.status.state, g.status.port, g.status.engine) {
-      (RunState::Ready, Some(port), Some(Engine::LlamaCpp)) => vec![
-        ("LLAMA_BASE_URL".into(), format!("http://127.0.0.1:{port}")),
-        ("LLAMA_API_KEY".into(), g.api_key.clone()),
-      ],
       (RunState::Ready, Some(_), Some(_)) => vec![(LOCAL_KEY_ENV.into(), g.api_key.clone())],
       _ => Vec::new(),
     }
   }
 
-  /// For engines other than llama.cpp: the OpenAI-compatible base URL (`.../v1`) and the model
-  /// name to request, while the model is ready. `None` otherwise (and always for llama.cpp, which
-  /// has its own pi provider).
+  /// The OpenAI-compatible base URL (`.../v1`) and the model name to request, while the model is
+  /// ready, for whichever engine runs it; `None` otherwise. llama.cpp serves the model under the
+  /// model id (`--alias`), the other engines under the name they report.
   pub fn local_provider(&self) -> Option<(String, String)> {
     let g = self.inner.lock().unwrap();
     match (g.status.state, g.status.port, g.status.engine) {
-      (RunState::Ready, Some(port), Some(engine)) if engine != Engine::LlamaCpp => {
+      (RunState::Ready, Some(port), Some(_)) => {
         let id = g.served_id.clone().or_else(|| g.status.model_id.clone())?;
         Some((format!("http://127.0.0.1:{port}/v1"), id))
       }
@@ -821,11 +822,17 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
     assert!(up.port > 0);
     assert_eq!(up.api_key.len(), 32);
     assert!(!up.model.is_empty());
+    // llama.cpp reaches pi like every other engine: the key under LOCAL_KEY_ENV and a custom
+    // provider pointing at /v1 (not pi's router-oriented llama.cpp provider).
     let env = m.pi_env();
-    assert_eq!(env.len(), 2);
-    assert!(env[0].1.starts_with("http://127.0.0.1:"));
-    assert_eq!(env[1].1.len(), 32);
+    assert_eq!(env.len(), 1);
+    assert_eq!(env[0].0, LOCAL_KEY_ENV);
+    assert_eq!(env[0].1.len(), 32);
+    let (base, served) = m.local_provider().expect("a provider once ready");
+    assert!(base.starts_with("http://127.0.0.1:") && base.ends_with("/v1"));
+    assert!(!served.is_empty());
     m.stop();
+    assert!(m.local_provider().is_none());
     assert_eq!(m.status().state, RunState::Stopped);
     assert!(m.pi_env().is_empty());
     assert!(m.upstream().is_none(), "the engine key is forgotten once the engine stops");
@@ -1041,7 +1048,13 @@ elif a[:1] == ["--daemon"]:
     // The launcher is gone but the state stays Ready: the server is what counts.
     std::thread::sleep(Duration::from_millis(1200));
     assert_eq!(m.status().state, RunState::Ready);
-    assert_eq!(m.local_provider().unwrap().1, "strata-served-name");
+    // Strata goes through the same `aion-local` provider as every engine: its served name, the
+    // /v1 base URL, and the session key in the environment (never in a file).
+    let (base, served) = m.local_provider().unwrap();
+    assert_eq!(served, "strata-served-name");
+    assert!(base.starts_with("http://127.0.0.1:") && base.ends_with("/v1"), "{base}");
+    assert_eq!(m.pi_env().len(), 1);
+    assert_eq!(m.pi_env()[0].0, LOCAL_KEY_ENV);
     // The real flags reached the launcher.
     let launched: Vec<String> = serde_json::from_str(
       &std::fs::read_to_string(cli.parent().unwrap().join("launch-args.json")).unwrap(),
