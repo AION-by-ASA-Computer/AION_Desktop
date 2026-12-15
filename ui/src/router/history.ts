@@ -1,10 +1,10 @@
 /**
  * Minimal History-API router store for the desktop UI.
  *
- * Role: single source of truth for the current location. The `next/navigation` and `next/link`
- * shims (src/shims) and our own screens read and change the location through it.
- * Besides our own `navigate()`, it also observes raw `history.pushState` / `replaceState` calls,
- * because some chat-ui components (ChatWorkspace) update the URL that way, and `popstate`
+ * Role: single source of truth for the current location. `hooks.ts` (usePathname, useRouter, ...)
+ * and `Link.tsx` are thin wrappers over it, and every screen reads and changes the location
+ * through them. Besides `navigate()`, it also observes raw `history.pushState` / `replaceState`
+ * calls (the chat view rewrites the URL that way when a conversation gets its id), and `popstate`
  * (back/forward). Everything is exposed as a `useSyncExternalStore`-compatible store.
  */
 

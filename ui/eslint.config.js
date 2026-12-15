@@ -6,7 +6,8 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  // `legacy` is the pre-rebuild reference code (not compiled, removed in the final cleanup phase).
+  globalIgnores(['dist', 'legacy']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

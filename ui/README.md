@@ -1,75 +1,32 @@
-# React + TypeScript + Vite
+# AION Desktop UI
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19 + Vite + Tailwind v4 front end of AION Desktop (Tauri WebView). It is being rebuilt from
+scratch: the chat-ui components we need are *copied* from the read-only submodule
+`vendor/aion-agent` (nothing is compiled from the vendor any more) and talk to pi through typed
+ports instead of a fake HTTP backend. The plan lives in
+`~/.claude/plans/ciao-dopo-attente-analisi-soft-toast.md`; the per-file checklist is
+[`docs/ui-port-manifest.md`](../docs/ui-port-manifest.md).
 
-Currently, two official plugins are available:
+## Layout
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+| Path | Content |
+| --- | --- |
+| `src/styles/` | Tailwind entry (`globals.css`), design tokens, desktop base styles |
+| `src/i18n/` | Language store, `useT`, `it`/`en` dictionaries (with the `desktop.*` namespace) |
+| `src/lib/` | Small shared utilities and hooks (`cn`, `uuid`, theme, ...) |
+| `src/router/` | History-API router: `Link`, `useRouter`, `usePathname`, `useSearchParams` |
+| `src/screens/` | Screens; `Foundations.tsx` is a temporary check page of Phase 1 |
+| `legacy/` | Pre-rebuild code (vendor-compiled UI + fake HTTP backend), **reference only**: not built, not linted, deleted at the end of the rebuild. Reusable pieces (`backend/pi`, screens) are moved out of it phase by phase |
+| `scripts/port-closure.mjs` | Regenerates the port manifest from the vendor import graph |
 
-## React Compiler
+## Commands
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```bash
+pnpm --filter ui dev     # Vite dev server (port 5173)
+pnpm --filter ui build   # type-check + production build
+pnpm --filter ui lint
+pnpm --filter ui test
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
+Every file copied from AION_Agents (Apache-2.0) starts with an attribution header naming the
+source path and the commit (`c860fcd`).
