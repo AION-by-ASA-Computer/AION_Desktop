@@ -1,5 +1,5 @@
 /**
- * Left sidebar of the app: new-conversation button, chat navigation, search, Pinned / Projects /
+ * Left sidebar of the app: new-conversation button, navigation (Models first), search, Pinned / Projects /
  * Chats sections with folders (drag & drop), profile menu, and the collapsed icon rail.
  *
  * Ported from AION_Agents chat-ui (`components/layout/ThreadSidebar.tsx`, commit c860fcd, Apache-2.0);
@@ -9,7 +9,7 @@
  * the hooks in `shell/` (no HTTP, user id or token); the parent lookup of side threads is gone (no
  * side-thread adapter); the web-only account, branding, channel and extension entries are removed;
  * optional sections (Integrations, Automations, My agents, Projects) sit behind `shell/features.ts`.
- * Used by `MainShell`, which wraps it together with `DesktopNavBar`.
+ * Used by `MainShell`.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {

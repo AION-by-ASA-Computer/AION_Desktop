@@ -1,10 +1,10 @@
 /**
- * Window frame of the desktop app: conversation sidebar (+ native nav bar), header, content and
+ * Window frame of the desktop app: conversation sidebar, header, content and
  * the (still empty) right dock.
  *
  * Role: the desktop counterpart of chat-ui's `MainShell`. It mounts `ShellProvider` and wires the
- * pieces together: `Sidebar` gets its data and actions from the shell context, `DesktopNavBar`
- * adds Models/Settings under it, `AppShell` lays everything out, and `VersionTag` floats in
+ * pieces together: `Sidebar` gets its data and actions from the shell context,
+ * `AppShell` lays everything out, and `VersionTag` floats in
  * the content corner. The header slot is owned by the screen (the chat view fills it in Phase 4);
  * while a screen leaves it empty, a default {@link ChatHeader} with the panel toggles is shown so
  * the left panel can always be collapsed/opened. Not ported: web `RuntimeSettingsLoader` and
@@ -17,7 +17,6 @@ import { ChatHeader } from '@/shell/ChatHeader'
 import { AppShell } from '@/shell/AppShell'
 import { ShellProvider } from '@/shell/ShellProvider'
 import { VersionTag } from '@/shell/VersionTag'
-import { DesktopNavBar } from '@/shell/Sidebar/DesktopNavBar'
 import { Sidebar } from '@/shell/Sidebar/Sidebar'
 import { useShellActions, useShellChrome, useSidebarOpen } from '@/shell/shell-context'
 import { useT } from '@/i18n/use-t'
@@ -64,28 +63,22 @@ function MainShellInner({ children }: { children: ReactNode }) {
   return (
     <AppShell
       sidebar={
-        // `Sidebar` fills the available height; the desktop nav bar takes its own at the bottom.
-        <div className="flex h-full min-h-0 flex-col">
-          <div className="min-h-0 flex-1">
-            <Sidebar
-              currentId={actions.currentId}
-              items={actions.threads}
-              onRefresh={actions.refreshThreads}
-              onSelectConversation={(id) => {
-                actions.handleSelectConversation(id)
-                // The drawer covers the content on narrow windows: close it after choosing.
-                if (!isLgUp) actions.closeSidebar()
-              }}
-              onDeleteConversation={actions.handleDeleteConversation}
-              onRenameConversation={actions.handleRenameConversation}
-              onToggleFavorite={actions.handleToggleFavorite}
-              activeSection={actions.activeSection}
-              isCollapsed={sidebarCollapsed}
-              onToggleCollapse={actions.toggleSidebar}
-            />
-          </div>
-          <DesktopNavBar collapsed={sidebarCollapsed} />
-        </div>
+        <Sidebar
+          currentId={actions.currentId}
+          items={actions.threads}
+          onRefresh={actions.refreshThreads}
+          onSelectConversation={(id) => {
+            actions.handleSelectConversation(id)
+            // The drawer covers the content on narrow windows: close it after choosing.
+            if (!isLgUp) actions.closeSidebar()
+          }}
+          onDeleteConversation={actions.handleDeleteConversation}
+          onRenameConversation={actions.handleRenameConversation}
+          onToggleFavorite={actions.handleToggleFavorite}
+          activeSection={actions.activeSection}
+          isCollapsed={sidebarCollapsed}
+          onToggleCollapse={actions.toggleSidebar}
+        />
       }
       header={chrome.header ?? defaultHeader}
       dock={chrome.dock}
