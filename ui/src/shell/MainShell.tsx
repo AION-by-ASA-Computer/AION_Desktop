@@ -4,7 +4,7 @@
  *
  * Role: the desktop counterpart of chat-ui's `MainShell`. It mounts `ShellProvider` and wires the
  * pieces together: `Sidebar` gets its data and actions from the shell context, `DesktopNavBar`
- * adds Models/Settings/Debug under it, `AppShell` lays everything out, and `VersionTag` floats in
+ * adds Models/Settings under it, `AppShell` lays everything out, and `VersionTag` floats in
  * the content corner. The header slot is owned by the screen (the chat view fills it in Phase 4);
  * while a screen leaves it empty, a default {@link ChatHeader} with the panel toggles is shown so
  * the left panel can always be collapsed/opened. Not ported: web `RuntimeSettingsLoader` and
@@ -28,7 +28,6 @@ import type { ShellSection } from '@/shell/use-conversation-threads'
 const SECTION_TITLE_KEY: Partial<Record<ShellSection, string>> = {
   models: 'desktop.nav.models',
   settings: 'sidebar.settings',
-  debug: 'desktop.nav.debug',
 }
 
 /** The shell proper; reads the shell context, so it must sit inside `ShellProvider`. */

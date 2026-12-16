@@ -278,7 +278,7 @@ fn resolve_binary() -> Result<PathBuf, String> {
 /// `data_dir` is the app data folder: pi's config, sessions and working folder all live
 /// under it, so pi never reads or writes the user's own `~/.pi`. The chat folders themselves
 /// (`sessions/<chat>/{uploads,workspace,.pi}`) are created per chat by `session.rs`, not here;
-/// pi's process only needs the staging and debug folders of `layout.rs`. The parent environment is
+/// pi's process only needs the staging folder of `layout.rs`. The parent environment is
 /// inherited on purpose, so a provider key exported in the terminal reaches pi during
 /// development. `provider_env` holds the keys read from the OS keychain; they are applied last
 /// so a key saved in the app wins over one exported in the terminal.
@@ -293,9 +293,7 @@ pub fn rpc_command(
   // chat's `.pi/` folder. Keeping them apart means pi never scatters files among the chat folders
   // and a stray name can never collide with a chat folder (`layout::is_reserved`).
   let session_dir = layout::staging_dir(data_dir);
-  // Working folder of the debug page; real chats get `sessions/<chat>/workspace/` as their cwd.
-  let work_dir = layout::debug_dir(data_dir);
-  for dir in [&agent_dir, &session_dir, &work_dir] {
+  for dir in [&agent_dir, &session_dir] {
     std::fs::create_dir_all(dir)?;
   }
 
@@ -306,7 +304,9 @@ pub fn rpc_command(
     // files pi creates itself. It creates no file at startup (spike T0), only once a conversation
     // is switched to or prompted.
     .args(["--mode", "rpc", "--tools", PI_TOOLS])
-    .current_dir(&work_dir)
+    // Startup cwd only: `switch_session` moves pi to `sessions/<chat>/workspace/` before a chat's
+    // first prompt. The staging folder is used so pi never starts in the folder the app was launched from.
+    .current_dir(&session_dir)
     // Never contact pi.dev at startup (version checks, model catalog): see CLAUDE.md.
     .env("PI_OFFLINE", "1")
     .env("PI_CODING_AGENT_DIR", &agent_dir)
@@ -481,10 +481,10 @@ mod tests {
     assert_eq!(first["t"], "a\u{2028}b\u{2029}c");
   }
 
-  /// Scenario: pi's session directory is the staging folder `sessions/_pi/` and its cwd the debug
-  /// folder `sessions/_debug/` (both created), so pi's own files never land among the chat folders.
+  /// Scenario: pi's session directory and its startup cwd are both the staging folder
+  /// `sessions/_pi/` (created), so pi's own files never land among the chat folders.
   #[test]
-  fn pi_runs_with_the_staging_session_dir_and_the_debug_cwd() {
+  fn pi_starts_in_the_staging_folder() {
     let data_dir = std::env::temp_dir().join(format!("aion-pi-layout-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
@@ -494,8 +494,8 @@ mod tests {
       .and_then(|(_, v)| v)
       .unwrap();
     assert_eq!(Path::new(session_dir), data_dir.join("sessions/_pi"));
-    assert_eq!(cmd.get_current_dir(), Some(data_dir.join("sessions/_debug").as_path()));
-    assert!(data_dir.join("sessions/_pi").is_dir() && data_dir.join("sessions/_debug").is_dir());
+    assert_eq!(cmd.get_current_dir(), Some(data_dir.join("sessions/_pi").as_path()));
+    assert!(data_dir.join("sessions/_pi").is_dir());
     assert!(!data_dir.join("files").exists(), "the old files/ tree is no longer created");
     let _ = std::fs::remove_dir_all(&data_dir);
   }

@@ -10,12 +10,12 @@
 //!     uploads/<uuid>/<name>     files attached by the user
 //!     workspace/                files written by the agent (the cwd of pi's tools)
 //!     .pi/<chat id>.jsonl       pi's model context: one file per chat (root and branches)
-//!   _pi/                        staging: where pi writes the files it creates itself (`fork`)
-//!   _debug/                     working folder of the debug page
+//!   _pi/                        staging: where pi writes the files it creates itself (`fork`),
+//!                               and pi's cwd until a chat is opened
 //! ```
 //!
 //! Users: `files.rs` (uploads, listings, cleanup), `session.rs` (pi session files), `pi.rs` (pi's
-//! environment and the debug folder) and `store/commands.rs` (cascade delete). They adopt these
+//! environment and startup folder) and `store/commands.rs` (cascade delete). They adopt these
 //! helpers in later steps; until then the functions are only exercised by the tests below, which
 //! is why the module opts out of the dead-code lint.
 //!
@@ -39,19 +39,18 @@ pub const WORKSPACE_DIR: &str = "workspace";
 /// Sub-folder of a chat with pi's JSONL contexts. Hidden (dot-folder) and outside the workspace,
 /// so the agent's `ls`/`edit`/`bash` and the UI file listings never see it.
 pub const CONTEXT_DIR: &str = ".pi";
-/// Reserved folder where pi writes the session files it creates itself (the `fork` command).
+/// Reserved folder where pi writes the session files it creates itself (the `fork` command); also
+/// the cwd pi starts in, before `switch_session` moves it to a chat's workspace.
 pub const STAGING_DIR: &str = "_pi";
-/// Reserved folder with the working directory of the debug page.
-pub const DEBUG_DIR: &str = "_debug";
 
 /// Folder names under `sessions/` that never belong to a chat.
-const RESERVED: &[&str] = &[STAGING_DIR, DEBUG_DIR];
+const RESERVED: &[&str] = &[STAGING_DIR];
 
-/// True when `name` is a reserved folder of `sessions/` (`_pi`, `_debug`).
+/// True when `name` is a reserved folder of `sessions/` (`_pi`).
 ///
 /// The comparison ignores ASCII case because macOS and Windows file systems are case-insensitive
 /// by default: a chat called `_PI` would otherwise land in the staging folder. Cleanup and
-/// cascade delete use this to leave those folders alone.
+/// cascade delete use this to leave that folder alone.
 pub fn is_reserved(name: &str) -> bool {
   RESERVED.iter().any(|r| name.eq_ignore_ascii_case(r))
 }
@@ -63,8 +62,8 @@ fn invalid_id(what: &str) -> StoreError {
 
 /// Validates the folder id of a chat: a safe id that is not a reserved folder name.
 ///
-/// `is_safe_id` alone would accept `_pi` and `_debug` (underscores are allowed in ids), which
-/// would make a chat share the staging or debug folder.
+/// `is_safe_id` alone would accept `_pi` (underscores are allowed in ids), which would make a chat share
+/// the staging folder.
 fn check_dir_id(dir: &str) -> Result<()> {
   if is_safe_id(dir) && !is_reserved(dir) { Ok(()) } else { Err(invalid_id("conversation folder")) }
 }
@@ -77,11 +76,6 @@ pub fn sessions_root(data: &Path) -> PathBuf {
 /// `<data>/sessions/_pi`: where pi writes the session files it creates (not a chat folder).
 pub fn staging_dir(data: &Path) -> PathBuf {
   sessions_root(data).join(STAGING_DIR)
-}
-
-/// `<data>/sessions/_debug`: working folder of the debug page (not a chat folder).
-pub fn debug_dir(data: &Path) -> PathBuf {
-  sessions_root(data).join(DEBUG_DIR)
 }
 
 /// `<data>/sessions/<dir>`: folder of a root chat; `dir` is `conversations.session_dir` of the index.
@@ -162,7 +156,6 @@ mod tests {
     let d = Path::new("/data");
     assert_eq!(sessions_root(d), Path::new("/data/sessions"));
     assert_eq!(staging_dir(d), Path::new("/data/sessions/_pi"));
-    assert_eq!(debug_dir(d), Path::new("/data/sessions/_debug"));
     assert_eq!(session_root(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1"));
     assert_eq!(uploads_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/uploads"));
     assert_eq!(workspace_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/workspace"));
@@ -199,15 +192,15 @@ mod tests {
   }
 
   /// Scenario: reserved folder names (any case) are recognised and refused as chat ids, since
-  /// `is_safe_id` alone would accept them and the chat would share the staging/debug folder.
+  /// `is_safe_id` alone would accept them and the chat would share the staging folder.
   #[test]
   fn reserved_names_are_not_chat_folders() {
-    for name in ["_pi", "_debug", "_PI", "_Debug"] {
+    for name in ["_pi", "_PI", "_Pi"] {
       assert!(is_reserved(name), "{name}");
       assert_eq!(session_root(Path::new("/d"), name).unwrap_err().code, "invalid_id");
       assert_eq!(context_file(Path::new("/d"), "ok", name).unwrap_err().code, "invalid_id");
     }
-    for name in ["pi", "debug", "_pi2", "root", ""] {
+    for name in ["pi", "_pi2", "root", ""] {
       assert!(!is_reserved(name), "{name}");
     }
   }

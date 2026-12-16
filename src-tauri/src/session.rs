@@ -154,7 +154,7 @@ pub fn session_info(
   conversations::ensure(conn, conversation_id)?;
   let row = sessions::get_row(conn, conversation_id)?
     .ok_or_else(|| StoreError::new("not_found", "conversation vanished"))?;
-  // Validates the folder name (and refuses the reserved `_pi` / `_debug`) before anything is created.
+  // Validates the folder name (and refuses the reserved `_pi`) before anything is created.
   let workspace = layout::workspace_dir(data_dir, &row.session_dir)?;
   std::fs::create_dir_all(&workspace)?;
   let cwd = canon(&workspace);
@@ -418,7 +418,7 @@ mod tests {
   fn rejects_unsafe_ids() {
     let data = data_dir("unsafe");
     let conn = open_in_memory().unwrap();
-    for bad in ["..", "a/b", "", "_pi", "_debug"] {
+    for bad in ["..", "a/b", "", "_pi"] {
       assert_eq!(session_info(&conn, &data, bad, false).unwrap_err().code, "invalid_id", "{bad:?}");
     }
     assert!(!data.join("sessions").exists());

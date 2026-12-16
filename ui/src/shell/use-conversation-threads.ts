@@ -20,7 +20,7 @@ export function conversationIdFromPath(pathname: string): string {
 }
 
 /** Section of the app a path belongs to; drives the highlighted sidebar nav link. */
-export type ShellSection = 'chat' | 'integrations' | 'schedules' | 'profiles' | 'projects' | 'models' | 'settings' | 'debug'
+export type ShellSection = 'chat' | 'integrations' | 'schedules' | 'profiles' | 'projects' | 'models' | 'settings'
 
 /** Map a pathname to its {@link ShellSection} (anything unknown is a chat). */
 export function sectionFromPath(pathname: string): ShellSection {
@@ -31,7 +31,6 @@ export function sectionFromPath(pathname: string): ShellSection {
   if (pathname.startsWith('/projects')) return 'projects'
   if (pathname.startsWith('/models')) return 'models'
   if (pathname.startsWith('/settings')) return 'settings'
-  if (pathname.startsWith('/debug')) return 'debug'
   return 'chat'
 }
 

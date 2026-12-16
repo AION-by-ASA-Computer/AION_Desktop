@@ -1,5 +1,5 @@
 /**
- * Navigation bar of the AION Desktop sections (Models, Settings, Diagnostics) shown under the
+ * Navigation bar of the AION Desktop sections (Models, Settings) shown under the
  * conversation list.
  *
  * Role: these entries exist only in the desktop app, so they live in their own bar, separated by a

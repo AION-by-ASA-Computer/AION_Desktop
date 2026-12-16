@@ -19,9 +19,9 @@ describe('sidebarNavItems', () => {
 })
 
 describe('desktop nav', () => {
-  /** Scenario: the native section always offers Models, Settings and Debug. */
-  it('exposes the three desktop entries', () => {
-    expect(DESKTOP_NAV.map((i) => i.href)).toEqual(['/models', '/settings', '/debug'])
+  /** Scenario: the native section always offers Models and Settings. */
+  it('exposes the two desktop entries', () => {
+    expect(DESKTOP_NAV.map((i) => i.href)).toEqual(['/models', '/settings'])
   })
 
   /** Scenario: a sub-route keeps its parent highlighted, a prefix-sharing sibling does not. */

@@ -139,7 +139,7 @@ Tutto sta nella cartella dati dell'utente, che Tauri nomina con il bundle identi
 | Configurazione di pi | `pi/` (`PI_CODING_AGENT_DIR`) | Impostazioni, `mcp.json`, skill installate, estensioni di AION |
 | Profili (agenti) | `agents/<slug>/` | `agent.json` (nome, descrizione, skill, server MCP, tool, modello) e `SOUL.md` (istruzioni) |
 | File caricati e generati | `sessions/<radice>/uploads/<uuid>/<nome>` e `sessions/<radice>/workspace/` | `workspace/` è la cartella di lavoro di pi (`cwd` scritta nell'intestazione della sessione) e contiene i file scritti dall'agente; `uploads/` quelli caricati dall'utente. I rami condividono la cartella della conversazione radice. Anteprima e download via asset protocol con scope `$APPDATA/sessions/*/uploads/**` e `$APPDATA/sessions/*/workspace/**` |
-| Cartelle riservate | `sessions/_pi/`, `sessions/_debug/` | `_pi/` è l'area di transito dei file creati dal `fork` di pi; `_debug/` la `cwd` della pagina di debug. Nessuna chat può usare questi nomi come cartella |
+| Cartella riservata | `sessions/_pi/` | Area di transito dei file creati dal `fork` di pi e `cwd` di avvio di pi, finché non si apre una chat. Nessuna chat può usare questo nome come cartella |
 | Memoria | `memory.db` | SQLite con FTS5 ed embedding: note e riassunti, per ambito personale o di progetto |
 | Skill imparate | `pi/skills/generated/` | Cartelle `SKILL.md` scritte da `aion-learning` |
 | Progetti | `projects/<slug>/` | `SOUL.md`, `docs/`, `derived/`; chat e automazioni del progetto nell'indice |
@@ -149,7 +149,7 @@ Tutto sta nella cartella dati dell'utente, che Tauri nomina con il bundle identi
 | Ambiente di fine-tuning | `python-train/` | Ambiente separato, scaricato solo se l'utente attiva il fine-tuning |
 | Chiavi API e token dell'istanza AION | Portachiavi di sistema | Windows Credential Manager, Keychain di macOS, Secret Service su Linux |
 
-**Chi possiede cosa.** Le regole dei dati stanno in Rust, dove stanno i dati: titolo dal primo messaggio, limiti sulle cartelle, informazioni sui rami, cancellazione a cascata (eliminare un ramo toglie la riga e il suo `.jsonl` in `.pi/`; eliminare l'ultima chat che usa `sessions/<radice>/` toglie l'intera cartella: upload, file generati e contesto), validazione dei percorsi (`canonicalize` sotto la cartella della chat, nomi riservati rifiutati). L'adapter TypeScript (`ui/src/data/adapters/shell/`) è un involucro sottile di `invoke`. La timeline della UI (card di approvazione, artifact, stati) sta in SQLite e non si ricostruisce dal JSONL di pi, che tiene solo il contesto del modello. Lo store in memoria (`adapters/store/`) resta come ripiego quando l'app gira fuori da Tauri (anteprima nel browser, test). All'avvio la shell rimuove le cartelle in `sessions/` senza conversazione e più vecchie di 24 ore (upload in chat mai inviate), salvo `_pi/` e `_debug/`. Lo schema dell'indice è alla v2: la migrazione ha azzerato le chat del vecchio layout (`files/<radice>/` e `sessions/<id>.jsonl`, senza migrazione dei dati, per scelta di prodotto) e ha rinominato `conversations.files_dir` in `session_dir`; una sola volta la shell ha poi tolto dal disco il vecchio `files/` e i `.jsonl` piatti.
+**Chi possiede cosa.** Le regole dei dati stanno in Rust, dove stanno i dati: titolo dal primo messaggio, limiti sulle cartelle, informazioni sui rami, cancellazione a cascata (eliminare un ramo toglie la riga e il suo `.jsonl` in `.pi/`; eliminare l'ultima chat che usa `sessions/<radice>/` toglie l'intera cartella: upload, file generati e contesto), validazione dei percorsi (`canonicalize` sotto la cartella della chat, nomi riservati rifiutati). L'adapter TypeScript (`ui/src/data/adapters/shell/`) è un involucro sottile di `invoke`. La timeline della UI (card di approvazione, artifact, stati) sta in SQLite e non si ricostruisce dal JSONL di pi, che tiene solo il contesto del modello. Lo store in memoria (`adapters/store/`) resta come ripiego quando l'app gira fuori da Tauri (anteprima nel browser, test). All'avvio la shell rimuove le cartelle in `sessions/` senza conversazione e più vecchie di 24 ore (upload in chat mai inviate), salvo `_pi/`. Lo schema dell'indice è alla v2: la migrazione ha azzerato le chat del vecchio layout (`files/<radice>/` e `sessions/<id>.jsonl`, senza migrazione dei dati, per scelta di prodotto) e ha rinominato `conversations.files_dir` in `session_dir`; una sola volta la shell ha poi tolto dal disco il vecchio `files/` e i `.jsonl` piatti.
 
 **Da verificare a mano (layout `sessions/<radice>/`).** Due comportamenti di pi non sono stati provati, perché lo spike T0 sul `fork` non è stato completato. Servono un `pnpm tauri dev` e una chiave provider; se uno dei due fallisce, rami o allegati non funzionano.
 
@@ -521,7 +521,7 @@ L'adattatore è coperto da test con registrazioni reali degli eventi di pi. Si r
 - **Esclusi per sempre**: admin UI e canali. `lib/api/whatsapp.ts`, `lib/api/telegram.ts` e i loro componenti non entrano nel bundle.
 - **Esclusi nello spazio personale**: chiavi API e funzioni multiutente (membri e inviti dei progetti), che hanno senso solo su un server. Si nascondono con lo stesso campo `chat_features` usato dal web, che l'adattatore dichiara. Nello spazio Azienda valgono i `chat_features` veri dell'utente, tranne WhatsApp e Telegram, sempre nascosti.
 - **Riusati**: editor dei profili (`components/my-profiles/`), progetti (`components/projects/`), automazioni (`components/schedules/`), memoria (`components/user-memory/`). I componenti di login (`AuthShell`, `TwoFactorStep`, `PasswordChecklist`) servono solo per le istanze senza login desktop: negli altri casi il login si fa nella pagina web dell'istanza.
-- **Nuovi**: Modelli (provider e locali), Fine-tuning, skill imparate, Impostazioni (con l'indirizzo dell'istanza AION e la telemetria), primo avvio guidato (chiave del provider, ambiente Python, consenso alla telemetria), diagnostica.
+- **Nuovi**: Modelli (provider e locali), Fine-tuning, skill imparate, Impostazioni (con l'indirizzo dell'istanza AION e la telemetria), primo avvio guidato (chiave del provider, ambiente Python, consenso alla telemetria).
 - Integrazione col sistema: notifiche native, scorciatoia globale, trascinamento di file sulla finestra, apertura dei file generati con l'app predefinita.
 
 ### Rischio principale
@@ -547,7 +547,7 @@ aion-desktop/                      (PRIVATO)
 ├── ui/                            app React + Vite
 │   ├── src/shims/                 sostituti di next/link, next/navigation, next/dynamic
 │   ├── src/backend/               adattatore: pi (spazio personale) e istanza AION (spazio Azienda)
-│   └── src/screens/               Login, Modelli, Impostazioni, primo avvio, diagnostica
+│   └── src/screens/               Login, Modelli, Impostazioni, primo avvio
 ├── pi/
 │   ├── version.json               versione di pi e SHA-256 degli eseguibili per piattaforma
 │   ├── extensions/                estensioni TypeScript di AION (permessi, prompt, file, script, memoria, Hermes, progetti)
