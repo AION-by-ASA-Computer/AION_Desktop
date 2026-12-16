@@ -1,10 +1,11 @@
 /**
  * Tests of the stick-to-bottom hysteresis (`nextStick`): leave when the user scrolls well away,
- * come back only when close to the bottom, keep the state in between.
+ * come back only when close to the bottom, keep the state in between; and of `isLayoutJump`, which
+ * tells a scroll caused by a DOM swap from one made by the user.
  */
 import { describe, expect, it } from 'vitest'
 
-import { nextStick } from './use-stick-to-bottom'
+import { isLayoutJump, nextStick } from './use-stick-to-bottom'
 
 describe('nextStick', () => {
   /** Scenario: scrolling far up releases the pin. */
@@ -16,4 +17,14 @@ describe('nextStick', () => {
     expect(nextStick(true, 100)).toBe(true)
     expect(nextStick(false, 100)).toBe(false)
   })
+})
+
+describe('isLayoutJump', () => {
+  /** Scenario: the live answer is swapped for the stored one and WebKit clamps the scroll position. */
+  it('blames the layout right after a DOM change with no gesture', () =>
+    expect(isLayoutJump(true, Infinity)).toBe(true))
+  /** Scenario: the user scrolls up while tokens are streaming (the DOM changes on every frame). */
+  it('trusts a gesture even while the content is changing', () => expect(isLayoutJump(true, 50)).toBe(false))
+  /** Scenario: assistive technology scrolls an idle chat without any input event. */
+  it('trusts a scroll of an idle transcript', () => expect(isLayoutJump(false, Infinity)).toBe(false))
 })
