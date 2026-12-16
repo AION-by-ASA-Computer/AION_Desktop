@@ -6,8 +6,8 @@
  * pieces together: `Sidebar` gets its data and actions from the shell context,
  * `AppShell` lays everything out, and `VersionTag` floats in
  * the content corner. The header slot is owned by the screen (the chat view fills it in Phase 4);
- * while a screen leaves it empty, a default {@link ChatHeader} with the panel toggles is shown so
- * the left panel can always be collapsed/opened. Not ported: web `RuntimeSettingsLoader` and
+ * while a screen leaves it empty, a default {@link ChatHeader} is shown. The sidebar is collapsed and
+ * expanded from the sidebar itself; the header only opens it on narrow windows. Not ported: web `RuntimeSettingsLoader` and
  * `TuningsDeepLink` (no runtime-settings backend, no tunings settings tab on the desktop).
  *
  * Used by: `App.tsx`, around every route.
@@ -50,8 +50,9 @@ function MainShellInner({ children }: { children: ReactNode }) {
   const defaultHeader = (
     <ChatHeader
       conversationId={onChat ? actions.currentId : undefined}
-      isSidebarOpen={sidebarOpen}
-      onToggleSidebar={actions.toggleSidebar}
+      // On wide windows the sidebar (or its rail) is always visible and has its own toggle. Below lg
+      // the closed drawer is off screen, so this button is the only way to bring it back.
+      onOpenSidebar={isLgUp ? undefined : () => actions.setSidebarOpen(true)}
       dockTab={onChat ? chrome.dockTab : 'none'}
       onToggleDock={onChat ? () => actions.invokeDockToggle() : undefined}
       title={onChat ? chatTitle : sectionKey ? t(sectionKey) : null}

@@ -1,13 +1,14 @@
 /**
- * Header of the chat area: left-panel toggle + editable title pill, export button, right-dock toggle.
+ * Header of the chat area: editable title pill, export button, right-dock toggle.
  *
  * Ported from AION_Agents chat-ui (`components/layout/ChatHeader.tsx`, commit c860fcd, Apache-2.0);
- * see docs/ui-port-manifest.md. Markup and classes are unchanged. Pruned: the project badge (no
- * projects yet), the capabilities chip, the unused profile/provider/mode props. The export button
- * only shows when an exporter is injected (see `shell/chat-export.ts`).
+ * see docs/ui-port-manifest.md. Pruned: the project badge (no projects yet), the capabilities chip,
+ * the unused profile/provider/mode props. The export button only shows when an exporter is injected
+ * (see `shell/chat-export.ts`). Differs from the web: the left-panel toggle is only an "open" button
+ * for narrow windows, because on wide ones the sidebar already carries its own toggle.
  *
  * Used by the chat screen (Phase 4) through the shell's header slot; in Phase 3 `MainShell` renders
- * it for every route with the toggles only, so the frame matches the web layout.
+ * it for every route, so the frame matches the web layout.
  */
 import { FileDown, PanelLeft, PanelRight } from "lucide-react";
 import { useCallback, useState, useRef, useEffect } from "react";
@@ -17,13 +18,12 @@ import { cn } from "@/lib/cn";
 import { useT } from "@/i18n/use-t";
 import type { DockTab } from "@/lib/layout/dock-tab";
 
-/** Header bar; every prop is optional so a route without a chat can still show the panel toggles. */
+/** Header bar; every prop is optional so a route without a chat can still show its title. */
 export function ChatHeader({
   conversationId,
   dockTab = "none",
   onToggleDock,
-  isSidebarOpen,
-  onToggleSidebar,
+  onOpenSidebar,
   title,
   onTitleChange,
   canExport = false,
@@ -32,8 +32,8 @@ export function ChatHeader({
   conversationId?: string;
   dockTab?: DockTab;
   onToggleDock?: () => void;
-  isSidebarOpen?: boolean;
-  onToggleSidebar?: () => void;
+  /** Opens the sidebar drawer; pass it only when the closed sidebar is off screen (below `lg`). */
+  onOpenSidebar?: () => void;
   title: string | null;
   onTitleChange?: (newTitle: string) => void;
   /** The chat has messages: shows the "Export as PDF" button. */
@@ -94,18 +94,16 @@ export function ChatHeader({
         "grid-cols-1 items-start sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,auto)] sm:items-center"
       )}
     >
-      {/* Left: Pill-style badge for Sidebar Toggle and Title */}
+      {/* Left: pill with the title, preceded by the drawer button on narrow windows */}
       <div className="flex items-center gap-2 min-w-0">
         <div className="flex items-center gap-1.5 rounded-full border border-black/[0.08] dark:border-white/[0.08] bg-card/60 dark:bg-card/40 px-2 py-1 backdrop-blur-md shadow-2xs">
-          {onToggleSidebar && (
+          {onOpenSidebar && (
             <button
               type="button"
-              onClick={onToggleSidebar}
-              className={cn(
-                "focus-ring shrink-0 rounded-full p-1 transition-all duration-200 hover:bg-muted text-muted-foreground hover:text-foreground",
-                isSidebarOpen && "bg-muted/80 text-foreground"
-              )}
-              title={isSidebarOpen ? t("header.toggle_sidebar.hide") : t("header.toggle_sidebar.show")}
+              onClick={onOpenSidebar}
+              className="focus-ring shrink-0 rounded-full p-1 transition-all duration-200 hover:bg-muted text-muted-foreground hover:text-foreground"
+              title={t("header.toggle_sidebar.show")}
+              aria-label={t("header.toggle_sidebar.show")}
             >
               <PanelLeft size={15} aria-hidden />
             </button>

@@ -8,7 +8,7 @@
  * Rendered by `screens/Agents.tsx`.
  */
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, Bot, Copy, Loader2, MessageSquarePlus, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { Bot, Copy, Loader2, MessageSquarePlus, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
 
 import { primaryBtn } from '@/components/ui/ModalShell'
 import { useData } from '@/data/data-context'
@@ -16,7 +16,7 @@ import type { AgentProfile } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 import { randomUUID } from '@/lib/uuid'
-import { Link, useRouter } from '@/router'
+import { useRouter } from '@/router'
 import { agentErrorText, copyOf } from './agent-form'
 import { AgentEditorDialog } from './AgentEditorDialog'
 import { DeleteAgentDialog } from './DeleteAgentDialog'
@@ -206,19 +206,10 @@ export default function AgentsPage() {
               <p className="text-sm text-muted-foreground">{t('desktop.agents.subtitle')}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/"
-              className="focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden />
-              {t('desktop.models.back')}
-            </Link>
-            <button type="button" onClick={() => openEditor(null)} className={cn(primaryBtn, 'focus-ring h-9')}>
-              <Plus className="h-4 w-4" aria-hidden />
-              {t('myProfilesPage.new')}
-            </button>
-          </div>
+          <button type="button" onClick={() => openEditor(null)} className={cn(primaryBtn, 'focus-ring h-9')}>
+            <Plus className="h-4 w-4" aria-hidden />
+            {t('myProfilesPage.new')}
+          </button>
         </header>
 
         {error ? (
