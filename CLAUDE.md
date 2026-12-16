@@ -42,6 +42,7 @@ Reference: `docs/architettura.md`.
 - **Secrets**: provider API keys and AION instance tokens live only in the OS keychain; never in files,
   `auth.json` or the WebView.
 - **Licenses**: shipped or downloaded dependencies must be compatible with a closed-source product. Never use
-  pymupdf, pymupdf4llm, pymupdf-layout, poppler, the skills in AION_Agents `config_proprietary/`, or code from
+  pymupdf-layout, poppler (pymupdf and pymupdf4llm are allowed ONLY for the PDF-upload extractor in
+  `python/aion_extract/`, by explicit project decision: the repository is public), the skills in AION_Agents `config_proprietary/`, or code from
   Unsloth Studio `studio/` (AGPL).
 - **No Python backend of AION** in the desktop: local AION features are pi extensions or Rust code in the shell.

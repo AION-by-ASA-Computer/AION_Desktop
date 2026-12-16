@@ -17,6 +17,10 @@ export interface AttachmentRef {
   relative_path: string
   original_name?: string | null
   mime?: string | null
+  /** PDF uploads: relative path of the Markdown text extracted by the shell (what the agent reads). */
+  text_path?: string | null
+  /** PDF uploads without `text_path`: why (`unreadable`, `no_text`, `no_runtime`, `timeout`, `failed`). */
+  text_error?: string | null
 }
 
 /** One row of the sidebar: a chat, a branch of a chat or a side thread. */
@@ -183,6 +187,17 @@ export interface ModelOption {
   is_default: boolean
   /** Whether the model can be picked now (a key is configured). */
   enabled: boolean
+  /** Where it runs: on this computer (`local`) or through a remote provider API (`cloud`). Absent = cloud. */
+  kind?: 'local' | 'cloud'
+  /**
+   * Set only for a local model that is downloaded but not running: picking it first starts it
+   * (see `useChatModels`). Absent for models pi already serves.
+   */
+  localStart?: { modelId: string; quantId: string }
+  /** Local models only: true while the engine is serving this model (green dot in the picker). */
+  running?: boolean
+  /** Why a model cannot be picked right now (e.g. its engine is not installed); shown as a hint. */
+  unavailableReason?: string
 }
 
 /** Reasoning level of a turn, as understood by pi's `set_thinking_level`. */

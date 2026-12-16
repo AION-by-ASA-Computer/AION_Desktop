@@ -24,6 +24,7 @@ import type { ChatMessage } from '@/chat/lib/chat-message'
 import { thinkingLevelFor } from '@/chat/lib/composer-settings'
 import { useChatTurn } from '@/chat/useChatTurn'
 import { useComposerAttachments, type ComposerAttachments } from '@/chat/useComposerAttachments'
+import { useChatModels } from '@/chat/useChatModels'
 import { useComposerSettings } from '@/chat/useComposerSettings'
 import { useConversation } from '@/chat/useConversation'
 import { buildFeed } from '@/chat/lib/build-feed'
@@ -32,7 +33,7 @@ import { useData } from '@/data/data-context'
 import { DockShell } from '@/dock/DockShell'
 import { dockArtifactItems } from '@/dock/dock-artifacts'
 import { useDockState } from '@/dock/useDockState'
-import type { ModelOption, ProfileRow } from '@/domain/entities'
+import type { ProfileRow } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { toggleMessageRating, type MessageRating } from '@/lib/message-feedback'
 import { cn } from '@/lib/cn'
@@ -52,21 +53,16 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const convo = useConversation(conversationId)
   const { settings, update: updateSettings } = useComposerSettings(conversationId, convo.conversation, convo.loading)
   const attachments = useComposerAttachments(conversationId, files)
-  const [models, setModels] = useState<ModelOption[]>([])
-  const [modelsLoading, setModelsLoading] = useState(true)
+  // Cloud + local models; picking a stopped local model starts it first (see useChatModels).
+  const chatModels = useChatModels(modelsPort)
   const [profiles, setProfiles] = useState<ProfileRow[]>([])
   const [editingId, setEditingId] = useState<string | null>(null)
   // Bumped on every send / chat open to force the list to jump to the newest message.
   const [scrollKey, setScrollKey] = useState(0)
 
-  // Models and agents are loaded once per mounted chat; both degrade to "nothing to choose".
+  // Agents are loaded once per mounted chat; they degrade to "nothing to choose".
   useEffect(() => {
     let cancelled = false
-    void modelsPort
-      .list()
-      .then((list) => !cancelled && setModels(list))
-      .catch(() => {})
-      .finally(() => !cancelled && setModelsLoading(false))
     void profilesPort
       .list()
       .then((list) => !cancelled && setProfiles(list))
@@ -74,7 +70,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     return () => {
       cancelled = true
     }
-  }, [modelsPort, profilesPort])
+  }, [profilesPort])
 
   // Once a turn settles, re-read the stored transcript (the adapter persisted both messages).
   const turnApi = useChatTurn(conversationId, async (turn) => {
@@ -229,8 +225,11 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       streaming={streaming}
       settings={settings}
       onSettingsChange={updateSettings}
-      models={models}
-      modelsLoading={modelsLoading}
+      models={chatModels.models}
+      modelsLoading={chatModels.loading}
+      startingModelSlug={chatModels.startingSlug}
+      modelError={chatModels.error ?? chatModels.piError}
+      onChooseModel={chatModels.choose}
       profiles={profiles}
       profileSlug={profileSlug}
       onProfileChange={handleProfileChange}

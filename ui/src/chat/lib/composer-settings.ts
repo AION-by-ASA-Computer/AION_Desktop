@@ -127,8 +127,8 @@ const TEXT_EXTENSIONS = new Set([
   'patch', 'gitignore', 'dockerfile', 'makefile',
 ])
 
-/** PDF and Office extensions: binary formats `read` cannot open until `aion-extract` exists. */
-const UNREADABLE_EXTENSIONS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf'])
+/** Office extensions: binary formats `read` cannot open and nothing converts yet (PDFs are converted on upload). */
+const UNREADABLE_EXTENSIONS = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf'])
 
 /** Lowercase extension of a file name (`''` when none; `Makefile` style names count as the extension). */
 function extensionOf(name: string): string {
@@ -138,19 +138,28 @@ function extensionOf(name: string): string {
 }
 
 /**
- * Whether a file is a PDF or Office document. They get their own "not readable yet" message
- * because the user expects them to work; they will be accepted once `aion-extract` converts them.
+ * Whether a file is an Office document. It gets its own "not readable yet" message because the
+ * user expects it to work; it will be accepted once something converts it (PDFs already are).
  */
 export function isUnreadableDocument(file: { name: string; type: string }): boolean {
   return (
     UNREADABLE_EXTENSIONS.has(extensionOf(file.name)) ||
-    /^application\/(pdf|msword|rtf|vnd\.(ms-|openxmlformats-|oasis\.opendocument))/i.test(file.type)
+    /^application\/(msword|rtf|vnd\.(ms-|openxmlformats-|oasis\.opendocument))/i.test(file.type)
   )
+}
+
+/** Largest PDF the composer accepts. The shell converts it to Markdown on upload, so the agent reads text, not the PDF. */
+export const MAX_PDF_BYTES = 50 * 1024 * 1024
+
+/** Whether a PDF can be attached (mime or extension; the browser sometimes reports no mime). */
+export function isAttachablePdf(file: { name: string; type: string; size: number }): boolean {
+  return (/^application\/pdf$/i.test(file.type) || extensionOf(file.name) === 'pdf') && file.size <= MAX_PDF_BYTES
 }
 
 /** Whether a file can be attached as text for the agent's `read` tool (mime or extension, size capped). */
 export function isAttachableText(file: { name: string; type: string; size: number }): boolean {
-  if (file.size > MAX_TEXT_BYTES || isUnreadableDocument(file)) return false
+  // A PDF is never plain text, whatever mime the browser reports: it has its own rule and size cap.
+  if (file.size > MAX_TEXT_BYTES || isUnreadableDocument(file) || extensionOf(file.name) === 'pdf') return false
   return (
     /^text\//i.test(file.type) ||
     /^application\/(json|[\w.+-]*\+json|xml|[\w.+-]*\+xml|x-yaml|yaml|toml|sql|x-sh)$/i.test(file.type) ||

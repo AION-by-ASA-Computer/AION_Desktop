@@ -167,7 +167,12 @@ impl PiProcess {
       app.path().app_data_dir().map_err(|e| format!("cannot resolve the app data folder: {e}"))?;
 
     // Provider keys come from the OS keychain and reach pi only as environment variables.
-    let provider_env = secrets::load_env(&secrets::Keychain);
+    let mut provider_env = secrets::load_env(&secrets::Keychain);
+    // While a local model is ready, pi's llama.cpp provider is pointed at it (endpoint and
+    // session key come from memory, never from a file).
+    if let Some(models) = app.try_state::<crate::models::ModelsState>() {
+      provider_env.extend(models.runtime.pi_env());
+    }
     let mut child = rpc_command(&bin, &data_dir, &provider_env)
       .map_err(|e| format!("cannot prepare pi folders in {}: {e}", data_dir.display()))?
       .spawn()

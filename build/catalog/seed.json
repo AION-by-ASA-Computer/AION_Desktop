@@ -1,0 +1,69 @@
+{
+  "_comment": "Hand-curated part of the local model catalog. gen_catalog.py merges it with what Hugging Face knows (file sizes, SHA-256, pinned revision, architecture) and writes src-tauri/src/models/catalog.json. editorial_rank is a 0-100 editorial ordering used ONLY to sort models of the same speed class; it is NOT a benchmark score and must be replaced by AION's own evaluations when they exist. tool_tested stays false until the model has passed AION's tool-calling test.",
+  "quants_wanted": ["Q3_K_M", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"],
+  "models": [
+    {
+      "id": "qwen3-30b-a3b-instruct-2507",
+      "name": "Qwen3 30B-A3B Instruct 2507",
+      "developer": "Alibaba (Qwen)",
+      "total_params_b": 30.5, "active_params_b": 3.3,
+      "gguf_repo": "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF", "gguf_prefix": "Qwen3-30B-A3B-Instruct-2507",
+      "config_repo": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+      "capabilities": ["tools"], "editorial_rank": 72, "tool_tested": false
+    },
+    {
+      "id": "qwen3-14b",
+      "name": "Qwen3 14B",
+      "developer": "Alibaba (Qwen)",
+      "total_params_b": 14.8, "active_params_b": 14.8,
+      "gguf_repo": "unsloth/Qwen3-14B-GGUF", "gguf_prefix": "Qwen3-14B",
+      "config_repo": "Qwen/Qwen3-14B",
+      "capabilities": ["tools", "reasoning"], "editorial_rank": 66, "tool_tested": false
+    },
+    {
+      "id": "gemma-3-12b-it",
+      "name": "Gemma 3 12B Instruct",
+      "developer": "Google",
+      "total_params_b": 12.2, "active_params_b": 12.2,
+      "gguf_repo": "unsloth/gemma-3-12b-it-GGUF", "gguf_prefix": "gemma-3-12b-it",
+      "config_repo": "unsloth/gemma-3-12b-it",
+      "capabilities": [], "editorial_rank": 58, "tool_tested": false
+    },
+    {
+      "id": "qwen3-8b",
+      "name": "Qwen3 8B",
+      "developer": "Alibaba (Qwen)",
+      "total_params_b": 8.2, "active_params_b": 8.2,
+      "gguf_repo": "unsloth/Qwen3-8B-GGUF", "gguf_prefix": "Qwen3-8B",
+      "config_repo": "Qwen/Qwen3-8B",
+      "capabilities": ["tools", "reasoning"], "editorial_rank": 58, "tool_tested": false
+    },
+    {
+      "id": "qwen3-4b-instruct-2507",
+      "name": "Qwen3 4B Instruct 2507",
+      "developer": "Alibaba (Qwen)",
+      "total_params_b": 4.0, "active_params_b": 4.0,
+      "gguf_repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF", "gguf_prefix": "Qwen3-4B-Instruct-2507",
+      "config_repo": "Qwen/Qwen3-4B-Instruct-2507",
+      "capabilities": ["tools"], "editorial_rank": 52, "tool_tested": false
+    },
+    {
+      "id": "gemma-3-4b-it",
+      "name": "Gemma 3 4B Instruct",
+      "developer": "Google",
+      "total_params_b": 4.3, "active_params_b": 4.3,
+      "gguf_repo": "unsloth/gemma-3-4b-it-GGUF", "gguf_prefix": "gemma-3-4b-it",
+      "config_repo": "unsloth/gemma-3-4b-it",
+      "capabilities": [], "editorial_rank": 40, "tool_tested": false
+    },
+    {
+      "id": "llama-3.2-3b-instruct",
+      "name": "Llama 3.2 3B Instruct",
+      "developer": "Meta",
+      "total_params_b": 3.2, "active_params_b": 3.2,
+      "gguf_repo": "unsloth/Llama-3.2-3B-Instruct-GGUF", "gguf_prefix": "Llama-3.2-3B-Instruct",
+      "config_repo": "unsloth/Llama-3.2-3B-Instruct",
+      "capabilities": ["tools"], "editorial_rank": 34, "tool_tested": false
+    }
+  ]
+}

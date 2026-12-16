@@ -28,5 +28,26 @@ tauri-plugin-log = "2"
 # OS keychain for provider API keys (MIT/Apache-2.0). The platform features are mandatory:
 # without one, keyring falls back to a non-persistent mock store.
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
+# Local models (src/models). All permissive licenses (MIT/Apache-2.0), compatible with a closed product.
+# sysinfo: RAM, CPU and disk detection.
+sysinfo = { version = "0.38", default-features = false, features = ["system", "disk"] }
+# reqwest: Hugging Face downloads. default-tls = the OS certificate store (SChannel / Security.framework),
+# so corporate proxies with TLS inspection work, as for the Python environment (docs: "Proxy aziendali").
+reqwest = { version = "0.12", default-features = false, features = ["default-tls", "stream", "json", "http2", "system-proxy"] }
+flate2 = "1"
+tar = "0.4"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+futures-util = "0.3"
+# Native file picker (import a local GGUF): MIT/Apache-2.0.
+tauri-plugin-dialog = "2"
+sha2 = "0.10"
+# net/rt: the local API gateway (models/gateway.rs) is a small TCP proxy.
+tokio = { version = "1", features = ["fs", "io-util", "time", "net", "rt"] }
+# OS secure random source for the API keys the gateway hands out (MIT/Apache-2.0).
+getrandom = "0.3"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+# Local test HTTP server for the download resume tests.
+tokio = { version = "1", features = ["fs", "io-util", "net", "macros", "rt-multi-thread"] }

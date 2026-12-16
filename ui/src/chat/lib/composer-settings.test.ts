@@ -8,6 +8,8 @@ import {
   MAX_IMAGE_BYTES,
   STORAGE_KEYS,
   MAX_TEXT_BYTES,
+  MAX_PDF_BYTES,
+  isAttachablePdf,
   isAttachableImage,
   isAttachableText,
   isUnreadableDocument,
@@ -86,9 +88,12 @@ describe('isAttachableText', () => {
     expect(isAttachableText(f('big.txt', 'text/plain', MAX_TEXT_BYTES + 1))).toBe(false)
   })
 
-  /** Scenario: PDF/Office are never text, and are flagged for their dedicated message. */
-  it('flags PDF and Office documents as unreadable', () => {
-    expect(isUnreadableDocument(f('a.pdf', 'application/pdf'))).toBe(true)
+  /** Scenario: Office files are flagged for their dedicated message; PDFs are attachable (converted on upload). */
+  it('flags Office documents as unreadable and accepts PDFs', () => {
+    expect(isUnreadableDocument(f('a.pdf', 'application/pdf'))).toBe(false)
+    expect(isAttachablePdf(f('a.pdf', 'application/pdf'))).toBe(true)
+    expect(isAttachablePdf(f('a.PDF', ''))).toBe(true)
+    expect(isAttachablePdf(f('a.pdf', 'application/pdf', MAX_PDF_BYTES + 1))).toBe(false)
     expect(isUnreadableDocument(f('a.docx', ''))).toBe(true)
     expect(isUnreadableDocument(f('a', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'))).toBe(true)
     expect(isUnreadableDocument(f('a.md', 'text/markdown'))).toBe(false)
