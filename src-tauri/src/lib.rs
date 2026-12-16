@@ -5,6 +5,7 @@
 //! chat index, automations, login and Python environment.
 //! See `docs/architettura.md`, section "Shell Tauri".
 
+mod extract;
 mod files;
 mod layout;
 mod models;

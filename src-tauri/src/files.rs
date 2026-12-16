@@ -45,6 +45,13 @@ pub struct AttachmentRef {
   pub relative_path: String,
   pub original_name: String,
   pub mime: String,
+  /// Markdown text extracted from a PDF upload (`uploads/<uuid>/<name>.md`): what the agent reads
+  /// instead of the binary. Absent for every other file, and for a PDF that could not be read.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub text_path: Option<String>,
+  /// Why a PDF has no `text_path` (`unreadable`, `no_text`, `no_runtime`, `timeout`), for the UI.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub text_error: Option<String>,
 }
 
 /// One listed file; same shape as `SessionFileRow` in `ui/src/domain/entities.ts`.
@@ -167,7 +174,41 @@ fn store_upload(
     relative_path: format!("{UPLOADS_DIR}/{upload_id}/{safe_name}"),
     original_name: name.to_string(),
     mime: mime.to_string(),
+    text_path: None,
+    text_error: None,
   })
+}
+
+/// Whether an upload is a PDF (by mime or extension; the browser sometimes reports no mime).
+fn is_pdf(name: &str, mime: &str) -> bool {
+  mime.eq_ignore_ascii_case("application/pdf") || name.to_ascii_lowercase().ends_with(".pdf")
+}
+
+/// Adds the extracted-text sidecar to the reference of a stored PDF. Never fails the upload: a
+/// PDF that cannot be converted is kept and the reason travels in `text_error`.
+fn attach_pdf_text(app: &AppHandle, data: &Path, session_dir: &str, mut r: AttachmentRef) -> AttachmentRef {
+  let Ok(root) = layout::session_root(data, session_dir) else { return r };
+  let src = root.join(&r.relative_path);
+  let rel_md = format!("{}.md", r.relative_path);
+  let work = app.path().app_data_dir().map(|d| d.join("extract"));
+  let Ok(work) = work else { return r };
+  match crate::extract::pdf_to_markdown(&work, &src, &root.join(&rel_md)) {
+    Ok(()) => r.text_path = Some(rel_md),
+    Err(e) => {
+      log::warn!("PDF text extraction failed for {}: {e:?}", r.original_name);
+      r.text_error = Some(
+        match e {
+          crate::extract::ExtractError::Unreadable => "unreadable",
+          crate::extract::ExtractError::NoText => "no_text",
+          crate::extract::ExtractError::NoRuntime => "no_runtime",
+          crate::extract::ExtractError::TimedOut => "timeout",
+          crate::extract::ExtractError::Other(_) => "failed",
+        }
+        .into(),
+      );
+    }
+  }
+  r
 }
 
 /// Reads a file of the chat after validating and resolving its relative path.
@@ -426,7 +467,16 @@ pub async fn files_upload(
     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
   let session_dir = lookup_session_dir(&index, &conversation_id)?;
   let mime = if mime.is_empty() { guess_mime(&name) } else { mime };
-  store_upload(&data_dir(&app)?, &session_dir, &upload_id, &name, &mime, bytes)
+  let data = data_dir(&app)?;
+  let stored = store_upload(&data, &session_dir, &upload_id, &name, &mime, bytes)?;
+  if !is_pdf(&name, &mime) {
+    return Ok(stored);
+  }
+  // Extraction spawns a process and can take seconds: keep it off the async executor.
+  let fallback = stored.clone();
+  Ok(tauri::async_runtime::spawn_blocking(move || attach_pdf_text(&app, &data, &session_dir, stored))
+    .await
+    .unwrap_or(fallback))
 }
 
 /// Lists files of a chat: `uploads`, `workspace` or empty (both). See [`list_files`].

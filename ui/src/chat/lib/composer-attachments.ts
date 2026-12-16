@@ -8,13 +8,15 @@
  * - Text and code files: pi cannot take them inline, so they are UPLOADED to the chat folder
  *   (`files.upload`, progress ring = upload progress) and the chat adapter tells the agent their
  *   relative paths so it reads them with its `read` tool (pi's cwd is that folder).
- * PDF/Office files are refused with their own message until `aion-extract` exists.
+ * - PDFs: uploaded like text files; the shell converts them to a Markdown sidecar on upload and the
+ *   reference carries its path (`text_path`), which is what the agent is told to read.
+ * Office files are refused with their own message until something converts them.
  * These functions hold the rules (what may be attached, how a file is processed, when sending is
  * blocked, what a turn gets) so they can be unit-tested without React, FileReader or IPC.
  * Used by: `useComposerAttachments`.
  */
 import type { AttachmentRef } from '@/domain/entities'
-import { isAttachableImage, isAttachableText, isUnreadableDocument } from '@/chat/lib/composer-settings'
+import { isAttachableImage, isAttachablePdf, isAttachableText, isUnreadableDocument } from '@/chat/lib/composer-settings'
 
 /** A file picked in the composer, from "reading" to "ready" (or failed). */
 export type PendingAttachment = {
@@ -41,7 +43,7 @@ export function isImageFile(file: { type: string }): boolean {
 export type RejectedCounts = {
   /** Unknown type or over the size cap. */
   unsupported: number
-  /** PDF/Office documents, not readable by pi's `read` yet. */
+  /** Office documents, not readable by pi's `read` yet. */
   notReadable: number
 }
 
@@ -52,7 +54,7 @@ export function partitionAttachable<T extends { name: string; type: string; size
   const accepted: T[] = []
   const rejected: RejectedCounts = { unsupported: 0, notReadable: 0 }
   for (const f of files) {
-    if (isAttachableImage(f) || isAttachableText(f)) accepted.push(f)
+    if (isAttachableImage(f) || isAttachableText(f) || isAttachablePdf(f)) accepted.push(f)
     else if (isUnreadableDocument(f)) rejected.notReadable += 1
     else rejected.unsupported += 1
   }

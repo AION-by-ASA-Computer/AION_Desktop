@@ -31,9 +31,9 @@ describe('composer attachments', () => {
       { name: 'a.pdf', type: 'application/pdf', size: 1 },
       { name: 'a.xlsx', type: '', size: 1 },
     ])
-    expect(r.accepted.map((f) => f.name)).toEqual(['a.png', 'a.txt'])
-    // Unknown types and PDF/Office are counted apart: each has its own message.
-    expect(r.rejected).toEqual({ unsupported: 1, notReadable: 2 })
+    // PDFs are accepted (converted to text on upload); Office files are counted apart.
+    expect(r.accepted.map((f) => f.name)).toEqual(['a.png', 'a.txt', 'a.pdf'])
+    expect(r.rejected).toEqual({ unsupported: 1, notReadable: 1 })
   })
 
   /** Scenario: sending waits for a file that is still being read. */

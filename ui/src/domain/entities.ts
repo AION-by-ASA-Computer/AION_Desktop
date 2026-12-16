@@ -17,6 +17,10 @@ export interface AttachmentRef {
   relative_path: string
   original_name?: string | null
   mime?: string | null
+  /** PDF uploads: relative path of the Markdown text extracted by the shell (what the agent reads). */
+  text_path?: string | null
+  /** PDF uploads without `text_path`: why (`unreadable`, `no_text`, `no_runtime`, `timeout`, `failed`). */
+  text_error?: string | null
 }
 
 /** One row of the sidebar: a chat, a branch of a chat or a side thread. */

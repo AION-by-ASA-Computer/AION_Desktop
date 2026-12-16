@@ -114,7 +114,12 @@ export function uploadAbsolutePath(sessionRoot: string, relativePath: string): s
 export function promptWithAttachments(prompt: string, attachments: RunTurnInput['attachments'], sessionRoot?: string): string {
   const files = (attachments ?? []).filter((a) => !a.mime?.toLowerCase().startsWith('image/'))
   if (files.length === 0) return prompt
-  const list = files.map((a) => `- "${sessionRoot ? uploadAbsolutePath(sessionRoot, a.relative_path) : a.relative_path}"`).join('\n')
+  // A PDF is cited through its extracted text: `read` cannot open the binary.
+  const cite = (a: (typeof files)[number]) => {
+    const rel = a.text_path ?? a.relative_path
+    return sessionRoot ? uploadAbsolutePath(sessionRoot, rel) : rel
+  }
+  const list = files.map((a) => `- "${cite(a)}"${a.text_path ? ' (text extracted from the PDF)' : ''}`).join('\n')
   return `${prompt}\n\nAttached files (read them with the read tool):\n${list}`
 }
 

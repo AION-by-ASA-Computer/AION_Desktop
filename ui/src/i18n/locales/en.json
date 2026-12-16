@@ -1128,8 +1128,8 @@
       "error_generic": "Your answer could not be sent. Try again."
     },
     "attach": {
-      "unsupported": "Unsupported file type. You can attach images (PNG, JPEG, GIF or WebP, up to 8 MB) and text or code files (up to 1 MB).",
-      "not_readable": "PDF and Office documents cannot be read by the agent yet: attach a text file or export the content as text.",
+      "unsupported": "Unsupported file type. You can attach images (PNG, JPEG, GIF or WebP, up to 8 MB), PDFs (up to 50 MB) and text or code files (up to 1 MB).",
+      "not_readable": "Office documents cannot be read by the agent yet: attach a PDF or a text file, or export the content as text.",
       "upload_failed": "The file could not be saved to the chat folder. Try again."
     }
   },
