@@ -404,10 +404,8 @@ pub fn remove_legacy_layout(data_dir: &Path) {
     let path = entry.path();
     let is_legacy_context = path.extension().is_some_and(|e| e == "jsonl")
       && fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file());
-    if is_legacy_context {
-      if let Err(e) = fs::remove_file(&path) {
-        log::warn!("cannot remove legacy context {}: {e}", path.display());
-      }
+    if is_legacy_context && let Err(e) = fs::remove_file(&path) {
+      log::warn!("cannot remove legacy context {}: {e}", path.display());
     }
   }
 }

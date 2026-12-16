@@ -593,7 +593,7 @@ impl RuntimeManager {
       tick += 1;
       // Probe BEFORE taking the lock: a slow answer must not block `status()`. Once ready, only
       // a Strata server (not our child) needs periodic checks; the others are watched by pid.
-      let probe_now = !ready || (daemon && tick % 10 == 0);
+      let probe_now = !ready || (daemon && tick.is_multiple_of(10));
       let health = if probe_now { probe(engine, port, &key) } else { None };
       // Strata names its model itself; ask once, right when it becomes ready.
       let served =

@@ -7,6 +7,7 @@
 //!      >= [`TARGET_TOKENS_PER_S`] tokens/s;
 //!   2. else the largest within 90% of the fastest quant that fits;
 //!   3. else (no speed can be estimated) the smallest that fits.
+//!
 //! Models whose chosen quant reaches the target come first, then slower usable ones, then the
 //! ones that do not fit; each group is ordered by the catalog's editorial rank.
 //!

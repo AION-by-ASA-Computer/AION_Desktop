@@ -231,10 +231,11 @@ pub fn active_params_from_name(name: &str) -> Option<f64> {
     }
     let rest = &lower[i + 1..];
     let num: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
-    if !num.is_empty() && rest[num.len()..].starts_with('b') {
-      if let Ok(v) = num.parse::<f64>() {
-        return Some(v);
-      }
+    if !num.is_empty()
+      && rest[num.len()..].starts_with('b')
+      && let Ok(v) = num.parse::<f64>()
+    {
+      return Some(v);
     }
   }
   None

@@ -166,37 +166,37 @@ pub fn select(
   }
 
   // NVIDIA: the newest CUDA build the driver can run, with its companion runtime archive.
-  if backend == Backend::Cuda {
-    if let Some(driver) = cuda {
-      let prefix = format!("-bin-{o}-cuda-");
-      let tail = format!("-{a}.");
-      let mut builds: Vec<((u32, u32), String)> = assets
-        .iter()
-        .filter(|x| x.name.starts_with("llama-"))
-        .filter_map(|x| {
-          let rest = x.name.split(&prefix).nth(1)?;
-          let ver = parse_version(rest.split(&tail).next()?)?;
-          (ver <= driver).then_some((ver, format!("{o}-cuda-{}.{}-{a}", ver.0, ver.1)))
-        })
-        .collect();
-      builds.sort();
-      if let Some((_, suffix)) = builds.pop() {
-        let runtime = assets.iter().find(|x| {
-          x.name.starts_with("cudart-")
-            && (x.name.ends_with(&format!("-{suffix}.tar.gz"))
-              || x.name.ends_with(&format!("-{suffix}.zip")))
-        });
-        if let Some(p) = plan(suffix, runtime) {
-          return Some(p);
-        }
+  if backend == Backend::Cuda
+    && let Some(driver) = cuda
+  {
+    let prefix = format!("-bin-{o}-cuda-");
+    let tail = format!("-{a}.");
+    let mut builds: Vec<((u32, u32), String)> = assets
+      .iter()
+      .filter(|x| x.name.starts_with("llama-"))
+      .filter_map(|x| {
+        let rest = x.name.split(&prefix).nth(1)?;
+        let ver = parse_version(rest.split(&tail).next()?)?;
+        (ver <= driver).then_some((ver, format!("{o}-cuda-{}.{}-{a}", ver.0, ver.1)))
+      })
+      .collect();
+    builds.sort();
+    if let Some((_, suffix)) = builds.pop() {
+      let runtime = assets.iter().find(|x| {
+        x.name.starts_with("cudart-")
+          && (x.name.ends_with(&format!("-{suffix}.tar.gz"))
+            || x.name.ends_with(&format!("-{suffix}.zip")))
+      });
+      if let Some(p) = plan(suffix, runtime) {
+        return Some(p);
       }
     }
   }
   // Vulkan runs on NVIDIA, AMD and Intel GPUs, so it is the fallback for every discrete GPU.
-  if backend != Backend::Cpu {
-    if let Some(p) = plan(format!("{o}-vulkan-{a}"), None) {
-      return Some(p);
-    }
+  if backend != Backend::Cpu
+    && let Some(p) = plan(format!("{o}-vulkan-{a}"), None)
+  {
+    return Some(p);
   }
   // Plain CPU build: `win-cpu-x64` on Windows, `ubuntu-x64` on Linux.
   plan(if o == "win" { format!("win-cpu-{a}") } else { format!("{o}-{a}") }, None)
@@ -323,10 +323,11 @@ pub fn find_binary(dir: &Path) -> Option<PathBuf> {
       if path.is_file() && path.file_name().and_then(|n| n.to_str()) == Some(BINARY) {
         return Some(path);
       }
-      if depth > 0 && path.is_dir() {
-        if let Some(found) = walk(&path, depth - 1) {
-          return Some(found);
-        }
+      if depth > 0
+        && path.is_dir()
+        && let Some(found) = walk(&path, depth - 1)
+      {
+        return Some(found);
       }
     }
     None

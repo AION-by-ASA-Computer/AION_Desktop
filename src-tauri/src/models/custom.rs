@@ -794,7 +794,7 @@ mod tests {
     };
     let q4 = f("R-Q4_K_M.gguf", 4_000_000_000);
     let q8 = f("R-Q8_0.gguf", 8_000_000_000);
-    let m = model_from_hf(&repo, &[q8.clone()], None, None);
+    let m = model_from_hf(&repo, std::slice::from_ref(&q8), None, None);
     assert!(m.arch_estimated && m.custom && !m.license.requires_acceptance);
     assert_eq!(m.id, "hf-o-r-gguf");
     let info = gguf::GgufInfo {
@@ -802,7 +802,7 @@ mod tests {
       architecture: "llama".into(),
       arch: Some(Arch { layers: 10, kv_heads: 2, head_dim: 64, max_context: 4096 }),
     };
-    let exact = model_from_hf(&repo, &[q4.clone()], Some(&info), None);
+    let exact = model_from_hf(&repo, std::slice::from_ref(&q4), Some(&info), None);
     assert!(!exact.arch_estimated);
     assert_eq!(exact.name, "Real");
     let mut list = vec![m];
@@ -833,7 +833,7 @@ mod tests {
       None,
       None,
     );
-    save(&dir, &[m.clone()]).unwrap();
+    save(&dir, std::slice::from_ref(&m)).unwrap();
     assert_eq!(load(&dir)[0].id, m.id);
   }
 

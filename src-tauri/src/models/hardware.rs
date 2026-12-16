@@ -514,7 +514,7 @@ mod tests {
     assert!(finetune_eligibility(&[nv(12)], 32 * GIB).eligible);
     assert!(!finetune_eligibility(&[nv(6)], 32 * GIB).eligible);
     let apple = apple_silicon_gpu("Apple M2");
-    assert!(finetune_eligibility(&[apple.clone()], 16 * GIB).eligible);
+    assert!(finetune_eligibility(std::slice::from_ref(&apple), 16 * GIB).eligible);
     assert!(!finetune_eligibility(&[apple], 8 * GIB).eligible);
     assert_eq!(finetune_eligibility(&[], 64 * GIB).code, "no_supported_gpu");
   }
