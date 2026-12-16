@@ -151,12 +151,17 @@ export function AdvancedDialog({ models, initial, onClose, onStart, t, downloads
     if (!drafterJob.key || drafterProgress?.state !== 'done') return
     const [model_id, quant_id] = [drafterJob.key.slice(0, drafterJob.key.lastIndexOf('/')), drafterJob.key.slice(drafterJob.key.lastIndexOf('/') + 1)]
     reload()
+    // Reacting to an event of an external store (the download finished), which is what effects are
+    // for; there is no render-time value to derive the selected draft model from.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setOpts((o) => ({ ...o, speculative: o.speculative ?? 'draft_simple', draft_model: { model_id, quant_id } }))
     setDrafterJob({ key: null, error: null, working: false })
   }, [drafterProgress?.state]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (drafterProgress?.state === 'failed') setDrafterJob({ key: null, error: drafterProgress.error ?? 'download failed', working: false })
-  }, [drafterProgress?.state]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A failed download is derived from the progress instead of copied into state by an effect: the
+  // error shows up and the "working" spinner stops as soon as the download store reports `failed`.
+  const drafterFailed = drafterProgress?.state === 'failed'
+  const drafterError = drafterJob.error ?? (drafterFailed ? (drafterProgress?.error ?? 'download failed') : null)
+  const drafterWorking = drafterJob.working && !drafterFailed
   const draftKey = opts.draft_model ? `${opts.draft_model.model_id}/${opts.draft_model.quant_id}` : ''
 
   const start = () => {
@@ -267,8 +272,8 @@ export function AdvancedDialog({ models, initial, onClose, onStart, t, downloads
                     {suggestion && !suggestedInstalled ? (
                       <>
                         <div className="flex flex-wrap items-center gap-2">
-                          <Btn size="sm" onClick={fetchDrafter} disabled={drafterJob.working}>
-                            {drafterJob.working ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+                          <Btn size="sm" onClick={fetchDrafter} disabled={drafterWorking}>
+                            {drafterWorking ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
                             {t('desktop.models.adv.downloadDrafter', { name: suggestion.name })}
                           </Btn>
                           {drafterProgress && drafterProgress.total_bytes > 0 ? (
@@ -280,7 +285,7 @@ export function AdvancedDialog({ models, initial, onClose, onStart, t, downloads
                     ) : !suggestion ? (
                       <span className="text-[11px] text-muted-foreground">{t('desktop.models.adv.noDrafterKnown')}</span>
                     ) : null}
-                    {drafterJob.error ? <span role="alert" className="text-destructive">{drafterJob.error}</span> : null}
+                    {drafterError ? <span role="alert" className="text-destructive">{drafterError}</span> : null}
                   </div>
                   </>
                 ) : null}
