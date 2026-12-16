@@ -10,6 +10,7 @@ mod files;
 mod layout;
 mod models;
 mod pi;
+mod plugins;
 mod profiles;
 mod secrets;
 mod session;
@@ -52,6 +53,9 @@ pub fn run() {
       if app.state::<store::IndexState>().legacy_layout_reset() {
         files::remove_legacy_layout(&data_dir);
       }
+
+      // Imports the user never confirmed last time (app closed on the preview) are dropped.
+      plugins::cleanup_at_startup(&data_dir);
 
       // Drop chat folders whose chat was never created (uploads in an unsent chat) after 24 h.
       files::cleanup_at_startup(&data_dir, &app.state::<store::IndexState>());
@@ -125,6 +129,16 @@ pub fn run() {
       profiles::profile_update,
       profiles::profile_delete,
       profiles::profile_activate,
+      plugins::plugin_list,
+      plugins::plugin_get,
+      plugins::plugin_import_inspect,
+      plugins::plugin_import_install,
+      plugins::plugin_import_discard,
+      plugins::plugin_uninstall,
+      plugins::skill_get,
+      plugins::skill_create,
+      plugins::skill_update,
+      plugins::skill_delete,
       files::files_upload,
       files::files_list,
       files::files_read,

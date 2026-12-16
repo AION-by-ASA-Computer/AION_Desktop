@@ -47,6 +47,8 @@ tokio = { version = "1", features = ["fs", "io-util", "time", "net", "rt"] }
 getrandom = "0.3"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 uuid = { version = "1.29.3", features = ["v4"] }
+# SKILL.md frontmatter (src/plugins/skill.rs). serde_yaml_ng is MIT, as its dependency unsafe-libyaml.
+serde_yaml_ng = "0.10.0"
 
 [dev-dependencies]
 # Local test HTTP server for the download resume tests.
