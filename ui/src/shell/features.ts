@@ -16,6 +16,8 @@ export interface ShellFeatures {
   schedules: boolean
   /** "Agents" (the user's own profiles) at `/profiles`. */
   profiles: boolean
+  /** Plugins and skills at `/plugins`. */
+  plugins: boolean
   /** Shared project workspaces at `/projects`, plus the Projects section of the sidebar. */
   projects: boolean
 }
@@ -25,5 +27,6 @@ export const features: ShellFeatures = {
   integrations: false,
   schedules: false,
   profiles: true,
+  plugins: true,
   projects: false,
 }

@@ -13,10 +13,11 @@
  * as a {@link ShellCommandError} carrying the code and the shell message.
  */
 import { invoke } from '@tauri-apps/api/core'
-import type { AgentProfile, AgentProfileInput, AttachmentRef, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
+import type { AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, PluginInfo, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
 import type { TurnSegment } from '@/domain/sse/types'
 import type { ForkResult } from '@/data/conversations'
 import { FolderError, type FolderErrorCode } from '@/data/folders'
+import { PluginError, type PluginErrorCode } from '@/data/plugins'
 import { ProfileError, type ProfileErrorCode } from '@/data/profiles'
 
 /** Codes the shell uses for folder failures (mirror of {@link FolderErrorCode}). */
@@ -24,6 +25,18 @@ const FOLDER_CODES: readonly string[] = ['folder_name_taken', 'folder_name_requi
 
 /** Codes the shell uses for agent failures (mirror of {@link ProfileErrorCode}). */
 const PROFILE_CODES: readonly string[] = ['profile_name_required', 'profile_too_long', 'profile_not_found', 'profile_builtin']
+
+/** Codes the shell uses for plugin and skill failures (mirror of {@link PluginErrorCode}). */
+const PLUGIN_CODES: readonly string[] = [
+  'skill_name_invalid',
+  'skill_description_required',
+  'skill_too_long',
+  'skill_exists',
+  'skill_not_found',
+  'plugin_not_found',
+  'plugin_builtin',
+  'plugin_invalid',
+]
 
 /** Shape of a command failure as serialized by the shell. */
 interface ShellError {
@@ -46,6 +59,7 @@ function mapError(err: unknown): Error {
   const e = (typeof err === 'object' && err !== null ? err : {}) as ShellError
   if (e.code && FOLDER_CODES.includes(e.code)) return new FolderError(e.code as FolderErrorCode)
   if (e.code && PROFILE_CODES.includes(e.code)) return new ProfileError(e.code as ProfileErrorCode)
+  if (e.code && PLUGIN_CODES.includes(e.code)) return new PluginError(e.code as PluginErrorCode)
   if (err instanceof Error) return err
   return new ShellCommandError(e.code ?? 'unknown', e.message ?? (typeof err === 'string' ? err : 'shell command failed'))
 }
@@ -91,6 +105,19 @@ export const profileUpdate = (slug: string, input: AgentProfileInput) => call<Ag
 export const profileDelete = (slug: string) => call<void>('profile_delete', { slug })
 /** Hand the instructions of a chat's agent to pi. Not part of the port: only `pi/session-sync.ts` calls it. */
 export const profileActivate = (conversationId: string) => call<void>('profile_activate', { conversationId })
+
+// --- plugins and skills ---------------------------------------------------------------------------
+
+export const pluginList = () => call<PluginInfo[]>('plugin_list')
+/** Opens the native file dialog in the shell; the WebView never handles a path. Null when cancelled. */
+export const pluginImportInspect = () => call<ImportPreview | null>('plugin_import_inspect')
+export const pluginImportInstall = (stagingId: string, agents: string[]) => call<void>('plugin_import_install', { stagingId, agents })
+export const pluginImportDiscard = (stagingId: string) => call<void>('plugin_import_discard', { stagingId })
+export const pluginUninstall = (id: string) => call<void>('plugin_uninstall', { id })
+export const skillGet = (name: string) => call<SkillInput>('skill_get', { name })
+export const skillCreate = (input: SkillInput) => call<void>('skill_create', { ...input })
+export const skillUpdate = (name: string, input: SkillInput) => call<void>('skill_update', { ...input, name })
+export const skillDelete = (name: string) => call<void>('skill_delete', { name })
 
 // --- files -------------------------------------------------------------------------------------
 

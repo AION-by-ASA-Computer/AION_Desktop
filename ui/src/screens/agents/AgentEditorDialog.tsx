@@ -3,20 +3,21 @@
  *
  * Ported from AION_Agents chat-ui (`components/my-profiles/MyProfileEditorDialog.tsx`, commit c860fcd,
  * Apache-2.0); see docs/architettura.md, "Profili (agenti)". Differences: one dialog for both creating and editing (the web
- * one asks for a name first), and no tabs for skills, tools and model, which agents do not have here yet.
+ * one asks for a name first), and only two tabs, Instructions and Skills (plugins and their skills; tools and model do not exist here yet).
  * The dialog owns the draft and saves through the `profiles` port.
  * Used by: `AgentsPage`, which reloads its list in `onSaved`.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Bot, Loader2 } from 'lucide-react'
 
 import { fieldCls, ModalShell, primaryBtn, secondaryBtn } from '@/components/ui/ModalShell'
 import { useData } from '@/data/data-context'
 import { AGENT_LIMITS } from '@/data/profiles'
-import type { AgentProfile, AgentProfileInput } from '@/domain/entities'
+import type { AgentProfile, AgentProfileInput, PluginInfo } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 import { agentErrorText, canSave, formOf, isDirty } from './agent-form'
+import { SkillPicker } from './SkillPicker'
 
 /** Caption above each field. */
 const labelCls = 'text-xs font-semibold text-foreground'
@@ -33,12 +34,29 @@ export function AgentEditorDialog({
   onClose: () => void
 }) {
   const t = useT()
-  const { profiles } = useData()
+  const { profiles, plugins } = useData()
   const [form, setForm] = useState<AgentProfileInput>(() => formOf(agent))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // The user tried to close with unsaved changes: the footer asks what to do instead of closing.
   const [confirmingClose, setConfirmingClose] = useState(false)
+
+  const [tab, setTab] = useState<'instructions' | 'skills'>('instructions')
+  /** Installed plugins for the Skills tab; null while loading. */
+  const [installed, setInstalled] = useState<PluginInfo[] | null>(null)
+  const [pluginsError, setPluginsError] = useState<string | null>(null)
+
+  // Loaded once per open dialog: plugins only change from their own page.
+  useEffect(() => {
+    let cancelled = false
+    plugins
+      .list()
+      .then((list) => !cancelled && setInstalled(list))
+      .catch((err) => !cancelled && setPluginsError(agentErrorText(err, t)))
+    return () => {
+      cancelled = true
+    }
+  }, [plugins, t])
 
   const tooLong = form.instructions.length > AGENT_LIMITS.instructions
 
@@ -131,7 +149,40 @@ export function AgentEditorDialog({
             onChange={(e) => change({ description: e.target.value })}
           />
         </label>
-        <div className="space-y-1.5">
+        <div role="tablist" aria-label={t('desktop.agents.tabsLabel')} className="inline-flex rounded-xl border border-border bg-background p-0.5">
+          {(['instructions', 'skills'] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={cn(
+                'focus-ring h-8 rounded-[10px] px-3.5 text-sm font-medium transition-colors',
+                tab === id ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {id === 'instructions' ? t('myProfilesPage.tab_instructions') : t('myProfilesPage.tab_skills')}
+            </button>
+          ))}
+        </div>
+        {tab === 'skills' ? (
+          <div role="tabpanel">
+            {pluginsError ? (
+              <p role="alert" className="text-xs text-destructive">
+                {pluginsError}
+              </p>
+            ) : installed === null ? (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                {t('desktop.plugins.loading')}
+              </p>
+            ) : (
+              <SkillPicker plugins={installed} selection={form.plugins} onChange={(next) => change({ plugins: next })} />
+            )}
+          </div>
+        ) : null}
+        <div className={cn('space-y-1.5', tab !== 'instructions' && 'hidden')}>
           <label className="block space-y-1.5">
             <span className={labelCls}>{t('myProfilesPage.tab_instructions')}</span>
             {/* No maxLength: it would silently cut a long pasted prompt. The counter and Save explain the limit. */}

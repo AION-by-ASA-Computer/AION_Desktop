@@ -5,14 +5,14 @@ import { sidebarNavItems } from './nav-items'
 
 describe('sidebarNavItems', () => {
   /** Scenario: this build ships only the Agents page among the optional sections, right under Models (Settings is in the profile menu). */
-  it('lists Models and Agents with the shipped flags', () => {
-    expect(sidebarNavItems(features).map((i) => i.href)).toEqual(['/models', '/profiles'])
+  it('lists Models, Agents and Plugins with the shipped flags', () => {
+    expect(sidebarNavItems(features).map((i) => i.href)).toEqual(['/models', '/profiles', '/plugins'])
   })
 
   /** Scenario: flipping a flag reveals its link; Agents stays second, the others keep the web sidebar's order. */
   it('lists the enabled sections in order', () => {
-    const all: ShellFeatures = { integrations: true, schedules: true, profiles: true, projects: true }
-    expect(sidebarNavItems(all).map((i) => i.href)).toEqual(['/models', '/profiles', '/integrations', '/schedules', '/projects'])
-    expect(sidebarNavItems({ ...features, profiles: false, projects: true }).map((i) => i.section)).toEqual(['models', 'projects'])
+    const all: ShellFeatures = { integrations: true, schedules: true, profiles: true, plugins: true, projects: true }
+    expect(sidebarNavItems(all).map((i) => i.href)).toEqual(['/models', '/profiles', '/plugins', '/integrations', '/schedules', '/projects'])
+    expect(sidebarNavItems({ ...features, profiles: false, projects: true }).map((i) => i.section)).toEqual(['models', 'plugins', 'projects'])
   })
 })

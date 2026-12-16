@@ -10,6 +10,7 @@ import { DataProvider } from '@/data/DataProvider'
 import { MainShell } from '@/shell/MainShell'
 import { ChatView } from '@/chat/ChatView'
 import Agents from '@/screens/Agents'
+import Plugins from '@/screens/Plugins'
 import Models from '@/screens/Models'
 import ProviderKeys from '@/screens/ProviderKeys'
 import Settings from '@/screens/Settings'
@@ -40,6 +41,7 @@ function Routes() {
   if (pathname === '/settings') return <Settings />
   if (pathname === '/models') return <Models />
   if (pathname === '/profiles') return <Agents />
+  if (pathname === '/plugins') return <Plugins />
   return <RedirectToNewChat />
 }
 
