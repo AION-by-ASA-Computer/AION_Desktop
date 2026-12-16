@@ -186,7 +186,12 @@ fn is_pdf(name: &str, mime: &str) -> bool {
 
 /// Adds the extracted-text sidecar to the reference of a stored PDF. Never fails the upload: a
 /// PDF that cannot be converted is kept and the reason travels in `text_error`.
-fn attach_pdf_text(app: &AppHandle, data: &Path, session_dir: &str, mut r: AttachmentRef) -> AttachmentRef {
+fn attach_pdf_text(
+  app: &AppHandle,
+  data: &Path,
+  session_dir: &str,
+  mut r: AttachmentRef,
+) -> AttachmentRef {
   let Ok(root) = layout::session_root(data, session_dir) else { return r };
   let src = root.join(&r.relative_path);
   let rel_md = format!("{}.md", r.relative_path);
@@ -474,9 +479,13 @@ pub async fn files_upload(
   }
   // Extraction spawns a process and can take seconds: keep it off the async executor.
   let fallback = stored.clone();
-  Ok(tauri::async_runtime::spawn_blocking(move || attach_pdf_text(&app, &data, &session_dir, stored))
+  Ok(
+    tauri::async_runtime::spawn_blocking(move || {
+      attach_pdf_text(&app, &data, &session_dir, stored)
+    })
     .await
-    .unwrap_or(fallback))
+    .unwrap_or(fallback),
+  )
 }
 
 /// Lists files of a chat: `uploads`, `workspace` or empty (both). See [`list_files`].

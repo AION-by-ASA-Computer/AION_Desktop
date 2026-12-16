@@ -322,9 +322,10 @@ fn apple_silicon_gpu(chip: &str) -> Gpu {
 /// separators and ignores the case (Windows paths are case-insensitive; the cost on Linux is a
 /// theoretical false match between two mount points differing only by case).
 fn normalize_for_mount(p: &str) -> String {
-  let p = p.strip_prefix(r"\\?\UNC\").map(|rest| format!(r"\\{rest}")).unwrap_or_else(|| {
-    p.strip_prefix(r"\\?\").unwrap_or(p).to_owned()
-  });
+  let p = p
+    .strip_prefix(r"\\?\UNC\")
+    .map(|rest| format!(r"\\{rest}"))
+    .unwrap_or_else(|| p.strip_prefix(r"\\?\").unwrap_or(p).to_owned());
   p.replace('\\', "/").to_lowercase()
 }
 

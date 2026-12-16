@@ -131,7 +131,10 @@ mod tests {
     // A file that is not a PDF is reported as unreadable, not as a crash.
     let bad = dir.join("bad.pdf");
     std::fs::write(&bad, "not a pdf").unwrap();
-    assert_eq!(pdf_to_markdown(&dir.join("x"), &bad, &dir.join("bad.md")), Err(ExtractError::Unreadable));
+    assert_eq!(
+      pdf_to_markdown(&dir.join("x"), &bad, &dir.join("bad.md")),
+      Err(ExtractError::Unreadable)
+    );
     let _ = std::fs::remove_dir_all(&dir);
   }
 
