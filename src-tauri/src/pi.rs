@@ -47,6 +47,21 @@ const AION_PROMPT_EXTENSION: &str = include_str!("../../pi/extensions/aion-promp
 /// Variable telling `aion-prompt` which file holds the instructions of the agent about to answer.
 const AGENT_PROMPT_FILE_ENV: &str = "AION_AGENT_PROMPT_FILE";
 
+/// Source of the `aion-plugins` extension, embedded like [`AION_PROMPT_EXTENSION`]: it replaces the
+/// skills pi puts in the prompt with the ones enabled for the chat's agent.
+const AION_PLUGINS_EXTENSION: &str = include_str!("../../pi/extensions/aion-plugins.ts");
+
+/// Environment variable through which `aion-plugins` finds the JSON file of the active skills.
+const ACTIVE_PLUGINS_FILE_ENV: &str = "AION_ACTIVE_PLUGINS_FILE";
+
+/// What `active-plugins.json` holds until an agent is activated: format version 1, no skills.
+const NO_ACTIVE_SKILLS: &str = r#"{"version":1,"skills":[]}"#;
+
+/// `<data>/pi/aion/active-plugins.json`: skills enabled for the agent answering the current turn.
+fn active_plugins_file(data_dir: &Path) -> PathBuf {
+  layout::pi_aion_dir(data_dir).join("active-plugins.json")
+}
+
 /// Managed Tauri state: the current pi process, or the reason it could not be started.
 /// Keeping the error lets `pi_send` report it to the UI instead of failing silently.
 /// The slot is behind a mutex because [`PiState::restart`] swaps the process.
@@ -281,21 +296,27 @@ fn resolve_binary() -> Result<PathBuf, String> {
   Err("the bundled pi binary is not wired into release builds yet".to_string())
 }
 
-/// Writes the `aion-prompt` extension and, if missing, the (empty) file it reads.
+/// Writes the `aion-prompt` and `aion-plugins` extensions and, if missing, the files they read.
 ///
-/// Returns the extension path for `--extension`. The instructions file is created here because the
-/// extension treats a missing file as an error; an existing one is kept, since pi can be restarted
-/// between the activation of an agent and its prompt (a provider key was saved).
-fn install_prompt_extension(data_dir: &Path) -> std::io::Result<PathBuf> {
+/// Returns the two extension paths for `--extension`. The files are created here because
+/// `aion-prompt` treats a missing instructions file as an error; existing ones are kept, since pi can
+/// be restarted between the activation of an agent and its prompt (a provider key was saved).
+fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 2]> {
   let dir = layout::pi_aion_dir(data_dir);
   std::fs::create_dir_all(&dir)?;
-  let extension = dir.join("aion-prompt.ts");
-  std::fs::write(&extension, AION_PROMPT_EXTENSION)?;
+  let prompt = dir.join("aion-prompt.ts");
+  std::fs::write(&prompt, AION_PROMPT_EXTENSION)?;
+  let plugins = dir.join("aion-plugins.ts");
+  std::fs::write(&plugins, AION_PLUGINS_EXTENSION)?;
   let instructions = layout::active_instructions_file(data_dir);
   if !instructions.exists() {
     std::fs::write(&instructions, "")?;
   }
-  Ok(extension)
+  let skills = active_plugins_file(data_dir);
+  if !skills.exists() {
+    std::fs::write(&skills, NO_ACTIVE_SKILLS)?;
+  }
+  Ok([prompt, plugins])
 }
 
 /// Builds the command that starts pi in RPC mode, creating the folders and files it needs.
@@ -321,7 +342,7 @@ pub fn rpc_command(
   for dir in [&agent_dir, &session_dir] {
     std::fs::create_dir_all(dir)?;
   }
-  let prompt_extension = install_prompt_extension(data_dir)?;
+  let [prompt_extension, plugins_extension] = install_extensions(data_dir)?;
 
   let mut cmd = Command::new(bin);
   cmd
@@ -335,6 +356,13 @@ pub fn rpc_command(
     .arg("--extension")
     .arg(prompt_extension)
     .env(AGENT_PROMPT_FILE_ENV, layout::active_instructions_file(data_dir))
+    // Same reasoning for skills: `aion-plugins` swaps in the skills of the agent about to answer.
+    // `--no-skills` switches off pi's own discovery (`~/.agents/skills`, the project folders...), so
+    // the only skills the model sees are the ones the user enabled for that agent in the app.
+    .arg("--no-skills")
+    .arg("--extension")
+    .arg(plugins_extension)
+    .env(ACTIVE_PLUGINS_FILE_ENV, active_plugins_file(data_dir))
     // Startup cwd only: `switch_session` moves pi to `sessions/<chat>/workspace/` before a chat's
     // first prompt. The staging folder is used so pi never starts in the folder the app was launched from.
     .current_dir(&session_dir)
@@ -531,27 +559,41 @@ mod tests {
     let _ = std::fs::remove_dir_all(&data_dir);
   }
 
-  /// Scenario: pi is started with the `aion-prompt` extension and the file it reads, both on disk; a
-  /// restart refreshes the extension but keeps the instructions already activated.
+  /// Scenario: pi is started with the `aion-prompt` and `aion-plugins` extensions, `--no-skills`, and the
+  /// files they read, all on disk; a restart refreshes the extensions but keeps what was already activated.
   #[test]
   fn pi_starts_with_the_prompt_extension() {
     let data_dir = std::env::temp_dir().join(format!("aion-pi-ext-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
     let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
     let args: Vec<_> = cmd.get_args().collect();
-    let at = args.iter().position(|a| *a == "--extension").expect("--extension is passed");
-    let extension = Path::new(args[at + 1]);
-    assert_eq!(std::fs::read_to_string(extension).unwrap(), AION_PROMPT_EXTENSION);
-    let file = cmd.get_envs().find(|(k, _)| *k == AGENT_PROMPT_FILE_ENV).and_then(|(_, v)| v);
-    let file = Path::new(file.unwrap());
+    let extensions: Vec<&Path> = args
+      .iter()
+      .enumerate()
+      .filter(|(_, a)| **a == "--extension")
+      .map(|(i, _)| Path::new(args[i + 1]))
+      .collect();
+    let [prompt, plugins] = extensions[..] else { panic!("two --extension flags expected") };
+    assert_eq!(std::fs::read_to_string(prompt).unwrap(), AION_PROMPT_EXTENSION);
+    assert_eq!(std::fs::read_to_string(plugins).unwrap(), AION_PLUGINS_EXTENSION);
+    assert!(args.iter().any(|a| *a == "--no-skills"), "pi's own skill discovery stays off");
+    let env = |name: &str| cmd.get_envs().find(|(k, _)| *k == name).and_then(|(_, v)| v).unwrap();
+    let file = Path::new(env(AGENT_PROMPT_FILE_ENV));
     assert_eq!(file, layout::active_instructions_file(&data_dir));
     assert_eq!(std::fs::read_to_string(file).unwrap(), "");
+    let skills = Path::new(env(ACTIVE_PLUGINS_FILE_ENV));
+    assert_eq!(skills, active_plugins_file(&data_dir));
+    assert_eq!(std::fs::read_to_string(skills).unwrap(), NO_ACTIVE_SKILLS);
 
     std::fs::write(file, "active").unwrap();
-    std::fs::write(extension, "old version").unwrap();
+    std::fs::write(skills, "active skills").unwrap();
+    std::fs::write(prompt, "old version").unwrap();
+    std::fs::write(plugins, "old version").unwrap();
     rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
     assert_eq!(std::fs::read_to_string(file).unwrap(), "active");
-    assert_eq!(std::fs::read_to_string(extension).unwrap(), AION_PROMPT_EXTENSION);
+    assert_eq!(std::fs::read_to_string(skills).unwrap(), "active skills");
+    assert_eq!(std::fs::read_to_string(prompt).unwrap(), AION_PROMPT_EXTENSION);
+    assert_eq!(std::fs::read_to_string(plugins).unwrap(), AION_PLUGINS_EXTENSION);
     let _ = std::fs::remove_dir_all(&data_dir);
   }
 
@@ -654,6 +696,104 @@ mod tests {
     assert!(first.contains("RHYME-ALWAYS"));
     assert!(second.contains("NEVER-RHYME") && !second.contains("RHYME-ALWAYS"));
     assert!(!third.contains("RHYME") && !third.contains("agent_instructions"));
+  }
+
+  /// End-to-end with the real pi binary and a fake model server: the skills written to
+  /// `active-plugins.json` before a prompt are the only ones the model is told about; the next prompt
+  /// (same pi process, no restart) sees the new set, an empty set leaves no skill behind, and a skill
+  /// in the user's own `~/.agents/skills` never shows up. Guards the assumption that a replaced
+  /// `systemPromptOptions.skills` is honoured by pi. Skipped when pi is not downloaded.
+  #[test]
+  fn active_skills_reach_the_model() {
+    let Ok(bin) = resolve_binary() else {
+      eprintln!("skipped: pi binary not found");
+      return;
+    };
+    let root = std::env::temp_dir().join(format!("aion-pi-skills-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let data_dir = root.join("data");
+    // A skill of the user's, in the place pi would normally discover it from: must stay invisible.
+    let home = root.join("home");
+    let leak = home.join(".agents/skills/leaky-skill");
+    std::fs::create_dir_all(&leak).unwrap();
+    std::fs::write(
+      leak.join("SKILL.md"),
+      "---\nname: leaky-skill\ndescription: LEAK-MARKER\n---\nbody\n",
+    )
+    .unwrap();
+    // Two skills of ours; their files exist, as the shell guarantees.
+    let skill_file = |name: &str| {
+      let dir = root.join("skills").join(name);
+      std::fs::create_dir_all(&dir).unwrap();
+      let file = dir.join("SKILL.md");
+      std::fs::write(&file, format!("---\nname: {name}\ndescription: d\n---\nbody\n")).unwrap();
+      file
+    };
+    let write_active = |names: &[&str]| {
+      let skills: Vec<Value> = names
+        .iter()
+        .map(|n| {
+          serde_json::json!({ "name": format!("aion:{n}"), "description": format!("DESC-{n}"),
+            "filePath": skill_file(n) })
+        })
+        .collect();
+      let doc = serde_json::json!({ "version": 1, "skills": skills });
+      std::fs::write(active_plugins_file(&data_dir), doc.to_string()).unwrap();
+    };
+
+    let (seen_tx, seen) = mpsc::channel();
+    let port = fake_model_server(seen_tx);
+    let mut cmd = rpc_command(&bin, &data_dir, &[]).unwrap();
+    cmd.env("HOME", &home);
+    let models = serde_json::json!({ "providers": { "fake": {
+      "baseUrl": format!("http://127.0.0.1:{port}/v1"),
+      "api": "openai-completions", "apiKey": "x", "models": [{ "id": "m" }],
+    }}});
+    std::fs::write(layout::pi_dir(&data_dir).join("models.json"), models.to_string()).unwrap();
+    let mut child = cmd.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, records) = mpsc::channel::<Value>();
+    thread::spawn(move || {
+      for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
+        if let Ok(Some(text)) = decode_record(&line) {
+          let _ = tx.send(serde_json::from_str(text).unwrap());
+        }
+      }
+    });
+    let wait_for = |what: &str, matches: &dyn Fn(&Value) -> bool| {
+      let deadline = Instant::now() + Duration::from_secs(20);
+      loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let record = records.recv_timeout(left).unwrap_or_else(|_| panic!("no {what} from pi"));
+        if matches(&record) {
+          break;
+        }
+      }
+    };
+
+    writeln!(stdin, r#"{{"id":"m","type":"set_model","provider":"fake","modelId":"m"}}"#).unwrap();
+    wait_for("set_model response", &|r| r["id"] == "m" && r["success"] == true);
+    let mut ask = |names: &[&str]| {
+      write_active(names);
+      writeln!(stdin, r#"{{"id":"p","type":"prompt","message":"hi"}}"#).unwrap();
+      wait_for("agent_settled", &|r| r["type"] == "agent_settled");
+      seen.recv_timeout(Duration::from_secs(1)).expect("the model was called")
+    };
+    let first = ask(&["alpha"]);
+    let second = ask(&["beta"]);
+    let third = ask(&[]);
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert!(first.contains("aion:alpha") && first.contains("DESC-alpha"));
+    assert!(first.contains("skills/alpha/SKILL.md"), "the model needs the path to read");
+    assert!(second.contains("aion:beta") && !second.contains("aion:alpha"));
+    assert!(!third.contains("aion:") && !third.contains("available_skills"));
+    for body in [&first, &second, &third] {
+      assert!(!body.contains("LEAK-MARKER") && !body.contains("leaky-skill"));
+    }
   }
 
   /// Scenario: the asset protocol scope exposes only `uploads/` and `workspace/` of the chat
