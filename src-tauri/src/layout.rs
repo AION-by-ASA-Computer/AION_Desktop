@@ -1,4 +1,4 @@
-//! On-disk layout of the chats: the single place that knows where things live under `<app data>`.
+//! On-disk layout of chats and agents: the single place that knows where things live under `<app data>`.
 //!
 //! Role: like `session_workspace.py` in AION Agents, every other module (chat files, pi sessions,
 //! cascade delete, pi launch) asks this one for a path instead of joining strings itself, so the
@@ -12,10 +12,13 @@
 //!     .pi/<chat id>.jsonl       pi's model context: one file per chat (root and branches)
 //!   _pi/                        staging: where pi writes the files it creates itself (`fork`),
 //!                               and pi's cwd until a chat is opened
+//! <data>/agents/<slug>/         one folder per agent (see `profiles.rs`)
+//! <data>/pi/                    pi's own config folder
+//!   aion/                       what the shell hands to pi's AION extensions
 //! ```
 //!
 //! Users: `files.rs` (uploads, listings, cleanup), `session.rs` (pi session files), `pi.rs` (pi's
-//! environment and startup folder) and `store/commands.rs` (cascade delete). They adopt these
+//! environment and startup folder), `profiles.rs` (agents) and `store/commands.rs` (cascade delete). They adopt these
 //! helpers in later steps; until then the functions are only exercised by the tests below, which
 //! is why the module opts out of the dead-code lint.
 //!
@@ -42,6 +45,9 @@ pub const CONTEXT_DIR: &str = ".pi";
 /// Reserved folder where pi writes the session files it creates itself (the `fork` command); also
 /// the cwd pi starts in, before `switch_session` moves it to a chat's workspace.
 pub const STAGING_DIR: &str = "_pi";
+
+/// Folder under the app data with one sub-folder per agent.
+pub const AGENTS_DIR: &str = "agents";
 
 /// Folder names under `sessions/` that never belong to a chat.
 const RESERVED: &[&str] = &[STAGING_DIR];
@@ -111,6 +117,33 @@ pub fn context_file(data: &Path, dir: &str, chat_id: &str) -> Result<PathBuf> {
     return Err(invalid_id("conversation id"));
   }
   Ok(context_dir(data, dir)?.join(format!("{chat_id}.jsonl")))
+}
+
+/// `<data>/agents`: parent of every agent folder.
+pub fn agents_root(data: &Path) -> PathBuf {
+  data.join(AGENTS_DIR)
+}
+
+/// `<data>/agents/<slug>`: folder of one agent. Fails with `invalid_id` for a malformed slug.
+pub fn agent_dir(data: &Path, slug: &str) -> Result<PathBuf> {
+  if is_safe_id(slug) { Ok(agents_root(data).join(slug)) } else { Err(invalid_id("agent")) }
+}
+
+/// `<data>/pi`: pi's configuration folder (`PI_CODING_AGENT_DIR`).
+pub fn pi_dir(data: &Path) -> PathBuf {
+  data.join("pi")
+}
+
+/// `<data>/pi/aion`: files the shell writes for pi's AION extensions. A folder name of our own, so pi
+/// does not auto-load it (it only scans `extensions/`) and it never clashes with pi's files.
+pub fn pi_aion_dir(data: &Path) -> PathBuf {
+  pi_dir(data).join("aion")
+}
+
+/// `<data>/pi/aion/active-instructions.md`: instructions of the agent answering the current turn,
+/// written by `profiles.rs` and read by the `aion-prompt` extension.
+pub fn active_instructions_file(data: &Path) -> PathBuf {
+  pi_aion_dir(data).join("active-instructions.md")
 }
 
 /// Lexical containment: `path` starts with `root` and has no `..` component.
@@ -202,6 +235,18 @@ mod tests {
     }
     for name in ["pi", "_pi2", "root", ""] {
       assert!(!is_reserved(name), "{name}");
+    }
+  }
+
+  /// Scenario: agent folders and the files handed to pi follow the documented tree, and slugs that
+  /// could leave the agents folder never produce a path.
+  #[test]
+  fn builds_agent_paths_and_rejects_unsafe_slugs() {
+    let d = Path::new("/data");
+    assert_eq!(agent_dir(d, "sales-1a2b").unwrap(), Path::new("/data/agents/sales-1a2b"));
+    assert_eq!(active_instructions_file(d), Path::new("/data/pi/aion/active-instructions.md"));
+    for bad in ["", "..", "a/b", "a\\b", "../sessions"] {
+      assert_eq!(agent_dir(d, bad).unwrap_err().code, "invalid_id", "{bad:?}");
     }
   }
 

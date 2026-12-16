@@ -1,23 +1,29 @@
 /**
- * Typed wrappers of the Tauri commands that store conversations, folders and chat files.
+ * Typed wrappers of the Tauri commands that store conversations, folders, agents and chat files.
  *
  * Role: the only place of the `shell` adapters that calls `invoke` (same role as `pi/shell.ts` for
  * the pi lifecycle), so command names and payload shapes are spelled once. Commands live in
- * `src-tauri/src/store/commands.rs` (conversations/folders) and `src-tauri/src/files.rs` (files).
+ * `src-tauri/src/store/commands.rs` (conversations/folders), `src-tauri/src/profiles.rs` (agents) and
+ * `src-tauri/src/files.rs` (files).
  * Argument names are camelCase here; Tauri maps them to the snake_case Rust parameters.
  *
  * Errors: the shell rejects with `{ code, message }` (`StoreError`). Folder codes become a
- * {@link FolderError} so the sidebar can show a translated message; any other failure is rethrown
+ * {@link FolderError} and profile codes a {@link ProfileError}, so the UI can show a translated
+ * message; any other failure is rethrown
  * as a {@link ShellCommandError} carrying the code and the shell message.
  */
 import { invoke } from '@tauri-apps/api/core'
-import type { AttachmentRef, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
+import type { AgentProfile, AgentProfileInput, AttachmentRef, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
 import type { TurnSegment } from '@/domain/sse/types'
 import type { ForkResult } from '@/data/conversations'
 import { FolderError, type FolderErrorCode } from '@/data/folders'
+import { ProfileError, type ProfileErrorCode } from '@/data/profiles'
 
 /** Codes the shell uses for folder failures (mirror of {@link FolderErrorCode}). */
 const FOLDER_CODES: readonly string[] = ['folder_name_taken', 'folder_name_required', 'folder_name_too_long', 'folder_limit_reached', 'folder_not_found']
+
+/** Codes the shell uses for agent failures (mirror of {@link ProfileErrorCode}). */
+const PROFILE_CODES: readonly string[] = ['profile_name_required', 'profile_too_long', 'profile_not_found', 'profile_builtin']
 
 /** Shape of a command failure as serialized by the shell. */
 interface ShellError {
@@ -39,6 +45,7 @@ export class ShellCommandError extends Error {
 function mapError(err: unknown): Error {
   const e = (typeof err === 'object' && err !== null ? err : {}) as ShellError
   if (e.code && FOLDER_CODES.includes(e.code)) return new FolderError(e.code as FolderErrorCode)
+  if (e.code && PROFILE_CODES.includes(e.code)) return new ProfileError(e.code as ProfileErrorCode)
   if (err instanceof Error) return err
   return new ShellCommandError(e.code ?? 'unknown', e.message ?? (typeof err === 'string' ? err : 'shell command failed'))
 }
@@ -74,6 +81,16 @@ export const folderUpdate = (folderId: string, patch: { name?: string; position?
   call<ChatFolder>('folder_update', { folderId, name: patch.name ?? null, position: patch.position ?? null })
 export const folderDelete = (folderId: string) => call<void>('folder_delete', { folderId })
 export const folderMove = (conversationId: string, folderId: string | null) => call<void>('folder_move', { conversationId, folderId })
+
+// --- agents (profiles) ---------------------------------------------------------------------------
+
+export const profileList = () => call<AgentProfile[]>('profile_list')
+export const profileGet = (slug: string) => call<AgentProfile>('profile_get', { slug })
+export const profileCreate = (input: AgentProfileInput) => call<AgentProfile>('profile_create', { input })
+export const profileUpdate = (slug: string, input: AgentProfileInput) => call<AgentProfile>('profile_update', { slug, input })
+export const profileDelete = (slug: string) => call<void>('profile_delete', { slug })
+/** Hand the instructions of a chat's agent to pi. Not part of the port: only `pi/session-sync.ts` calls it. */
+export const profileActivate = (conversationId: string) => call<void>('profile_activate', { conversationId })
 
 // --- files -------------------------------------------------------------------------------------
 

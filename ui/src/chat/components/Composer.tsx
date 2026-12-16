@@ -6,8 +6,8 @@
  * pill that grows into a multi-line box, Enter sends / Shift+Enter newline). Differences, all
  * because of what pi offers: attachments are images only (base64 in the prompt), the model is
  * picked with the ported `ModelSelectChip` (the web "+" menu submenu is replaced by the chip because
- * on the desktop the model is the main per-turn choice), there is no agent-mode / web-restrict /
- * PII / voice control, and the agent selector only appears when there is more than one profile.
+ * on the desktop the model is the main per-turn choice) and there is no agent-mode / web-restrict /
+ * PII / voice control. The agent menu is always there, as in the web chat.
  * The component owns the draft text; everything else is controlled by `ChatView`.
  * Used by: `ChatView`.
  */
@@ -21,7 +21,8 @@ import { ProfileSelectorDropdown } from '@/chat/components/ProfileSelectorDropdo
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 import type { ComposerAttachments } from '@/chat/useComposerAttachments'
 import type { ComposerSettings, ReasoningEffort } from '@/chat/lib/composer-settings'
-import type { ModelOption, ProfileRow } from '@/domain/entities'
+import type { ChatAgent } from '@/chat/useChatAgent'
+import type { ModelOption } from '@/domain/entities'
 import type { ContextBudgetState } from '@/domain/sse/types'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
@@ -39,10 +40,8 @@ type Props = {
   modelError: string | null
   /** Prepare a model for use (starts a stopped local one); resolves the slug to store, or null on failure. */
   onChooseModel: (option: ModelOption) => Promise<string | null>
-  /** Selectable agents; the selector is hidden with one or none. */
-  profiles: ProfileRow[]
-  profileSlug: string
-  onProfileChange: (slug: string) => void
+  /** Agents, the one of this chat and the actions to change it (see `useChatAgent`). */
+  agent: ChatAgent
   /** Context usage of the last turn (null before the first one). */
   contextBudget: ContextBudgetState | null
   attachments: ComposerAttachments
@@ -171,9 +170,7 @@ export function Composer({
   startingModelSlug,
   modelError,
   onChooseModel,
-  profiles,
-  profileSlug,
-  onProfileChange,
+  agent,
   contextBudget,
   attachments,
   onSend,
@@ -385,17 +382,16 @@ export function Composer({
     </div>
   )
 
-  const profileItems = profiles.map((p) => ({ name: p.name, slug: p.slug ?? p.name, description: p.description }))
-  // The agent selector is only useful with a choice to make (desktop v1 ships a single agent).
-  const profileSelector =
-    profiles.length > 1 ? (
-      <ProfileSelectorDropdown
-        profiles={profileItems}
-        value={profileSlug}
-        onChange={onProfileChange}
-        label={t('chat.profile.label')}
-      />
-    ) : null
+  // Absent only until the agents are loaded (or when that failed, which `agent.error` reports below).
+  const profileSelector = agent.active ? (
+    <ProfileSelectorDropdown
+      agents={agent.agents}
+      value={agent.active.slug}
+      defaultSlug={agent.defaultSlug}
+      onChange={agent.choose}
+      onSetDefault={agent.setDefault}
+    />
+  ) : null
 
   const sendButton = (
     <div className="flex shrink-0 items-center gap-1.5">
@@ -458,6 +454,11 @@ export function Composer({
             {t('chat.context_budget.unavailable')}
           </div>
         )
+      ) : null}
+      {agent.error ? (
+        <p role="alert" className="mb-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-xs text-destructive">
+          {agent.error}
+        </p>
       ) : null}
       {attachments.items.length > 0 ? (
         <div className="mb-3 flex flex-wrap gap-2" aria-live="polite">

@@ -26,6 +26,7 @@ import type { ShellSection } from '@/shell/use-conversation-threads'
 /** Header title key per non-chat section (the chat shows the conversation title instead). */
 const SECTION_TITLE_KEY: Partial<Record<ShellSection, string>> = {
   models: 'desktop.nav.models',
+  profiles: 'desktop.nav.agents',
   settings: 'sidebar.settings',
 }
 

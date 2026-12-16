@@ -2,13 +2,14 @@
  * Root component: composition root of the data ports, the app frame and the route table.
  *
  * Routes: `/` redirects to a fresh `/c/<uuid>` (a new, empty conversation); `/c/:id` is the chat
- * (`ChatView`); `/models`, `/settings` and `/settings/providers` are the desktop screens. Everything renders inside `MainShell` so the conversation sidebar is always
+ * (`ChatView`); `/models`, `/profiles` (the user's agents), `/settings` and `/settings/providers` are the desktop screens. Everything renders inside `MainShell` so the conversation sidebar is always
  * there. Unknown paths fall back to a new chat, like the web app.
  */
 import { useEffect } from 'react'
 import { DataProvider } from '@/data/DataProvider'
 import { MainShell } from '@/shell/MainShell'
 import { ChatView } from '@/chat/ChatView'
+import Agents from '@/screens/Agents'
 import Models from '@/screens/Models'
 import ProviderKeys from '@/screens/ProviderKeys'
 import Settings from '@/screens/Settings'
@@ -38,6 +39,7 @@ function Routes() {
   if (pathname === '/settings/providers') return <ProviderKeys />
   if (pathname === '/settings') return <Settings />
   if (pathname === '/models') return <Models />
+  if (pathname === '/profiles') return <Agents />
   return <RedirectToNewChat />
 }
 

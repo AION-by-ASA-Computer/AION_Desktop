@@ -39,6 +39,14 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// (architecture doc, "Tool attivi"). Extension and MCP tools are kept by `--tools` regardless.
 const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode";
 
+/// Source of the `aion-prompt` extension, which adds the instructions of the chat's agent to the system
+/// prompt. Embedded in the binary and written to disk at every start, so the extension always matches
+/// this version of the shell and works the same in development and in a release.
+const AION_PROMPT_EXTENSION: &str = include_str!("../../pi/extensions/aion-prompt.ts");
+
+/// Variable telling `aion-prompt` which file holds the instructions of the agent about to answer.
+const AGENT_PROMPT_FILE_ENV: &str = "AION_AGENT_PROMPT_FILE";
+
 /// Managed Tauri state: the current pi process, or the reason it could not be started.
 /// Keeping the error lets `pi_send` report it to the UI instead of failing silently.
 /// The slot is behind a mutex because [`PiState::restart`] swaps the process.
@@ -273,7 +281,24 @@ fn resolve_binary() -> Result<PathBuf, String> {
   Err("the bundled pi binary is not wired into release builds yet".to_string())
 }
 
-/// Builds the command that starts pi in RPC mode, creating the folders it needs.
+/// Writes the `aion-prompt` extension and, if missing, the (empty) file it reads.
+///
+/// Returns the extension path for `--extension`. The instructions file is created here because the
+/// extension treats a missing file as an error; an existing one is kept, since pi can be restarted
+/// between the activation of an agent and its prompt (a provider key was saved).
+fn install_prompt_extension(data_dir: &Path) -> std::io::Result<PathBuf> {
+  let dir = layout::pi_aion_dir(data_dir);
+  std::fs::create_dir_all(&dir)?;
+  let extension = dir.join("aion-prompt.ts");
+  std::fs::write(&extension, AION_PROMPT_EXTENSION)?;
+  let instructions = layout::active_instructions_file(data_dir);
+  if !instructions.exists() {
+    std::fs::write(&instructions, "")?;
+  }
+  Ok(extension)
+}
+
+/// Builds the command that starts pi in RPC mode, creating the folders and files it needs.
 ///
 /// `data_dir` is the app data folder: pi's config, sessions and working folder all live
 /// under it, so pi never reads or writes the user's own `~/.pi`. The chat folders themselves
@@ -287,7 +312,7 @@ pub fn rpc_command(
   data_dir: &Path,
   provider_env: &[(String, String)],
 ) -> std::io::Result<Command> {
-  let agent_dir = data_dir.join("pi");
+  let agent_dir = layout::pi_dir(data_dir);
   // pi's own session directory is the STAGING folder `sessions/_pi/`, not `sessions/`: the files pi
   // creates by itself (the `fork` command) land there and `conv_set_session` moves them into the
   // chat's `.pi/` folder. Keeping them apart means pi never scatters files among the chat folders
@@ -296,6 +321,7 @@ pub fn rpc_command(
   for dir in [&agent_dir, &session_dir] {
     std::fs::create_dir_all(dir)?;
   }
+  let prompt_extension = install_prompt_extension(data_dir)?;
 
   let mut cmd = Command::new(bin);
   cmd
@@ -304,6 +330,11 @@ pub fn rpc_command(
     // files pi creates itself. It creates no file at startup (spike T0), only once a conversation
     // is switched to or prompted.
     .args(["--mode", "rpc", "--tools", PI_TOOLS])
+    // Agent instructions go through an extension, not `--append-system-prompt`: this process serves
+    // every chat, and a startup option would mean a restart whenever the agent changes.
+    .arg("--extension")
+    .arg(prompt_extension)
+    .env(AGENT_PROMPT_FILE_ENV, layout::active_instructions_file(data_dir))
     // Startup cwd only: `switch_session` moves pi to `sessions/<chat>/workspace/` before a chat's
     // first prompt. The staging folder is used so pi never starts in the folder the app was launched from.
     .current_dir(&session_dir)
@@ -498,6 +529,131 @@ mod tests {
     assert!(data_dir.join("sessions/_pi").is_dir());
     assert!(!data_dir.join("files").exists(), "the old files/ tree is no longer created");
     let _ = std::fs::remove_dir_all(&data_dir);
+  }
+
+  /// Scenario: pi is started with the `aion-prompt` extension and the file it reads, both on disk; a
+  /// restart refreshes the extension but keeps the instructions already activated.
+  #[test]
+  fn pi_starts_with_the_prompt_extension() {
+    let data_dir = std::env::temp_dir().join(format!("aion-pi-ext-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
+    let args: Vec<_> = cmd.get_args().collect();
+    let at = args.iter().position(|a| *a == "--extension").expect("--extension is passed");
+    let extension = Path::new(args[at + 1]);
+    assert_eq!(std::fs::read_to_string(extension).unwrap(), AION_PROMPT_EXTENSION);
+    let file = cmd.get_envs().find(|(k, _)| *k == AGENT_PROMPT_FILE_ENV).and_then(|(_, v)| v);
+    let file = Path::new(file.unwrap());
+    assert_eq!(file, layout::active_instructions_file(&data_dir));
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "");
+
+    std::fs::write(file, "active").unwrap();
+    std::fs::write(extension, "old version").unwrap();
+    rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "active");
+    assert_eq!(std::fs::read_to_string(extension).unwrap(), AION_PROMPT_EXTENSION);
+    let _ = std::fs::remove_dir_all(&data_dir);
+  }
+
+  /// Minimal OpenAI-compatible server for the test below: answers "ok" to every request and sends the
+  /// request bodies to `seen`, so the test can look at what the model would receive.
+  fn fake_model_server(seen: mpsc::Sender<String>) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+      for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { return };
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut length = 0;
+        // Headers end at the first blank line; only the body length matters here.
+        loop {
+          let mut line = String::new();
+          if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+            break;
+          }
+          if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = v.trim().parse().unwrap();
+          }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let _ = seen.send(String::from_utf8(body).unwrap());
+        let chunk = |delta: &str, finish: &str| {
+          format!(
+            "data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{{\"index\":0,\"delta\":{delta},\"finish_reason\":{finish}}}]}}\n\n"
+          )
+        };
+        let _ = write!(
+          stream,
+          "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}{}data: [DONE]\n\n",
+          chunk("{\"role\":\"assistant\",\"content\":\"ok\"}", "null"),
+          chunk("{}", "\"stop\"")
+        );
+      }
+    });
+    port
+  }
+
+  /// End-to-end with the real pi binary and a fake model server: the instructions activated before a
+  /// prompt reach the model, the next prompt uses the new ones, and an agent without instructions
+  /// leaves no trace of the previous one. Guards the contract with pi's extension API across pi
+  /// upgrades. Skipped when pi is not downloaded.
+  #[test]
+  fn agent_instructions_reach_the_model() {
+    let Ok(bin) = resolve_binary() else {
+      eprintln!("skipped: pi binary not found");
+      return;
+    };
+    let data_dir = std::env::temp_dir().join(format!("aion-pi-prompt-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let (seen_tx, seen) = mpsc::channel();
+    let port = fake_model_server(seen_tx);
+    let mut cmd = rpc_command(&bin, &data_dir, &[]).unwrap();
+    let models = serde_json::json!({ "providers": { "fake": {
+      "baseUrl": format!("http://127.0.0.1:{port}/v1"),
+      "api": "openai-completions", "apiKey": "x", "models": [{ "id": "m" }],
+    }}});
+    std::fs::write(layout::pi_dir(&data_dir).join("models.json"), models.to_string()).unwrap();
+    let mut child = cmd.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, records) = mpsc::channel::<Value>();
+    thread::spawn(move || {
+      for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
+        if let Ok(Some(text)) = decode_record(&line) {
+          let _ = tx.send(serde_json::from_str(text).unwrap());
+        }
+      }
+    });
+    let wait_for = |what: &str, matches: &dyn Fn(&Value) -> bool| {
+      let deadline = Instant::now() + Duration::from_secs(20);
+      loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let record = records.recv_timeout(left).unwrap_or_else(|_| panic!("no {what} from pi"));
+        if matches(&record) {
+          break;
+        }
+      }
+    };
+
+    writeln!(stdin, r#"{{"id":"m","type":"set_model","provider":"fake","modelId":"m"}}"#).unwrap();
+    wait_for("set_model response", &|r| r["id"] == "m" && r["success"] == true);
+    let mut ask = |instructions: &str| {
+      std::fs::write(layout::active_instructions_file(&data_dir), instructions).unwrap();
+      writeln!(stdin, r#"{{"id":"p","type":"prompt","message":"hi"}}"#).unwrap();
+      wait_for("agent_settled", &|r| r["type"] == "agent_settled");
+      seen.recv_timeout(Duration::from_secs(1)).expect("the model was called")
+    };
+    let first = ask("RHYME-ALWAYS");
+    let second = ask("NEVER-RHYME");
+    let third = ask("");
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&data_dir);
+
+    assert!(first.contains("RHYME-ALWAYS"));
+    assert!(second.contains("NEVER-RHYME") && !second.contains("RHYME-ALWAYS"));
+    assert!(!third.contains("RHYME") && !third.contains("agent_instructions"));
   }
 
   /// Scenario: the asset protocol scope exposes only `uploads/` and `workspace/` of the chat

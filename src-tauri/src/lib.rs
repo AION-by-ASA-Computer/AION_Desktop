@@ -1,8 +1,8 @@
 //! AION Desktop shell (Tauri 2).
 //!
 //! Owns the window, the pi process (`pi --mode rpc`, see [`pi`]) and the provider keys in the OS
-//! keychain (see [`secrets`]) and local models (see [`models`]); as the project grows also the
-//! chat index, automations, login and Python environment.
+//! keychain (see [`secrets`]), the user's agents (see [`profiles`]) and local models (see
+//! [`models`]); as the project grows also the chat index, automations, login and Python environment.
 //! See `docs/architettura.md`, section "Shell Tauri".
 
 mod extract;
@@ -10,6 +10,7 @@ mod files;
 mod layout;
 mod models;
 mod pi;
+mod profiles;
 mod secrets;
 mod session;
 mod store;
@@ -118,6 +119,12 @@ pub fn run() {
       session::conv_session,
       session::conv_set_session,
       session::msg_set_pi_entry,
+      profiles::profile_list,
+      profiles::profile_get,
+      profiles::profile_create,
+      profiles::profile_update,
+      profiles::profile_delete,
+      profiles::profile_activate,
       files::files_upload,
       files::files_list,
       files::files_read,

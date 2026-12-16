@@ -1836,6 +1836,7 @@
       "newChat": "Nuova chat",
       "providers": "Chiavi dei provider",
       "models": "Modelli",
+      "agents": "Agenti",
       "language": "Lingua",
       "theme": "Tema"
     },
@@ -1847,7 +1848,12 @@
       "restart": "Riavvia",
       "restarting": "Riavvio…",
       "sendFailed": "Impossibile inviare il messaggio: {{error}}",
-      "busy": "Una risposta è già in corso."
+      "busy": "Una risposta è già in corso.",
+      "agentSearch": "Cerca agente…",
+      "agentNoMatch": "Nessun agente trovato",
+      "agentChangeFailed": "Impossibile cambiare agente: {{error}}",
+      "agentManage": "Crea e gestisci gli agenti",
+      "agentLoadFailed": "Impossibile leggere gli agenti: {{error}}"
     },
     "models": {
       "title": "Modelli",
@@ -2272,6 +2278,25 @@
       "savedPending": "Chiave salvata. Si applicherà al prossimo riavvio, perché c'è una risposta in corso.",
       "deleted": "Chiave eliminata.",
       "error": "Errore: {{error}}"
+    },
+    "agents": {
+      "title": "Agenti",
+      "subtitle": "Crea assistenti con un nome e istruzioni proprie, da usare nelle chat.",
+      "builtin": "Integrato",
+      "use": "Usa in una nuova chat",
+      "emptyHint": "Un agente è un assistente su misura: scrivi le istruzioni che deve seguire e sceglilo in chat, accanto al messaggio.",
+      "newSubtitle": "Dagli un nome e scrivi come deve comportarsi.",
+      "editSubtitle": "Le modifiche valgono anche per le chat già aperte, dal messaggio successivo.",
+      "descriptionPlaceholder": "A cosa serve, in una frase",
+      "instructionsHint": "Si aggiungono alle istruzioni di base di ogni chat con questo agente.",
+      "unsaved": "Ci sono modifiche non salvate.",
+      "keepEditing": "Continua a modificare",
+      "discard": "Scarta le modifiche",
+      "duplicated": "Agente duplicato.",
+      "deleteDescription": "L'agente «{{name}}» verrà eliminato. Le sue chat restano e passano all'agente integrato.",
+      "errorNameRequired": "Scrivi un nome per l'agente.",
+      "errorTooLong": "Uno dei campi è troppo lungo.",
+      "errorBuiltin": "L'agente integrato non si può eliminare."
     }
   }
 }

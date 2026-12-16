@@ -27,7 +27,7 @@ La prima release porta in locale anche le funzioni che AION ha sul server: memor
 | 5 | Estrazione dei documenti con pacchetti il più possibile open source | MarkItDown, pdfminer.six e pypdfium2 (MIT, BSD, Apache); nessuna dipendenza AGPL o commerciale |
 | 6 | Admin UI, WhatsApp e Telegram esclusi per sempre | Nessuna schermata di amministrazione né canale di messaggistica. La gestione resta nel pannello web dell'istanza AION |
 | 7 | Login facoltativo con un'istanza AION remota fin dalla prima versione: SSO, nome utente e password, 2FA | Tutti i metodi passano dalla pagina di login web dell'istanza, aperta nel browser di sistema, con PKCE e ritorno su loopback (`/auth/desktop/*`). Il server lo supporta con la PR #135, da unire (vedi Login) |
-| 8 | Profili come su AION Agent: ognuno si crea i propri agenti | Editor dei profili di chat-ui riusato; ogni profilo diventa le opzioni di avvio di pi |
+| 8 | Profili come su AION Agent: ognuno si crea i propri agenti | Editor dei profili di chat-ui portato nel desktop; le istruzioni arrivano a pi con l'estensione `aion-prompt` |
 | 9 | Tutti i vecchi non-obiettivi entrano nella prima release: memoria, Hermes, progetti, automazioni, motore dei modelli locali, SSO Google, telemetria, fine-tuning | Perimetro molto più ampio e roadmap più lunga (vedi Roadmap). Componenti pesanti scaricati solo su richiesta |
 
 ### Obiettivi
@@ -137,7 +137,7 @@ Tutto sta nella cartella dati dell'utente, che Tauri nomina con il bundle identi
 | Contesto del modello | `sessions/<radice>/.pi/<conversazione>.jsonl` | File JSONL di pi, uno per conversazione. La radice e ogni suo ramo stanno nella stessa cartella `sessions/<radice>/`; il file di un ramo nasce dal `fork` di pi, che lo scrive in `sessions/_pi/` (`PI_CODING_AGENT_SESSION_DIR`), e la shell lo sposta in `.pi/` (`conv_set_session`). Il file nasce alla prima chat, non all'avvio. La WebView non può raggiungere `.pi/` |
 | Indice delle chat | `index.db` | SQLite (WAL, migrazioni numerate con `PRAGMA user_version`), gestito dalla shell: tabelle `conversations`, `messages` (timeline della UI), `folders`. Nessun FTS5 per ora: la ricerca resta sui titoli lato client; FTS5 arriverà con una migrazione |
 | Configurazione di pi | `pi/` (`PI_CODING_AGENT_DIR`) | Impostazioni, `mcp.json`, skill installate, estensioni di AION |
-| Profili (agenti) | `agents/<slug>/` | `agent.json` (nome, descrizione, skill, server MCP, tool, modello) e `SOUL.md` (istruzioni) |
+| Profili (agenti) | `agents/<slug>/` | `agent.json` (nome, descrizione; in seguito skill, server MCP, tool, modello) e `SOUL.md` (istruzioni). `agent.json` conserva i campi che non conosce |
 | File caricati e generati | `sessions/<radice>/uploads/<uuid>/<nome>` e `sessions/<radice>/workspace/` | `workspace/` è la cartella di lavoro di pi (`cwd` scritta nell'intestazione della sessione) e contiene i file scritti dall'agente; `uploads/` quelli caricati dall'utente. I rami condividono la cartella della conversazione radice. Anteprima e download via asset protocol con scope `$APPDATA/sessions/*/uploads/**` e `$APPDATA/sessions/*/workspace/**` |
 | Cartella riservata | `sessions/_pi/` | Area di transito dei file creati dal `fork` di pi e `cwd` di avvio di pi, finché non si apre una chat. Nessuna chat può usare questo nome come cartella |
 | Memoria | `memory.db` | SQLite con FTS5 ed embedding: note e riassunti, per ambito personale o di progetto |
@@ -237,7 +237,7 @@ Vantaggi:
 | Pezzo | Tipo | Ruolo |
 | --- | --- | --- |
 | `aion-permissions` | Estensione | Intercetta l'evento `tool_call`. Blocca i percorsi fuori dalla cartella della chat e chiede conferma per le azioni che scrivono o eseguono (`ctx.ui.confirm`, che in RPC diventa una card nella UI) |
-| `aion-prompt` | Estensione | Aggiunge al prompt di sistema le istruzioni di AION, la lingua e la data (eventi `before_agent_start` e `context`) |
+| `aion-prompt` | Estensione | Aggiunge al prompt di sistema le istruzioni dell'agente della chat (evento `before_agent_start`). Previsti anche la lingua e la data |
 | `aion-files` | Estensione | Tool per i file della chat: elenco, lettura e anteprima. Pubblica i file generati verso la UI |
 | `run_skill_script` | Estensione | Esegue solo gli script delle skill installate, con l'ambiente Python dell'app e un limite di tempo, al posto di un `bash` generico |
 | Skill di AION | Skill | Istruzioni per i compiti tipici (documenti, analisi di file, grafici), scritte da zero |
@@ -270,22 +270,31 @@ Come su AION Agent, ognuno si crea i propri agenti. Nell'interfaccia si chiamano
 
 ### Campi
 
-Sono gli stessi dei profili privati di AION Agent (tabella `user_profiles`), così l'editor di chat-ui si riusa senza modifiche:
+Sono gli stessi dei profili privati di AION Agent (tabella `user_profiles`):
 
-- nome, descrizione e istruzioni (`SOUL.md`);
-- skill e server MCP scelti;
-- gruppi di tool;
-- modello e livello di ragionamento predefiniti.
+- nome, descrizione e istruzioni (`SOUL.md`): **disponibili**;
+- skill e server MCP scelti: da fare;
+- gruppi di tool: da fare;
+- modello e livello di ragionamento predefiniti: da fare.
 
-Componenti riusati da `components/my-profiles/`: `MyProfilesPanel`, `NewMyProfileDialog`, `MyProfileEditorDialog`, `MyProfileLlmSection`, `BlockPicker`, `DeleteMyProfileDialog`. L'adattatore espone le stesse funzioni di `lib/api/my-profiles.ts` (`listMyProfiles`, `createMyProfile`, `updateMyProfile`, `deleteMyProfile`, `duplicateProfile`, `fetchBuildingBlocks`, `fetchLlmProviderOptions`), ma lavora sui file in `agents/`.
+Limiti: nome obbligatorio e fino a 128 caratteri, descrizione fino a 1.000, istruzioni fino a 20.000. Nessun limite al numero di agenti. Lo slug nasce dal nome più un suffisso casuale e non cambia rinominando: così un agente nuovo non eredita le chat di uno eliminato con lo stesso nome.
 
-### Da profilo a processo pi
+La pagina Agenti (`ui/src/screens/agents/`, rotta `/profiles`) è portata da `components/my-profiles/` di chat-ui: `MyProfilesPanel`, `MyProfileEditorDialog` (un solo dialogo per creare e modificare) e `DeleteMyProfileDialog`. `MyProfileLlmSection` e `BlockPicker` si porteranno insieme a modello, skill e MCP. I dati passano dalla porta `profiles` (`ui/src/data/profiles.ts`) e dai comandi `profile_*` della shell (`src-tauri/src/profiles.rs`).
 
-Ogni conversazione ha il suo processo pi, quindi chat parallele possono usare profili diversi. La shell traduce il profilo nelle opzioni di avvio:
+### Da profilo a pi
+
+Oggi l'app usa un solo processo pi per tutte le chat e un turno alla volta. Le opzioni di avvio obbligherebbero quindi a riavviare pi a ogni cambio di agente, e le istruzioni seguono un'altra strada:
+
+1. prima di ogni turno la UI chiama `profile_activate` con la conversazione;
+2. la shell scrive le istruzioni dell'agente di quella chat in `pi/aion/active-instructions.md` (file vuoto se non ne ha);
+3. l'estensione `aion-prompt`, su `before_agent_start`, legge il file (variabile `AION_AGENT_PROMPT_FILE`) e aggiunge la sezione al prompt di sistema, o la toglie se è vuoto.
+
+Se l'attivazione fallisce il turno non parte: meglio un errore visibile che una risposta con le istruzioni dell'agente sbagliato. Se un giorno ci sarà un processo pi per conversazione, ogni processo dovrà avere il proprio file.
+
+Gli altri campi non sono ancora collegati. Con un processo per conversazione diventerebbero opzioni di avvio:
 
 | Campo del profilo | Opzione di pi |
 | --- | --- |
-| Istruzioni | `--append-system-prompt agents/<slug>/SOUL.md` |
 | Skill | `--no-skills` più un `--skill <cartella>` per ogni skill scelta |
 | Server MCP | Configurazione MCP della conversazione con `enabled: false` sui server non scelti |
 | Gruppi di tool | `--tools` con i tool del gruppo, sempre filtrati dall'estensione `aion-permissions` |
@@ -295,9 +304,12 @@ Per i server MCP pi offre due strade: il file di progetto `.pi/mcp.json` nella c
 
 ### Regole
 
-- Il profilo si sceglie quando si apre una chat e resta legato a quella chat, salvato nell'indice. Se il profilo cambia, le chat nuove usano la versione nuova.
-- Con l'app arriva un profilo predefinito "AION", che si può modificare ma non cancellare.
-- La creazione guidata (`wizardGenerate` e `wizardRefine` in chat-ui) usa una chiamata a pi senza tool, che restituisce la bozza del profilo in JSON.
+- Il profilo si sceglie dal menu accanto al messaggio, come nella chat di AION Agents: si può cambiare in ogni momento, anche a chat avviata, e vale dal messaggio successivo. Ogni chat ricorda il suo nell'indice (`conversations.profile_slug`).
+- La stella del menu imposta il profilo con cui iniziano le chat nuove. È una preferenza locale della UI (`localStorage`), non un campo del profilo.
+- Le modifiche a un profilo valgono anche per le chat già aperte, dal messaggio successivo: le istruzioni non si copiano nella chat.
+- Le chat di un profilo eliminato restano e passano al profilo integrato.
+- Con l'app arriva un profilo integrato "AION", che si può modificare ma non cancellare.
+- Da fare: la creazione guidata (`wizardGenerate` e `wizardRefine` in chat-ui) usa una chiamata a pi senza tool, che restituisce la bozza del profilo in JSON.
 - I profili dell'istanza AION restano sul server: dopo il login si vedono e si usano nello spazio Azienda con il client originale, senza copiarli in locale.
 
 ## Funzioni di AION in locale

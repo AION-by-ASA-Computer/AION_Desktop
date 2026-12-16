@@ -3,8 +3,8 @@
  *
  * Ported from AION_Agents chat-ui (`components/my-profiles/ModalShell.tsx`, commit c860fcd,
  * Apache-2.0); see docs/ui-port-manifest.md. Copied as is (the web header comment described the
- * "My profiles" dialogs, which do not exist here). Clicking the backdrop or the X calls `onClose`.
- * Used by `ExportChatDialog`; also exports the shared button/field class names of the dialogs.
+ * "My profiles" dialogs). Clicking the backdrop or the X calls `onClose`.
+ * Used by `ExportChatDialog` and the Agents dialogs (`screens/agents/`); also exports the shared button/field class names of the dialogs.
  */
 import type { ReactNode } from "react";
 import { X } from "lucide-react";

@@ -1836,6 +1836,7 @@
       "newChat": "New chat",
       "providers": "Provider keys",
       "models": "Models",
+      "agents": "Agents",
       "language": "Language",
       "theme": "Theme"
     },
@@ -1847,7 +1848,12 @@
       "restart": "Restart",
       "restarting": "Restarting…",
       "sendFailed": "Could not send the message: {{error}}",
-      "busy": "A reply is already in progress."
+      "busy": "A reply is already in progress.",
+      "agentSearch": "Search agents…",
+      "agentNoMatch": "No agent found",
+      "agentChangeFailed": "Could not change the agent: {{error}}",
+      "agentManage": "Create and manage agents",
+      "agentLoadFailed": "Could not read the agents: {{error}}"
     },
     "models": {
       "title": "Models",
@@ -2272,6 +2278,25 @@
       "savedPending": "Key saved. It applies at the next restart, because a reply is in progress.",
       "deleted": "Key deleted.",
       "error": "Error: {{error}}"
+    },
+    "agents": {
+      "title": "Agents",
+      "subtitle": "Create assistants with their own name and instructions, to use in your chats.",
+      "builtin": "Built-in",
+      "use": "Use in a new chat",
+      "emptyHint": "An agent is a tailored assistant: write the instructions it must follow and pick it in the chat, next to the message.",
+      "newSubtitle": "Give it a name and write how it must behave.",
+      "editSubtitle": "Changes also apply to chats already open, from the next message.",
+      "descriptionPlaceholder": "What it is for, in one sentence",
+      "instructionsHint": "Added to the base instructions of every chat with this agent.",
+      "unsaved": "You have unsaved changes.",
+      "keepEditing": "Keep editing",
+      "discard": "Discard changes",
+      "duplicated": "Agent duplicated.",
+      "deleteDescription": "The agent “{{name}}” will be deleted. Its chats are kept and switch to the built-in agent.",
+      "errorNameRequired": "Give the agent a name.",
+      "errorTooLong": "One of the fields is too long.",
+      "errorBuiltin": "The built-in agent cannot be deleted."
     }
   }
 }

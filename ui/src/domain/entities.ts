@@ -135,6 +135,24 @@ export interface ProfileRow {
   reasoning_level?: string | null
 }
 
+/** Fields of an agent the user edits. */
+export interface AgentProfileInput {
+  name: string
+  description: string
+  /** The agent's prompt; empty means the model gets no extra instructions. */
+  instructions: string
+}
+
+/** A full agent, as the `profiles` port returns it. Assignable to {@link ProfileRow}. */
+export interface AgentProfile extends AgentProfileInput {
+  /** Stable id, stored on the conversations (`profile_slug`); it does not change on rename. */
+  slug: string
+  /** The AION agent: always present, editable, not deletable. */
+  builtin: boolean
+  /** ISO timestamp; empty for the built-in agent until its first edit. */
+  updated_at: string
+}
+
 /** Text-quote anchor of a side thread inside its source assistant message. */
 export interface SideThreadAnchor {
   quote: string
