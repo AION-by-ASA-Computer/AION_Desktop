@@ -492,7 +492,7 @@ La UI desktop è un'app **React + Vite** che riusa i componenti di chat-ui di un
 
 ### Come si riusano i componenti senza modificare il pubblico
 
-AION\_Agents sta in `vendor/aion-agent/` come submodule fissato a un commit di `main` (oggi `c860fcd`, 85 commit dopo `v1.7.1`) e non si modifica mai. Alcuni componenti citati in questo documento (profili, progetti) esistono solo su `main`, non nel tag `v1.7.1`. Si passa al primo tag `v1.8.x` appena esce, con una PR dedicata. Vite compila i componenti direttamente da lì, con alias che sostituiscono le dipendenze del web:
+AION\_Agents sta in `vendor/aion-agent/` come submodule fissato a un commit di `main` (oggi `9edec8a`, che corrisponde al tag `v2.0.0`) e non si modifica mai. Vite compila i componenti direttamente da lì, con alias che sostituiscono le dipendenze del web:
 
 | Import nei componenti | Sostituito con | Perché |
 | --- | --- | --- |
@@ -542,7 +542,7 @@ Tutto sta in un **repository privato**, `aion-desktop`. AION\_Agents si legge co
 ```
 aion-desktop/                      (PRIVATO)
 ├── vendor/
-│   └── aion-agent/                submodule di AION_Agents a un commit di main (c860fcd), mai modificato
+│   └── aion-agent/                submodule di AION_Agents a un commit di main (9edec8a, v2.0.0), mai modificato
 │       └── chat-ui/               unica parte usata: componenti e lib/sse
 ├── ui/                            app React + Vite
 │   ├── src/shims/                 sostituti di next/link, next/navigation, next/dynamic
