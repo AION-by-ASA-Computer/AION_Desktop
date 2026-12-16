@@ -21,6 +21,7 @@
 //! Every function takes the app data folder (and the current time when it writes), so the tests run
 //! without Tauri. Slugs come from the WebView or the database: [`layout::agent_dir`] validates them.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,65 @@ const INSTRUCTIONS_MAX: usize = 20_000;
 /// characters `is_safe_id` allows.
 const SLUG_NAME_MAX: usize = 40;
 
+/// Id of the plugin shipped with the app; the only one an agent uses until the user chooses otherwise.
+pub const BUILTIN_PLUGIN: &str = "aion";
+
+/// What one agent decided about one plugin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginChoice {
+  /// Master switch of the plugin for this agent.
+  pub enabled: bool,
+  /// Skills switched off one by one. Storing the "off" ones (not the "on" ones) means a skill added
+  /// by a plugin update is active right away, as the user would expect from an enabled plugin.
+  #[serde(default)]
+  pub disabled_skills: Vec<String>,
+}
+
+/// The plugins of an agent, by plugin id.
+pub type PluginSelection = BTreeMap<String, PluginChoice>;
+
+/// Selection of an agent that never chose: only the built-in plugin, with all its skills.
+pub fn default_plugins() -> PluginSelection {
+  PluginSelection::from([(
+    BUILTIN_PLUGIN.to_string(),
+    PluginChoice { enabled: true, disabled_skills: Vec::new() },
+  )])
+}
+
+/// One skill handed to pi: what the model sees in the prompt, plus where to read the full text.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveSkill {
+  /// Name shown to the model (`<plugin>:<skill>`, bare for personal skills).
+  pub name: String,
+  pub description: String,
+  /// Absolute path of the `SKILL.md` the model opens with `read`.
+  pub file_path: String,
+}
+
+/// Where the skills of an agent come from.
+///
+/// Implemented by the `plugins` module (step 2 of the plugins plan), which knows what is installed.
+/// Kept behind a trait so this file does not depend on it and tests can use a fake.
+pub trait SkillSource {
+  /// Skills that are enabled by `selection` among the installed plugins. Unknown plugins and
+  /// damaged ones are skipped, not errors: a broken plugin must not block the chat.
+  fn active_skills(&self, data: &Path, selection: &PluginSelection) -> Result<Vec<ActiveSkill>>;
+}
+
+/// Placeholder source until the `plugins` module is wired in: no skills at all.
+///
+/// TODO(plugins step 2): replace by a `SkillSource` calling `plugins::active_skills(data, selection)`
+/// in [`profile_activate`].
+pub struct NoSkills;
+
+impl SkillSource for NoSkills {
+  fn active_skills(&self, _data: &Path, _selection: &PluginSelection) -> Result<Vec<ActiveSkill>> {
+    Ok(Vec::new())
+  }
+}
+
 /// Content of `agent.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Meta {
@@ -63,6 +123,10 @@ struct Meta {
   created_at: String,
   #[serde(default)]
   updated_at: String,
+  /// Plugins chosen for this agent; `None` until the user chooses (then [`default_plugins`] applies),
+  /// so cards written before plugins existed stay byte-for-byte the same.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  plugins: Option<PluginSelection>,
   /// Fields this version does not know (e.g. skills written by a newer release): kept on save, so
   /// opening an agent with an older app does not lose them.
   #[serde(flatten)]
@@ -80,6 +144,8 @@ pub struct Profile {
   pub builtin: bool,
   /// Empty for the built-in agent until its first edit.
   pub updated_at: String,
+  /// Plugins the agent uses; always resolved (see [`default_plugins`]).
+  pub plugins: PluginSelection,
 }
 
 /// Editable fields, as sent by the editor dialog for both create and update.
@@ -90,6 +156,9 @@ pub struct ProfileInput {
   pub description: String,
   #[serde(default)]
   pub instructions: String,
+  /// `None` = leave the stored choice alone (an older UI or a plain text edit); `Some` replaces it.
+  #[serde(default)]
+  pub plugins: Option<PluginSelection>,
 }
 
 impl ProfileInput {
@@ -111,7 +180,13 @@ impl ProfileInput {
         return Err(StoreError::new("profile_too_long", format!("{what} over {max} characters")));
       }
     }
-    Ok(Self { name, description, instructions: self.instructions })
+    // Plugin ids become folder names later, so they get the same check as every id from the WebView.
+    if let Some(plugins) = &self.plugins
+      && let Some(bad) = plugins.keys().find(|id| !crate::store::is_safe_id(id))
+    {
+      return Err(StoreError::new("invalid_id", format!("invalid plugin id {bad:?}")));
+    }
+    Ok(Self { name, description, instructions: self.instructions, plugins: self.plugins })
   }
 }
 
@@ -169,6 +244,7 @@ fn builtin_meta() -> Meta {
     description: BUILTIN_DESCRIPTION.into(),
     created_at: String::new(),
     updated_at: String::new(),
+    plugins: None,
     extra: Map::new(),
   }
 }
@@ -205,6 +281,7 @@ pub fn get(data: &Path, slug: &str) -> Result<Profile> {
     instructions: read_instructions(data, slug)?,
     builtin: slug == DEFAULT_PROFILE,
     updated_at: meta.updated_at,
+    plugins: meta.plugins.unwrap_or_else(default_plugins),
   })
 }
 
@@ -257,6 +334,7 @@ pub fn create(data: &Path, input: ProfileInput, now: &str) -> Result<Profile> {
     description: input.description,
     created_at: now.to_string(),
     updated_at: now.to_string(),
+    plugins: input.plugins,
     extra: Map::new(),
   };
   save(data, &slug, &meta, &input.instructions)?;
@@ -269,6 +347,10 @@ pub fn update(data: &Path, slug: &str, input: ProfileInput, now: &str) -> Result
   let mut meta = read_meta(data, slug)?;
   meta.name = input.name;
   meta.description = input.description;
+  // An input without the field keeps what is stored.
+  if input.plugins.is_some() {
+    meta.plugins = input.plugins;
+  }
   meta.updated_at = now.to_string();
   if meta.created_at.is_empty() {
     // First edit of the built-in agent: this is when its folder is born.
@@ -292,19 +374,71 @@ pub fn delete(data: &Path, slug: &str) -> Result<()> {
   Ok(())
 }
 
-/// Writes the instructions of agent `slug` where pi's `aion-prompt` extension reads them.
-///
-/// An unknown slug (deleted agent) means the built-in agent. Only the instructions are read, not the
-/// card, so a damaged card does not block the chat; unreadable instructions do, because answering as a
-/// different agent would be worse than a visible error.
+/// Writes what pi needs for agent `slug`: its instructions (read by the `aion-prompt` extension) and
+/// its active skills (read by `aion-plugins`). Same as [`activate_with`] with no skills installed.
 pub fn activate(data: &Path, slug: &str) -> Result<()> {
+  activate_with(data, slug, &NoSkills)
+}
+
+/// Writes the instructions and the active skills of agent `slug` where pi's extensions read them.
+///
+/// An unknown slug (deleted agent) means the built-in agent. Only the instructions and the plugin
+/// choice are read, not the rest of the card, so a damaged card does not block the chat; unreadable
+/// instructions do, because answering as a different agent would be worse than a visible error.
+/// The skills file is written last and always (an empty list when there are none), so skills of the
+/// previous chat's agent never leak into this one.
+pub fn activate_with(data: &Path, slug: &str, skills: &dyn SkillSource) -> Result<()> {
   let exists = layout::agent_dir(data, slug).is_ok_and(|dir| dir.join(META_FILE).is_file());
-  let instructions = read_instructions(data, if exists { slug } else { DEFAULT_PROFILE })?;
+  let slug = if exists { slug } else { DEFAULT_PROFILE };
+  let instructions = read_instructions(data, slug)?;
+  // A damaged card means the default plugins rather than an error, for the same reason as above.
+  let selection =
+    read_meta(data, slug).ok().and_then(|m| m.plugins).unwrap_or_else(default_plugins);
+  let active = skills.active_skills(data, &selection)?;
+
   let file = layout::active_instructions_file(data);
   if let Some(parent) = file.parent() {
     std::fs::create_dir_all(parent)?;
   }
-  write_atomic(&file, &instructions)
+  write_atomic(&file, &instructions)?;
+  let json = serde_json::json!({ "version": 1, "skills": active });
+  write_atomic(&layout::active_plugins_file(data), &serde_json::to_string_pretty(&json)?)
+}
+
+/// Drops every reference to plugin `plugin_id` from the agents' cards.
+///
+/// Called when a plugin is uninstalled: a later reinstall must not silently re-enable third-party
+/// code for agents that used it before. Agents without a stored choice are untouched (for the
+/// built-in plugin the implicit default stays), and an unreadable card is skipped with a log line.
+pub fn remove_plugin_references(data: &Path, plugin_id: &str) -> Result<()> {
+  let mut slugs = vec![DEFAULT_PROFILE.to_string()];
+  match std::fs::read_dir(layout::agents_root(data)) {
+    Ok(entries) => {
+      slugs.extend(entries.flatten().filter_map(|e| e.file_name().to_str().map(String::from)));
+    }
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+    Err(e) => return Err(e.into()),
+  }
+  slugs.sort();
+  slugs.dedup();
+  for slug in slugs {
+    let Ok(dir) = layout::agent_dir(data, &slug) else { continue };
+    // Only real cards: the built-in agent has none until its first edit, and stray files are ignored.
+    if !dir.join(META_FILE).is_file() {
+      continue;
+    }
+    let mut meta = match read_meta(data, &slug) {
+      Ok(meta) => meta,
+      Err(e) => {
+        log::warn!("agent {slug} skipped while removing plugin {plugin_id}: {}", e.message);
+        continue;
+      }
+    };
+    if meta.plugins.as_mut().is_some_and(|p| p.remove(plugin_id).is_some()) {
+      write_atomic(&dir.join(META_FILE), &serde_json::to_string_pretty(&meta)?)?;
+    }
+  }
+  Ok(())
 }
 
 /// App data folder, or an `internal` error the UI can show.
@@ -366,7 +500,9 @@ pub async fn profile_activate(
   let chat = state.with(|c| conversations::get(c, &conversation_id))?;
   // A chat not stored yet has no agent of its own: it starts with the built-in one.
   let slug = chat.as_ref().and_then(|c| c["profile_slug"].as_str()).unwrap_or(DEFAULT_PROFILE);
-  activate(&data_dir(&app)?, slug)
+  // TODO(plugins step 2): pass the real `SkillSource` instead of `NoSkills` once `plugins::active_skills`
+  // exists, so enabled skills reach pi.
+  activate_with(&data_dir(&app)?, slug, &NoSkills)
 }
 
 #[cfg(test)]
@@ -397,7 +533,12 @@ mod tests {
   }
 
   fn input(name: &str, instructions: &str) -> ProfileInput {
-    ProfileInput { name: name.into(), description: " d ".into(), instructions: instructions.into() }
+    ProfileInput {
+      name: name.into(),
+      description: " d ".into(),
+      instructions: instructions.into(),
+      plugins: None,
+    }
   }
 
   /// Scenario: a fresh install lists only the built-in agent, with no folder on disk.
@@ -531,5 +672,158 @@ mod tests {
       activate(&d.0, gone).unwrap();
       assert_eq!(d.active(), "built-in text", "{gone:?}");
     }
+  }
+
+  /// Fake source: one skill per enabled plugin, minus the disabled ones, so the tests see how the
+  /// selection of an agent reaches the file without needing the `plugins` module.
+  struct FakeSkills;
+
+  impl SkillSource for FakeSkills {
+    fn active_skills(&self, _data: &Path, selection: &PluginSelection) -> Result<Vec<ActiveSkill>> {
+      Ok(
+        selection
+          .iter()
+          .filter(|(_, c)| c.enabled)
+          .flat_map(|(id, c)| {
+            ["one", "two"].into_iter().filter(|s| !c.disabled_skills.iter().any(|d| d == s)).map(
+              move |s| ActiveSkill {
+                name: format!("{id}:{s}"),
+                description: "d".into(),
+                file_path: format!("/p/{id}/{s}/SKILL.md"),
+              },
+            )
+          })
+          .collect(),
+      )
+    }
+  }
+
+  fn choice(enabled: bool, disabled: &[&str]) -> PluginChoice {
+    PluginChoice { enabled, disabled_skills: disabled.iter().map(|s| s.to_string()).collect() }
+  }
+
+  /// Scenario: a card without `plugins` (written before this feature) resolves to the built-in plugin
+  /// only, and is not rewritten with the field until the user chooses.
+  #[test]
+  fn missing_plugins_means_only_the_builtin_plugin() {
+    let d = Data::new();
+    let p = create(&d.0, input("Uno", ""), "t").unwrap();
+    assert_eq!(p.plugins, default_plugins());
+    let json =
+      std::fs::read_to_string(layout::agent_dir(&d.0, &p.slug).unwrap().join(META_FILE)).unwrap();
+    assert!(!json.contains("plugins"));
+    assert_eq!(get(&d.0, DEFAULT_PROFILE).unwrap().plugins, default_plugins());
+  }
+
+  /// Scenario: an update without the field keeps the stored choice, one with it replaces it, and the
+  /// choice survives a duplicate-style create that carries it.
+  #[test]
+  fn update_keeps_or_replaces_the_plugin_choice() {
+    let d = Data::new();
+    let chosen = PluginSelection::from([("pdf-tools".to_string(), choice(true, &["two"]))]);
+    let p = create(&d.0, ProfileInput { plugins: Some(chosen.clone()), ..input("Uno", "") }, "t1")
+      .unwrap();
+    assert_eq!(p.plugins, chosen);
+
+    let kept = update(&d.0, &p.slug, input("Due", "x"), "t2").unwrap();
+    assert_eq!(kept.plugins, chosen);
+
+    let other = PluginSelection::from([("aion".to_string(), choice(false, &[]))]);
+    let replaced = update(
+      &d.0,
+      &p.slug,
+      ProfileInput { plugins: Some(other.clone()), ..input("Due", "x") },
+      "t3",
+    )
+    .unwrap();
+    assert_eq!(replaced.plugins, other);
+  }
+
+  /// Scenario: a plugin id that is not a safe folder name is refused and nothing is written.
+  #[test]
+  fn refuses_unsafe_plugin_ids() {
+    let d = Data::new();
+    let bad = PluginSelection::from([("../x".to_string(), choice(true, &[]))]);
+    let err =
+      create(&d.0, ProfileInput { plugins: Some(bad), ..input("Uno", "") }, "t").unwrap_err();
+    assert_eq!(err.code, "invalid_id");
+    assert!(!layout::agents_root(&d.0).exists());
+  }
+
+  /// Scenario: activating writes the skills of that agent only, an empty list for an agent with none,
+  /// and the built-in agent's skills for a deleted agent.
+  #[test]
+  fn activate_writes_the_active_skills() {
+    let d = Data::new();
+    let read = || -> Value {
+      serde_json::from_str(&std::fs::read_to_string(layout::active_plugins_file(&d.0)).unwrap())
+        .unwrap()
+    };
+    let names = |v: &Value| {
+      v["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>()
+    };
+
+    let off = PluginSelection::from([("aion".to_string(), choice(false, &[]))]);
+    let some = PluginSelection::from([("aion".to_string(), choice(true, &["one"]))]);
+    let none =
+      create(&d.0, ProfileInput { plugins: Some(off), ..input("Nessuna", "") }, "t").unwrap();
+    let part =
+      create(&d.0, ProfileInput { plugins: Some(some), ..input("Parziale", "") }, "t").unwrap();
+
+    activate_with(&d.0, &part.slug, &FakeSkills).unwrap();
+    assert_eq!(names(&read()), ["aion:two"]);
+    assert_eq!(read()["version"], 1);
+    assert_eq!(read()["skills"][0]["filePath"], "/p/aion/two/SKILL.md");
+
+    // The previous agent's skills must not stay behind.
+    activate_with(&d.0, &none.slug, &FakeSkills).unwrap();
+    assert!(names(&read()).is_empty());
+
+    // Deleted agent: the built-in one, i.e. the default `aion` plugin with both skills.
+    delete(&d.0, &part.slug).unwrap();
+    activate_with(&d.0, &part.slug, &FakeSkills).unwrap();
+    assert_eq!(names(&read()), ["aion:one", "aion:two"]);
+
+    // Plain `activate` (no plugins module yet) still writes a valid, empty file.
+    activate(&d.0, &none.slug).unwrap();
+    assert!(names(&read()).is_empty());
+  }
+
+  /// Scenario: uninstalling a plugin removes it from every agent that chose it and leaves the other
+  /// choices, the built-in default and unrelated fields alone.
+  #[test]
+  fn removing_a_plugin_cleans_the_agents() {
+    let d = Data::new();
+    let both = PluginSelection::from([
+      ("aion".to_string(), choice(true, &[])),
+      ("acme".to_string(), choice(true, &["x"])),
+    ]);
+    let a = create(&d.0, ProfileInput { plugins: Some(both), ..input("A", "keep") }, "t").unwrap();
+    let b = create(&d.0, input("B", ""), "t").unwrap();
+    update(
+      &d.0,
+      DEFAULT_PROFILE,
+      ProfileInput {
+        plugins: Some(PluginSelection::from([("acme".to_string(), choice(true, &[]))])),
+        ..input("AION", "")
+      },
+      "t",
+    )
+    .unwrap();
+
+    remove_plugin_references(&d.0, "acme").unwrap();
+
+    let after = get(&d.0, &a.slug).unwrap();
+    assert_eq!(after.plugins, PluginSelection::from([("aion".to_string(), choice(true, &[]))]));
+    assert_eq!(after.instructions, "keep");
+    assert_eq!(get(&d.0, &b.slug).unwrap().plugins, default_plugins());
+    assert!(get(&d.0, DEFAULT_PROFILE).unwrap().plugins.is_empty());
+    // A fresh install without any agent folder is a no-op.
+    remove_plugin_references(&Data::new().0, "acme").unwrap();
   }
 }

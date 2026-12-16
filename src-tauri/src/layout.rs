@@ -13,6 +13,11 @@
 //!   _pi/                        staging: where pi writes the files it creates itself (`fork`),
 //!                               and pi's cwd until a chat is opened
 //! <data>/agents/<slug>/         one folder per agent (see `profiles.rs`)
+//! <data>/plugins/               plugins in Claude format (see `plugins/`)
+//!   installed.json              registry: version, origin, hash
+//!   <id>/                       one folder per plugin (`aion` built in, others imported)
+//!   personal/skills/<name>/     the user's own skills
+//!   .staging/<uuid>/            imports waiting for confirmation
 //! <data>/pi/                    pi's own config folder
 //!   aion/                       what the shell hands to pi's AION extensions
 //! ```
@@ -129,6 +134,44 @@ pub fn agent_dir(data: &Path, slug: &str) -> Result<PathBuf> {
   if is_safe_id(slug) { Ok(agents_root(data).join(slug)) } else { Err(invalid_id("agent")) }
 }
 
+/// Folder under the app data with one sub-folder per installed plugin (see `plugins/`).
+pub const PLUGINS_DIR: &str = "plugins";
+/// Sub-folder of `plugins/` where imports wait for the user's confirmation. Dot-named so it can
+/// never be a plugin id (ids are `[a-z0-9-]`).
+pub const PLUGINS_STAGING_DIR: &str = ".staging";
+
+/// `<data>/plugins`: parent of every plugin folder.
+pub fn plugins_root(data: &Path) -> PathBuf {
+  data.join(PLUGINS_DIR)
+}
+
+/// `<data>/plugins/<id>`: root of one plugin (Claude plugin layout). Fails with `invalid_id` for
+/// a malformed id; the staging folder name is not a valid id, so it can never be addressed here.
+pub fn plugin_dir(data: &Path, id: &str) -> Result<PathBuf> {
+  if is_safe_id(id) { Ok(plugins_root(data).join(id)) } else { Err(invalid_id("plugin")) }
+}
+
+/// `<data>/plugins/installed.json`: registry of what is installed (version, origin, hash).
+pub fn plugins_installed_file(data: &Path) -> PathBuf {
+  plugins_root(data).join("installed.json")
+}
+
+/// `<data>/plugins/.staging`: imports waiting to be confirmed or discarded.
+pub fn plugins_staging_root(data: &Path) -> PathBuf {
+  plugins_root(data).join(PLUGINS_STAGING_DIR)
+}
+
+/// `<data>/plugins/.staging/<id>`: one pending import. Fails with `invalid_id` unless `id` is a
+/// plain safe name (the id comes from the WebView).
+pub fn plugins_staging_dir(data: &Path, id: &str) -> Result<PathBuf> {
+  if is_safe_id(id) { Ok(plugins_staging_root(data).join(id)) } else { Err(invalid_id("staging")) }
+}
+
+/// `<data>/plugins/personal/skills`: skills the user wrote, the `skills/` of the `personal` plugin.
+pub fn personal_skills_dir(data: &Path) -> PathBuf {
+  plugins_root(data).join("personal").join("skills")
+}
+
 /// `<data>/pi`: pi's configuration folder (`PI_CODING_AGENT_DIR`).
 pub fn pi_dir(data: &Path) -> PathBuf {
   data.join("pi")
@@ -144,6 +187,12 @@ pub fn pi_aion_dir(data: &Path) -> PathBuf {
 /// written by `profiles.rs` and read by the `aion-prompt` extension.
 pub fn active_instructions_file(data: &Path) -> PathBuf {
   pi_aion_dir(data).join("active-instructions.md")
+}
+
+/// `<data>/pi/aion/active-plugins.json`: skills enabled for the agent answering the current turn,
+/// written by `profiles.rs` and read by the `aion-plugins` extension.
+pub fn active_plugins_file(data: &Path) -> PathBuf {
+  pi_aion_dir(data).join("active-plugins.json")
 }
 
 /// Lexical containment: `path` starts with `root` and has no `..` component.
@@ -245,6 +294,7 @@ mod tests {
     let d = Path::new("/data");
     assert_eq!(agent_dir(d, "sales-1a2b").unwrap(), Path::new("/data/agents/sales-1a2b"));
     assert_eq!(active_instructions_file(d), Path::new("/data/pi/aion/active-instructions.md"));
+    assert_eq!(active_plugins_file(d), Path::new("/data/pi/aion/active-plugins.json"));
     for bad in ["", "..", "a/b", "a\\b", "../sessions"] {
       assert_eq!(agent_dir(d, bad).unwrap_err().code, "invalid_id", "{bad:?}");
     }

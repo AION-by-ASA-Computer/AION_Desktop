@@ -42,4 +42,31 @@ describe('createMemoryProfiles', () => {
     await expect(port.create(input('a', 'x'.repeat(AGENT_LIMITS.instructions + 1)))).rejects.toMatchObject({ code: 'profile_too_long' })
     await expect(port.create(input('x'.repeat(AGENT_LIMITS.name + 1)))).rejects.toMatchObject({ code: 'profile_too_long' })
   })
+
+  /** Scenario: an agent that never chose, and the built-in one, have only the `aion` plugin on. */
+  it('defaults to the built-in plugin', async () => {
+    const port = createMemoryProfiles()
+    const created = await port.create(input('Uno'))
+    const aion = { aion: { enabled: true, disabledSkills: [] } }
+    expect(created.plugins).toEqual(aion)
+    expect((await port.list())[0].plugins).toEqual(aion)
+  })
+
+  /** Scenario: an update without `plugins` keeps the stored choice, one with it replaces it (as in Rust). */
+  it('keeps the plugin choice when an update omits it and replaces it when given', async () => {
+    const port = createMemoryProfiles()
+    const chosen = { acme: { enabled: true, disabledSkills: ['x'] } }
+    const created = await port.create({ ...input('Uno'), plugins: chosen })
+    expect((await port.update(created.slug, input('Due'))).plugins).toEqual(chosen)
+    const other = { aion: { enabled: false, disabledSkills: [] } }
+    expect((await port.update(created.slug, { ...input('Due'), plugins: other })).plugins).toEqual(other)
+  })
+
+  /** Scenario: a returned selection is a copy; mutating it does not change the store. */
+  it('returns copies of the plugin choice', async () => {
+    const port = createMemoryProfiles()
+    const created = await port.create({ ...input('Uno'), plugins: { acme: { enabled: true, disabledSkills: [] } } })
+    created.plugins.acme.disabledSkills.push('x')
+    expect((await port.get(created.slug)).plugins.acme.disabledSkills).toEqual([])
+  })
 })

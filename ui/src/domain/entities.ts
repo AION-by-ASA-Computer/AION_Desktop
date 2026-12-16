@@ -141,6 +141,61 @@ export interface AgentProfileInput {
   description: string
   /** The agent's prompt; empty means the model gets no extra instructions. */
   instructions: string
+  /**
+   * Plugins and skills this agent uses. Omitted = "keep what is stored" on save, and the default
+   * (only the built-in `aion` plugin on) for an agent that never chose.
+   */
+  plugins?: AgentPluginSelection
+}
+
+/** What one agent decided about one plugin. */
+export interface AgentPluginChoice {
+  enabled: boolean
+  /** Skills of the plugin switched off; a skill added by a later update is therefore on by default. */
+  disabledSkills: string[]
+}
+
+/** Per-agent plugin selection, keyed by plugin id (mirror of `agent.json` `plugins` in the shell). */
+export type AgentPluginSelection = Record<string, AgentPluginChoice>
+
+/** Where a plugin came from. `builtin` ships with the app, `personal` holds the user's own skills. */
+export type PluginOrigin = 'builtin' | 'personal' | 'import'
+
+/** One skill of a plugin, as listed (the body is read apart with `plugins.getSkill`). */
+export interface SkillSummary {
+  name: string
+  description: string
+}
+
+/** An installed plugin, as the `plugins` port lists it. */
+export interface PluginInfo {
+  id: string
+  name: string
+  version: string
+  description: string
+  origin: PluginOrigin
+  skills: SkillSummary[]
+  /** MCP servers the plugin declares. Not started yet in this phase: shown only so the user knows. */
+  mcpServers: string[]
+  /** Components of the Claude plugin format that AION ignores (commands, agents, hooks…). */
+  unsupported: string[]
+  /** Set when the plugin is damaged: it is listed but none of its skills is used. */
+  error?: string
+}
+
+/** Result of the first import step: a plugin copied to a staging area, waiting for the user's OK. */
+export interface ImportPreview {
+  stagingId: string
+  plugin: PluginInfo
+  /** Things the user should know before installing (scripts that can run, ignored components…). */
+  warnings: string[]
+}
+
+/** Editable fields of a personal skill (`SKILL.md`: frontmatter name and description, then the body). */
+export interface SkillInput {
+  name: string
+  description: string
+  body: string
 }
 
 /** A full agent, as the `profiles` port returns it. Assignable to {@link ProfileRow}. */
@@ -151,6 +206,8 @@ export interface AgentProfile extends AgentProfileInput {
   builtin: boolean
   /** ISO timestamp; empty for the built-in agent until its first edit. */
   updated_at: string
+  /** Always resolved by the port: an agent that never chose has only the built-in `aion` plugin on. */
+  plugins: AgentPluginSelection
 }
 
 /** Text-quote anchor of a side thread inside its source assistant message. */
