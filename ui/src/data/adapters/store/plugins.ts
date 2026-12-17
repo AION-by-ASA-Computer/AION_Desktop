@@ -23,6 +23,7 @@ const BUILTIN: PluginInfo = {
   version: '1.0.0',
   description: 'Skills included with AION Desktop.',
   origin: 'builtin',
+  kind: 'plugin',
   skills: [
     { name: 'long-documents', title: 'Long documents', description: 'Read and write long documents in steps.' },
     { name: 'charts', title: 'Charts', description: 'Draw charts from data files.' },
@@ -78,6 +79,7 @@ export function createMemoryPlugins(options: MemoryPluginsOptions = {}): Plugins
         version: '',
         description: '',
         origin: 'personal',
+        kind: 'skills',
         skills: [...personal.values()]
           .map(({ name, description, body }) => ({ name, description, title: titleOf(body, name) }))
           .sort((a, b) => a.name.localeCompare(b.name)),

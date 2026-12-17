@@ -6,7 +6,7 @@ import { applyExample, EXAMPLES, matchingSkills } from './agent-examples'
 
 /** Minimal plugin with the given skill names; only the fields the helpers read are meaningful. */
 const plugin = (id: string, skills: string[], error?: string): PluginInfo =>
-  ({ id, name: id, version: '1', description: '', origin: 'user', skills: skills.map((name) => ({ name, description: '' })), mcpServers: [], configFields: [], unsupported: [], hasScripts: false, error }) as unknown as PluginInfo
+  ({ id, name: id, version: '1', description: '', origin: 'user', kind: 'plugin', skills: skills.map((name) => ({ name, description: '' })), mcpServers: [], configFields: [], unsupported: [], hasScripts: false, error }) as unknown as PluginInfo
 
 const byId = (id: string) => EXAMPLES.find((e) => e.id === id)!
 

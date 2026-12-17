@@ -700,6 +700,8 @@ mod tests {
     let data = Tmp::new("data");
     let remote = inspect_mcp(&data.0, "My Docs", r#"{"url":"https://a/mcp"}"#).unwrap();
     assert_eq!(remote.plugin.id, "my-docs");
+    // A typed server is a lone service for the UI, not a plugin.
+    assert_eq!(remote.plugin.kind, crate::plugins::Kind::Server);
     assert_eq!(remote.plugin.mcp_servers[0].target, "https://a/mcp");
     assert!(!remote.warnings.contains(&"mcp_local".to_string()));
     let local = inspect_mcp(&data.0, "files", r#"{"mcpServers":{"f":{"command":"npx","args":["-y","p"]}}}"#).unwrap();

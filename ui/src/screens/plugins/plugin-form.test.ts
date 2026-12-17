@@ -96,7 +96,7 @@ describe('in-memory plugins port', () => {
 
   /** Scenario: the reader gets the body, title and source of a built-in, personal and imported skill; unknown ones fail. */
   it('reads the content of a skill of any plugin', async () => {
-    const plugin: PluginInfo = { id: 'acme', name: 'Acme', version: '1.0.0', description: '', origin: 'import', skills: [{ name: 's', title: 'Esse', description: 'd' }], mcpServers: [], configFields: [], unsupported: [], hasScripts: false }
+    const plugin: PluginInfo = { id: 'acme', name: 'Acme', version: '1.0.0', description: '', origin: 'import', kind: 'plugin', skills: [{ name: 's', title: 'Esse', description: 'd' }], mcpServers: [], configFields: [], unsupported: [], hasScripts: false }
     const port = createMemoryPlugins({ nextImport: { plugin, bodies: { s: '# Esse\n\nTesto' } } })
     await port.createSkill({ name: 'mine', description: 'My', body: '# Mia\n\nCiao' })
     const preview = await port.importInspect()
@@ -113,7 +113,7 @@ describe('in-memory plugins port', () => {
   /** Scenario: settings are stored per plugin, a sensitive value is never given back, unknown fields are refused, actions need a real server. */
   it('keeps plugin settings and answers MCP actions', async () => {
     const plugin: PluginInfo = {
-      id: 'acme', name: 'Acme', version: '1', description: '', origin: 'import', skills: [], unsupported: [], hasScripts: false,
+      id: 'acme', name: 'Acme', version: '1', description: '', origin: 'import', kind: 'plugin', skills: [], unsupported: [], hasScripts: false,
       mcpServers: [{ name: 'fake', transport: 'stdio', target: 'node x.mjs' }],
       configFields: [field({ key: 'TOKEN', sensitive: true }), field({ key: 'DIR' })],
     }
@@ -131,7 +131,7 @@ describe('in-memory plugins port', () => {
 
   /** Scenario: an import is staged, shown, then installed (or discarded); the built-in plugin cannot be removed. */
   it('stages an import and refuses to remove the built-in plugin', async () => {
-    const plugin: PluginInfo = { id: 'acme', name: 'Acme', version: '1.0.0', description: '', origin: 'import', skills: [{ name: 's', title: 'S', description: 'd' }], mcpServers: [], configFields: [], unsupported: [], hasScripts: false }
+    const plugin: PluginInfo = { id: 'acme', name: 'Acme', version: '1.0.0', description: '', origin: 'import', kind: 'plugin', skills: [{ name: 's', title: 'S', description: 'd' }], mcpServers: [], configFields: [], unsupported: [], hasScripts: false }
     const port = createMemoryPlugins({ nextImport: { plugin, warnings: ['w'] } })
     const preview = await port.importInspect()
     expect(preview?.warnings).toEqual(['w'])

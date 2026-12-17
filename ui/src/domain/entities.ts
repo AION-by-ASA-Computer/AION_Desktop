@@ -241,12 +241,20 @@ export interface McpActionResult {
 }
 
 /** An installed plugin, as the `plugins` port lists it. */
+/**
+ * What a folder under `plugins/` really is, derived by the shell on every listing (never stored):
+ * a real `plugin` (manifest, bundle), the `skills` of the user's personal pseudo-plugin, or a lone MCP `server`
+ * imported without a plugin around it. The picker uses it to put each thing in the right tab.
+ */
+export type PluginKind = 'plugin' | 'skills' | 'server'
+
 export interface PluginInfo {
   id: string
   name: string
   version: string
   description: string
   origin: PluginOrigin
+  kind: PluginKind
   skills: SkillSummary[]
   /** MCP servers the plugin declares, with what each one runs or calls and whether this app supports it. */
   mcpServers: McpServerInfo[]

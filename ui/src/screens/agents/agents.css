@@ -1,7 +1,7 @@
 /*
  * Styles of the Agents page ("Vetrina": a grid of colour posters) and of the agent editor dialog.
  *
- * Role: the posters, the live preview of the editor, the colour/symbol pickers and the capability tiles share a
+ * Role: the posters, the live preview of the editor, the colour/symbol pickers and the capability rows share a
  * handful of ideas (a poster tinted with one hue `--f`, a large cropped symbol, container-based breakpoints) that
  * Tailwind utilities would repeat dozens of times, so they live here, every class prefixed `ag-`.
  * Colours come from the app tokens (`styles/theme-tokens.css`); only `--f` (the agent's hue, set inline from
@@ -269,7 +269,7 @@ textarea.ag-in { resize: none; }
 .ag-wri .ag-err svg { margin-top: 2px; }
 .ag-wri .ag-cnt { margin: 0 0 0 auto; }
 
-/* Capacità: search row, groups, tiles. */
+/* Capacità: tabs, search row, rows of bundles / skills / services. */
 .ag-abt { display: flex; gap: 10px; margin-bottom: 6px; }
 .ag-abt .ag-find { flex: 1; }
 .ag-tg {
@@ -278,25 +278,40 @@ textarea.ag-in { resize: none; }
 }
 .ag-tg:hover { color: hsl(var(--foreground)); }
 .ag-tg[aria-pressed='true'] { background: hsl(var(--foreground) / 0.12); color: hsl(var(--foreground)); border-color: hsl(var(--foreground) / 0.4); }
-.ag-gp { margin-top: 20px; }
-.ag-gp header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
-.ag-gp h3 { font-size: 13.5px; font-weight: 650; }
-.ag-gp header span { flex: 1; font-size: 13px; color: hsl(var(--muted-foreground)); }
-.ag-gp ul.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; list-style: none; padding: 0; }
-.ag-gp li.tile { border: 1px solid hsl(var(--border)); border-radius: 14px; min-width: 0; transition: background 0.15s, border-color 0.15s; }
-.ag-gp li.tile:hover { border-color: hsl(var(--ctl)); }
-.ag-gp li.tile.on { background: hsl(var(--f) / 0.2); border-color: hsl(var(--f)); }
-html[data-theme='light'] .ag-gp li.tile.on { background: hsl(var(--f) / 0.09); }
-.ag-it { display: grid; grid-template-columns: minmax(0, 1fr) 22px; gap: 13px; align-items: start; width: 100%; padding: 13px 14px; text-align: left; cursor: pointer; }
-.ag-it b { display: block; font-size: 14px; font-weight: 560; line-height: 1.35; overflow-wrap: anywhere; }
-.ag-it small { display: block; font-size: 13px; line-height: 1.4; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
-.ag-it .kind { display: flex; align-items: center; gap: 6px; }
-.ag-it .kind svg { width: 14px; height: 14px; flex: none; color: hsl(var(--muted-foreground)); margin-top: 1px; }
-.ag-it .mk { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid hsl(var(--ctl)); display: grid; place-items: center; }
-.ag-it .mk svg { width: 13px; height: 13px; stroke-width: 3; opacity: 0; color: #fff; }
-.ag-it[aria-checked='true'] .mk { background: hsl(var(--f)); border-color: transparent; }
-.ag-it[aria-checked='true'] .mk svg { opacity: 1; }
-.ag-it[aria-checked='true'] small { color: hsl(var(--foreground) / 0.78); }
+/* Tabs of the picker: three kinds (plugins, skills, services), each with its own counter. */
+.ag-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: hsl(var(--foreground) / 0.07); margin-bottom: 14px; }
+.ag-seg button { height: 52px; border-radius: 11px; padding: 0 14px; display: flex; flex-direction: column; justify-content: center; gap: 1px; color: hsl(var(--muted-foreground)); cursor: pointer; text-align: left; min-width: 0; }
+.ag-seg button:hover { color: hsl(var(--foreground)); }
+.ag-seg b { font-size: 14px; font-weight: 620; display: flex; align-items: center; gap: 8px; }
+.ag-seg b svg { width: 16px; height: 16px; flex: none; }
+.ag-seg small { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ag-seg [aria-selected='true'] { background: hsl(var(--card)); color: hsl(var(--foreground)); box-shadow: 0 1px 2px #0004, 0 0 0 1px hsl(var(--border)); }
+.ag-lead { font-size: 13px; color: hsl(var(--muted-foreground)); margin: 0 0 8px; max-width: 62ch; line-height: 1.45; }
+
+/* Rows: one capability or bundle per line, the whole row is the switch. */
+.ag-rows { list-style: none; padding: 0; margin: 0; border-top: 1px solid hsl(var(--border)); }
+.ag-rows > li { border-bottom: 1px solid hsl(var(--border)); }
+.ag-r { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: center; width: 100%; padding: 12px 2px; cursor: pointer; text-align: left; }
+.ag-r:hover { background: hsl(var(--foreground) / 0.035); }
+.ag-r .l { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.ag-r b { font-size: 14px; font-weight: 580; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.ag-r small { display: block; font-size: 13px; color: hsl(var(--muted-foreground)); line-height: 1.4; margin-top: 1px; overflow-wrap: anywhere; }
+.ag-r .from { font-size: 12.5px; color: hsl(var(--muted-foreground)); font-weight: 500; }
+.ag-r .st { color: hsl(var(--foreground)); }
+/* A service row with chips under it: the chips take the bottom space. */
+.ag-rows > li.wrap .ag-r { padding-bottom: 6px; }
+.ag-mg { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-weight: 700; font-size: 15px; background: hsl(var(--f) / 0.3); color: hsl(var(--foreground)); flex: none; }
+html[data-theme='light'] .ag-mg { background: hsl(var(--f) / 0.14); }
+.ag-tag { font-size: 12.5px; font-weight: 560; padding: 1px 8px; border-radius: 99px; background: hsl(var(--foreground) / 0.08); color: hsl(var(--muted-foreground)); white-space: nowrap; }
+
+/* Switch with a third, "mixed", position for a bundle that is only partly on. The border meets 3:1 on the surface. */
+.ag-sw { position: relative; width: 40px; height: 24px; border-radius: 99px; border: 1.5px solid hsl(var(--ctl)); flex: none; transition: background 0.15s, border-color 0.15s; }
+.ag-sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 15px; height: 15px; border-radius: 50%; background: hsl(var(--ctl)); transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background 0.15s; }
+[aria-checked='true'] > .ag-sw { background: hsl(var(--f)); border-color: transparent; }
+[aria-checked='true'] > .ag-sw::after { transform: translateX(16px); background: #fff; }
+[aria-checked='mixed'] > .ag-sw { background: hsl(var(--f) / 0.35); border-color: hsl(var(--f)); }
+[aria-checked='mixed'] > .ag-sw::after { transform: translateX(8px); background: #fff; }
+.ag-ok.row { padding: 0 2px 12px; }
 .ag-ok { padding: 0 14px 13px; font-size: 13px; color: hsl(var(--muted-foreground)); }
 .ag-ok ul { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; list-style: none; padding: 0; }
 .ag-ok li { display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border-radius: 9px; background: hsl(var(--foreground) / 0.08); color: hsl(var(--foreground)); overflow-wrap: anywhere; }
@@ -335,7 +350,9 @@ html[data-theme='light'] .ag-gp li.tile.on { background: hsl(var(--f) / 0.09); }
   .ag-steps.ask { padding-left: 18px; }
 }
 @media (max-width: 520px) {
-  .ag-st, .ag-gp ul.tiles, .ag-pk { grid-template-columns: 1fr; }
+  .ag-st, .ag-pk { grid-template-columns: 1fr; }
+  .ag-seg button { padding: 0 9px; }
+  .ag-seg b svg { display: none; }
   .ag-sws { grid-template-columns: repeat(9, 1fr); gap: 4px; }
   .ag-sws button { width: 30px; height: 30px; }
   .ag-steps li button, .ag-steps.ask .ag-btn { padding: 0 10px; font-size: 13px; }

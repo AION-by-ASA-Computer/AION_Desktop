@@ -59,6 +59,24 @@ pub enum Origin {
   Import,
 }
 
+/// What a stored "plugin" really is for the user.
+///
+/// Storage keeps one container (a folder under `plugins/`) for everything, so the personal skills and a
+/// lone MCP server typed in by the user are folders too. The UI must not present them as plugins:
+/// it files `Skills` under skills and `Server` under services, and only `Plugin` is a plugin. This
+/// is derived from the folder on every listing (see `store::kind_of`): it is never saved, so no
+/// `agent.json` or registry migration is involved.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+  /// A real plugin: the built-in one, or an import that brings a manifest, skills or several parts.
+  Plugin,
+  /// The `personal` container: skills the user wrote or imported one by one.
+  Skills,
+  /// A container that exists only to hold MCP servers added one by one (no manifest, no skills).
+  Server,
+}
+
 /// Name, title and description of a skill, as listed in the UI.
 #[derive(Debug, Clone, Serialize)]
 pub struct SkillSummary {
@@ -90,6 +108,8 @@ pub struct PluginInfo {
   pub version: String,
   pub description: String,
   pub origin: Origin,
+  /// Whether this is a real plugin or a container for lone skills / a lone server (see [`Kind`]).
+  pub kind: Kind,
   pub skills: Vec<SkillSummary>,
   /// MCP servers the plugin declares, with what they run or call and whether this app supports them.
   pub mcp_servers: Vec<mcp::ServerInfo>,

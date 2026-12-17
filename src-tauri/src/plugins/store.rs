@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::manifest::{self, FoundSkill, Loaded};
 use super::mcp::{self, Problem, ServerDef};
 use super::skill::{self, SkillInput};
-use super::{AION_PLUGIN, Origin, PERSONAL_PLUGIN, PluginInfo, SkillContent, SkillSummary, config};
+use super::{AION_PLUGIN, Kind, Origin, PERSONAL_PLUGIN, PluginInfo, SkillContent, SkillSummary, config};
 use crate::layout;
 use crate::profiles::{ActiveSkill, PluginSelection, ServerRef};
 use crate::secrets::KeyStore;
@@ -87,6 +87,22 @@ fn origin_of(id: &str) -> Origin {
   }
 }
 
+/// What the folder `id` is for the user (see [`Kind`]).
+///
+/// `personal` is the home of lone skills. A folder with no manifest name, no skills and at least one
+/// server is what `import::inspect_mcp` creates for a server typed in by the user, so it counts as a
+/// single service; anything else (including a plugin whose manifest brings only servers) is a plugin.
+/// Derived from content so that folders installed before this field existed classify the same way.
+fn kind_of(id: &str, loaded: &Loaded) -> Kind {
+  if id == PERSONAL_PLUGIN {
+    Kind::Skills
+  } else if loaded.name.is_none() && loaded.skills.is_empty() && !loaded.mcp_servers.is_empty() {
+    Kind::Server
+  } else {
+    Kind::Plugin
+  }
+}
+
 /// Ids of the plugins present, in display order: `aion`, `personal`, then the others by name.
 fn plugin_ids(data: &Path) -> Vec<String> {
   let mut others: Vec<String> = std::fs::read_dir(layout::plugins_root(data))
@@ -120,6 +136,7 @@ pub fn info_from(id: &str, loaded: &Loaded, version_fallback: &str) -> PluginInf
     },
     description: loaded.description.clone(),
     origin: origin_of(id),
+    kind: kind_of(id, loaded),
     skills: loaded
       .skills
       .iter()
@@ -151,6 +168,8 @@ fn info(data: &Path, id: &str, registry: &Registry) -> Result<PluginInfo> {
       version: version.to_string(),
       description: String::new(),
       origin: origin_of(id),
+      // Unreadable: nothing tells a lone server from a plugin, only the reserved id is known.
+      kind: if id == PERSONAL_PLUGIN { Kind::Skills } else { Kind::Plugin },
       skills: Vec::new(),
       mcp_servers: Vec::new(),
       config_fields: Vec::new(),
@@ -572,6 +591,30 @@ mod tests {
     assert!(matches!(infos[0].origin, Origin::Builtin));
     assert!(infos[2].error.is_some() && infos[3].error.is_none());
     assert_eq!(get(&d.0, "ghost").unwrap_err().code, "plugin_not_found");
+  }
+
+  /// Scenario: the kind tells real plugins from the personal container and from a lone server:
+  /// built-in and manifest plugins (even one that only brings servers) are plugins, `personal` is
+  /// skills, a manifest-less folder with only `.mcp.json` is a server, a damaged one stays a plugin.
+  #[test]
+  fn kind_separates_plugins_skills_and_lone_servers() {
+    let d = Tmp::new("kind");
+    write(&d.0, "plugins/aion/skills/docs/SKILL.md", &skill_md("docs"));
+    write(&d.0, "plugins/lone/.mcp.json", r#"{"mcpServers":{"lone":{"url":"https://a/mcp"}}}"#);
+    write(&d.0, "plugins/named/.claude-plugin/plugin.json", r#"{"name":"named"}"#);
+    write(&d.0, "plugins/named/.mcp.json", r#"{"mcpServers":{"s":{"url":"https://a/mcp"}}}"#);
+    write(&d.0, "plugins/broken/.claude-plugin/plugin.json", "{");
+    let kinds: Vec<_> = list(&d.0).unwrap().into_iter().map(|p| (p.id, p.kind)).collect();
+    assert_eq!(
+      kinds,
+      [
+        ("aion".to_string(), Kind::Plugin),
+        ("personal".to_string(), Kind::Skills),
+        ("broken".to_string(), Kind::Plugin),
+        ("lone".to_string(), Kind::Server),
+        ("named".to_string(), Kind::Plugin),
+      ]
+    );
   }
 
   /// Scenario: uninstall removes folder and registry entry, and refuses reserved plugins.
