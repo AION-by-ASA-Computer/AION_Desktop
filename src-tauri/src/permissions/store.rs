@@ -137,7 +137,8 @@ mod tests {
     add_grant(&conn, "c1", attached("/work/other")).unwrap();
     add_grant(&conn, "c1", folder("/work/site/src", Access::Write)).unwrap();
     add_grant(&conn, "c1", folder("/work/site-2", Access::Write)).unwrap();
-    let file = GrantKind::Path { path: "/work/site/a.txt".into(), directory: false, access: Access::Read };
+    let file =
+      GrantKind::Path { path: "/work/site/a.txt".into(), directory: false, access: Access::Read };
     add_grant(&conn, "c1", file).unwrap();
     add_grant(&conn, "c1", command("npm test")).unwrap();
     let id = load(&conn, "c1").unwrap().grants[0].id.clone();

@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use super::manifest::{self, FoundSkill, Loaded};
 use super::mcp::{self, Problem, ServerDef};
 use super::skill::{self, SkillInput};
-use super::{AION_PLUGIN, Kind, Origin, PERSONAL_PLUGIN, PluginInfo, SkillContent, SkillSummary, config};
+use super::{
+  AION_PLUGIN, Kind, Origin, PERSONAL_PLUGIN, PluginInfo, SkillContent, SkillSummary, config,
+};
 use crate::layout;
 use crate::profiles::{ActiveSkill, PluginSelection, ServerRef};
 use crate::secrets::KeyStore;
@@ -140,7 +142,11 @@ pub fn info_from(id: &str, loaded: &Loaded, version_fallback: &str) -> PluginInf
     skills: loaded
       .skills
       .iter()
-      .map(|s| SkillSummary { name: s.name.clone(), title: s.title.clone(), description: s.description.clone() })
+      .map(|s| SkillSummary {
+        name: s.name.clone(),
+        title: s.title.clone(),
+        description: s.description.clone(),
+      })
       .collect(),
     mcp_servers: loaded.mcp_servers.iter().map(mcp::info_of).collect(),
     config_fields: loaded.config_fields.clone(),
@@ -197,9 +203,7 @@ pub fn get(data: &Path, id: &str) -> Result<PluginInfo> {
 /// Deletes the OAuth tokens (keychain) of every server `servers` declares for plugin `id`.
 pub fn forget_oauth(oauth: &dyn KeyStore, id: &str, servers: &[ServerDef]) -> Result<()> {
   for def in servers {
-    oauth
-      .delete(&mcp::pi_name(id, &def.name))
-      .map_err(|e| StoreError::new("keychain", e))?;
+    oauth.delete(&mcp::pi_name(id, &def.name)).map_err(|e| StoreError::new("keychain", e))?;
   }
   Ok(())
 }
@@ -211,7 +215,12 @@ pub fn forget_oauth(oauth: &dyn KeyStore, id: &str, servers: &[ServerDef]) -> Re
 /// the files then fails, the plugin is merely off everywhere, while the opposite order could leave a
 /// reference that silently re-enables third-party code after a reinstall. `secrets` and `oauth` are
 /// the keychain stores of plugin values and of MCP tokens.
-pub fn uninstall(data: &Path, secrets: &dyn KeyStore, oauth: &dyn KeyStore, id: &str) -> Result<()> {
+pub fn uninstall(
+  data: &Path,
+  secrets: &dyn KeyStore,
+  oauth: &dyn KeyStore,
+  id: &str,
+) -> Result<()> {
   if id == AION_PLUGIN || id == PERSONAL_PLUGIN {
     return Err(StoreError::new("plugin_builtin", "this plugin cannot be removed"));
   }
@@ -505,7 +514,11 @@ mod tests {
   fn plugin_skill_get_reads_any_plugin() {
     let d = Tmp::new("read-any");
     write(&d.0, "plugins/aion/skills/docs/SKILL.md", &skill_md("docs"));
-    write(&d.0, "plugins/personal/skills/mine/SKILL.md", "---\nname: mine\ndescription: d\n---\n\n# Mia skill\n\nTesto\n");
+    write(
+      &d.0,
+      "plugins/personal/skills/mine/SKILL.md",
+      "---\nname: mine\ndescription: d\n---\n\n# Mia skill\n\nTesto\n",
+    );
     write(&d.0, "plugins/acme/skills/z/SKILL.md", &skill_md("z"));
     let a = plugin_skill_get(&d.0, "aion", "docs").unwrap();
     assert_eq!((a.title.as_str(), a.body.as_str()), ("docs", "Body of docs"));
@@ -636,11 +649,20 @@ mod tests {
     uninstall(&d.0, &Fake::default(), &Fake::default(), "acme").unwrap();
     assert!(!d.0.join("plugins/acme").exists());
     assert!(read_registry(&d.0).plugins.is_empty());
-    assert_eq!(uninstall(&d.0, &Fake::default(), &Fake::default(), "acme").unwrap_err().code, "plugin_not_found");
+    assert_eq!(
+      uninstall(&d.0, &Fake::default(), &Fake::default(), "acme").unwrap_err().code,
+      "plugin_not_found"
+    );
     for id in ["aion", "personal"] {
-      assert_eq!(uninstall(&d.0, &Fake::default(), &Fake::default(), id).unwrap_err().code, "plugin_builtin");
+      assert_eq!(
+        uninstall(&d.0, &Fake::default(), &Fake::default(), id).unwrap_err().code,
+        "plugin_builtin"
+      );
     }
-    assert_eq!(uninstall(&d.0, &Fake::default(), &Fake::default(), "../x").unwrap_err().code, "invalid_id");
+    assert_eq!(
+      uninstall(&d.0, &Fake::default(), &Fake::default(), "../x").unwrap_err().code,
+      "invalid_id"
+    );
   }
 
   /// Scenario: which skills an agent sees (default, disabled plugin, disabled skill, hidden
@@ -752,16 +774,8 @@ mod tests {
     assert_eq!(web.outcome.as_ref().unwrap()["headers"]["Authorization"], "Bearer t$$k");
 
     // Two references whose pi names differ only by `-` / `_` cannot both run.
-    write(
-      &d.0,
-      "plugins/a-b/.mcp.json",
-      r#"{"mcpServers":{"c":{"url":"https://x.example/mcp"}}}"#,
-    );
-    write(
-      &d.0,
-      "plugins/a_b/.mcp.json",
-      r#"{"mcpServers":{"c":{"url":"https://y.example/mcp"}}}"#,
-    );
+    write(&d.0, "plugins/a-b/.mcp.json", r#"{"mcpServers":{"c":{"url":"https://x.example/mcp"}}}"#);
+    write(&d.0, "plugins/a_b/.mcp.json", r#"{"mcpServers":{"c":{"url":"https://y.example/mcp"}}}"#);
     let clash = vec![
       ServerRef { plugin: "a-b".into(), server: "c".into() },
       ServerRef { plugin: "a_b".into(), server: "c".into() },
@@ -777,7 +791,11 @@ mod tests {
   fn uninstall_forgets_everything_the_plugin_saved() {
     let d = Tmp::new("uninstall-mcp");
     write_mcp_plugin(&d);
-    write(&d.0, "plugins/other/.mcp.json", r#"{"mcpServers":{"s":{"url":"https://o.example/mcp"}}}"#);
+    write(
+      &d.0,
+      "plugins/other/.mcp.json",
+      r#"{"mcpServers":{"s":{"url":"https://o.example/mcp"}}}"#,
+    );
     let (secrets, oauth) = (Fake::default(), Fake::default());
     let fields = manifest::load(&d.0.join("plugins/acme")).unwrap().config_fields;
     let answer = BTreeMap::from([("token".to_string(), Some("secret".to_string()))]);

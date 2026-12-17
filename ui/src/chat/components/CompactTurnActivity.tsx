@@ -38,7 +38,8 @@ import { sessionDownloadUrl } from "@/chat/api-shim";
 import { SafeErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { CodeGenerationLoader } from "@/chat/components/CodeGenerationLoader";
 import { isScriptLikeTitle } from "@/domain/sse/filePreviewTools";
-import { ElicitationNotice, outcomeOf } from "@/chat/components/ElicitationCard";
+import { ElicitationNotice } from "@/chat/components/ElicitationCard";
+import { outcomeOf } from "@/chat/lib/elicitation-outcome";
 import { AgentStepLabel, agentStepLabelPositions } from "@/chat/components/AgentStepLabel";
 
 function webHostLabel(url?: string | null): string {

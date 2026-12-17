@@ -145,7 +145,11 @@ pub fn parse_servers(servers: &Value) -> Result<Vec<ServerDef>> {
         }
       }
     }
-    out.push(ServerDef { name: name.clone(), raw: cfg.clone(), unsupported: unsupported_reason(cfg) });
+    out.push(ServerDef {
+      name: name.clone(),
+      raw: cfg.clone(),
+      unsupported: unsupported_reason(cfg),
+    });
   }
   Ok(out)
 }
@@ -196,9 +200,7 @@ fn target_of(def: &ServerDef) -> Value {
 /// plugin update could otherwise point a server that holds the user's token at a different URL. A
 /// new server, or a changed description or timeout, does not count.
 pub fn servers_changed(old: &[ServerDef], new: &[ServerDef]) -> bool {
-  old.iter().any(|o| {
-    !new.iter().any(|n| n.name == o.name && target_of(n) == target_of(o))
-  })
+  old.iter().any(|o| !new.iter().any(|n| n.name == o.name && target_of(n) == target_of(o)))
 }
 
 /// The UI description of a server: transport and the command line or URL as declared.
@@ -407,9 +409,9 @@ impl<'a> Expander<'a> {
   /// Value of field `key`: the saved one, else the declared default; `None` when there is neither.
   fn field_value(&self, key: &str) -> Option<String> {
     let saved = self.ctx.values.get(key).filter(|v| !v.is_empty());
-    saved.cloned().or_else(|| {
-      self.ctx.fields.iter().find(|f| f.key == key).and_then(|f| f.default.clone())
-    })
+    saved
+      .cloned()
+      .or_else(|| self.ctx.fields.iter().find(|f| f.key == key).and_then(|f| f.default.clone()))
   }
 
   fn var(&mut self, var: &Var) -> String {
@@ -503,7 +505,9 @@ pub fn escape_for_pi(value: &str) -> String {
 /// not accept in a server name become `_`.
 pub fn pi_name(plugin_id: &str, server: &str) -> String {
   let clean = |s: &str| -> String {
-    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+    s.chars()
+      .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+      .collect()
   };
   format!("plugin_{}_{}", clean(plugin_id), clean(server))
 }
@@ -538,7 +542,10 @@ pub fn resolve(ctx: &Context, def: &ServerDef) -> std::result::Result<Resolved, 
       return Err(p);
     }
     if !ex.missing.is_empty() {
-      return Err(Problem::new("missing_config", ex.missing.into_iter().collect::<Vec<_>>().join(",")));
+      return Err(Problem::new(
+        "missing_config",
+        ex.missing.into_iter().collect::<Vec<_>>().join(","),
+      ));
     }
 
     // Bare names (`npx`) are looked up in the usual install folders, because a desktop app does not
@@ -584,7 +591,10 @@ pub fn resolve(ctx: &Context, def: &ServerDef) -> std::result::Result<Resolved, 
       return Err(p);
     }
     if !ex.missing.is_empty() {
-      return Err(Problem::new("missing_config", ex.missing.into_iter().collect::<Vec<_>>().join(",")));
+      return Err(Problem::new(
+        "missing_config",
+        ex.missing.into_iter().collect::<Vec<_>>().join(","),
+      ));
     }
     // pi may interpret `$` in a URL and there is no way to escape it there: refuse instead.
     if url.contains('$') || !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -824,7 +834,9 @@ mod tests {
   /// Scenario: a plugin that sets a provider variable itself keeps its value.
   #[test]
   fn plugin_can_set_its_own_provider_variable() {
-    let d = defs(json!({"s":{"command":existing_command(),"env":{"ANTHROPIC_API_KEY":"${user_config.k}"}}}));
+    let d = defs(
+      json!({"s":{"command":existing_command(),"env":{"ANTHROPIC_API_KEY":"${user_config.k}"}}}),
+    );
     let r = run(&d[0], &[field("k", false, true, None)], &[("k", "mine")]).unwrap();
     assert_eq!(r.config["env"]["ANTHROPIC_API_KEY"], json!("mine"));
   }
@@ -845,7 +857,10 @@ mod tests {
     assert_eq!((p.code.as_str(), p.detail.as_str()), ("missing_config", "TOK,need"));
     assert_eq!(run(by("u"), &fields, &[]).unwrap_err().code, "unknown_config");
     let p = run(by("c"), &fields, &[]).unwrap_err();
-    assert_eq!((p.code.as_str(), p.detail.as_str()), ("command_not_found", "definitely-not-installed-xyz"));
+    assert_eq!(
+      (p.code.as_str(), p.detail.as_str()),
+      ("command_not_found", "definitely-not-installed-xyz")
+    );
     // No project folder known (e.g. a check made outside a chat).
     let values = BTreeMap::new();
     let ctx = Context {

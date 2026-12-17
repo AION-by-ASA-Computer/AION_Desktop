@@ -83,9 +83,7 @@ pub fn path_for_child(first: Option<&Path>) -> String {
   let mut parts: Vec<PathBuf> = first.map(Path::to_path_buf).into_iter().collect();
   parts.extend(search_dirs());
   parts.retain(|p| p.is_dir() && seen.insert(p.clone()));
-  std::env::join_paths(parts)
-    .map(|p| p.to_string_lossy().into_owned())
-    .unwrap_or_default()
+  std::env::join_paths(parts).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 #[cfg(test)]

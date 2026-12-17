@@ -42,7 +42,12 @@ struct Stored {
 fn read(data: &Path, plugin: &str) -> Result<Stored> {
   let file = layout::plugin_config_file(data, plugin)?;
   // A missing or damaged file means "nothing entered yet": the user is asked again, nothing breaks.
-  Ok(std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+  Ok(
+    std::fs::read_to_string(file)
+      .ok()
+      .and_then(|t| serde_json::from_str(&t).ok())
+      .unwrap_or_default(),
+  )
 }
 
 fn write(data: &Path, plugin: &str, stored: &Stored) -> Result<()> {
@@ -64,7 +69,11 @@ pub struct FieldView {
 }
 
 /// What is stored for each of `fields`, without any secret value.
-pub fn view(data: &Path, plugin: &str, fields: &[ConfigField]) -> Result<BTreeMap<String, FieldView>> {
+pub fn view(
+  data: &Path,
+  plugin: &str,
+  fields: &[ConfigField],
+) -> Result<BTreeMap<String, FieldView>> {
   let stored = read(data, plugin)?;
   Ok(
     fields
@@ -246,8 +255,14 @@ pub(crate) mod tests {
   fn secrets_stay_in_the_keychain() {
     let d = Tmp::new("cfg-secret");
     let kc = Fake::default();
-    set(&d.0, &kc, "acme", &fields(), &answers(&[("token", Some(" s3cret\n")), ("region", Some("eu"))]))
-      .unwrap();
+    set(
+      &d.0,
+      &kc,
+      "acme",
+      &fields(),
+      &answers(&[("token", Some(" s3cret\n")), ("region", Some("eu"))]),
+    )
+    .unwrap();
     let file = std::fs::read_to_string(layout::plugin_config_file(&d.0, "acme").unwrap()).unwrap();
     assert!(!file.contains("s3cret"));
     assert!(file.contains("\"eu\""));
@@ -266,20 +281,20 @@ pub(crate) mod tests {
   fn clearing_and_validation() {
     let d = Tmp::new("cfg-valid");
     let kc = Fake::default();
-    set(&d.0, &kc, "acme", &fields(), &answers(&[("token", Some("x")), ("region", Some("eu"))])).unwrap();
-    set(&d.0, &kc, "acme", &fields(), &answers(&[("token", None), ("region", Some("  "))])).unwrap();
+    set(&d.0, &kc, "acme", &fields(), &answers(&[("token", Some("x")), ("region", Some("eu"))]))
+      .unwrap();
+    set(&d.0, &kc, "acme", &fields(), &answers(&[("token", None), ("region", Some("  "))]))
+      .unwrap();
     assert!(kc.0.borrow().is_empty());
     assert!(!view(&d.0, "acme", &fields()).unwrap()["region"].set);
-    let err = set(&d.0, &kc, "acme", &fields(), &answers(&[("region", Some("eu")), ("ghost", Some("x"))]))
-      .unwrap_err();
+    let err =
+      set(&d.0, &kc, "acme", &fields(), &answers(&[("region", Some("eu")), ("ghost", Some("x"))]))
+        .unwrap_err();
     assert_eq!(err.code, "config_unknown_field");
     assert!(!view(&d.0, "acme", &fields()).unwrap()["region"].set);
     let err = set(&d.0, &kc, "acme", &fields(), &answers(&[("port", Some("abc"))])).unwrap_err();
     assert_eq!(err.code, "config_invalid");
-    assert_eq!(
-      set(&d.0, &kc, "../x", &fields(), &answers(&[])).unwrap_err().code,
-      "invalid_id"
-    );
+    assert_eq!(set(&d.0, &kc, "../x", &fields(), &answers(&[])).unwrap_err().code, "invalid_id");
   }
 
   /// Scenario: clearing secrets keeps ordinary values; removing everything deletes the file and the
@@ -288,7 +303,8 @@ pub(crate) mod tests {
   fn clear_and_remove() {
     let d = Tmp::new("cfg-remove");
     let kc = Fake::default();
-    set(&d.0, &kc, "acme", &fields(), &answers(&[("token", Some("x")), ("region", Some("eu"))])).unwrap();
+    set(&d.0, &kc, "acme", &fields(), &answers(&[("token", Some("x")), ("region", Some("eu"))]))
+      .unwrap();
     clear_secrets(&d.0, &kc, "acme").unwrap();
     assert!(kc.0.borrow().is_empty());
     assert_eq!(load_values(&d.0, &kc, "acme", &fields())["region"], "eu");

@@ -137,13 +137,36 @@ pub trait SkillSource {
 
 /// Colours an agent can wear, as short ids. The UI maps each id to a tuned shade; the file never holds CSS.
 /// Mirrored by `AGENT_COLORS` in `ui/src/data/profiles.ts`.
-pub const COLORS: [&str; 9] = ["red", "orange", "ochre", "green", "teal", "blue", "violet", "plum", "graphite"];
+pub const COLORS: [&str; 9] =
+  ["red", "orange", "ochre", "green", "teal", "blue", "violet", "plum", "graphite"];
 /// Symbols an agent can wear, as short ids (names of the icons the UI draws). The file never holds SVG.
 /// Mirrored by `AGENT_SYMBOLS` in `ui/src/data/profiles.ts`.
 pub const SYMBOLS: [&str; 25] = [
-  "sparkles", "bot", "calculator", "mail", "languages", "graduation-cap", "users", "file-text", "lightbulb",
-  "chart-column", "calendar", "scale", "pen-line", "book-open", "briefcase", "house", "heart-pulse",
-  "shopping-cart", "megaphone", "plane", "leaf", "camera", "music", "wrench", "code",
+  "sparkles",
+  "bot",
+  "calculator",
+  "mail",
+  "languages",
+  "graduation-cap",
+  "users",
+  "file-text",
+  "lightbulb",
+  "chart-column",
+  "calendar",
+  "scale",
+  "pen-line",
+  "book-open",
+  "briefcase",
+  "house",
+  "heart-pulse",
+  "shopping-cart",
+  "megaphone",
+  "plane",
+  "leaf",
+  "camera",
+  "music",
+  "wrench",
+  "code",
 ];
 
 /// Content of `agent.json`.
@@ -241,7 +264,9 @@ impl ProfileInput {
       return Err(StoreError::new("invalid_id", format!("invalid plugin id {bad:?}")));
     }
     // Closed lists: the file only ever holds ids this version can draw, never raw CSS or SVG.
-    for (what, value, allowed) in [("color", &self.color, &COLORS[..]), ("symbol", &self.symbol, &SYMBOLS[..])] {
+    for (what, value, allowed) in
+      [("color", &self.color, &COLORS[..]), ("symbol", &self.symbol, &SYMBOLS[..])]
+    {
       if let Some(v) = value
         && !allowed.contains(&v.as_str())
       {
@@ -495,7 +520,10 @@ pub fn activate_with(data: &Path, slug: &str, skills: &dyn SkillSource) -> Resul
 /// list of absolute paths, written before EVERY prompt and also when empty, so the folders of the
 /// previous chat never leak into this one. Only the attached folders go in: files and folders
 /// enabled by an answer on a card are not something the user pointed the agent at.
-pub fn write_attached_folders(data: &Path, perms: &crate::permissions::ChatPermissions) -> Result<()> {
+pub fn write_attached_folders(
+  data: &Path,
+  perms: &crate::permissions::ChatPermissions,
+) -> Result<()> {
   let folders: Vec<&str> = perms
     .grants
     .iter()
@@ -527,10 +555,7 @@ pub fn enable_plugin(data: &Path, slugs: &[String], plugin_id: &str, now: &str) 
     };
     // `profile.plugins` is already resolved, so an agent that never chose keeps the built-in plugin.
     let mut plugins = profile.plugins;
-    plugins
-      .entry(plugin_id.to_string())
-      .or_insert_with(|| PluginChoice::new(true))
-      .enabled = true;
+    plugins.entry(plugin_id.to_string()).or_insert_with(|| PluginChoice::new(true)).enabled = true;
     let input = ProfileInput {
       name: profile.name,
       description: profile.description,
@@ -587,7 +612,9 @@ fn edit_plugin_choices(
 /// Called when a plugin is uninstalled: a later reinstall must not silently re-enable third-party
 /// code for agents that used it before.
 pub fn remove_plugin_references(data: &Path, plugin_id: &str) -> Result<()> {
-  edit_plugin_choices(data, &format!("removing plugin {plugin_id}"), |p| p.remove(plugin_id).is_some())
+  edit_plugin_choices(data, &format!("removing plugin {plugin_id}"), |p| {
+    p.remove(plugin_id).is_some()
+  })
 }
 
 /// Forgets the "always allow" tool choices of every agent for plugin `plugin_id`.
@@ -727,7 +754,10 @@ mod tests {
     let perms = ChatPermissions {
       grants: vec![
         grant("a", GrantKind::Folder { path: "/work/site".into() }),
-        grant("b", GrantKind::Path { path: "/work/x".into(), directory: true, access: Access::Write }),
+        grant(
+          "b",
+          GrantKind::Path { path: "/work/x".into(), directory: true, access: Access::Write },
+        ),
         grant("c", GrantKind::Command { command: "ls".into() }),
       ],
       ..Default::default()
@@ -907,7 +937,10 @@ mod tests {
   }
 
   fn choice(enabled: bool, disabled: &[&str]) -> PluginChoice {
-    PluginChoice { disabled_skills: disabled.iter().map(|s| s.to_string()).collect(), ..PluginChoice::new(enabled) }
+    PluginChoice {
+      disabled_skills: disabled.iter().map(|s| s.to_string()).collect(),
+      ..PluginChoice::new(enabled)
+    }
   }
 
   /// Scenario: a card without `plugins` (written before this feature) resolves to the built-in plugin
@@ -1112,7 +1145,8 @@ mod tests {
   /// file while they are empty.
   #[test]
   fn old_plugin_choices_load_without_server_fields() {
-    let c: PluginChoice = serde_json::from_str(r#"{"enabled":true,"disabledSkills":["a"]}"#).unwrap();
+    let c: PluginChoice =
+      serde_json::from_str(r#"{"enabled":true,"disabledSkills":["a"]}"#).unwrap();
     assert!(c.disabled_servers.is_empty() && c.allowed_tools.is_empty());
     let text = serde_json::to_string(&c).unwrap();
     assert!(!text.contains("disabledServers") && !text.contains("allowedTools"));
@@ -1135,7 +1169,8 @@ mod tests {
         PluginChoice { allowed_tools: vec!["s/t".into()], ..PluginChoice::new(true) },
       ),
     ]);
-    let a = create(&d.0, ProfileInput { plugins: Some(sel.clone()), ..input("A", "") }, "t").unwrap();
+    let a =
+      create(&d.0, ProfileInput { plugins: Some(sel.clone()), ..input("A", "") }, "t").unwrap();
     let b = create(&d.0, ProfileInput { plugins: Some(sel), ..input("B", "") }, "t").unwrap();
     assert_eq!(plugin_choices(&d.0, &a.slug)["acme"].allowed_tools, ["web/search"]);
 
@@ -1182,7 +1217,8 @@ mod look_tests {
     let d = Data::new();
     let p = create(&d.0, input("Vecchio"), "t1").unwrap();
     assert_eq!((p.color, p.symbol), (None, None));
-    let json = std::fs::read_to_string(layout::agent_dir(&d.0, &p.slug).unwrap().join(META_FILE)).unwrap();
+    let json =
+      std::fs::read_to_string(layout::agent_dir(&d.0, &p.slug).unwrap().join(META_FILE)).unwrap();
     assert!(!json.contains("color") && !json.contains("symbol"));
     let built = get(&d.0, DEFAULT_PROFILE).unwrap();
     assert_eq!((built.color, built.symbol), (None, None));
@@ -1230,7 +1266,9 @@ mod look_tests {
   #[test]
   fn look_does_not_reach_the_model() {
     let d = Data::new();
-    let p = create(&d.0, ProfileInput { instructions: "Be brief.".into(), ..look("green", "leaf") }, "t").unwrap();
+    let p =
+      create(&d.0, ProfileInput { instructions: "Be brief.".into(), ..look("green", "leaf") }, "t")
+        .unwrap();
     assert_eq!(read_instructions(&d.0, &p.slug).unwrap(), "Be brief.");
   }
 }

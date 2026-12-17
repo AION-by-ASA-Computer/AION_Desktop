@@ -77,8 +77,8 @@ pub struct ServiceKeychain(pub &'static str);
 
 /// Reads one keychain entry. "No entry" is the normal state of something never stored.
 fn keychain_get(service: &str, account: &str) -> Result<Option<String>, String> {
-  let entry = keyring::Entry::new(service, account)
-    .map_err(|e| format!("keychain unavailable: {e}"))?;
+  let entry =
+    keyring::Entry::new(service, account).map_err(|e| format!("keychain unavailable: {e}"))?;
   match entry.get_password() {
     Ok(key) => Ok(Some(key)),
     Err(keyring::Error::NoEntry) => Ok(None),
@@ -94,8 +94,8 @@ fn keychain_set(service: &str, account: &str, value: &str) -> Result<(), String>
 }
 
 fn keychain_delete(service: &str, account: &str) -> Result<(), String> {
-  let entry = keyring::Entry::new(service, account)
-    .map_err(|e| format!("keychain unavailable: {e}"))?;
+  let entry =
+    keyring::Entry::new(service, account).map_err(|e| format!("keychain unavailable: {e}"))?;
   match entry.delete_credential() {
     Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
     Err(e) => Err(format!("cannot delete the secret from the keychain: {e}")),

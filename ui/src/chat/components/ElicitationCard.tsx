@@ -34,32 +34,13 @@ import { PermissionDetails } from "@/chat/components/PermissionDetails";
 import { permissionSubject, permissionTitleKey } from "@/chat/lib/permission-text";
 import type { ElicitationSegment } from "@/domain/sse/types";
 import { isElicitationResolved } from "@/domain/sse/splitCompactTurn";
+import { isDenyValue, outcomeOf, type Outcome } from "@/chat/lib/elicitation-outcome";
 import type { ToolsViewMode } from "@/chat/components/WebResearchViews";
-
-/** Server values that mean "don't allow" (Google: DENY_ONCE). */
-function isDenyValue(value: string | null | undefined): boolean {
-  return String(value || "").toUpperCase().startsWith("DENY");
-}
 
 /** "gmail" -> "Gmail": registry slugs are lowercase, the UI shows a name. */
 function serverName(slug: string): string {
   const s = slug.replace(/[_-]+/g, " ").trim();
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : slug;
-}
-
-type Outcome = "granted" | "denied" | "unanswered";
-
-/** Final outcome of a card, or null while the user can still answer it. */
-export function outcomeOf(seg: ElicitationSegment, sentChoice: string | null): Outcome | null {
-  const choice = seg.choice ?? sentChoice;
-  if (seg.status === "pending") {
-    if (sentChoice !== null) return isDenyValue(sentChoice) ? "denied" : "granted";
-    // Restored from history with no live stream behind it: it can no longer be answered.
-    return seg.options.length === 0 ? "unanswered" : null;
-  }
-  if (seg.status === "expired") return "unanswered";
-  if (seg.status === "declined") return "denied";
-  return isDenyValue(choice) ? "denied" : "granted";
 }
 
 const OUTCOME_STYLE: Record<Outcome, { icon: typeof ShieldCheck; tone: string; iconTone: string }> = {

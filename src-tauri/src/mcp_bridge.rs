@@ -161,7 +161,13 @@ pub fn handle(env: &Env, req: &Value) -> Value {
   match req["op"].as_str().unwrap_or_default() {
     "active" => {
       let active = read_active(env.data);
-      let resolved = store::resolve_refs(env.data, &active.servers, project_dir(req), env.blank_env, env.secrets);
+      let resolved = store::resolve_refs(
+        env.data,
+        &active.servers,
+        project_dir(req),
+        env.blank_env,
+        env.secrets,
+      );
       let (servers, oauth) = describe(env, &resolved, &have_of(req));
       json!({ "ok": true, "servers": servers, "oauth": oauth })
     }
@@ -261,7 +267,12 @@ impl Bridge {
       };
     }
     handle(
-      &Env { data: &self.data, blank_env: &self.blank_env, secrets: &*self.secrets, oauth: &*self.oauth },
+      &Env {
+        data: &self.data,
+        blank_env: &self.blank_env,
+        secrets: &*self.secrets,
+        oauth: &*self.oauth,
+      },
       req,
     )
   }
@@ -299,7 +310,11 @@ impl Bridge {
 /// Returns pi's id of the request and its JSON text. `None` means the record is not for the shell
 /// (or carries a wrong nonce) and follows the normal road to the WebView, which cancels it. Shared
 /// with the permission gate (`permissions/gate.rs`), whose channel works the same way.
-pub(crate) fn channel_request(record: &Value, prefix: &str, nonce: &str) -> Option<(String, String)> {
+pub(crate) fn channel_request(
+  record: &Value,
+  prefix: &str,
+  nonce: &str,
+) -> Option<(String, String)> {
   if record["type"] != "extension_ui_request" || record["method"] != "input" {
     return None;
   }
@@ -373,9 +388,12 @@ pub async fn mcp_action(
   let timeout = if action == "login" { SIGN_IN_TIMEOUT } else { ACTION_TIMEOUT };
   tauri::async_runtime::spawn_blocking(move || {
     let (rid, rx) = bridge.begin();
-    let command = json!({ "type": "prompt", "message": format!("/aion-mcp {action} {rid} {pi_name}") });
+    let command =
+      json!({ "type": "prompt", "message": format!("/aion-mcp {action} {rid} {pi_name}") });
     let outcome = match bridge.send(&command) {
-      Ok(()) => rx.recv_timeout(timeout).map_err(|_| StoreError::new("mcp_timeout", "no answer from pi")),
+      Ok(()) => {
+        rx.recv_timeout(timeout).map_err(|_| StoreError::new("mcp_timeout", "no answer from pi"))
+      }
       Err(e) => Err(StoreError::new("pi_unavailable", e)),
     };
     bridge.end(&rid);
@@ -443,12 +461,16 @@ pub(crate) mod tests {
     let blank = vec!["OPENAI_API_KEY".to_string()];
     let out = handle(&env(&d, &blank, &secrets, &oauth), &json!({"op":"active","cwd":"/work"}));
     assert_eq!(out["ok"], true);
-    let names: Vec<_> = out["servers"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    let names: Vec<_> =
+      out["servers"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["plugin_acme_web", "plugin_acme_local"]);
     assert_eq!(out["servers"][1]["config"]["env"]["OPENAI_API_KEY"], "");
     assert_eq!(out["oauth"]["plugin_acme_web"], "saved");
     // What the extension already holds is not read again.
-    let again = handle(&env(&d, &blank, &secrets, &oauth), &json!({"op":"active","have":["plugin_acme_web"]}));
+    let again = handle(
+      &env(&d, &blank, &secrets, &oauth),
+      &json!({"op":"active","have":["plugin_acme_web"]}),
+    );
     assert!(again["oauth"].as_object().unwrap().is_empty());
     assert_eq!(handle(&env(&d, &blank, &secrets, &oauth), &json!({"op":"nope"}))["ok"], false);
   }
@@ -518,11 +540,20 @@ pub(crate) mod tests {
   fn bridge(nonce: &str) -> (Arc<Bridge>, Receiver<Value>) {
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
-    let write: Writer = Arc::new(move |v| {
-      tx.lock().unwrap().send(v.clone()).map_err(|e| e.to_string())
-    });
+    let write: Writer =
+      Arc::new(move |v| tx.lock().unwrap().send(v.clone()).map_err(|e| e.to_string()));
     let stores = || -> SharedStore { Arc::new(SyncFake::default()) };
-    (Arc::new(Bridge::new(nonce.into(), std::env::temp_dir().join("aion-bridge-none"), vec![], write, stores(), stores())), rx)
+    (
+      Arc::new(Bridge::new(
+        nonce.into(),
+        std::env::temp_dir().join("aion-bridge-none"),
+        vec![],
+        write,
+        stores(),
+        stores(),
+      )),
+      rx,
+    )
   }
 
   fn request(title: &str, body: &Value) -> Value {
@@ -536,7 +567,10 @@ pub(crate) mod tests {
     let (b, rx) = bridge("n0nce");
     assert!(b.intercept(&request("aion-mcp:n0nce", &json!({"op":"active"}))));
     let reply = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!((reply["type"].as_str(), reply["id"].as_str()), (Some("extension_ui_response"), Some("r1")));
+    assert_eq!(
+      (reply["type"].as_str(), reply["id"].as_str()),
+      (Some("extension_ui_response"), Some("r1"))
+    );
     let value: Value = serde_json::from_str(reply["value"].as_str().unwrap()).unwrap();
     assert_eq!(value["ok"], true);
 
@@ -564,14 +598,21 @@ pub(crate) mod tests {
   fn results_reach_the_waiting_action() {
     let (b, rx) = bridge("n");
     let (rid, results) = b.begin();
-    assert!(b.intercept(&request("aion-mcp:n", &json!({"op":"result","rid":rid,"ok":true,"message":"hi"}))));
+    assert!(b.intercept(&request(
+      "aion-mcp:n",
+      &json!({"op":"result","rid":rid,"ok":true,"message":"hi"})
+    )));
     let got = results.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(got["message"], "hi");
-    assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap()["value"].as_str().unwrap().contains("true"));
+    assert!(
+      rx.recv_timeout(Duration::from_secs(5)).unwrap()["value"].as_str().unwrap().contains("true")
+    );
     // After the action ended (or for an unknown id) nobody is waiting.
     b.end(&rid);
     assert!(b.intercept(&request("aion-mcp:n", &json!({"op":"result","rid":rid}))));
-    assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap()["value"].as_str().unwrap().contains("false"));
+    assert!(
+      rx.recv_timeout(Duration::from_secs(5)).unwrap()["value"].as_str().unwrap().contains("false")
+    );
   }
 
   /// Scenario: nonces are long, distinct, and compared without early exit.
@@ -585,7 +626,8 @@ pub(crate) mod tests {
   /// Scenario: the blanked variables cover every provider plus the ones exported for the local model.
   #[test]
   fn blank_env_covers_providers_and_local_model() {
-    let names = blank_env(&[("LLAMA_CPP_API_KEY".into(), "k".into()), ("OPENAI_API_KEY".into(), "k".into())]);
+    let names =
+      blank_env(&[("LLAMA_CPP_API_KEY".into(), "k".into()), ("OPENAI_API_KEY".into(), "k".into())]);
     assert!(names.contains(&"ANTHROPIC_API_KEY".to_string()));
     assert!(names.contains(&"LLAMA_CPP_API_KEY".to_string()));
     assert_eq!(names.iter().filter(|n| *n == "OPENAI_API_KEY").count(), 1);

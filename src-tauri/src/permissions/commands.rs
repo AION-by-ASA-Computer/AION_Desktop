@@ -140,7 +140,12 @@ mod tests {
       assert_eq!(folder_grant(&p, &bad).unwrap_err().code, "protected_path", "{}", bad.display());
     }
     for wide in [p.home.clone(), p.home.parent().unwrap().to_path_buf(), "/".into()] {
-      assert_eq!(folder_grant(&p, &wide).unwrap_err().code, "folder_too_wide", "{}", wide.display());
+      assert_eq!(
+        folder_grant(&p, &wide).unwrap_err().code,
+        "folder_too_wide",
+        "{}",
+        wide.display()
+      );
     }
   }
 }

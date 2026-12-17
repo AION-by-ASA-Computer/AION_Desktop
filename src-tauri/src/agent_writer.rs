@@ -238,6 +238,9 @@ fn writer_command(
   let mut cmd = Command::new(bin);
   pi::pi_environment(&mut cmd, data_dir, provider_env)?;
   cmd
+    // `pi_environment` already sets this; repeated here so the rule "every pi spawn is offline" (CLAUDE.md,
+    // `scripts/check_project_constraints.py`) is visible, and holds, in the file that spawns this pi.
+    .env("PI_OFFLINE", "1")
     .args(["--mode", "json", "--print", "--no-session"])
     .args(["--no-tools", "--no-extensions", "--no-mcp", "--no-skills"])
     .args(["--no-prompt-templates", "--no-context-files", "--no-approve"])

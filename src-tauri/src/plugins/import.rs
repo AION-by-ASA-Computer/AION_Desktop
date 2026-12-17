@@ -25,9 +25,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::manifest::{self, Loaded};
-use super::{config, mcp};
 use super::store::{self, Installed};
 use super::{AION_PLUGIN, Inspection, InstallResult, PERSONAL_PLUGIN, skill};
+use super::{config, mcp};
 use crate::layout;
 use crate::profiles;
 use crate::secrets::KeyStore;
@@ -316,8 +316,8 @@ pub fn inspect(data: &Path, source: &Path) -> Result<Inspection> {
 /// Errors: `plugin_invalid` (bad JSON or name), plus those of [`inspect`].
 pub fn inspect_mcp(data: &Path, name: &str, config: &str) -> Result<Inspection> {
   let id = sanitize_stem(name);
-  let value: serde_json::Value =
-    serde_json::from_str(config).map_err(|e| invalid(format!("the MCP config is not valid JSON: {e}")))?;
+  let value: serde_json::Value = serde_json::from_str(config)
+    .map_err(|e| invalid(format!("the MCP config is not valid JSON: {e}")))?;
   let obj = value.as_object().ok_or_else(|| invalid("the MCP config must be a JSON object"))?;
   // A lone server has `command` or `url` at the top level; wrap it so the loader sees a map.
   let wrapped = if obj.contains_key("mcpServers") {
@@ -551,7 +551,14 @@ mod tests {
     assert!(found.warnings.contains(&"scripts".to_string()));
     // Nothing is installed before the confirmation.
     assert!(!data.0.join("plugins/acme").exists());
-    let done = install(&data.0, &found.staging_id, vec!["sales-1".into()], &Fake::default(), &Fake::default()).unwrap();
+    let done = install(
+      &data.0,
+      &found.staging_id,
+      vec!["sales-1".into()],
+      &Fake::default(),
+      &Fake::default(),
+    )
+    .unwrap();
     assert_eq!(done.agents, ["sales-1"]);
     assert!(data.0.join("plugins/acme/skills/s/SKILL.md").is_file());
     assert_eq!(staged(&data.0), 0);
@@ -704,7 +711,9 @@ mod tests {
     assert_eq!(remote.plugin.kind, crate::plugins::Kind::Server);
     assert_eq!(remote.plugin.mcp_servers[0].target, "https://a/mcp");
     assert!(!remote.warnings.contains(&"mcp_local".to_string()));
-    let local = inspect_mcp(&data.0, "files", r#"{"mcpServers":{"f":{"command":"npx","args":["-y","p"]}}}"#).unwrap();
+    let local =
+      inspect_mcp(&data.0, "files", r#"{"mcpServers":{"f":{"command":"npx","args":["-y","p"]}}}"#)
+        .unwrap();
     assert!(local.warnings.contains(&"mcp_local".to_string()));
     assert_eq!(inspect_mcp(&data.0, "x", "nope").unwrap_err().code, "plugin_invalid");
   }
@@ -737,7 +746,8 @@ mod tests {
     write(&src.0, "skills/t/SKILL.md", &skill_md("t"));
     let second = inspect(&data.0, &src.0).unwrap();
     assert!(second.warnings.contains(&"replaces:acme".to_string()));
-    let done = install(&data.0, &second.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap();
+    let done =
+      install(&data.0, &second.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap();
     assert_eq!(done.plugin.skills.len(), 2);
   }
 
@@ -750,7 +760,8 @@ mod tests {
     let found = inspect(&data.0, &src.0.join("My Skill.md")).unwrap();
     assert_eq!(found.plugin.id, "personal");
     assert!(found.warnings.contains(&"single_skill".to_string()));
-    let done = install(&data.0, &found.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap();
+    let done =
+      install(&data.0, &found.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap();
     assert_eq!(done.plugin.id, "personal");
     assert!(data.0.join("plugins/personal/skills/my-skill/SKILL.md").is_file());
     // The same skill again warns that it replaces the first.
@@ -775,12 +786,26 @@ mod tests {
     discard(&data.0, &found.staging_id).unwrap();
     let again = inspect(&data.0, &src.0).unwrap();
     cleanup_staging(&data.0);
-    assert_eq!(install(&data.0, &again.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap_err().code, "plugin_not_found");
+    assert_eq!(
+      install(&data.0, &again.staging_id, vec![], &Fake::default(), &Fake::default())
+        .unwrap_err()
+        .code,
+      "plugin_not_found"
+    );
     for bad in ["..", "../acme", "a/b", ""] {
       assert_eq!(discard(&data.0, bad).unwrap_err().code, "invalid_id", "{bad:?}");
-      assert_eq!(install(&data.0, bad, vec![], &Fake::default(), &Fake::default()).unwrap_err().code, "invalid_id", "{bad:?}");
+      assert_eq!(
+        install(&data.0, bad, vec![], &Fake::default(), &Fake::default()).unwrap_err().code,
+        "invalid_id",
+        "{bad:?}"
+      );
     }
-    assert_eq!(install(&data.0, "abc", vec!["../x".into()], &Fake::default(), &Fake::default()).unwrap_err().code, "invalid_id");
+    assert_eq!(
+      install(&data.0, "abc", vec!["../x".into()], &Fake::default(), &Fake::default())
+        .unwrap_err()
+        .code,
+      "invalid_id"
+    );
   }
 
   /// Scenario: an unsupported file type is refused; the hash does not depend on file order.
