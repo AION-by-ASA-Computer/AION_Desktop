@@ -15,6 +15,11 @@
  * Only real installers are collected (NSIS setup, DMG, AppImage, deb). The bare `.app` that the macOS
  * build also leaves behind is an intermediate of the DMG, not something users download.
  *
+ * In-app updates (`createUpdaterArtifacts`, see `build/README.md` "Updates") add a signed payload per
+ * platform: the NSIS setup, the AppImage and, on macOS, `<name>.app.tar.gz` (the DMG cannot be used
+ * by the updater). Each payload is collected together with its minisign `.sig` file, renamed in step
+ * with it; `build/make-latest-json.mjs` later reads those `.sig` files to write `latest.json`.
+ *
  * A second mode, `--merge <dir>`, is used by the publishing job after it downloaded the artifacts of
  * all six builds into one folder: it checks that EVERY expected installer is there (and nothing
  * unexpected), then merges the per-target sum files into one `SHA256SUMS.txt` and deletes them.
@@ -54,9 +59,22 @@ export const ASSET_PREFIX = "AION-Agents-Desktop";
 export const KINDS = {
   nsis: { dir: "nsis", match: /-setup\.exe$/i, suffix: "-setup.exe" },
   dmg: { dir: "dmg", match: /\.dmg$/i, suffix: ".dmg" },
+  // The macOS updater payload: the .app zipped by Tauri. Not meant for people, only for the updater.
+  apptargz: { dir: "macos", match: /\.app\.tar\.gz$/i, suffix: ".app.tar.gz" },
   appimage: { dir: "appimage", match: /\.AppImage$/i, suffix: ".AppImage" },
   deb: { dir: "deb", match: /\.deb$/i, suffix: ".deb" },
 };
+
+/**
+ * Kinds the in-app updater downloads, each shipped with a `<file>.sig` signature. The `.deb` and the
+ * DMG are installed by hand, so they have none.
+ */
+export const UPDATER_KINDS = ["nsis", "apptargz", "appimage"];
+
+/** Name of the signature file that accompanies a file (Tauri appends `.sig`). */
+export function sigName(name) {
+  return `${name}.sig`;
+}
 
 /** The six platforms of the release matrix, in the order they appear in release notes. */
 export const ALL_TARGETS = [
@@ -71,7 +89,7 @@ export const ALL_TARGETS = [
 /** Installer kinds a given Rust target must produce (mirrors the `--bundles` of the workflow matrix). */
 export function expectedKinds(target) {
   if (target.endsWith("-pc-windows-msvc")) return ["nsis"];
-  if (target.endsWith("-apple-darwin")) return ["dmg"];
+  if (target.endsWith("-apple-darwin")) return ["dmg", "apptargz"];
   if (target.endsWith("-unknown-linux-gnu")) return ["appimage", "deb"];
   throw new Error(`unsupported target "${target}"`);
 }
@@ -110,9 +128,17 @@ export function renderSums(entries) {
   return entries.map(({ hash, name }) => `${hash}  ${name}\n`).join("");
 }
 
-/** Every file name a complete release carries (installers only, without the sum files). */
+/**
+ * Every file name a complete release carries (installers, updater payloads and their signatures;
+ * without the sum files and without `latest.json`, which the publishing job creates afterwards).
+ */
 export function allExpectedAssets(version) {
-  return ALL_TARGETS.flatMap((target) => expectedKinds(target).map((kind) => assetName(version, target, kind)));
+  return ALL_TARGETS.flatMap((target) =>
+    expectedKinds(target).flatMap((kind) => {
+      const name = assetName(version, target, kind);
+      return UPDATER_KINDS.includes(kind) ? [name, sigName(name)] : [name];
+    }),
+  );
 }
 
 /**
@@ -169,6 +195,14 @@ async function main() {
     const name = assetName(version, opts.target, kind);
     copyFileSync(source, join(opts.out, name));
     entries.push({ name, hash: await sha256File(join(opts.out, name)) });
+    if (UPDATER_KINDS.includes(kind)) {
+      // The signature is produced by `tauri build` (needs TAURI_SIGNING_PRIVATE_KEY); a missing one
+      // means the release would carry an update nobody can verify, so fail instead of skipping it.
+      const sig = `${source}.sig`;
+      if (!existsSync(sig)) throw new Error(`no signature next to ${source} (was TAURI_SIGNING_PRIVATE_KEY set for the build?)`);
+      copyFileSync(sig, join(opts.out, sigName(name)));
+      entries.push({ name: sigName(name), hash: await sha256File(join(opts.out, sigName(name))) });
+    }
   }
 
   writeFileSync(join(opts.out, `SHA256SUMS-${opts.target}.txt`), renderSums(entries));

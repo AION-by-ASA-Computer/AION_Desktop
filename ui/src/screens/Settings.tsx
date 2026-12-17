@@ -2,13 +2,15 @@
  * Settings screen (entry page): the hub that links to the desktop-only settings sections.
  *
  * Role: target of the sidebar's "Settings" entries (nav bar and profile menu). For now it only
- * leads to the provider keys screen; appearance and language live in the profile menu, and further
+ * leads to the provider keys screen and shows the "About and updates" section (running version,
+ * manual update check, `shell/updater/AboutUpdates.tsx`); appearance and language live in the profile menu, and further
  * sections (fine-tuning, learned skills...) arrive with later phases. Rendered by `App` at
  * `/settings`, inside `MainShell`.
  */
 import { KeyRound, Settings as SettingsIcon } from 'lucide-react'
 import { SecondaryPageLayout } from '@/components/layout/SecondaryPageLayout'
 import { useT } from '@/i18n/use-t'
+import { AboutUpdates } from '@/shell/updater/AboutUpdates'
 import { Link } from '@/router'
 
 /** Settings hub: one card per section. */
@@ -34,6 +36,8 @@ export default function Settings() {
             </Link>
           </li>
         </ul>
+        {/* Desktop app only: version, "Check for updates" and install. */}
+        <AboutUpdates />
       </SecondaryPageLayout>
     </div>
   )

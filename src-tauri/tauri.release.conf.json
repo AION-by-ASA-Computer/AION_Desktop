@@ -1,6 +1,15 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/AION-by-ASA-Computer/AION_Desktop/releases/latest/download/latest.json"
+      ],
+      "pubkey": "REPLACE_WITH_MINISIGN_PUBLIC_KEY"
+    }
+  },
   "bundle": {
+    "createUpdaterArtifacts": true,
     "targets": ["nsis", "dmg", "app", "appimage", "deb"],
     "resources": {
       "../build/stage/pi": "pi",

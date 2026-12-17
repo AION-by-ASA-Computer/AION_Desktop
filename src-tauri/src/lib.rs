@@ -23,6 +23,7 @@ mod profiles;
 mod secrets;
 mod session;
 mod store;
+mod updater;
 
 use tauri::Manager;
 
@@ -57,6 +58,29 @@ fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     .build()
 }
 
+/// Stops every child process the shell owns: pi, the pi that improves an agent's instructions and
+/// the local inference engine, and removes the engine's provider from pi's config.
+///
+/// Called when the app exits (`RunEvent::Exit`) and by the updater right before it replaces the
+/// installed files (`updater.rs`): on Windows a `pi.exe` that is still running blocks that
+/// replacement, and `AppHandle::restart` does not go through `RunEvent::Exit`. Safe to call more
+/// than once (each `shutdown` is a no-op on an already stopped process).
+pub(crate) fn stop_background_processes(app: &tauri::AppHandle) {
+  if let Some(state) = app.try_state::<pi::PiState>() {
+    state.shutdown();
+  }
+  // Same for a text being improved in the agent editor.
+  if let Some(writer) = app.try_state::<agent_writer::WriterState>() {
+    writer.shutdown();
+  }
+  // Same for the local inference engine.
+  if let Some(models) = app.try_state::<models::ModelsState>() {
+    models.shutdown();
+  }
+  // The engine is gone: do not leave its provider behind for the next launch.
+  let _ = models::external::sync_local_provider(app, None);
+}
+
 /// Builds and runs the Tauri application. Called once by `main.rs`; blocks until the app exits.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -87,6 +111,10 @@ pub fn run() {
       // Start pi at launch so the UI can talk to it right away (phase 0: one process for
       // the whole app). A start failure is kept in the state and reported by `pi_send`.
       app.manage(pi::PiState::start(app.handle()));
+      // In-app updates: the plugin is registered only in builds that carry a real updater config
+      // (release builds); the state is always managed so the commands can answer `disabled`.
+      let updates_enabled = updater::register(app.handle());
+      app.manage(updater::UpdaterState::new(updates_enabled));
       // Slot of the short-lived pi that improves an agent's instructions; nothing starts until asked.
       app.manage(agent_writer::WriterState::default());
 
@@ -200,6 +228,8 @@ pub fn run() {
       plugins::skill_create,
       plugins::skill_update,
       plugins::skill_delete,
+      updater::update_check,
+      updater::update_install,
       files::files_upload,
       files::files_list,
       files::files_read,
@@ -208,21 +238,9 @@ pub fn run() {
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
     .run(|app, event| {
-      // Stop pi before the shell exits so no orphan process is left behind.
+      // Stop pi and the other children before the shell exits so no orphan process is left behind.
       if let tauri::RunEvent::Exit = event {
-        if let Some(state) = app.try_state::<pi::PiState>() {
-          state.shutdown();
-        }
-        // Same for a text being improved in the agent editor.
-        if let Some(writer) = app.try_state::<agent_writer::WriterState>() {
-          writer.shutdown();
-        }
-        // Same for the local inference engine.
-        if let Some(models) = app.try_state::<models::ModelsState>() {
-          models.shutdown();
-        }
-        // The engine is gone: do not leave its provider behind for the next launch.
-        let _ = models::external::sync_local_provider(app, None);
+        stop_background_processes(app);
       }
     });
 }

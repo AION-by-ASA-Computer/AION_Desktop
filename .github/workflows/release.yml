@@ -12,9 +12,17 @@
 #   1. version check -> 2. pi + uv downloaded and SHA-256 verified (build/fetch-sidecars.mjs)
 #   -> 3. [macOS/Windows, only when signing secrets exist] sign pi and uv BEFORE bundling
 #   -> 4. `tauri build` -> 5. smoke test: pi and uv are run from INSIDE the finished installer
-#   -> 6. installers renamed without spaces + SHA-256 sums (build/collect-installers.mjs) -> artifact.
-# The publishing job then downloads the six artifacts, checks that none is missing, merges the sums
+#   -> 6. installers + signed updater payloads renamed without spaces + SHA-256 sums
+#      (build/collect-installers.mjs) -> artifact.
+# The publishing job then downloads the six artifacts, checks that none is missing, merges the sums,
+# writes `latest.json` (the manifest the installed apps poll for updates, build/make-latest-json.mjs)
 # and creates (or refreshes) the draft release.
+#
+# In-app updates need a key pair of their own (minisign, made with `pnpm tauri signer generate`),
+# unrelated to Apple/Microsoft signing: the PUBLIC key is committed in
+# src-tauri/tauri.release.conf.json, the PRIVATE key and its password are the repository secrets
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Without them every run stops at
+# "Check the updater configuration". Setup and rationale: build/README.md, section "Updates".
 #
 # Signing is NOT active yet. The steps exist but run only when the secrets / variables listed under
 # "Signing" below are configured; without them the installers are unsigned (ad-hoc on macOS) and the
@@ -77,8 +85,8 @@ jobs:
             platform: windows
             target: aarch64-pc-windows-msvc
             bundles: nsis
-          # `app` is listed with `dmg` because the DMG is built from the .app and the updater step
-          # (later) needs it; only the DMG is released.
+          # `app` is listed with `dmg` because the DMG is built from the .app and the updater payload
+          # (`.app.tar.gz`, produced from the .app) needs it; the DMG is what people download.
           - os: macos-15
             platform: macos
             target: aarch64-apple-darwin
@@ -157,6 +165,15 @@ jobs:
       # name the same version (the installers take theirs from tauri.conf.json).
       - name: Check release version
         run: node build/check-release-version.mjs
+
+      # Second gate: the in-app updater must be set up (real public key in the config, private key in
+      # the secrets, endpoint pointing at this repository). Fails in seconds with an explanation,
+      # instead of after a long build that could only produce a release nobody can update from.
+      # The secret is passed to this one step only, to test that it is not empty.
+      - name: Check the updater configuration
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: node build/check-updater-config.mjs --repo "$GITHUB_REPOSITORY" --require-private-key
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -260,8 +277,15 @@ jobs:
       # `pnpm tauri build` directly instead of `pnpm build:release`: that script first re-runs
       # fetch-sidecars, which would overwrite the signed pi/uv above with fresh unsigned copies.
       # (The explicit fetch above already did what the script's first half does.)
+      #
+      # TAURI_SIGNING_PRIVATE_KEY[_PASSWORD] (updater key, NOT the Apple/Azure signing) are given only
+      # to the two build steps: `createUpdaterArtifacts` makes `tauri build` sign the updater payloads
+      # (`.sig` files) with it, and no other step needs to see the key.
       - name: Build installers (unsigned)
         if: env.HAS_APPLE_SIGNING != 'true' && env.HAS_AZURE_SIGNING != 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build --config src-tauri/tauri.release.conf.json --bundles ${{ matrix.bundles }}
 
       # Notarization is triggered by Tauri when APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID are set,
@@ -270,6 +294,8 @@ jobs:
       - name: Build installers (signed)
         if: env.HAS_APPLE_SIGNING == 'true' || env.HAS_AZURE_SIGNING == 'true'
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -344,6 +370,17 @@ jobs:
         working-directory: release-out
         run: sha256sum -c SHA256SUMS.txt
 
+      # The manifest the installed apps read (`releases/latest/download/latest.json`): per platform,
+      # the URL of the updater payload and the content of its signature. It goes in release-out/, so
+      # the upload below attaches it. It is not part of SHA256SUMS.txt (written before it exists).
+      # The in-app "what's new" text is only a one-liner; a person may edit the draft's latest.json
+      # before publishing (see build/README.md, "Updates").
+      - name: Write latest.json
+        run: |
+          VERSION="$(node build/check-release-version.mjs)"
+          node build/make-latest-json.mjs --dir release-out --repo "$GITHUB_REPOSITORY" \
+            --notes "AION Agents Desktop $VERSION" --out release-out/latest.json
+
       - name: Create or refresh the draft release
         run: |
           VERSION="$(node build/check-release-version.mjs)"
@@ -360,6 +397,10 @@ jobs:
             echo
             echo "Unsigned installers trigger SmartScreen (Windows) and Gatekeeper (macOS) warnings."
             echo "Verify a download with \`sha256sum -c SHA256SUMS.txt\`."
+            echo
+            echo "Installed apps update themselves from \`latest.json\` of the newest published release."
+            echo "Publish this as a normal release (not a pre-release: those are ignored by the updater)."
+            echo "The \`.deb\` is not updated in place: its users reinstall the new package."
           } > release-notes.md
 
           # Upload everything except the signing markers (they only feed the notes above).

@@ -22,6 +22,9 @@ Checks (each maps to a rule in CLAUDE.md):
   7. Workflows are hardened: every third-party action is pinned by a full
      40-character commit SHA, and the release workflow grants no write
      permission at workflow level (only its publishing job may write).
+  8. In-app updates are wired safely: the updater (endpoint, public key,
+     signed artifacts) is configured ONLY in tauri.release.conf.json, never in
+     the dev tauri.conf.json, and its endpoint is https on this repository.
 
 Usage: python3 scripts/check_project_constraints.py   (run from anywhere in the repo)
 Exit code 0 = all checks passed, 1 = at least one violation (printed on stderr).
@@ -241,6 +244,46 @@ def check_workflow_hardening(files: list[str]) -> None:
                 fail(f"{rel}: workflow-level permissions must be read-only; grant write only inside the publishing job")
 
 
+def check_updater_config() -> None:
+    """The in-app updater lives in the release config only, and talks only to our GitHub releases.
+
+    * `tauri.conf.json` (dev, CI, `cargo check`) must not mention the updater: the plugin would need
+      a public key there, and `createUpdaterArtifacts` would make every dev build demand the private key.
+    * `tauri.release.conf.json` must declare exactly one https endpoint on this repository's
+      `releases/latest/download/latest.json`, a `pubkey` entry (the value may still be the placeholder:
+      `build/check-updater-config.mjs` blocks releases until the real key is pasted) and
+      `bundle.createUpdaterArtifacts: true`.
+    Capabilities must not grant `updater:*`: the UI may only use the shell's own `update_*` commands,
+    which refuse to install while a turn is running.
+    """
+    dev = json.loads((REPO / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+    if "updater" in dev.get("plugins", {}) or "createUpdaterArtifacts" in dev.get("bundle", {}):
+        fail("src-tauri/tauri.conf.json: the updater belongs in tauri.release.conf.json only")
+
+    release = json.loads((REPO / "src-tauri/tauri.release.conf.json").read_text(encoding="utf-8"))
+    updater = release.get("plugins", {}).get("updater")
+    if not isinstance(updater, dict):
+        fail("tauri.release.conf.json: plugins.updater is missing")
+        return
+    if release.get("bundle", {}).get("createUpdaterArtifacts") is not True:
+        fail("tauri.release.conf.json: bundle.createUpdaterArtifacts must be true")
+    if not str(updater.get("pubkey", "")).strip():
+        fail("tauri.release.conf.json: plugins.updater.pubkey must be set (placeholder until the key exists)")
+    endpoints = updater.get("endpoints")
+    if not (
+        isinstance(endpoints, list)
+        and len(endpoints) == 1
+        and re.fullmatch(
+            r"https://github\.com/[\w.-]+/[\w.-]+/releases/latest/download/latest\.json", str(endpoints[0])
+        )
+    ):
+        fail("tauri.release.conf.json: plugins.updater.endpoints must be one https GitHub releases/latest/download/latest.json URL")
+
+    for cap in (REPO / "src-tauri/capabilities").glob("*.json"):
+        if "updater:" in cap.read_text(encoding="utf-8"):
+            fail(f"{cap.relative_to(REPO)}: must not grant updater:* permissions (the shell's update_* commands are the only door)")
+
+
 def main() -> int:
     files = tracked_files()
     check_vendor_readonly(files)
@@ -250,6 +293,7 @@ def main() -> int:
     check_forbidden_dependencies(files)
     check_pdf_extractor_pins(files)
     check_workflow_hardening(files)
+    check_updater_config()
 
     if errors:
         print("Project constraint violations (see CLAUDE.md):", file=sys.stderr)
