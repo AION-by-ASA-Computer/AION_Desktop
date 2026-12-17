@@ -8,16 +8,19 @@
  * picked with the ported `ModelSelectChip` (the web "+" menu submenu is replaced by the chip because
  * on the desktop the model is the main per-turn choice) and there is no agent-mode / web-restrict /
  * PII / voice control. The agent menu is always there, as in the web chat; next to it, the desktop's own
- * permission menu (`PermissionModeMenu`): here the agent works on the user's computer.
+ * permission menu (`PermissionModeMenu`): here the agent works on the user's computer. Attaching a folder
+ * from the "+" menu points the agent at the original (no copy) and is what enables it: it shows as a chip
+ * that stays for the whole chat until the user detaches it. Attaching a file still copies it into the chat.
  * The component owns the draft text; everything else is controlled by `ChatView`.
  * Used by: `ChatView`.
  */
-import { Brain, Check, ChevronRight, Paperclip, Plus, Send, Sparkles, Square, Wrench } from 'lucide-react'
+import { Brain, Check, ChevronRight, Folder, Paperclip, Plus, Send, Sparkles, Square, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { CircularUploadProgress } from '@/chat/components/CircularUploadProgress'
 import { ContextBudgetBar, ContextBudgetGauge } from '@/chat/components/ContextBudgetBar'
 import { groupByWhere } from '@/chat/lib/model-groups'
+import { visibleText } from '@/chat/lib/visible-text'
 import { PermissionModeMenu } from '@/chat/components/PermissionModeMenu'
 import { ProfileSelectorDropdown } from '@/chat/components/ProfileSelectorDropdown'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
@@ -146,6 +149,12 @@ function Choice({
       {selected ? <Check size={12} className="shrink-0 text-primary ml-2" /> : null}
     </button>
   )
+}
+
+/** Last component of a folder path (either separator), shown on the chip; the full path is in its tooltip. */
+function folderName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean)
+  return visibleText(parts[parts.length - 1] ?? path)
 }
 
 /**
@@ -290,6 +299,18 @@ export function Composer({
           >
             <Paperclip size={14} className="shrink-0 opacity-80" aria-hidden />
             <span>{t('chat.upload.button')}</span>
+          </button>
+          {/* The shell opens the system dialog: the WebView never sees or sends a path. */}
+          <button
+            type="button"
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-primary/10 hover:text-primary transition-colors text-left"
+            onClick={() => {
+              permissions.attachFolder()
+              closeMenus()
+            }}
+          >
+            <Folder size={14} className="shrink-0 opacity-80" aria-hidden />
+            <span>{t('desktop.permissions.attachFolder')}</span>
           </button>
           <div className="my-1 border-t border-border/45" />
           {/* Also shown while the list is still loading, so the entry does not pop in later. */}
@@ -472,8 +493,30 @@ export function Composer({
           {permissions.error}
         </p>
       ) : null}
-      {attachments.items.length > 0 ? (
+      {attachments.items.length > 0 || permissions.folders.length > 0 ? (
         <div className="mb-3 flex flex-wrap gap-2" aria-live="polite">
+          {/* Attached folders: pointed at, not uploaded, so no progress; they outlive each message. */}
+          {permissions.folders.map((folder) => {
+            const name = folderName(folder.path)
+            return (
+              <span
+                key={folder.id}
+                className="inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-muted/60 px-3 py-1.5 text-[0.857em] font-medium text-foreground backdrop-blur-sm"
+                title={t('desktop.permissions.attachedFolder', { path: visibleText(folder.path) })}
+              >
+                <Folder size={14} className="shrink-0 text-muted-foreground" aria-hidden />
+                <span className="truncate max-w-[14rem]">{name}</span>
+                <button
+                  type="button"
+                  className="focus-ring rounded-full px-0.5 text-muted-foreground hover:text-destructive transition-colors"
+                  aria-label={t('desktop.permissions.detachFolder', { name })}
+                  onClick={() => permissions.detachFolder(folder.id)}
+                >
+                  ×
+                </button>
+              </span>
+            )
+          })}
           {attachments.items.map((item) => {
             const statusLabel =
               item.status === 'done'

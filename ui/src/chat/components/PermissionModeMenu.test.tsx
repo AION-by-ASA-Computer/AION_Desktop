@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * Tests of `PermissionModeMenu`: the second click of full access, and enabling and revoking from the menu.
+ * Tests of `PermissionModeMenu`: the second click of full access, and what the menu no longer offers (folders
+ * and files are attached from the composer, not enabled here).
  * Rendered with react-dom + `act` (no testing-library in the project).
  */
 import { act } from 'react'
@@ -17,11 +18,11 @@ import { t } from '@/i18n/i18n-store'
 
 let root: Root
 let host: HTMLElement
-const actions = { refresh: vi.fn(), setMode: vi.fn(), addPath: vi.fn(), revoke: vi.fn() }
+const actions = { refresh: vi.fn(), setMode: vi.fn(), attachFolder: vi.fn(), detachFolder: vi.fn() }
 
 /** Renders the menu for `permissions` and opens it when there is a pill to click. */
 async function open(permissions: ChatPermissions | undefined) {
-  const state: ChatPermissionsState = { permissions, error: null, ...actions }
+  const state: ChatPermissionsState = { permissions, folders: [], error: null, ...actions }
   await act(async () => root.render(<PermissionModeMenu state={state} />))
   await act(async () => host.querySelector('button')?.click())
 }
@@ -65,20 +66,27 @@ describe('PermissionModeMenu', () => {
     expect(actions.setMode).toHaveBeenCalledExactlyOnceWith('auto')
   })
 
-  /** Scenario: a folder is enabled for writing and a command taken back; MCP servers are not offered (they always run). */
-  it('enables and revokes', async () => {
+  /**
+   * Scenario: the menu is only about the mode. Whatever the chat has enabled (an attached folder, answers
+   * given on cards) is not listed nor editable here, and MCP servers are not offered (they always run).
+   */
+  it('offers only the modes, whatever is enabled in the chat', async () => {
     await open({
       mode: 'ask',
-      grants: [{ id: 'g1', kind: 'command', command: 'npm test' }],
+      grants: [
+        { id: 'g1', kind: 'command', command: 'npm test' },
+        { id: 'g2', kind: 'folder', path: '/work/site' },
+      ],
     })
     expect(actions.refresh).toHaveBeenCalledOnce()
     expect(host.textContent).not.toContain('MCP')
-
-    await click(t('desktop.permissions.access.write'))
-    await click(t('desktop.permissions.chooseFolder'))
-    expect(actions.addPath).toHaveBeenCalledExactlyOnceWith(true, 'write')
-    await click(t('desktop.permissions.revoke', { name: 'npm test' }))
-    expect(actions.revoke).toHaveBeenCalledExactlyOnceWith('g1')
+    expect(host.textContent).not.toContain('npm test')
+    expect(host.textContent).not.toContain('/work/site')
+    // Three modes and nothing else to click.
+    const labels = [...host.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)
+    expect(labels).toHaveLength(1 + 3)
+    expect(actions.attachFolder).not.toHaveBeenCalled()
+    expect(actions.detachFolder).not.toHaveBeenCalled()
   })
 
   /** Scenario: the permissions are not read yet: no mode is claimed. */

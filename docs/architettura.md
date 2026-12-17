@@ -260,13 +260,14 @@ pi per default dà al modello `read`, `bash`, `edit` e `write`, con i permessi d
 
 ### Permessi dell'agente
 
-pi non ha permessi: ogni tool gira con quelli dell'utente. Decide AION, prima di ogni chiamata e per singola chat, con una di tre modalità. Ogni nuova chat parte da «Chiedi approvazione» e senza nulla di abilitato; un ramo creato modificando un messaggio eredita modalità e abilitazioni della chat, di cui condivide la cartella.
+pi non ha permessi: ogni tool gira con quelli dell'utente. Decide AION, prima di ogni chiamata e per singola chat, con una di tre modalità. Ogni nuova chat parte da «Chiedi approvazione» e senza nulla di abilitato; un ramo creato modificando un messaggio eredita modalità, cartelle allegate e risposte date sulle card, e della chat condivide la cartella.
 
 | Azione | Chiedi approvazione | Auto | Accesso completo |
 | --- | --- | --- | --- |
-| Leggere nella cartella della chat, nei file allegati, nelle skill attive e nelle cartelle abilitate | passa | passa | passa |
+| Leggere nella cartella della chat, nei file allegati, nelle skill attive e nelle cartelle allegate | passa | passa | passa |
 | Scrivere nella cartella della chat | chiede | passa | passa |
-| Scrivere in una cartella o in un file abilitati in scrittura | passa | passa | passa |
+| Scrivere in una cartella allegata | chiede | passa | passa |
+| Scrivere in un file o in una cartella consentiti sulla card «in questa chat» (in scrittura) | passa | passa | passa |
 | Leggere o scrivere altrove | chiede | chiede | passa |
 | `bash`: comando noto di sola lettura, su percorsi leggibili | chiede | passa | passa |
 | `bash`: comando identico a uno già consentito nella chat | passa | passa | passa |
@@ -278,7 +279,9 @@ pi non ha permessi: ogni tool gira con quelli dell'utente. Decide AION, prima di
 - **Server MCP**: niente da abilitare. Un server presente nel profilo dell'agente è già una scelta dell'utente, quindi l'agente ne usa tutti gli strumenti senza chiedere, in ogni modalità. Per togliere un server basta toglierlo dal profilo. Le abilitazioni MCP salvate da versioni precedenti nelle chat si ignorano.
 - **`codemode`** passa sempre: i tool che chiama al suo interno attraversano lo stesso controllo.
 - **Posizioni protette**: chiedono anche in Auto e dentro una cartella abilitata, con un avviso e il solo «Consenti una volta». Sono i dati dell'app (esclusi cartella, allegati e skill attive della chat), le cartelle di credenziali (`~/.ssh`, `~/.aws`, `~/.gnupg`, portachiavi…), i file `.env` e le **scritture in `.git/`**, dove configurazione e hook possono far eseguire codice a un semplice `git status`.
-- **Cosa si abilita per la chat**: un file o una cartella (sola lettura, oppure lettura e scrittura), un comando `bash` identico. Si fa dalla card o dal menu nel composer, dove si revoca. Le cartelle scelte dal menu passano dalla finestra di sistema aperta da Rust: la WebView non manda mai un percorso.
+- **Cartelle allegate**: allegare una cartella dal menu «+» del composer vuol dire *puntarla*: nessuna copia, l'agente lavora sull'originale. Si comporta come la cartella della chat (si legge sempre, si scrive solo in Auto), senza scelta tra lettura e scrittura. Resta allegata per tutta la chat, come chip nel composer, finché l'utente non la toglie; staccarla cancella anche le risposte «in questa chat» date su file e cartelle al suo interno. Home e radice del disco non si possono allegare (`folder_too_wide`), le posizioni protette nemmeno (`protected_path`). La finestra di sistema la apre Rust: la WebView non manda mai un percorso. Allegare un **file** invece lo copia in `uploads/`, come prima.
+- **Nominare un percorso in chat**: scrivere «modifica X in Y» non dà accesso da solo, perché nel testo si può incollare di tutto. L'agente usa il percorso e, se è fuori dalle cartelle leggibili, compare la card.
+- **Cosa si abilita dalle card**: un file, una cartella o un comando `bash` identico, «in questa chat». Non c'è un elenco da gestire: si riparte da «Consenti una volta», o si stacca la cartella allegata che li contiene.
 - **Chi decide**: solo `src-tauri/src/permissions/` (`decide`). L'estensione `aion-permissions` descrive la chiamata alla shell, mostra la domanda e riporta la risposta sul canale privato `aion-permissions:<nonce>`; l'abilitazione nasce dalla richiesta che la shell ha conservato, non da ciò che manda l'estensione. La modalità si rilegge a ogni chiamata, quindi un cambio a metà risposta vale subito.
 - **Dove si salva**: chiave `permissions` dei metadati della chat. Se manca o è danneggiata vale «Chiedi approvazione». La UI non può scriverla con `conv_update_metadata`.
 - **In caso di errore si blocca**: canale muto, risposta illeggibile o card chiusa fermano il tool. Se l'estensione non si è avviata, `profile_activate` fallisce e il messaggio non parte.
@@ -333,8 +336,8 @@ Nel passo Comportamento l'utente scrive una bozza e preme «Migliora con l'AI»:
 Oggi l'app usa un solo processo pi per tutte le chat e un turno alla volta. Le opzioni di avvio obbligherebbero quindi a riavviare pi a ogni cambio di agente, e le istruzioni seguono un'altra strada:
 
 1. prima di ogni turno la UI chiama `profile_activate` con la conversazione;
-2. la shell scrive le istruzioni dell'agente di quella chat in `pi/aion/active-instructions.md` (file vuoto se non ne ha) e le sue skill attive in `pi/aion/active-plugins.json`;
-3. l'estensione `aion-prompt`, su `before_agent_start`, legge il primo file (variabile `AION_AGENT_PROMPT_FILE`) e aggiunge la sezione al prompt di sistema, o la toglie se è vuoto;
+2. la shell scrive le istruzioni dell'agente di quella chat in `pi/aion/active-instructions.md` (file vuoto se non ne ha), le sue skill attive in `pi/aion/active-plugins.json` e le cartelle allegate alla chat in `pi/aion/attached-folders.json` (sempre, anche `[]`, così non passano da una chat all'altra);
+3. l'estensione `aion-prompt`, su `before_agent_start`, legge il primo file (variabile `AION_AGENT_PROMPT_FILE`) e aggiunge la sezione al prompt di sistema, o la toglie se è vuoto. Con lo stesso evento legge il terzo (variabile `AION_ATTACHED_FOLDERS_FILE`) e, se ci sono cartelle allegate, aggiunge la sezione `attached_folders` (percorsi come stringhe JSON, perché un nome di cartella non diventi istruzione);
 4. l'estensione `aion-plugins`, sullo stesso evento, legge il secondo (variabile `AION_ACTIVE_PLUGINS_FILE`) e sostituisce `systemPromptOptions.skills` con l'elenco `{name, description, filePath}`. pi parte con `--no-skills`, così le skill dell'utente in `~/.agents/skills` non entrano nell'app. Il modello vede nome e descrizione e apre `SKILL.md` con `read` quando serve.
 
 Se l'attivazione fallisce il turno non parte: meglio un errore visibile che una risposta con le istruzioni dell'agente sbagliato. Se un giorno ci sarà un processo pi per conversazione, ogni processo dovrà avere il proprio file.

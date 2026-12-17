@@ -2,7 +2,8 @@
  * In-memory `permissions` port for the browser preview and the tests.
  *
  * Role: stands in for `src-tauri/src/permissions/` outside the desktop app, where there is no agent to
- * control and no system dialog: it only keeps what the menu sets, so the menu can be tried and tested.
+ * control and no system dialog: it only keeps what the menu and the folder chips set, so they can be tried and
+ * tested.
  */
 import type { PermissionsPort } from '@/data/permissions'
 import type { ChatPermissions, PermissionGrant } from '@/domain/permissions'
@@ -11,11 +12,9 @@ import type { ChatPermissions, PermissionGrant } from '@/domain/permissions'
 type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never
 
 /**
- * @param options.pick stands for the system dialog: the chosen path, or null when it is closed
+ * @param options.pick stands for the system folder dialog: the chosen path, or null when it is closed
  */
-export function createMemoryPermissions(
-  options: { pick?: (directory: boolean) => Promise<string | null> } = {},
-): PermissionsPort {
+export function createMemoryPermissions(options: { pick?: () => Promise<string | null> } = {}): PermissionsPort {
   const chats = new Map<string, ChatPermissions>()
   const listeners = new Set<(conversationId: string) => void>()
   let nextId = 1
@@ -33,11 +32,20 @@ export function createMemoryPermissions(
   return {
     get: async (id) => read(id),
     setMode: async (id, mode) => write(id, { mode }),
-    async addPath(id, directory, access) {
-      const path = (await options.pick?.(directory)) ?? null
-      return path === null ? null : add(id, { kind: 'path', path, directory, access })
+    async attachFolder(id) {
+      const path = (await options.pick?.()) ?? null
+      return path === null ? null : add(id, { kind: 'folder', path })
     },
-    revoke: async (id, grantId) => write(id, { grants: read(id).grants.filter((g) => g.id !== grantId) }),
+    async detachFolder(id, grantId) {
+      const grants = read(id).grants
+      const folder = grants.find((g) => g.id === grantId)
+      // Like the shell: only a folder can be detached, and it takes with it the card answers inside it.
+      if (folder?.kind !== 'folder') return read(id)
+      const inside = (path: string) => path === folder.path || path.startsWith(`${folder.path}/`)
+      return write(id, {
+        grants: grants.filter((g) => g.id !== grantId && !(g.kind === 'path' && inside(g.path))),
+      })
+    },
     subscribe(onChange) {
       listeners.add(onChange)
       return () => void listeners.delete(onChange)

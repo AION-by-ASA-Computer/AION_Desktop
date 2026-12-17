@@ -1037,7 +1037,7 @@
     "session_files_new": "Nuovi file sessione",
     "remove_file": "Rimuovi {{name}}",
     "upload": {
-      "button": "Carica allegato",
+      "button": "Allega file",
       "uploading": "Caricamento… {{progress}}%",
       "done": "Caricamento completato",
       "failed": "Caricamento fallito",
@@ -2609,12 +2609,12 @@
         "ask": {
           "name": "Chiedi approvazione",
           "short": "Chiedi",
-          "description": "Ti chiede prima di modificare file, eseguire comandi o uscire dalla cartella della chat."
+          "description": "Ti chiede prima di modificare file, eseguire comandi o uscire dalla cartella della chat e da quelle allegate."
         },
         "auto": {
           "name": "Auto",
           "short": "Auto",
-          "description": "Lavora da solo nella cartella della chat. Ti chiede per il resto: altri file, comandi, rete."
+          "description": "Lavora da solo nella cartella della chat e in quelle allegate. Ti chiede per il resto: altri file, comandi, rete."
         },
         "full": {
           "name": "Accesso completo",
@@ -2625,21 +2625,9 @@
       "confirmFull": "In questa chat l'agente potrà eseguire qualsiasi comando, usare la rete e modificare o eliminare qualsiasi file a cui hai accesso, senza chiederti nulla.",
       "cancel": "Annulla",
       "enableFull": "Attiva accesso completo",
-      "grants": "Abilitati in questa chat",
-      "noGrants": "Niente, per ora. Puoi abilitare qualcosa qui sotto o dalle richieste dell'agente.",
-      "grant": {
-        "command": "Comando identico"
-      },
-      "access": {
-        "read": "Sola lettura",
-        "write": "Lettura e scrittura"
-      },
-      "accessLabel": "Accesso da dare",
-      "revoke": "Revoca {{name}}",
-      "revokeShort": "Revoca",
-      "addPath": "Abilita una cartella o un file",
-      "chooseFolder": "Scegli cartella",
-      "chooseFile": "Scegli file",
+      "attachFolder": "Allega cartella",
+      "attachedFolder": "Cartella allegata: l'agente lavora direttamente sulla tua cartella, non su una copia. {{path}}",
+      "detachFolder": "Stacca {{name}}",
       "limits": "Un comando che approvi, o un server che dai a un agente, può fare tutto ciò che puoi fare tu su questo computer.",
       "choices": {
         "once": "Consenti una volta",
@@ -2667,7 +2655,8 @@
         "unverifiable": "Non è stato possibile verificare quale file verrebbe aperto."
       },
       "errors": {
-        "protected_path": "Questa posizione è protetta: l'agente dovrà sempre chiedere.",
+        "protected_path": "Questa cartella è protetta (credenziali, dati di AION…): non si può allegare e l'agente dovrà sempre chiedere.",
+        "folder_too_wide": "Questa cartella è troppo ampia: scegli la cartella del progetto, non la home o un intero disco.",
         "permissions_unavailable": "il controllo dei permessi non si è avviato. Riavvia l'app e riprova.",
         "generic": "Impossibile aggiornare i permessi: {{error}}"
       }

@@ -52,6 +52,9 @@ const AION_PROMPT_EXTENSION: &str = include_str!("../../pi/extensions/aion-promp
 /// Variable telling `aion-prompt` which file holds the instructions of the agent about to answer.
 const AGENT_PROMPT_FILE_ENV: &str = "AION_AGENT_PROMPT_FILE";
 
+/// Variable telling `aion-prompt` which file lists the folders attached to the chat about to answer.
+const ATTACHED_FOLDERS_FILE_ENV: &str = "AION_ATTACHED_FOLDERS_FILE";
+
 /// Source of the `aion-plugins` extension, embedded like [`AION_PROMPT_EXTENSION`]: it replaces the
 /// skills pi puts in the prompt with the ones enabled for the chat's agent.
 const AION_PLUGINS_EXTENSION: &str = include_str!("../../pi/extensions/aion-plugins.ts");
@@ -393,6 +396,10 @@ fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 4]> {
   if !instructions.exists() {
     std::fs::write(&instructions, "")?;
   }
+  let folders = layout::attached_folders_file(data_dir);
+  if !folders.exists() {
+    std::fs::write(&folders, "[]")?;
+  }
   let skills = active_plugins_file(data_dir);
   if !skills.exists() {
     std::fs::write(&skills, NO_ACTIVE_SKILLS)?;
@@ -462,6 +469,8 @@ pub fn rpc_command(
     .arg("--extension")
     .arg(prompt_extension)
     .env(AGENT_PROMPT_FILE_ENV, layout::active_instructions_file(data_dir))
+    // Same file channel for the folders the user attached to the chat (see `profile_activate`).
+    .env(ATTACHED_FOLDERS_FILE_ENV, layout::attached_folders_file(data_dir))
     // Same reasoning for skills: `aion-plugins` swaps in the skills of the agent about to answer.
     // `--no-skills` switches off pi's own discovery (`~/.agents/skills`, the project folders...), so
     // the only skills the model sees are the ones the user enabled for that agent in the app.
@@ -705,6 +714,9 @@ pub(crate) mod tests {
     let file = Path::new(env(AGENT_PROMPT_FILE_ENV));
     assert_eq!(file, layout::active_instructions_file(&data_dir));
     assert_eq!(std::fs::read_to_string(file).unwrap(), "");
+    let folders = Path::new(env(ATTACHED_FOLDERS_FILE_ENV));
+    assert_eq!(folders, layout::attached_folders_file(&data_dir));
+    assert_eq!(std::fs::read_to_string(folders).unwrap(), "[]");
     let skills = Path::new(env(ACTIVE_PLUGINS_FILE_ENV));
     assert_eq!(skills, active_plugins_file(&data_dir));
     assert_eq!(std::fs::read_to_string(skills).unwrap(), NO_ACTIVE_SKILLS);
@@ -837,6 +849,12 @@ pub(crate) mod tests {
     let first = ask("RHYME-ALWAYS");
     let second = ask("NEVER-RHYME");
     let third = ask("");
+    // Attached folders travel the same way: listed while attached, gone once the chat has none.
+    let folders = layout::attached_folders_file(&data_dir);
+    std::fs::write(&folders, r#"["/work/my site"]"#).unwrap();
+    let fourth = ask("");
+    std::fs::write(&folders, "[]").unwrap();
+    let fifth = ask("");
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -844,6 +862,9 @@ pub(crate) mod tests {
     assert!(first.contains("RHYME-ALWAYS"));
     assert!(second.contains("NEVER-RHYME") && !second.contains("RHYME-ALWAYS"));
     assert!(!third.contains("RHYME") && !third.contains("agent_instructions"));
+    assert!(!third.contains("attached_folders"));
+    assert!(fourth.contains("attached_folders") && fourth.contains("/work/my site"), "{fourth}");
+    assert!(!fifth.contains("attached_folders") && !fifth.contains("/work/my site"));
   }
 
   /// End-to-end with the real pi binary and a fake model server: the skills written to

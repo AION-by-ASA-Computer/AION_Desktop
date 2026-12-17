@@ -13,13 +13,18 @@ export const PERMISSION_MODES: readonly PermissionMode[] = ['ask', 'auto', 'full
 
 export type PathAccess = 'read' | 'write'
 
-/** Something enabled in one chat. `id` is what revokes it. */
+/**
+ * Something enabled in one chat. `id` is what takes it back, and only for `folder`: the others come from
+ * answers on cards and are not listed anywhere.
+ */
 export type PermissionGrant = { id: string } & (
+  /** A folder the user attached to the chat ("pointed at", not copied): shown as a chip in the composer. */
+  | { kind: 'folder'; path: string }
   | { kind: 'path'; path: string; directory: boolean; access: PathAccess }
   | { kind: 'command'; command: string }
 )
 
-/** Everything the permission menu shows about one chat. */
+/** Mode and grants of one chat, as the permission menu and the folder chips show them. */
 export interface ChatPermissions {
   mode: PermissionMode
   grants: PermissionGrant[]

@@ -1,7 +1,7 @@
 /**
- * The permissions of one chat: its mode, what is enabled in it and the actions to change them.
+ * The permissions of one chat: its mode, the folders attached to it and the actions to change them.
  *
- * Role: state behind `PermissionModeMenu`. The shell owns the truth; here is only its latest copy, read when
+ * Role: state behind `PermissionModeMenu` and the folder chips of `Composer`. The shell owns the truth; here is only its latest copy, read when
  * the chat opens and again whenever the shell reports a change (an answer given on a card, for example).
  * Nothing is remembered for other chats, on purpose: a new chat always starts from "ask".
  * Used by: `ChatView`, which hands the result to `Composer`.
@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useData } from '@/data/data-context'
 import { PermissionError } from '@/data/permissions'
-import type { ChatPermissions, PathAccess, PermissionMode } from '@/domain/permissions'
+import type { ChatPermissions, PermissionMode } from '@/domain/permissions'
 import { useT } from '@/i18n/use-t'
 
 export type ChatPermissionsState = {
@@ -21,9 +21,12 @@ export type ChatPermissionsState = {
   /** Read everything again, to be sure the menu shows what the shell has. */
   refresh: () => void
   setMode: (mode: PermissionMode) => void
-  /** Opens the system dialog. */
-  addPath: (directory: boolean, access: PathAccess) => void
-  revoke: (grantId: string) => void
+  /** Folders attached to the chat (the agent works on the originals), in the order they were attached. */
+  folders: { id: string; path: string }[]
+  /** Opens the system folder dialog and attaches the pick. */
+  attachFolder: () => void
+  /** Takes a folder back: `grantId` is the `id` of its entry in `folders`. */
+  detachFolder: (grantId: string) => void
 }
 
 export function useChatPermissions(conversationId: string): ChatPermissionsState {
@@ -81,8 +84,11 @@ export function useChatPermissions(conversationId: string): ChatPermissionsState
     [run],
   )
 
+  const folders = (permissions?.grants ?? []).flatMap((g) => (g.kind === 'folder' ? [{ id: g.id, path: g.path }] : []))
+
   return {
     permissions,
+    folders,
     error,
     refresh,
     setMode: (mode) => {
@@ -96,7 +102,7 @@ export function useChatPermissions(conversationId: string): ChatPermissionsState
         refresh()
       })
     },
-    addPath: (directory, access) => void change(() => port.addPath(conversationId, directory, access)),
-    revoke: (grantId) => void change(() => port.revoke(conversationId, grantId)),
+    attachFolder: () => void change(() => port.attachFolder(conversationId)),
+    detachFolder: (grantId) => void change(() => port.detachFolder(conversationId, grantId)),
   }
 }

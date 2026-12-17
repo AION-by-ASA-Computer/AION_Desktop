@@ -9,7 +9,7 @@
 //! * [`store`]: mode and grants of a chat, saved in its metadata;
 //! * [`gate`]: the private channel with the `aion-permissions` extension, which asks for a decision
 //!   before every tool call and shows the question;
-//! * [`commands`]: the Tauri commands behind the menu in the composer.
+//! * [`commands`]: the Tauri commands behind the menu and the attached folders in the composer.
 //!
 //! This is CONSENT, not isolation: there is no sandbox, by product decision, because the agent must
 //! work on the user's real computer. A command the user approves can do whatever the user can.
@@ -35,7 +35,8 @@ pub enum Mode {
   /// Everything that writes or runs asks. Where every new chat starts.
   #[default]
   Ask,
-  /// Writing in the chat's workspace and known read-only commands pass; the rest asks.
+  /// Writing in the chat's workspace and in attached folders, and known read-only commands, pass;
+  /// the rest asks.
   Auto,
   /// Nothing asks.
   Full,
@@ -60,12 +61,17 @@ pub enum GrantKind {
   /// build may still hold `mcp_server` / `mcp_tool` grants; they no longer parse and
   /// [`store::load`] drops them silently, which changes nothing since those calls pass anyway.
   Path { path: String, directory: bool, access: Access },
+  /// A folder the user attached to the chat ("pointed at", not copied). It behaves like the chat's
+  /// own workspace: reading passes in every mode, writing passes only in Auto and asks in Ask, so
+  /// there is no access to choose. `path` is canonical. Created by [`commands`] when the user picks
+  /// the folder in the system dialog and removed with the chip in the composer.
+  Folder { path: String },
   /// One shell command, character by character. No prefixes: `npm test` must not cover
   /// `npm test; something else`.
   Command { command: String },
 }
 
-/// A grant with the id the menu uses to revoke it.
+/// A grant with the id the composer uses to take an attached folder back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
   pub id: String,
@@ -223,6 +229,10 @@ fn is_granted(ctx: &Context, perms: &ChatPermissions, target: &Target, access: A
   };
   own
     || perms.grants.iter().any(|g| match &g.kind {
+      // An attached folder is treated like the workspace: free to read, writing only in Auto.
+      GrantKind::Folder { path: folder } => {
+        path.starts_with(folder) && (access == Access::Read || perms.mode == Mode::Auto)
+      }
       GrantKind::Path { path: granted, directory, access: given } => {
         *given >= access
           && if *directory {
@@ -235,10 +245,11 @@ fn is_granted(ctx: &Context, perms: &ChatPermissions, target: &Target, access: A
     })
 }
 
-/// True for a folder too wide to be enabled by a click on a card: the root of a disk, the home or
-/// anything above it. The menu can still enable it, with a folder the user picks on purpose.
-fn too_wide(ctx: &Context, folder: &std::path::Path) -> bool {
-  folder.parent().is_none() || ctx.places.home.starts_with(folder)
+/// True for a folder too wide to be enabled by a click on a card or attached to a chat: the root of
+/// a disk, the home or anything above it. An attached folder is implicit consent that opens writing
+/// in Auto, so something that wide would open almost the whole computer.
+pub(crate) fn too_wide(places: &Places, folder: &std::path::Path) -> bool {
+  folder.parent().is_none() || places.home.starts_with(folder)
 }
 
 /// `read`, `write` and the other built-in tools that take a path.
@@ -274,7 +285,7 @@ fn decide_path(ctx: &Context, perms: &ChatPermissions, req: &Request, access: Ac
       grants.push((Choice::ChatFile, kind));
     }
     let dir = if is_dir { Some(target.path.as_path()) } else { target.path.parent() };
-    if let Some(dir) = dir.filter(|d| !too_wide(ctx, d)) {
+    if let Some(dir) = dir.filter(|d| !too_wide(&ctx.places, d)) {
       let text = dir.to_string_lossy().into_owned();
       let kind = GrantKind::Path { path: text.clone(), directory: true, access };
       grants.push((Choice::ChatFolder, kind));
@@ -520,6 +531,39 @@ pub(crate) mod tests {
     assert!(!passes(&ctx, &same, &cmd("npm test ")));
   }
 
+  /// Scenario: an attached folder behaves like the chat's workspace: reading passes in every mode,
+  /// writing only in Auto (and in full access); a neighbour folder stays closed, `.env` and `.git/`
+  /// writes still ask inside it, and the read-only commands of Auto work on it.
+  #[test]
+  fn an_attached_folder_is_like_the_workspace() {
+    let d = Tmp::new("perm-attached");
+    let ctx = context(&d);
+    write(&d.0, "home/Projects/site-2/x", "");
+    write(&d.0, "home/Projects/site/.env", "K=1");
+    let site = ctx.places.home.join("Projects/site").display().to_string();
+    let attached = [GrantKind::Folder { path: site }];
+    let at = |tool: &str, p: &str| request(tool, json!({ "path": p }));
+    let cmd = |c: &str| request("bash", json!({ "command": c }));
+    // Request, then: passes in Ask, Auto, Full.
+    let table: Vec<(Request, [bool; 3])> = vec![
+      (at("read", "~/Projects/site/index.html"), [true, true, true]),
+      (at("ls", "~/Projects/site"), [true, true, true]),
+      (at("write", "~/Projects/site/deep/new"), [false, true, true]),
+      (at("edit", "~/Projects/site/index.html"), [false, true, true]),
+      (at("read", "~/Projects/site-2/x"), [false, false, true]),
+      (at("write", "~/Projects/site-2/x"), [false, false, true]),
+      (at("read", "~/Projects/site/.env"), [false, false, true]),
+      (at("write", "~/Projects/site/.git/hooks/pre-commit"), [false, false, true]),
+      (cmd("cat ~/Projects/site/index.html"), [false, true, true]),
+      (cmd("rm ~/Projects/site/index.html"), [false, false, true]),
+    ];
+    for (req, expected) in &table {
+      for (mode, pass) in [Mode::Ask, Mode::Auto, Mode::Full].into_iter().zip(expected) {
+        assert_eq!(passes(&ctx, &perms(mode, &attached), req), *pass, "{mode:?} {req:?}");
+      }
+    }
+  }
+
   /// Scenario: protected places ask in Auto and inside an enabled folder, warn, and can only be
   /// allowed once; in full access they do not ask.
   #[test]
@@ -646,5 +690,10 @@ pub(crate) mod tests {
       json!({ "id": "g1", "kind": "path", "path": "/x", "directory": true, "access": "write" });
     assert_eq!(serde_json::to_value(&grant).unwrap(), json);
     assert_eq!(serde_json::from_value::<Grant>(json).unwrap(), grant);
+
+    let folder = Grant { id: "g2".into(), kind: GrantKind::Folder { path: "/x".into() } };
+    let json = json!({ "id": "g2", "kind": "folder", "path": "/x" });
+    assert_eq!(serde_json::to_value(&folder).unwrap(), json);
+    assert_eq!(serde_json::from_value::<Grant>(json).unwrap(), folder);
   }
 }

@@ -210,6 +210,12 @@ pub fn active_instructions_file(data: &Path) -> PathBuf {
   pi_aion_dir(data).join("active-instructions.md")
 }
 
+/// `<data>/pi/aion/attached-folders.json`: JSON list of the folders the user attached to the chat
+/// answering the current turn, written by `profiles.rs` and read by the `aion-prompt` extension.
+pub fn attached_folders_file(data: &Path) -> PathBuf {
+  pi_aion_dir(data).join("attached-folders.json")
+}
+
 /// `<data>/pi/aion/active-plugins.json`: skills enabled for the agent answering the current turn,
 /// written by `profiles.rs` and read by the `aion-plugins` extension.
 pub fn active_plugins_file(data: &Path) -> PathBuf {
@@ -316,6 +322,7 @@ mod tests {
     assert_eq!(agent_dir(d, "sales-1a2b").unwrap(), Path::new("/data/agents/sales-1a2b"));
     assert_eq!(active_instructions_file(d), Path::new("/data/pi/aion/active-instructions.md"));
     assert_eq!(active_plugins_file(d), Path::new("/data/pi/aion/active-plugins.json"));
+    assert_eq!(attached_folders_file(d), Path::new("/data/pi/aion/attached-folders.json"));
     for bad in ["", "..", "a/b", "a\\b", "../sessions"] {
       assert_eq!(agent_dir(d, bad).unwrap_err().code, "invalid_id", "{bad:?}");
     }

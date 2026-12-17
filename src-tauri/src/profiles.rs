@@ -491,6 +491,26 @@ pub fn activate_with(data: &Path, slug: &str, skills: &dyn SkillSource) -> Resul
   write_atomic(&layout::active_plugins_file(data), &serde_json::to_string_pretty(&json)?)
 }
 
+/// Writes the folders attached to the chat about to answer where `aion-prompt` reads them: a JSON
+/// list of absolute paths, written before EVERY prompt and also when empty, so the folders of the
+/// previous chat never leak into this one. Only the attached folders go in: files and folders
+/// enabled by an answer on a card are not something the user pointed the agent at.
+pub fn write_attached_folders(data: &Path, perms: &crate::permissions::ChatPermissions) -> Result<()> {
+  let folders: Vec<&str> = perms
+    .grants
+    .iter()
+    .filter_map(|g| match &g.kind {
+      crate::permissions::GrantKind::Folder { path } => Some(path.as_str()),
+      _ => None,
+    })
+    .collect();
+  let file = layout::attached_folders_file(data);
+  if let Some(parent) = file.parent() {
+    std::fs::create_dir_all(parent)?;
+  }
+  write_atomic(&file, &serde_json::to_string(&folders)?)
+}
+
 /// Switches plugin `plugin_id` on for the agents in `slugs`, keeping everything else they chose.
 ///
 /// Called after an import, with the agents the user picked in the preview. An agent deleted in the
@@ -651,7 +671,11 @@ pub async fn profile_activate(
   let chat = state.with(|c| conversations::get(c, &conversation_id))?;
   // A chat not stored yet has no agent of its own: it starts with the built-in one.
   let slug = chat.as_ref().and_then(|c| c["profile_slug"].as_str()).unwrap_or(DEFAULT_PROFILE);
-  activate(&data_dir(&app)?, slug)?;
+  let data = data_dir(&app)?;
+  activate(&data, slug)?;
+  // The folders attached to this chat, so the model is told where they are (see `aion-prompt`).
+  let perms = state.with(|c| crate::permissions::store::load(c, &conversation_id))?;
+  write_attached_folders(&data, &perms)?;
 
   // With no pi process there is nothing to guard: sending the prompt reports that by itself.
   let Some(gate) = app.state::<PiState>().running_gate() else { return Ok(()) };
@@ -691,6 +715,28 @@ mod tests {
     fn drop(&mut self) {
       let _ = std::fs::remove_dir_all(&self.0);
     }
+  }
+
+  /// Scenario: only attached folders are handed to pi, as a list that is rewritten (empty included)
+  /// before every prompt; card answers and commands are not.
+  #[test]
+  fn attached_folders_are_listed_for_pi() {
+    use crate::permissions::{Access, ChatPermissions, Grant, GrantKind};
+    let d = Data::new();
+    let grant = |id: &str, kind| Grant { id: id.into(), kind };
+    let perms = ChatPermissions {
+      grants: vec![
+        grant("a", GrantKind::Folder { path: "/work/site".into() }),
+        grant("b", GrantKind::Path { path: "/work/x".into(), directory: true, access: Access::Write }),
+        grant("c", GrantKind::Command { command: "ls".into() }),
+      ],
+      ..Default::default()
+    };
+    let file = layout::attached_folders_file(&d.0);
+    write_attached_folders(&d.0, &perms).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"["/work/site"]"#);
+    write_attached_folders(&d.0, &ChatPermissions::default()).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[]");
   }
 
   fn input(name: &str, instructions: &str) -> ProfileInput {

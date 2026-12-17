@@ -15,7 +15,7 @@
  */
 import { invoke, type Channel } from '@tauri-apps/api/core'
 import type { McpActionResult, PluginConfigValue, AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, PluginInfo, SkillContent, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
-import type { ChatPermissions, PathAccess, PermissionMode } from '@/domain/permissions'
+import type { ChatPermissions, PermissionMode } from '@/domain/permissions'
 import type { TurnSegment } from '@/domain/sse/types'
 import { AgentWriterError, type AgentWriterErrorCode, type AgentWriterInput } from '@/data/agent-writer'
 import type { ForkResult } from '@/data/conversations'
@@ -61,7 +61,7 @@ const PLUGIN_CODES: readonly string[] = [
 ]
 
 /** Codes the shell uses for permission failures (mirror of {@link PermissionErrorCode}). */
-const PERMISSION_CODES: readonly string[] = ['protected_path', 'permissions_unavailable']
+const PERMISSION_CODES: readonly string[] = ['protected_path', 'folder_too_wide', 'permissions_unavailable']
 
 /** Shape of a command failure as serialized by the shell. */
 interface ShellError {
@@ -144,10 +144,11 @@ export const agentImproveCancel = (requestId: string) => call<void>('agent_impro
 export const permissionsGet = (conversationId: string) => call<ChatPermissions>('permissions_get', { conversationId })
 export const permissionsSetMode = (conversationId: string, mode: PermissionMode) =>
   call<ChatPermissions>('permissions_set_mode', { conversationId, mode })
-export const permissionsAddPath = (conversationId: string, directory: boolean, access: PathAccess) =>
-  call<ChatPermissions | null>('permissions_add_path', { conversationId, directory, access })
-export const permissionsRevoke = (conversationId: string, grantId: string) =>
-  call<ChatPermissions>('permissions_revoke', { conversationId, grantId })
+/** Opens the native folder dialog in the shell and attaches the pick to the chat. Null when cancelled. */
+export const permissionsAttachFolder = (conversationId: string) =>
+  call<ChatPermissions | null>('permissions_attach_folder', { conversationId })
+export const permissionsDetachFolder = (conversationId: string, grantId: string) =>
+  call<ChatPermissions>('permissions_detach_folder', { conversationId, grantId })
 
 // --- plugins and skills ---------------------------------------------------------------------------
 

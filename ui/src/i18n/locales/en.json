@@ -1037,7 +1037,7 @@
     "session_files_new": "New session files",
     "remove_file": "Remove {{name}}",
     "upload": {
-      "button": "Upload attachment",
+      "button": "Attach file",
       "uploading": "Uploading… {{progress}}%",
       "done": "Upload complete",
       "failed": "Upload failed",
@@ -2609,12 +2609,12 @@
         "ask": {
           "name": "Ask for approval",
           "short": "Ask",
-          "description": "Asks before changing files, running commands or leaving the chat's folder."
+          "description": "Asks before changing files, running commands or leaving the chat's folder and the attached ones."
         },
         "auto": {
           "name": "Auto",
           "short": "Auto",
-          "description": "Works on its own in the chat's folder. Asks for the rest: other files, commands, network."
+          "description": "Works on its own in the chat's folder and the attached ones. Asks for the rest: other files, commands, network."
         },
         "full": {
           "name": "Full access",
@@ -2625,21 +2625,9 @@
       "confirmFull": "In this chat the agent will be able to run any command, use the network and change or delete any file you have access to, without asking you.",
       "cancel": "Cancel",
       "enableFull": "Turn on full access",
-      "grants": "Enabled in this chat",
-      "noGrants": "Nothing yet. You can enable something below or from the agent's requests.",
-      "grant": {
-        "command": "Identical command"
-      },
-      "access": {
-        "read": "Read only",
-        "write": "Read and write"
-      },
-      "accessLabel": "Access to give",
-      "revoke": "Revoke {{name}}",
-      "revokeShort": "Revoke",
-      "addPath": "Enable a folder or a file",
-      "chooseFolder": "Choose folder",
-      "chooseFile": "Choose file",
+      "attachFolder": "Attach folder",
+      "attachedFolder": "Attached folder: the agent works directly on your folder, not on a copy. {{path}}",
+      "detachFolder": "Detach {{name}}",
       "limits": "A command you approve, or a server you give to an agent, can do anything you can do on this computer.",
       "choices": {
         "once": "Allow once",
@@ -2667,7 +2655,8 @@
         "unverifiable": "The file that would be opened could not be verified."
       },
       "errors": {
-        "protected_path": "This place is protected: the agent will always have to ask.",
+        "protected_path": "This folder is protected (credentials, AION data…): it cannot be attached and the agent will always have to ask.",
+        "folder_too_wide": "This folder is too broad: pick the project folder, not the home or a whole disk.",
         "permissions_unavailable": "the permission check did not start. Restart the app and try again.",
         "generic": "The permissions could not be updated: {{error}}"
       }

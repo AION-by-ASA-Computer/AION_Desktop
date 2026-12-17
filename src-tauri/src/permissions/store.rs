@@ -5,7 +5,7 @@
 //! `store/branches.rs` copies the metadata, so it inherits mode and grants.
 //!
 //! Reading never fails on bad content: anything missing or damaged counts as "ask, nothing enabled",
-//! the safe side. Called by [`super::commands`] (menu) and [`super::gate`] (cards).
+//! the safe side. Called by [`super::commands`] (menu and attached folders) and [`super::gate`] (cards).
 
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -70,10 +70,23 @@ pub fn add_grant(conn: &Connection, chat: &str, kind: GrantKind) -> Result<()> {
   save(conn, chat, &perms)
 }
 
-/// Removes a grant. An unknown id is not an error: it was removed already.
-pub fn revoke(conn: &Connection, chat: &str, grant_id: &str) -> Result<()> {
+/// Detaches an attached folder: removes its grant and the "in this chat" answers about files and
+/// folders inside it, which the user can no longer see or revoke one by one. An unknown id, or the
+/// id of something that is not an attached folder, is not an error: nothing happens.
+pub fn detach_folder(conn: &Connection, chat: &str, grant_id: &str) -> Result<()> {
   let mut perms = load(conn, chat)?;
-  perms.grants.retain(|g| g.id != grant_id);
+  let Some(GrantKind::Folder { path: folder }) =
+    perms.grants.iter().find(|g| g.id == grant_id).map(|g| g.kind.clone())
+  else {
+    return Ok(());
+  };
+  let folder = std::path::Path::new(&folder);
+  perms.grants.retain(|g| match &g.kind {
+    GrantKind::Folder { .. } => g.id != grant_id,
+    // Compared by path components, so `/work/site-2` is not "inside" `/work/site`.
+    GrantKind::Path { path, .. } => !std::path::Path::new(path).starts_with(folder),
+    GrantKind::Command { .. } => true,
+  });
   save(conn, chat, &perms)
 }
 
@@ -85,6 +98,10 @@ mod tests {
 
   fn folder(path: &str, access: Access) -> GrantKind {
     GrantKind::Path { path: path.into(), directory: true, access }
+  }
+
+  fn attached(path: &str) -> GrantKind {
+    GrantKind::Folder { path: path.into() }
   }
 
   fn command(text: &str) -> GrantKind {
@@ -105,9 +122,31 @@ mod tests {
     assert_eq!(conversations::get(&conn, "c1").unwrap().unwrap()["metadata"]["favorite"], true);
     assert_eq!(load(&conn, "c2").unwrap(), ChatPermissions::default());
 
-    revoke(&conn, "c1", &perms.grants[0].id).unwrap();
-    revoke(&conn, "c1", "unknown").unwrap();
-    assert!(load(&conn, "c1").unwrap().grants.is_empty());
+    // Only attached folders are detached: the id of anything else, or an unknown one, does nothing.
+    detach_folder(&conn, "c1", &perms.grants[0].id).unwrap();
+    detach_folder(&conn, "c1", "unknown").unwrap();
+    assert_eq!(load(&conn, "c1").unwrap().grants.len(), 1);
+  }
+
+  /// Scenario: detaching a folder also drops the card answers about what is inside it (the user can
+  /// no longer see them) and nothing else, not even a neighbour whose name starts the same.
+  #[test]
+  fn detaching_a_folder_takes_its_answers_with_it() {
+    let conn = open_in_memory().unwrap();
+    add_grant(&conn, "c1", attached("/work/site")).unwrap();
+    add_grant(&conn, "c1", attached("/work/other")).unwrap();
+    add_grant(&conn, "c1", folder("/work/site/src", Access::Write)).unwrap();
+    add_grant(&conn, "c1", folder("/work/site-2", Access::Write)).unwrap();
+    let file = GrantKind::Path { path: "/work/site/a.txt".into(), directory: false, access: Access::Read };
+    add_grant(&conn, "c1", file).unwrap();
+    add_grant(&conn, "c1", command("npm test")).unwrap();
+    let id = load(&conn, "c1").unwrap().grants[0].id.clone();
+    detach_folder(&conn, "c1", &id).unwrap();
+    let kinds: Vec<_> = load(&conn, "c1").unwrap().grants.into_iter().map(|g| g.kind).collect();
+    assert_eq!(
+      kinds,
+      [attached("/work/other"), folder("/work/site-2", Access::Write), command("npm test")]
+    );
   }
 
   /// Scenario: enabling the same folder again changes its access instead of adding a second entry.

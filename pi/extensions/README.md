@@ -10,9 +10,10 @@ Stato: esistono `aion-permissions`, `aion-prompt`, `aion-plugins` e `aion-mcp`.
   domanda quando serve e riporta la risposta. Se qualcosa va storto blocca il tool. Toglie inoltre le chiavi dei provider
   dall'ambiente di `bash`. Gli handler di `session_start` non devono aspettare la shell: pi legge stdin solo dopo. Vedi
   `docs/architettura.md`, «Permessi dell'agente».
-- `aion-prompt` aggiunge al prompt di sistema le istruzioni dell'agente della chat. La shell la include nell'app
-  (`include_str!` in `src-tauri/src/pi.rs`), la scrive in `<dati app>/pi/aion/` all'avvio di pi e le passa il file da
-  leggere con `AION_AGENT_PROMPT_FILE`.
+- `aion-prompt` aggiunge al prompt di sistema le istruzioni dell'agente della chat e, se ce ne sono, l'elenco delle
+  cartelle che l'utente le ha allegato (sezione `attached_folders`). La shell la include nell'app (`include_str!` in
+  `src-tauri/src/pi.rs`), la scrive in `<dati app>/pi/aion/` all'avvio di pi e le passa i file da leggere con
+  `AION_AGENT_PROMPT_FILE` e `AION_ATTACHED_FOLDERS_FILE`.
 - `aion-plugins` sostituisce a ogni turno le skill di pi con quelle dei plugin attivi per l'agente della chat, lette da
   `active-plugins.json` (`AION_ACTIVE_PLUGINS_FILE`, scritto da `profile_activate`). pi parte con `--no-skills`, così le
   skill dell'utente in `~/.agents/skills` non entrano nell'app.

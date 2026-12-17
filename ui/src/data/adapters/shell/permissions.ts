@@ -17,8 +17,8 @@ export function createShellPermissions(): PermissionsPort {
   return {
     get: ipc.permissionsGet,
     setMode: ipc.permissionsSetMode,
-    addPath: ipc.permissionsAddPath,
-    revoke: ipc.permissionsRevoke,
+    attachFolder: ipc.permissionsAttachFolder,
+    detachFolder: ipc.permissionsDetachFolder,
     subscribe(onChange) {
       // `listen` is asynchronous: a caller that stops before it is ready must still end up unsubscribed.
       const unlisten = listen<string>(CHANGED_EVENT, ({ payload }) => onChange(payload))

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * Tests of `useChatPermissions` over the in-memory port: where a chat starts, what happens when a change
- * cannot be saved, and changes made elsewhere (a card answered in the chat).
+ * Tests of `useChatPermissions` over the in-memory port: where a chat starts, attaching and detaching folders,
+ * what happens when a change cannot be saved, and changes made elsewhere (a card answered in the chat).
  * Rendered with react-dom + `act` (no testing-library in the project).
  */
 import { act, useEffect } from 'react'
@@ -53,11 +53,13 @@ describe('useChatPermissions', () => {
   it('starts every chat from "ask", with nothing enabled', async () => {
     await open('c1')
     await act(async () => state().setMode('full'))
-    await act(async () => state().addPath(true, 'write'))
-    expect(state().permissions).toMatchObject({ mode: 'full', grants: [{ kind: 'path', path: '/tmp/work', access: 'write' }] })
+    await act(async () => state().attachFolder())
+    expect(state().permissions).toMatchObject({ mode: 'full', grants: [{ kind: 'folder', path: '/tmp/work' }] })
+    expect(state().folders).toMatchObject([{ path: '/tmp/work' }])
 
     await open('c2')
     expect(state().permissions).toMatchObject({ mode: 'ask', grants: [] })
+    expect(state().folders).toEqual([])
 
     await open('c1')
     expect(state().permissions?.mode).toBe('full')
@@ -73,21 +75,41 @@ describe('useChatPermissions', () => {
     expect(state().error).toContain('disk full')
   })
 
-  /** Scenario: the shell refuses to enable a protected folder; the reason is shown in words. */
-  it('explains why a protected place cannot be enabled', async () => {
+  /** Scenario: the shell refuses a protected or too wide folder; the reason is shown in words, nothing is attached. */
+  it.each(['protected_path', 'folder_too_wide'] as const)('explains why a folder cannot be attached (%s)', async (code) => {
     await open('c1')
-    vi.spyOn(data.permissions, 'addPath').mockRejectedValue(new PermissionError('protected_path'))
-    await act(async () => state().addPath(true, 'read'))
-    expect(state().error).toBe(t('desktop.permissions.errors.protected_path'))
-    expect(state().permissions?.grants).toEqual([])
+    vi.spyOn(data.permissions, 'attachFolder').mockRejectedValue(new PermissionError(code))
+    await act(async () => state().attachFolder())
+    expect(state().error).toBe(t(`desktop.permissions.errors.${code}`))
+    expect(state().folders).toEqual([])
   })
 
-  /** Scenario: an answer on a card enables a folder: the open menu follows; other chats' changes do not matter. */
+  /** Scenario: the system dialog is closed without choosing: nothing changes and no error is shown. */
+  it('ignores a closed dialog', async () => {
+    data = { ...data, permissions: createMemoryPermissions({ pick: async () => null }) }
+    await open('c1')
+    await act(async () => state().attachFolder())
+    expect(state().folders).toEqual([])
+    expect(state().error).toBeNull()
+  })
+
+  /** Scenario: detaching a folder removes its chip in this chat only. */
+  it('detaches a folder from its own chat only', async () => {
+    await open('c1')
+    await act(async () => state().attachFolder())
+    await act(async () => void (await data.permissions.attachFolder('c2')))
+    await act(async () => state().detachFolder(state().folders[0]!.id))
+    expect(state().folders).toEqual([])
+    // The other chat keeps its own folder.
+    expect((await data.permissions.get('c2')).grants).toMatchObject([{ kind: 'folder' }])
+  })
+
+  /** Scenario: a folder attached from elsewhere appears in the open chat; other chats' changes do not matter. */
   it('follows the changes made outside the menu', async () => {
     await open('c1')
-    await act(async () => void (await data.permissions.addPath('c2', true, 'read')))
-    expect(state().permissions?.grants).toEqual([])
-    await act(async () => void (await data.permissions.addPath('c1', true, 'read')))
-    expect(state().permissions?.grants).toMatchObject([{ kind: 'path', path: '/tmp/work' }])
+    await act(async () => void (await data.permissions.attachFolder('c2')))
+    expect(state().folders).toEqual([])
+    await act(async () => void (await data.permissions.attachFolder('c1')))
+    expect(state().folders).toMatchObject([{ path: '/tmp/work' }])
   })
 })
