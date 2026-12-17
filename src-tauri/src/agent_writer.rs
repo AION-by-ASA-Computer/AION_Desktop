@@ -391,7 +391,7 @@ pub async fn agent_improve_instructions(
   let job = state.begin(&request_id)?;
   // Keychain, process and pipes all block: keep them off the async executor.
   let outcome = tauri::async_runtime::spawn_blocking(move || {
-    let bin = pi::resolve_binary().map_err(failed)?;
+    let bin = pi::resolve_binary(&app).map_err(failed)?;
     let data_dir = app.path().app_data_dir().map_err(|e| failed(e.to_string()))?;
     let cmd = writer_command(&bin, &data_dir, &pi::provider_env(&app), &input.model)?;
     // A send fails only when the window is gone; the request then ends by itself or at app exit.
@@ -558,7 +558,7 @@ mod tests {
 
   /// pi's binary, or `None` (test skipped) when it is not downloaded.
   fn pi_bin() -> Option<PathBuf> {
-    pi::resolve_binary().map_err(|_| eprintln!("skipped: pi binary not found")).ok()
+    pi::resolve_dev_binary().map_err(|_| eprintln!("skipped: pi binary not found")).ok()
   }
 
   /// Scenario: the draft, its context and the writing guide reach exactly the chosen model, with no tools;

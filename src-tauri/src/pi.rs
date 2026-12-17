@@ -218,7 +218,7 @@ impl PiState {
 impl PiProcess {
   /// Spawns pi and starts the threads that read its stdout and stderr.
   fn start(app: &AppHandle) -> Result<Self, String> {
-    let bin = resolve_binary()?;
+    let bin = resolve_binary(app)?;
     let data_dir =
       app.path().app_data_dir().map_err(|e| format!("cannot resolve the app data folder: {e}"))?;
 
@@ -353,26 +353,66 @@ pub(crate) fn provider_env(app: &AppHandle) -> Vec<(String, String)> {
 
 /// Finds the pi executable.
 ///
-/// `AION_PI_BIN` overrides everything (useful to try another pi build). In debug builds the
-/// default is the copy downloaded into `pi/bin/pi/` of the repository. Release builds will
-/// use the binary bundled with the app, which is not wired yet.
-pub(crate) fn resolve_binary() -> Result<PathBuf, String> {
-  if let Some(path) = std::env::var_os("AION_PI_BIN") {
+/// `AION_PI_BIN` overrides everything (useful to try another pi build). Debug builds use the copy
+/// downloaded into `pi/bin/pi/` of the repository (`pnpm setup:pi`). Release builds use the pi
+/// that ships inside the app, in the `pi/` folder of the bundle's resource directory (staged by
+/// `build/fetch-sidecars.mjs`, mapped by `tauri.release.conf.json`).
+pub(crate) fn resolve_binary(app: &AppHandle) -> Result<PathBuf, String> {
+  locate_binary(
+    std::env::var_os("AION_PI_BIN"),
+    app.path().resource_dir().ok().as_deref(),
+    cfg!(debug_assertions),
+  )
+}
+
+/// [`resolve_binary`] without an `AppHandle`, for the integration tests (which run as debug
+/// builds and therefore only ever need the override or the repository copy).
+#[cfg(test)]
+pub(crate) fn resolve_dev_binary() -> Result<PathBuf, String> {
+  locate_binary(std::env::var_os("AION_PI_BIN"), None, true)
+}
+
+/// Name of the pi executable on this OS.
+fn pi_exe_name() -> &'static str {
+  if cfg!(windows) { "pi.exe" } else { "pi" }
+}
+
+/// The lookup behind [`resolve_binary`], with its inputs passed in so tests can cover the release
+/// layout without a running app or process-wide environment changes.
+///
+/// Order: `env_override` (the value of `AION_PI_BIN`), then, when `debug`, the repository copy
+/// in `pi/bin/pi/`, otherwise `<resource_dir>/pi/pi[.exe]`. The error names the path that was
+/// searched, since "pi not found" is the first thing a broken installation shows.
+fn locate_binary(
+  env_override: Option<std::ffi::OsString>,
+  resource_dir: Option<&Path>,
+  debug: bool,
+) -> Result<PathBuf, String> {
+  if let Some(path) = env_override {
     return Ok(PathBuf::from(path));
   }
-  if cfg!(debug_assertions) {
-    let exe = if cfg!(windows) { "pi.exe" } else { "pi" };
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pi/bin/pi").join(exe);
+  if debug {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pi/bin/pi").join(pi_exe_name());
     return if path.is_file() {
       Ok(path)
     } else {
       Err(format!(
-        "pi not found at {} (download it as described in pi/version.json, or set AION_PI_BIN)",
+        "pi not found at {} (run `pnpm setup:pi` to download it, or set AION_PI_BIN)",
         path.display()
       ))
     };
   }
-  Err("the bundled pi binary is not wired into release builds yet".to_string())
+  // Release: pi travels inside the app, in a folder of its own because it needs the files beside it
+  // (theme/, package.json, the .wasm and native/ parts), so it cannot be a lone sidecar binary.
+  let Some(dir) = resource_dir else {
+    return Err("cannot locate the app's resource folder, so the bundled pi is unreachable".into());
+  };
+  let path = dir.join("pi").join(pi_exe_name());
+  if path.is_file() {
+    Ok(path)
+  } else {
+    Err(format!("the bundled pi is missing at {} (the installation looks damaged)", path.display()))
+  }
 }
 
 /// Writes the four AION extensions and, if missing, the files they read.
@@ -633,6 +673,70 @@ pub(crate) mod tests {
   use crate::permissions::gate::tests::Memory;
   use std::sync::mpsc;
 
+  /// A fresh, empty folder standing in for a bundle's resource directory.
+  fn temp_resources(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("aion-pi-locate-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("pi")).unwrap();
+    dir
+  }
+
+  /// Scenario: a release build finds the pi shipped in `<resources>/pi/` (the layout produced by
+  /// `tauri.release.conf.json`), whatever the debug copy in the repository is.
+  #[test]
+  fn release_uses_the_bundled_pi() {
+    let res = temp_resources("bundled");
+    let bin = res.join("pi").join(pi_exe_name());
+    std::fs::write(&bin, "").unwrap();
+    assert_eq!(locate_binary(None, Some(&res), false).unwrap(), bin);
+    let _ = std::fs::remove_dir_all(&res);
+  }
+
+  /// Scenario: the bundle lost its pi (damaged install): a release build reports the exact path
+  /// it looked at instead of silently using a developer copy.
+  #[test]
+  fn release_reports_a_missing_bundled_pi() {
+    let res = temp_resources("missing");
+    let err = locate_binary(None, Some(&res), false).unwrap_err();
+    assert!(err.contains(&res.join("pi").display().to_string()), "{err}");
+    let _ = std::fs::remove_dir_all(&res);
+  }
+
+  /// Scenario: no resource folder can be resolved in a release build: an error, not a panic.
+  #[test]
+  fn release_without_resource_dir_is_an_error() {
+    assert!(locate_binary(None, None, false).is_err());
+  }
+
+  /// Scenario: `AION_PI_BIN` wins over both the bundled pi and the repository copy, and is not
+  /// checked for existence (the user asked for exactly that path).
+  #[test]
+  fn env_override_wins() {
+    let res = temp_resources("override");
+    std::fs::write(res.join("pi").join(pi_exe_name()), "").unwrap();
+    let custom = std::ffi::OsString::from("/custom/pi");
+    for debug in [true, false] {
+      assert_eq!(
+        locate_binary(Some(custom.clone()), Some(&res), debug).unwrap(),
+        PathBuf::from("/custom/pi")
+      );
+    }
+    let _ = std::fs::remove_dir_all(&res);
+  }
+
+  /// Scenario: a debug build ignores the resource folder; it looks only in the repository's
+  /// `pi/bin/pi/`, and says so when pi has not been downloaded.
+  #[test]
+  fn debug_ignores_the_resource_dir() {
+    let res = temp_resources("debug");
+    std::fs::write(res.join("pi").join(pi_exe_name()), "").unwrap();
+    match locate_binary(None, Some(&res), true) {
+      Ok(path) => assert!(path.starts_with(env!("CARGO_MANIFEST_DIR")), "{path:?}"),
+      Err(err) => assert!(err.contains("pnpm setup:pi"), "{err}"),
+    }
+    let _ = std::fs::remove_dir_all(&res);
+  }
+
   /// Framing: the trailing LF is removed.
   #[test]
   fn decode_strips_lf() {
@@ -805,7 +909,7 @@ pub(crate) mod tests {
   /// upgrades. Skipped when pi is not downloaded.
   #[test]
   fn agent_instructions_reach_the_model() {
-    let Ok(bin) = resolve_binary() else {
+    let Ok(bin) = resolve_dev_binary() else {
       eprintln!("skipped: pi binary not found");
       return;
     };
@@ -877,7 +981,7 @@ pub(crate) mod tests {
   /// `systemPromptOptions.skills` is honoured by pi. Skipped when pi is not downloaded.
   #[test]
   fn active_skills_reach_the_model() {
-    let Ok(bin) = resolve_binary() else {
+    let Ok(bin) = resolve_dev_binary() else {
       eprintln!("skipped: pi binary not found");
       return;
     };
@@ -1005,7 +1109,7 @@ pub(crate) mod tests {
     /// from pi's plays a channel that does not answer. The gate may then never be ready.
     fn start_with_gate(root: &Path, provider_env: &[(String, String)], expected: String) -> McpPi {
       let data_dir = root.join("data");
-      let bin = resolve_binary().unwrap();
+      let bin = resolve_dev_binary().unwrap();
       let (seen_tx, seen) = mpsc::channel();
       let script = Arc::new(Mutex::new(std::collections::VecDeque::new()));
       let port = scripted_model_server(seen_tx, script.clone());
@@ -1252,7 +1356,7 @@ pub(crate) mod tests {
   #[test]
   fn mcp_servers_follow_the_agent() {
     let (Ok(_), true) = (
-      resolve_binary(),
+      resolve_dev_binary(),
       Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success()),
     ) else {
       eprintln!("skipped: pi binary or node not found");
@@ -1335,7 +1439,7 @@ pub(crate) mod tests {
   #[test]
   fn mcp_tools_of_the_agent_run_without_asking() {
     let (Ok(_), true) = (
-      resolve_binary(),
+      resolve_dev_binary(),
       Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success()),
     ) else {
       eprintln!("skipped: pi binary or node not found");
@@ -1379,7 +1483,7 @@ pub(crate) mod tests {
   #[cfg(unix)]
   #[test]
   fn built_in_tools_ask_before_running() {
-    if resolve_binary().is_err() {
+    if resolve_dev_binary().is_err() {
       eprintln!("skipped: pi binary not found");
       return;
     }
@@ -1448,7 +1552,7 @@ pub(crate) mod tests {
   /// wrong nonce), no prompt may be sent, and a tool called anyway is blocked even in full access.
   #[test]
   fn a_silent_gate_blocks_every_tool() {
-    if resolve_binary().is_err() {
+    if resolve_dev_binary().is_err() {
       eprintln!("skipped: pi binary not found");
       return;
     }
@@ -1480,7 +1584,7 @@ pub(crate) mod tests {
   /// successful response with the same id. Needs no API key. Skipped when pi is not downloaded.
   #[test]
   fn pi_answers_get_state() {
-    let Ok(bin) = resolve_binary() else {
+    let Ok(bin) = resolve_dev_binary() else {
       eprintln!("skipped: pi binary not found");
       return;
     };

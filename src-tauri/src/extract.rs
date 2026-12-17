@@ -7,10 +7,13 @@
 //! The conversion is done by `python/aion_extract/extract_pdf.py` (pymupdf4llm; AGPL, a deliberate
 //! project decision, see that folder's README). The script is embedded in the binary and written
 //! to `<app data>/extract/` on first use, so nothing has to be bundled as a resource. It runs
-//! through `uv` (`uv run --with pymupdf4llm`, which keeps the packages in uv's cache) and falls
-//! back to a `python3` that already has the packages. When neither works the upload still succeeds
-//! and the caller just gets no sidecar: extraction is an enhancement of the upload, never a reason
-//! to lose the file.
+//! through `uv` (`uv run --with pymupdf4llm==… --with pymupdf==…`, which keeps the packages in uv's
+//! cache) and falls back to a `python3` that already has the packages. The uv used is, in order:
+//! the one bundled with the app (`<resources>/uv/`), `AION_UV_BIN`, any `uv` found in the usual
+//! install folders ([`crate::exec_path`]). uv's cache and its managed Python live under the app
+//! data folder, so the first extraction downloads them once and later ones are offline.
+//! When nothing works the upload still succeeds and the caller just gets no sidecar: extraction
+//! is an enhancement of the upload, never a reason to lose the file.
 //!
 //! Used by: [`crate::files::files_upload`].
 
@@ -18,17 +21,39 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::exec_path;
+
 /// The extractor, compiled in so it needs no resource bundling.
 const SCRIPT: &str = include_str!("../../python/aion_extract/extract_pdf.py");
 
-/// Longest a conversion may take. A huge PDF should not hold the upload (and the chip's progress
-/// ring) forever; the file is kept either way.
+/// The extractor's Python packages, pinned to exact versions on purpose:
+/// - `pymupdf4llm` 0.3.4 is the last release that does not require `pymupdf_layout`, whose licence
+///   forbids commercial use (CLAUDE.md). Newer releases pull it in, so an unpinned `uv run --with`
+///   would silently break the licence constraint.
+/// - `pymupdf` 1.28.2 is the recent release with wheels for all six supported platforms (Windows,
+///   macOS and Linux, x64 and arm64); neighbouring versions miss some of them.
+///
+/// `python/aion_extract/extract_pdf.py` repeats the versions to guard the system-Python fallback,
+/// and `scripts/check_project_constraints.py` fails CI if either place drifts.
+const PYMUPDF4LLM_SPEC: &str = "pymupdf4llm==0.3.4";
+const PYMUPDF_SPEC: &str = "pymupdf==1.28.2";
+
+/// Longest a conversion may take once uv has its packages. A huge PDF should not hold the upload
+/// (and the chip's progress ring) forever; the file is kept either way.
 const TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Longest the very first conversion may take: uv then also downloads a managed Python and the
+/// wheels (about 30 MB), which can be slow on a poor connection.
+const FIRST_USE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// File written in the work folder after the first successful uv run: from then on uv's cache
+/// is warm and the short [`TIMEOUT`] applies.
+const READY_MARKER: &str = ".pdf-deps-ready";
 
 /// Why no text came out, in words the UI can show.
 #[derive(Debug, PartialEq)]
 pub enum ExtractError {
-  /// No way to run Python packages on this machine (no `uv`, no `python3` with pymupdf4llm).
+  /// No way to run Python packages on this machine (no usable `uv`, no `python3` with the pinned packages).
   NoRuntime,
   /// Password protected or damaged PDF.
   Unreadable,
@@ -50,25 +75,72 @@ fn script_path(dir: &Path) -> std::io::Result<PathBuf> {
   Ok(path)
 }
 
-/// The commands to try, in order: `uv` first (it fetches pymupdf4llm by itself), then `python3`.
-fn candidates(script: &Path, src: &Path, dst: &Path) -> Vec<Command> {
-  let mut uv = Command::new("uv");
-  uv.args(["run", "--quiet", "--with", "pymupdf4llm", "python"]);
-  uv.arg(script).arg(src).arg(dst);
-  let mut py = Command::new(if cfg!(windows) { "python" } else { "python3" });
-  py.arg("-I").arg(script).arg(src).arg(dst);
-  vec![uv, py]
+/// The uv bundled with the app, if this installation has one: `<resource dir>/uv/uv[.exe]`
+/// (staged by `build/fetch-sidecars.mjs`). Absent in debug builds, which use the system uv.
+pub fn bundled_uv(resource_dir: &Path) -> Option<PathBuf> {
+  let path = resource_dir.join("uv").join(if cfg!(windows) { "uv.exe" } else { "uv" });
+  path.is_file().then_some(path)
 }
 
-/// Runs one command with the [`TIMEOUT`]; `Ok(code)` is the exit code.
-fn run(mut cmd: Command) -> Result<i32, ExtractError> {
+/// The uv executables to try, best first: the bundled one (version known and tested), then
+/// `AION_UV_BIN` or a uv found in `dirs` (a GUI app has a reduced `PATH`, see `exec_path`).
+fn uv_candidates(bundled: Option<PathBuf>, dirs: &[PathBuf]) -> Vec<PathBuf> {
+  let mut found: Vec<PathBuf> = bundled.into_iter().collect();
+  if let Some(system) = exec_path::find_executable("AION_UV_BIN", "uv", dirs)
+    && !found.contains(&system)
+  {
+    found.push(system);
+  }
+  found
+}
+
+/// A command to try, and whether it goes through uv (which decides its timeout).
+struct Attempt {
+  cmd: Command,
+  via_uv: bool,
+}
+
+/// Builds the `uv run` command for one uv executable. uv's cache and managed Python are kept in
+/// the app data folder (`work`), not in the user's home, so the app owns what it downloads.
+fn uv_command(uv: &Path, work: &Path, script: &Path, src: &Path, dst: &Path) -> Command {
+  let mut cmd = Command::new(uv);
+  // --no-project: never pick up a pyproject.toml; --native-tls: corporate proxies (architecture doc).
+  cmd.args(["run", "--quiet", "--no-project", "--native-tls"]);
+  cmd.args(["--with", PYMUPDF4LLM_SPEC, "--with", PYMUPDF_SPEC, "python"]);
+  cmd.arg(script).arg(src).arg(dst);
+  cmd.env("UV_CACHE_DIR", work.join("uv-cache"));
+  cmd.env("UV_PYTHON_INSTALL_DIR", work.join("uv-python"));
+  cmd.current_dir(work);
+  cmd
+}
+
+/// The commands to try, in order: every available `uv` (it fetches the packages by itself), then
+/// a `python3` that already has them.
+fn candidates(uvs: &[PathBuf], work: &Path, script: &Path, src: &Path, dst: &Path) -> Vec<Attempt> {
+  let mut attempts: Vec<Attempt> = uvs
+    .iter()
+    .map(|uv| Attempt { cmd: uv_command(uv, work, script, src, dst), via_uv: true })
+    .collect();
+  let mut py = Command::new(if cfg!(windows) { "python" } else { "python3" });
+  py.arg("-I").arg(script).arg(src).arg(dst);
+  attempts.push(Attempt { cmd: py, via_uv: false });
+  attempts
+}
+
+/// How long an attempt may run: a uv run with a cold cache downloads Python and wheels first.
+fn timeout_for(via_uv: bool, deps_ready: bool) -> Duration {
+  if via_uv && !deps_ready { FIRST_USE_TIMEOUT } else { TIMEOUT }
+}
+
+/// Runs one command with `timeout`; `Ok(code)` is the exit code.
+fn run(mut cmd: Command, timeout: Duration) -> Result<i32, ExtractError> {
   cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
   let mut child = cmd.spawn().map_err(|_| ExtractError::NoRuntime)?;
   let began = Instant::now();
   loop {
     match child.try_wait() {
       Ok(Some(status)) => return Ok(status.code().unwrap_or(-1)),
-      Ok(None) if began.elapsed() > TIMEOUT => {
+      Ok(None) if began.elapsed() > timeout => {
         let _ = child.kill();
         let _ = child.wait();
         return Err(ExtractError::TimedOut);
@@ -79,14 +151,28 @@ fn run(mut cmd: Command) -> Result<i32, ExtractError> {
   }
 }
 
-/// Converts `src` (a PDF) to Markdown in `dst`. `work_dir` holds the extractor script.
+/// Converts `src` (a PDF) to Markdown in `dst`. `work_dir` holds the extractor script and uv's
+/// cache; `bundled_uv` is the uv shipped with the app, see [`bundled_uv`].
 /// Blocking: call it from a blocking thread.
-pub fn pdf_to_markdown(work_dir: &Path, src: &Path, dst: &Path) -> Result<(), ExtractError> {
+pub fn pdf_to_markdown(
+  work_dir: &Path,
+  bundled_uv: Option<PathBuf>,
+  src: &Path,
+  dst: &Path,
+) -> Result<(), ExtractError> {
   let script = script_path(work_dir).map_err(|e| ExtractError::Other(e.to_string()))?;
+  let uvs = uv_candidates(bundled_uv, &exec_path::search_dirs());
+  let deps_ready = work_dir.join(READY_MARKER).is_file();
   let mut last = ExtractError::NoRuntime;
-  for cmd in candidates(&script, src, dst) {
-    match run(cmd) {
-      Ok(0) => return Ok(()),
+  for attempt in candidates(&uvs, work_dir, &script, src, dst) {
+    match run(attempt.cmd, timeout_for(attempt.via_uv, deps_ready)) {
+      Ok(0) => {
+        // From now on uv's cache is warm: the next run needs no long first-use allowance.
+        if attempt.via_uv {
+          let _ = std::fs::write(work_dir.join(READY_MARKER), "");
+        }
+        return Ok(());
+      }
       Ok(3) => return Err(ExtractError::Unreadable),
       Ok(4) => return Err(ExtractError::NoText),
       // Any other code (typically "module not found" or "uv failed to fetch"): try the next one.
@@ -115,6 +201,94 @@ mod tests {
     let _ = std::fs::remove_dir_all(&dir);
   }
 
+  /// A scratch folder holding fake executables, one per name given.
+  fn fake_bin_dir(tag: &str, names: &[&str]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("aion-extract-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in names {
+      std::fs::write(dir.join(n), "").unwrap();
+    }
+    dir
+  }
+
+  fn uv_name() -> &'static str {
+    if cfg!(windows) { "uv.exe" } else { "uv" }
+  }
+
+  /// Scenario: when the app ships a uv it is tried first, ahead of one found on the machine, but
+  /// the system uv stays available as a second attempt.
+  #[test]
+  fn bundled_uv_is_tried_first() {
+    let res = fake_bin_dir("res", &[]);
+    std::fs::create_dir_all(res.join("uv")).unwrap();
+    std::fs::write(res.join("uv").join(uv_name()), "").unwrap();
+    let system = fake_bin_dir("sys", &[uv_name()]);
+    let bundled = bundled_uv(&res).expect("bundled uv is found");
+    let list = uv_candidates(Some(bundled.clone()), std::slice::from_ref(&system));
+    assert_eq!(list, vec![bundled, system.join(uv_name())]);
+    let _ = std::fs::remove_dir_all(&res);
+    let _ = std::fs::remove_dir_all(&system);
+  }
+
+  /// Scenario: no bundled uv (a debug build, or a damaged install): a uv from the usual install
+  /// folders is used; with none anywhere the list is empty and only Python remains.
+  #[test]
+  fn falls_back_to_a_system_uv_then_to_nothing() {
+    let res = fake_bin_dir("nores", &[]);
+    assert_eq!(bundled_uv(&res), None, "an empty resource folder has no uv");
+    let system = fake_bin_dir("sys2", &[uv_name()]);
+    assert_eq!(uv_candidates(None, std::slice::from_ref(&system)), vec![system.join(uv_name())]);
+    let empty = fake_bin_dir("empty", &[]);
+    assert!(uv_candidates(None, std::slice::from_ref(&empty)).is_empty());
+    for d in [&res, &system, &empty] {
+      let _ = std::fs::remove_dir_all(d);
+    }
+  }
+
+  /// Scenario: the same uv found twice (bundled and on the search path) is not tried twice.
+  #[test]
+  fn the_same_uv_is_not_listed_twice() {
+    let system = fake_bin_dir("dup", &[uv_name()]);
+    let path = system.join(uv_name());
+    assert_eq!(uv_candidates(Some(path.clone()), std::slice::from_ref(&system)), vec![path]);
+    let _ = std::fs::remove_dir_all(&system);
+  }
+
+  /// Scenario: the uv command line pins both packages to exact versions, never mentions
+  /// `pymupdf_layout`, keeps uv's state in the app data folder, and Python comes last.
+  #[test]
+  fn uv_command_pins_the_packages_and_is_followed_by_python() {
+    let work = Path::new("/data/extract");
+    let uvs = vec![PathBuf::from("/app/uv/uv")];
+    let list = candidates(
+      &uvs,
+      work,
+      Path::new("/data/extract/x.py"),
+      Path::new("a.pdf"),
+      Path::new("a.md"),
+    );
+    assert_eq!(list.len(), 2);
+    assert!(list[0].via_uv && !list[1].via_uv);
+    let uv = &list[0].cmd;
+    let args: Vec<String> = uv.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert!(args.windows(2).any(|w| w == ["--with", "pymupdf4llm==0.3.4"]), "{args:?}");
+    assert!(args.windows(2).any(|w| w == ["--with", "pymupdf==1.28.2"]), "{args:?}");
+    assert!(args.iter().all(|a| !a.contains("layout")), "{args:?}");
+    let env =
+      |k: &str| uv.get_envs().find(|(name, _)| *name == k).and_then(|(_, v)| v.map(PathBuf::from));
+    assert_eq!(env("UV_CACHE_DIR"), Some(work.join("uv-cache")));
+    assert_eq!(env("UV_PYTHON_INSTALL_DIR"), Some(work.join("uv-python")));
+  }
+
+  /// Scenario: only a uv run whose cache is cold gets the long first-use allowance.
+  #[test]
+  fn first_uv_run_gets_the_long_timeout() {
+    assert_eq!(timeout_for(true, false), FIRST_USE_TIMEOUT);
+    assert_eq!(timeout_for(true, true), TIMEOUT);
+    assert_eq!(timeout_for(false, false), TIMEOUT);
+  }
+
   /// Scenario: a real PDF becomes Markdown with its text. Skipped when neither `uv` nor a Python
   /// with pymupdf4llm is available (the extractor needs the network on its first run).
   #[test]
@@ -126,13 +300,13 @@ mod tests {
     let pdf = dir.join("t.pdf");
     std::fs::write(&pdf, MINI_PDF).unwrap();
     let out = dir.join("t.pdf.md");
-    pdf_to_markdown(&dir.join("x"), &pdf, &out).unwrap();
+    pdf_to_markdown(&dir.join("x"), None, &pdf, &out).unwrap();
     assert!(std::fs::read_to_string(&out).unwrap().contains("Hello AION PDF"));
     // A file that is not a PDF is reported as unreadable, not as a crash.
     let bad = dir.join("bad.pdf");
     std::fs::write(&bad, "not a pdf").unwrap();
     assert_eq!(
-      pdf_to_markdown(&dir.join("x"), &bad, &dir.join("bad.md")),
+      pdf_to_markdown(&dir.join("x"), None, &bad, &dir.join("bad.md")),
       Err(ExtractError::Unreadable)
     );
     let _ = std::fs::remove_dir_all(&dir);

@@ -16,6 +16,9 @@ Checks (each maps to a rule in CLAUDE.md):
   4. No secrets tracked: .env*, keys, certificates and pi's auth.json.
   5. No forbidden dependencies (AGPL / proprietary) in manifests or lockfiles,
      and no proprietary skills directory.
+  6. The PDF extractor stays on its pinned pymupdf4llm/pymupdf versions (the
+     same in extract.rs and extract_pdf.py), never references pymupdf_layout,
+     and build/uv-version.json pins uv with a sha256 for all six platforms.
 
 Usage: python3 scripts/check_project_constraints.py   (run from anywhere in the repo)
 Exit code 0 = all checks passed, 1 = at least one violation (printed on stderr).
@@ -154,6 +157,59 @@ def check_forbidden_dependencies(files: list[str]) -> None:
             fail(f"{rel}: skills from AION_Agents config_proprietary/ cannot be used")
 
 
+# Exact versions of the PDF extractor packages (see src-tauri/src/extract.rs for why):
+# pymupdf4llm 0.3.4 is the last release without the mandatory, non-commercial pymupdf_layout.
+PDF_PINS = {"pymupdf4llm": "0.3.4", "pymupdf": "1.28.2"}
+# The six platforms the installer supports, as keys of pi/version.json and build/uv-version.json.
+PLATFORMS = ("darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64")
+
+
+def check_pdf_extractor_pins(files: list[str]) -> None:
+    """Keep the PDF extractor on the validated, licence-safe package versions.
+
+    Rust (uv arguments) and Python (fallback guard) must both carry the exact pins, and
+    pymupdf_layout must never be imported or listed as a dependency. Mentions in prose
+    (READMEs that explain the exclusion) are fine.
+    """
+    rust = (REPO / "src-tauri/src/extract.rs").read_text(encoding="utf-8")
+    script = (REPO / "python/aion_extract/extract_pdf.py").read_text(encoding="utf-8")
+    for name, version in PDF_PINS.items():
+        if f'"{name}=={version}"' not in rust:
+            fail(f"src-tauri/src/extract.rs: {name} must be pinned to =={version}")
+        if f'"{name}": "{version}"' not in script:
+            fail(f"python/aion_extract/extract_pdf.py: PINNED must list {name} {version}")
+    # An unpinned `--with pymupdf4llm` (no ==) would pull the forbidden pymupdf_layout.
+    if re.search(r"""["']pymupdf(4llm)?["']""", rust):
+        fail("src-tauri/src/extract.rs: pymupdf/pymupdf4llm must always carry an exact ==version")
+    # In source files only real uses count (an import, or a quoted package spec); docstrings and
+    # comments that explain the exclusion are fine. In manifests any non-comment mention counts.
+    layout_use = re.compile(
+        r"""(import|from)\s+pymupdf_layout|["']pymupdf[_-]layout[=<>~!"' \[]""", re.IGNORECASE
+    )
+    layout_any = re.compile(r"pymupdf[_-]layout", re.IGNORECASE)
+    for rel in files:
+        if rel == "scripts/check_project_constraints.py":
+            continue
+        is_source = rel == "src-tauri/src/extract.rs" or (rel.startswith("python/") and rel.endswith(".py"))
+        is_manifest = rel.rsplit("/", 1)[-1] in MANIFEST_NAMES or MANIFEST_PATTERN.search(rel)
+        if not (is_source or is_manifest):
+            continue
+        pattern = layout_use if is_source else layout_any
+        for lineno, line in enumerate((REPO / rel).read_text(errors="ignore").splitlines(), 1):
+            if line.lstrip().startswith(("#", "//")):
+                continue
+            if pattern.search(line):
+                fail(f"{rel}:{lineno}: pymupdf_layout must never be used (licence constraint)")
+
+    uv = json.loads((REPO / "build/uv-version.json").read_text())
+    if not re.fullmatch(r"\d+\.\d+\.\d+", uv.get("version", "")):
+        fail("build/uv-version.json: 'version' must be an exact x.y.z version (no ranges)")
+    for platform in PLATFORMS:
+        info = uv.get("binaries", {}).get(platform, {})
+        if not re.fullmatch(r"[0-9a-f]{64}", info.get("sha256", "")) or not info.get("size"):
+            fail(f"build/uv-version.json: platform '{platform}' needs a valid sha256 and size")
+
+
 def main() -> int:
     files = tracked_files()
     check_vendor_readonly(files)
@@ -161,6 +217,7 @@ def main() -> int:
     check_code_rules(files)
     check_no_secrets(files)
     check_forbidden_dependencies(files)
+    check_pdf_extractor_pins(files)
 
     if errors:
         print("Project constraint violations (see CLAUDE.md):", file=sys.stderr)

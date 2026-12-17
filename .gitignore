@@ -10,6 +10,9 @@ src-tauri/gen/
 # pi: official binaries are downloaded and hash-checked, never committed
 pi/bin/
 
+# Sidecars (pi, uv) staged for a release bundle by build/fetch-sidecars.mjs
+build/stage/
+
 # Python
 .venv/
 __pycache__/
