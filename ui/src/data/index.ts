@@ -7,6 +7,7 @@
  * `models` adapter and the pi `chat` adapter are the same in both.
  * Used by `DataProvider` (app) and by tests, which build their own `AppData` from `createAppData()`.
  */
+import type { AgentWriterPort } from './agent-writer'
 import type { ChatPort } from './chat'
 import type { ConversationsPort } from './conversations'
 import type { FilesPort } from './files'
@@ -20,12 +21,14 @@ import { createMemoryStore } from './adapters/store/memory'
 import { createMemoryFiles } from './adapters/store/files'
 import { createMemoryProfiles } from './adapters/store/profiles'
 import { createMemoryPlugins } from './adapters/store/plugins'
+import { createUnavailableAgentWriter } from './adapters/store/agent-writer'
 import { createLocalIdentity } from './adapters/store/identity'
 import { createShellConversations } from './adapters/shell/conversations'
 import { createShellFolders } from './adapters/shell/folders'
 import { createShellFiles } from './adapters/shell/files'
 import { createShellProfiles } from './adapters/shell/profiles'
 import { createShellPlugins } from './adapters/shell/plugins'
+import { createShellAgentWriter } from './adapters/shell/agent-writer'
 import { createWriteQueue } from './adapters/shell/write-queue'
 import { piClient } from './adapters/pi/client'
 import { createPiModels } from './adapters/pi/models'
@@ -37,6 +40,8 @@ export interface AppData {
   conversations: ConversationsPort
   folders: FoldersPort
   profiles: ProfilesPort
+  /** Rewrites an agent's instructions with a model (agent editor). */
+  agentWriter: AgentWriterPort
   /** Installed plugins and the user's own skills. */
   plugins: PluginsPort
   identity: IdentityPort
@@ -66,6 +71,7 @@ export function createAppData(): AppData {
       conversations,
       folders: createShellFolders(queue),
       profiles: createShellProfiles(),
+      agentWriter: createShellAgentWriter(),
       plugins: createShellPlugins(),
       identity: createLocalIdentity(),
       models,
@@ -81,6 +87,7 @@ export function createAppData(): AppData {
     conversations: store.conversations,
     folders: store.folders,
     profiles: createMemoryProfiles(),
+    agentWriter: createUnavailableAgentWriter(),
     plugins: createMemoryPlugins(),
     identity: createLocalIdentity(),
     models,

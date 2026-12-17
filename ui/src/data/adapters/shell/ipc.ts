@@ -3,18 +3,19 @@
  *
  * Role: the only place of the `shell` adapters that calls `invoke` (same role as `pi/shell.ts` for
  * the pi lifecycle), so command names and payload shapes are spelled once. Commands live in
- * `src-tauri/src/store/commands.rs` (conversations/folders), `src-tauri/src/profiles.rs` (agents) and
- * `src-tauri/src/files.rs` (files).
+ * `src-tauri/src/store/commands.rs` (conversations/folders), `src-tauri/src/profiles.rs` (agents),
+ * `src-tauri/src/agent_writer.rs` (improving an agent's instructions) and `src-tauri/src/files.rs` (files).
  * Argument names are camelCase here; Tauri maps them to the snake_case Rust parameters.
  *
  * Errors: the shell rejects with `{ code, message }` (`StoreError`). Folder codes become a
- * {@link FolderError} and profile codes a {@link ProfileError}, so the UI can show a translated
- * message; any other failure is rethrown
+ * {@link FolderError}, profile codes a {@link ProfileError} and writer codes an {@link AgentWriterError}, so
+ * the UI can show a translated message; any other failure is rethrown
  * as a {@link ShellCommandError} carrying the code and the shell message.
  */
-import { invoke } from '@tauri-apps/api/core'
+import { invoke, type Channel } from '@tauri-apps/api/core'
 import type { McpActionResult, PluginConfigValue, AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, PluginInfo, SkillContent, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
 import type { TurnSegment } from '@/domain/sse/types'
+import { AgentWriterError, type AgentWriterErrorCode, type AgentWriterInput } from '@/data/agent-writer'
 import type { ForkResult } from '@/data/conversations'
 import { FolderError, type FolderErrorCode } from '@/data/folders'
 import { PluginError, type PluginErrorCode } from '@/data/plugins'
@@ -24,7 +25,10 @@ import { ProfileError, type ProfileErrorCode } from '@/data/profiles'
 const FOLDER_CODES: readonly string[] = ['folder_name_taken', 'folder_name_required', 'folder_name_too_long', 'folder_limit_reached', 'folder_not_found']
 
 /** Codes the shell uses for agent failures (mirror of {@link ProfileErrorCode}). */
-const PROFILE_CODES: readonly string[] = ['profile_name_required', 'profile_too_long', 'profile_not_found', 'profile_builtin']
+const PROFILE_CODES: readonly string[] = ['profile_name_required', 'profile_too_long', 'profile_not_found', 'profile_builtin', 'profile_invalid_look']
+
+/** Codes the shell uses when improving an agent's instructions (mirror of {@link AgentWriterErrorCode}). */
+const WRITER_CODES: readonly string[] = ['writer_invalid', 'writer_busy', 'writer_cancelled', 'writer_timeout', 'writer_failed']
 
 /** Codes the shell uses for plugin and skill failures (mirror of {@link PluginErrorCode}). */
 const PLUGIN_CODES: readonly string[] = [
@@ -74,6 +78,7 @@ function mapError(err: unknown): Error {
   const e = (typeof err === 'object' && err !== null ? err : {}) as ShellError
   if (e.code && FOLDER_CODES.includes(e.code)) return new FolderError(e.code as FolderErrorCode)
   if (e.code && PROFILE_CODES.includes(e.code)) return new ProfileError(e.code as ProfileErrorCode)
+  if (e.code && WRITER_CODES.includes(e.code)) return new AgentWriterError(e.code as AgentWriterErrorCode, e.message)
   if (e.code && PLUGIN_CODES.includes(e.code)) return new PluginError(e.code as PluginErrorCode, e.message)
   if (err instanceof Error) return err
   return new ShellCommandError(e.code ?? 'unknown', e.message ?? (typeof err === 'string' ? err : 'shell command failed'))
@@ -120,6 +125,12 @@ export const profileUpdate = (slug: string, input: AgentProfileInput) => call<Ag
 export const profileDelete = (slug: string) => call<void>('profile_delete', { slug })
 /** Hand the instructions of a chat's agent to pi. Not part of the port: only `pi/session-sync.ts` calls it. */
 export const profileActivate = (conversationId: string) => call<void>('profile_activate', { conversationId })
+
+/** Progress of {@link agentImproveInstructions} (`WriterEvent` in Rust): a piece to append, or "start again". */
+export type WriterEvent = { type: 'delta'; text: string } | { type: 'reset' }
+export const agentImproveInstructions = (requestId: string, input: AgentWriterInput, onEvent: Channel<WriterEvent>) =>
+  call<string>('agent_improve_instructions', { requestId, input, onEvent })
+export const agentImproveCancel = (requestId: string) => call<void>('agent_improve_cancel', { requestId })
 
 // --- plugins and skills ---------------------------------------------------------------------------
 

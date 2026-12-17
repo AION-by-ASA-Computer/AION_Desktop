@@ -138,7 +138,7 @@ Tutto sta nella cartella dati dell'utente, che Tauri nomina con il bundle identi
 | Indice delle chat | `index.db` | SQLite (WAL, migrazioni numerate con `PRAGMA user_version`), gestito dalla shell: tabelle `conversations`, `messages` (timeline della UI), `folders`. Nessun FTS5 per ora: la ricerca resta sui titoli lato client; FTS5 arriverà con una migrazione |
 | Configurazione di pi | `pi/` (`PI_CODING_AGENT_DIR`) | Impostazioni, estensioni di AION (`mcp.json` non si usa: i server arrivano dai plugin). In `pi/aion/` stanno i file che la shell scrive prima di ogni turno: `active-instructions.md` e `active-plugins.json` |
 | Plugin e skill | `plugins/` | `installed.json` (id, versione, origine, SHA-256), `aion/` (plugin incluso nell'app, riscritto a ogni avvio), `personal/skills/<nome>/` (skill create dall'utente), `<id>/` (plugin importati, formato Claude), `.staging/` (import in attesa di conferma, svuotata all'avvio) |
-| Profili (agenti) | `agents/<slug>/` | `agent.json` (nome, descrizione, `plugins`; in seguito server MCP, tool, modello) e `SOUL.md` (istruzioni). `agent.json` conserva i campi che non conosce |
+| Profili (agenti) | `agents/<slug>/` | `agent.json` (nome, descrizione, `plugins`, `color`, `symbol`; in seguito server MCP, tool, modello) e `SOUL.md` (istruzioni). `agent.json` conserva i campi che non conosce |
 | File caricati e generati | `sessions/<radice>/uploads/<uuid>/<nome>` e `sessions/<radice>/workspace/` | `workspace/` è la cartella di lavoro di pi (`cwd` scritta nell'intestazione della sessione) e contiene i file scritti dall'agente; `uploads/` quelli caricati dall'utente. I rami condividono la cartella della conversazione radice. Anteprima e download via asset protocol con scope `$APPDATA/sessions/*/uploads/**` e `$APPDATA/sessions/*/workspace/**` |
 | Cartella riservata | `sessions/_pi/` | Area di transito dei file creati dal `fork` di pi e `cwd` di avvio di pi, finché non si apre una chat. Nessuna chat può usare questo nome come cartella |
 | Memoria | `memory.db` | SQLite con FTS5 ed embedding: note e riassunti, per ambito personale o di progetto |
@@ -181,6 +181,7 @@ Chiudendo la finestra l'app resta nell'area di notifica, pronta a riaprirsi o a 
 ### Ciclo di vita di pi
 
 - **Oggi (Fase 6)**: un solo processo `pi --mode rpc` (senza `--no-session`), con `PI_CODING_AGENT_SESSION_DIR`. Prima di ogni prompt l'adapter chat porta pi sulla sessione della conversazione (`switch_session` sul file in `sessions/<radice>/.pi/`; la `cwd` dei tool, `sessions/<radice>/workspace/`, segue l'intestazione, verificato con pi 1.10.0). Dopo un `fork` la shell sposta il nuovo file da `sessions/_pi/` a `.pi/` e l'adapter fa `switch_session` sul percorso finale. Un ramo parte da un `fork` di pi sulla sessione del genitore; rigenera e modifica riallineano pi con `fork` sul messaggio utente in eccesso, così il modello non vede lo scambio scartato. Resta il lock single-turn: niente chat in parallelo finché non c'è il modello multi-processo qui sotto.
+- **Processi temporanei**: «Migliora con l'AI» (vedi Profili) non usa il processo delle chat, che gestisce un turno alla volta e scriverebbe nella sessione di una chat. Avvia `pi --mode json --print --no-session` senza tool, estensioni, skill e MCP, con lo stesso ambiente e le stesse chiavi. La bozza passa da stdin, mai dagli argomenti, visibili agli altri programmi. Il processo finisce con la risposta, oppure viene terminato se l'utente ferma la scrittura o chiude l'app.
 - **Obiettivo (ciclo di vita multi-processo)**: la shell è l'unica proprietaria dei processi pi. Ogni conversazione con un turno in corso o aperta di recente ha il suo processo `pi --mode rpc --session <file>`. Un processo inattivo da N minuti viene chiuso, e al massimo K processi restano vivi insieme (valori da fissare dopo la misura della RAM).
 - Il protocollo RPC è JSONL su stdin e stdout. La shell divide i record solo su LF e correla le risposte con il campo `id`, come richiede la documentazione di pi.
 - Variabili d'ambiente passate a ogni processo: `PI_OFFLINE=1` (nessuna chiamata a `pi.dev`), `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, le chiavi dei provider e il percorso dell'ambiente Python.
@@ -277,12 +278,21 @@ Sono gli stessi dei profili privati di AION Agent (tabella `user_profiles`):
 - nome, descrizione e istruzioni (`SOUL.md`): **disponibili**;
 - plugin e skill scelti: **disponibili** (campo `plugins`, vedi Plugin e skill);
 - server MCP scelti: **disponibili** (per ogni plugin, un interruttore per server e l'elenco degli strumenti consentiti «sempre»; vedi Server MCP dei plugin);
+- colore e simbolo: **disponibili**, solo grafica (campi `color` e `symbol`). Sono id brevi presi da due elenchi chiusi (9 colori, 25 simboli; la shell li controlla, `profile_invalid_look` se sconosciuti, la UI li disegna). Se mancano, o sono sconosciuti, la UI usa un colore ricavato dallo slug e il robot; AION è rosso con le scintille. Come `plugins`, omettere il campo in un aggiornamento lascia quello salvato. Non arrivano mai al modello né a pi;
 - gruppi di tool: da fare;
 - modello e livello di ragionamento predefiniti: da fare.
 
 Limiti: nome obbligatorio e fino a 128 caratteri, descrizione fino a 1.000, istruzioni fino a 20.000. Nessun limite al numero di agenti. Lo slug nasce dal nome più un suffisso casuale e non cambia rinominando: così un agente nuovo non eredita le chat di uno eliminato con lo stesso nome.
 
-La pagina Agenti (`ui/src/screens/agents/`, rotta `/profiles`) è portata da `components/my-profiles/` di chat-ui: `MyProfilesPanel`, `MyProfileEditorDialog` (un solo dialogo per creare e modificare) e `DeleteMyProfileDialog`. `BlockPicker` è portato per la scelta delle skill (scheda Skill dell'editor); `MyProfileLlmSection` si porterà insieme a modello e MCP. I dati passano dalla porta `profiles` (`ui/src/data/profiles.ts`) e dai comandi `profile_*` della shell (`src-tauri/src/profiles.rs`).
+La pagina Agenti (`ui/src/screens/agents/`, rotta `/profiles`) è una vetrina di locandine (colore e simbolo dell'agente) con `AgentEditorDialog` (un solo dialogo per creare, in quattro passi Inizio, Aspetto, Comportamento, Capacità, e per modificare, con le schede libere) e `DeleteAgentDialog`; i dialoghi usano `<dialog>` nativo. La scelta delle capacità (`SkillPicker`) mostra le skill e i server dei plugin installati come riquadri. Gli esempi pronti stanno in `agent-examples.ts`. I dati passano dalla porta `profiles` (`ui/src/data/profiles.ts`) e dai comandi `profile_*` della shell (`src-tauri/src/profiles.rs`).
+
+### Migliorare le istruzioni con l'AI
+
+Nel passo Comportamento l'utente scrive una bozza e preme «Migliora con l'AI»: un modello la riscrive come istruzioni complete, sempre modificabili e con «Annulla» per tornare alla bozza. La bozza cambia solo quando il testo è completo: se l'utente ferma la scrittura o il modello fallisce, resta com'era. Il modello è l'ultimo scelto nelle chat, se disponibile, altrimenti quello corrente di pi.
+
+- **Processo**: ogni richiesta avvia un pi temporaneo (`src-tauri/src/agent_writer.rs`, vedi Ciclo di vita di pi). La guida per il modello è `src-tauri/src/agent_writer_prompt.md`.
+- **Comandi**: `agent_improve_instructions` (il testo arriva a pezzi su un `Channel`) e `agent_improve_cancel`. Una richiesta alla volta, al massimo cinque minuti. Errori: `writer_invalid`, `writer_busy`, `writer_cancelled`, `writer_timeout`, `writer_failed`.
+- **UI**: porta `agentWriter` (`ui/src/data/agent-writer.ts`), stato in `useInstructionsWriter.ts`. Chiudere il dialogo ferma il modello.
 
 ### Da profilo a pi
 
@@ -311,6 +321,7 @@ Per i server MCP pi offre due strade: il file di progetto `.pi/mcp.json`, che pi
 - La stella del menu imposta il profilo con cui iniziano le chat nuove. È una preferenza locale della UI (`localStorage`), non un campo del profilo.
 - Le modifiche a un profilo valgono anche per le chat già aperte, dal messaggio successivo: le istruzioni non si copiano nella chat.
 - Le chat di un profilo eliminato restano e passano al profilo integrato.
+- Per eliminare un profilo bisogna scriverne a mano il nome esatto (maiuscole e spazi compresi): il campo rifiuta testo incollato o trascinato. Apostrofi, virgolette e trattini tipografici valgono come quelli della tastiera, altrimenti certi nomi non si potrebbero confermare. È un controllo della sola UI.
 - Con l'app arriva un profilo integrato "AION", che si può modificare ma non cancellare.
 - Da fare: la creazione guidata (`wizardGenerate` e `wizardRefine` in chat-ui) usa una chiamata a pi senza tool, che restituisce la bozza del profilo in JSON.
 - I profili dell'istanza AION restano sul server: dopo il login si vedono e si usano nello spazio Azienda con il client originale, senza copiarli in locale.

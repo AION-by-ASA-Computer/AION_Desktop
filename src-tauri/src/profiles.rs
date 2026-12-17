@@ -44,9 +44,9 @@ const BUILTIN_DESCRIPTION: &str = "AION Desktop";
 
 // Limits of AION Agents, so an agent can move between the two products. Counted in characters.
 // Mirrored by `AGENT_LIMITS` in `ui/src/data/profiles.ts`.
-const NAME_MAX: usize = 128;
-const DESCRIPTION_MAX: usize = 1_000;
-const INSTRUCTIONS_MAX: usize = 20_000;
+pub(crate) const NAME_MAX: usize = 128;
+pub(crate) const DESCRIPTION_MAX: usize = 1_000;
+pub(crate) const INSTRUCTIONS_MAX: usize = 20_000;
 
 /// How much of the name goes into the slug: with the random suffix it stays well under the 64
 /// characters `is_safe_id` allows.
@@ -134,6 +134,17 @@ pub trait SkillSource {
   }
 }
 
+/// Colours an agent can wear, as short ids. The UI maps each id to a tuned shade; the file never holds CSS.
+/// Mirrored by `AGENT_COLORS` in `ui/src/data/profiles.ts`.
+pub const COLORS: [&str; 9] = ["red", "orange", "ochre", "green", "teal", "blue", "violet", "plum", "graphite"];
+/// Symbols an agent can wear, as short ids (names of the icons the UI draws). The file never holds SVG.
+/// Mirrored by `AGENT_SYMBOLS` in `ui/src/data/profiles.ts`.
+pub const SYMBOLS: [&str; 25] = [
+  "sparkles", "bot", "calculator", "mail", "languages", "graduation-cap", "users", "file-text", "lightbulb",
+  "chart-column", "calendar", "scale", "pen-line", "book-open", "briefcase", "house", "heart-pulse",
+  "shopping-cart", "megaphone", "plane", "leaf", "camera", "music", "wrench", "code",
+];
+
 /// Content of `agent.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Meta {
@@ -150,6 +161,13 @@ struct Meta {
   /// so cards written before plugins existed stay byte-for-byte the same.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   plugins: Option<PluginSelection>,
+  /// Colour id from [`COLORS`]; `None` until the user picks one (the UI then shows a stable default).
+  /// Presentation only: it never reaches the model.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  color: Option<String>,
+  /// Symbol id from [`SYMBOLS`]; same rules as `color`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  symbol: Option<String>,
   /// Fields this version does not know (e.g. skills written by a newer release): kept on save, so
   /// opening an agent with an older app does not lose them.
   #[serde(flatten)]
@@ -169,10 +187,16 @@ pub struct Profile {
   pub updated_at: String,
   /// Plugins the agent uses; always resolved (see [`default_plugins`]).
   pub plugins: PluginSelection,
+  /// Colour id, or `None` when never chosen or not known to this version (the UI resolves a default).
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub color: Option<String>,
+  /// Symbol id, or `None` like `color`.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub symbol: Option<String>,
 }
 
 /// Editable fields, as sent by the editor dialog for both create and update.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct ProfileInput {
   pub name: String,
   #[serde(default)]
@@ -182,6 +206,12 @@ pub struct ProfileInput {
   /// `None` = leave the stored choice alone (an older UI or a plain text edit); `Some` replaces it.
   #[serde(default)]
   pub plugins: Option<PluginSelection>,
+  /// `None` = leave the stored colour alone; `Some` must be one of [`COLORS`].
+  #[serde(default)]
+  pub color: Option<String>,
+  /// `None` = leave the stored symbol alone; `Some` must be one of [`SYMBOLS`].
+  #[serde(default)]
+  pub symbol: Option<String>,
 }
 
 impl ProfileInput {
@@ -209,7 +239,22 @@ impl ProfileInput {
     {
       return Err(StoreError::new("invalid_id", format!("invalid plugin id {bad:?}")));
     }
-    Ok(Self { name, description, instructions: self.instructions, plugins: self.plugins })
+    // Closed lists: the file only ever holds ids this version can draw, never raw CSS or SVG.
+    for (what, value, allowed) in [("color", &self.color, &COLORS[..]), ("symbol", &self.symbol, &SYMBOLS[..])] {
+      if let Some(v) = value
+        && !allowed.contains(&v.as_str())
+      {
+        return Err(StoreError::new("profile_invalid_look", format!("unknown {what} {v:?}")));
+      }
+    }
+    Ok(Self {
+      name,
+      description,
+      instructions: self.instructions,
+      plugins: self.plugins,
+      color: self.color,
+      symbol: self.symbol,
+    })
   }
 }
 
@@ -268,6 +313,8 @@ fn builtin_meta() -> Meta {
     created_at: String::new(),
     updated_at: String::new(),
     plugins: None,
+    color: None,
+    symbol: None,
     extra: Map::new(),
   }
 }
@@ -305,6 +352,9 @@ pub fn get(data: &Path, slug: &str) -> Result<Profile> {
     builtin: slug == DEFAULT_PROFILE,
     updated_at: meta.updated_at,
     plugins: meta.plugins.unwrap_or_else(default_plugins),
+    // A value this version does not know (written by a newer release) reads as "never chosen".
+    color: meta.color.filter(|c| COLORS.contains(&c.as_str())),
+    symbol: meta.symbol.filter(|s| SYMBOLS.contains(&s.as_str())),
   })
 }
 
@@ -358,6 +408,8 @@ pub fn create(data: &Path, input: ProfileInput, now: &str) -> Result<Profile> {
     created_at: now.to_string(),
     updated_at: now.to_string(),
     plugins: input.plugins,
+    color: input.color,
+    symbol: input.symbol,
     extra: Map::new(),
   };
   save(data, &slug, &meta, &input.instructions)?;
@@ -373,6 +425,12 @@ pub fn update(data: &Path, slug: &str, input: ProfileInput, now: &str) -> Result
   // An input without the field keeps what is stored.
   if input.plugins.is_some() {
     meta.plugins = input.plugins;
+  }
+  if input.color.is_some() {
+    meta.color = input.color;
+  }
+  if input.symbol.is_some() {
+    meta.symbol = input.symbol;
   }
   meta.updated_at = now.to_string();
   if meta.created_at.is_empty() {
@@ -457,6 +515,8 @@ pub fn enable_plugin(data: &Path, slugs: &[String], plugin_id: &str, now: &str) 
       description: profile.description,
       instructions: profile.instructions,
       plugins: Some(plugins),
+      // Omitted on purpose: the stored colour and symbol stay as they are.
+      ..Default::default()
     };
     update(data, slug, input, now)?;
   }
@@ -641,6 +701,7 @@ mod tests {
       description: " d ".into(),
       instructions: instructions.into(),
       plugins: None,
+      ..Default::default()
     }
   }
 
@@ -1042,5 +1103,91 @@ mod tests {
     assert_eq!(after["acme"].disabled_skills, ["x"]);
     assert_eq!(after["other"].allowed_tools, ["s/t"]);
     assert!(plugin_choices(&d.0, &b.slug)["acme"].allowed_tools.is_empty());
+  }
+}
+
+#[cfg(test)]
+mod look_tests {
+  use super::*;
+
+  /// Temporary app data folder, removed when the test ends.
+  struct Data(std::path::PathBuf);
+  impl Data {
+    fn new() -> Self {
+      let dir = std::env::temp_dir().join(format!("aion-look-{}", uuid::Uuid::new_v4()));
+      std::fs::create_dir_all(&dir).unwrap();
+      Self(dir)
+    }
+  }
+  impl Drop for Data {
+    fn drop(&mut self) {
+      let _ = std::fs::remove_dir_all(&self.0);
+    }
+  }
+
+  fn input(name: &str) -> ProfileInput {
+    ProfileInput { name: name.into(), ..Default::default() }
+  }
+
+  fn look(color: &str, symbol: &str) -> ProfileInput {
+    ProfileInput { color: Some(color.into()), symbol: Some(symbol.into()), ..input("Look") }
+  }
+
+  /// Scenario: an agent saved before colours existed loads with neither, and the card stays free of them.
+  #[test]
+  fn old_cards_have_no_look() {
+    let d = Data::new();
+    let p = create(&d.0, input("Vecchio"), "t1").unwrap();
+    assert_eq!((p.color, p.symbol), (None, None));
+    let json = std::fs::read_to_string(layout::agent_dir(&d.0, &p.slug).unwrap().join(META_FILE)).unwrap();
+    assert!(!json.contains("color") && !json.contains("symbol"));
+    let built = get(&d.0, DEFAULT_PROFILE).unwrap();
+    assert_eq!((built.color, built.symbol), (None, None));
+  }
+
+  /// Scenario: colour and symbol survive a save and a reload, and a later input without them keeps them.
+  #[test]
+  fn look_round_trips_and_is_kept_when_omitted() {
+    let d = Data::new();
+    let p = create(&d.0, look("blue", "mail"), "t1").unwrap();
+    assert_eq!((p.color.as_deref(), p.symbol.as_deref()), (Some("blue"), Some("mail")));
+    let kept = update(&d.0, &p.slug, input("Rinominato"), "t2").unwrap();
+    assert_eq!((kept.color.as_deref(), kept.symbol.as_deref()), (Some("blue"), Some("mail")));
+    let changed = update(&d.0, &p.slug, look("plum", "code"), "t3").unwrap();
+    assert_eq!((changed.color.as_deref(), changed.symbol.as_deref()), (Some("plum"), Some("code")));
+    assert_eq!(get(&d.0, &p.slug).unwrap().color.as_deref(), Some("plum"));
+  }
+
+  /// Scenario: values outside the closed lists (CSS, SVG, unknown ids) are refused on save.
+  #[test]
+  fn invalid_look_is_refused() {
+    let d = Data::new();
+    for (c, s) in [("#ff0000", "bot"), ("red", "<svg/>"), ("pink", "bot"), ("red", "")] {
+      let err = create(&d.0, look(c, s), "t").unwrap_err();
+      assert_eq!(err.code, "profile_invalid_look", "{c} {s}");
+    }
+    assert!(list(&d.0).unwrap().len() == 1);
+  }
+
+  /// Scenario: an id written by a newer release that this one cannot draw reads as "never chosen"
+  /// and is not lost from the file.
+  #[test]
+  fn unknown_stored_look_reads_as_default() {
+    let d = Data::new();
+    let p = create(&d.0, look("red", "bot"), "t1").unwrap();
+    let file = layout::agent_dir(&d.0, &p.slug).unwrap().join(META_FILE);
+    let mut json: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    json["color"] = serde_json::json!("turquoise");
+    std::fs::write(&file, json.to_string()).unwrap();
+    let got = get(&d.0, &p.slug).unwrap();
+    assert_eq!((got.color, got.symbol.as_deref()), (None, Some("bot")));
+  }
+
+  /// Scenario: the look is presentation only; it never enters the instructions pi receives.
+  #[test]
+  fn look_does_not_reach_the_model() {
+    let d = Data::new();
+    let p = create(&d.0, ProfileInput { instructions: "Be brief.".into(), ..look("green", "leaf") }, "t").unwrap();
+    assert_eq!(read_instructions(&d.0, &p.slug).unwrap(), "Be brief.");
   }
 }

@@ -82,3 +82,56 @@ export function revokeTool(selection: AgentPluginSelection | undefined, id: stri
 export function pickablePlugins(plugins: PluginInfo[]): PluginInfo[] {
   return plugins.filter((p) => p.error || p.skills.length > 0 || p.mcpServers.length > 0 || p.id !== PERSONAL_PLUGIN_ID)
 }
+
+/** One thing an agent can use, as the capability picker lists it: a skill or an MCP server of a plugin. */
+export type CapabilityKind = 'skill' | 'server'
+
+/** True when capability `name` of `kind` in plugin `id` is on. */
+export function isCapabilityOn(selection: AgentPluginSelection | undefined, id: string, kind: CapabilityKind, name: string): boolean {
+  return kind === 'skill' ? isSkillOn(selection, id, name) : isServerOn(selection, id, name)
+}
+
+/**
+ * Selection with one capability switched on or off, as a tile of the picker does it.
+ *
+ * Unlike {@link setSkillOn}, switching a capability on in a plugin that is off does not bring the rest of the
+ * plugin along: the plugin is turned on and every other skill and supported server of it is listed as
+ * disabled, so the tile the user touched is the only one that lights up. Switching off is the plain setter.
+ */
+export function setCapabilityOn(selection: AgentPluginSelection | undefined, plugin: PluginInfo, kind: CapabilityKind, name: string, on: boolean): AgentPluginSelection {
+  const base = selection ?? DEFAULT_PLUGIN_SELECTION
+  if (!on) return kind === 'skill' ? setSkillOn(base, plugin.id, name, false) : setServerOn(base, plugin.id, name, false)
+  if (isPluginOn(base, plugin.id)) return kind === 'skill' ? setSkillOn(base, plugin.id, name, true) : setServerOn(base, plugin.id, name, true)
+  // Plugin off: start from "everything disabled", then switch the touched capability on.
+  const current = base[plugin.id] ?? { enabled: false, disabledSkills: [] }
+  const disabledServers = plugin.mcpServers.filter((s) => !s.unsupported).map((s) => s.name)
+  const closed: AgentPluginSelection = {
+    ...base,
+    [plugin.id]: { ...current, enabled: true, disabledSkills: plugin.skills.map((s) => s.name), ...(disabledServers.length > 0 ? { disabledServers } : {}) },
+  }
+  return kind === 'skill' ? setSkillOn(closed, plugin.id, name, true) : setServerOn(closed, plugin.id, name, true)
+}
+
+/** Selection with every skill and supported server of `plugin` on (`true`) or the whole plugin off (`false`). */
+export function setAllCapabilities(selection: AgentPluginSelection | undefined, plugin: PluginInfo, on: boolean): AgentPluginSelection {
+  const base = selection ?? DEFAULT_PLUGIN_SELECTION
+  if (!on) return setPluginOn(base, plugin.id, false)
+  const current = base[plugin.id] ?? { enabled: false, disabledSkills: [] }
+  const { disabledServers: _servers, ...others } = current
+  return { ...base, [plugin.id]: { ...others, enabled: true, disabledSkills: [] } }
+}
+
+/** Number of capabilities of `plugin` that are on, and how many it offers (unsupported servers are not offered). */
+export function capabilityCount(selection: AgentPluginSelection | undefined, plugin: PluginInfo): { on: number; total: number } {
+  const servers = plugin.mcpServers.filter((s) => !s.unsupported)
+  const on = plugin.skills.filter((s) => isSkillOn(selection, plugin.id, s.name)).length + servers.filter((s) => isServerOn(selection, plugin.id, s.name)).length
+  return { on, total: plugin.skills.length + servers.length }
+}
+
+/**
+ * How many capabilities the agent uses in all, for the "N capabilities on" line of the editor poster.
+ * Damaged plugins do not count: their skills are never used.
+ */
+export function activeCapabilityTotal(selection: AgentPluginSelection | undefined, plugins: PluginInfo[]): number {
+  return plugins.filter((p) => !p.error).reduce((sum, p) => sum + capabilityCount(selection, p).on, 0)
+}

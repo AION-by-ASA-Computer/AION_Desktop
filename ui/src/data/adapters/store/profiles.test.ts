@@ -1,6 +1,6 @@
 /** Tests of the in-memory `profiles` port; the same rules are tested in Rust (`profiles.rs`). */
 import { describe, expect, it } from 'vitest'
-import { AGENT_LIMITS } from '@/data/profiles'
+import { AGENT_LIMITS, ProfileError } from '@/data/profiles'
 import { createMemoryProfiles, LOCAL_PROFILE_SLUG } from './profiles'
 
 const input = (name: string, instructions = '') => ({ name, description: ' d ', instructions })
@@ -68,5 +68,25 @@ describe('createMemoryProfiles', () => {
     const created = await port.create({ ...input('Uno'), plugins: { acme: { enabled: true, disabledSkills: [] } } })
     created.plugins.acme.disabledSkills.push('x')
     expect((await port.get(created.slug)).plugins.acme.disabledSkills).toEqual([])
+  })
+
+  /** Scenario: agents created without a look have none stored (the UI derives one); valid ones round-trip. */
+  it('stores colour and symbol, and omitting them keeps the stored ones', async () => {
+    const port = createMemoryProfiles()
+    const plain = await port.create(input('Plain'))
+    expect(plain.color).toBeUndefined()
+    expect(plain.symbol).toBeUndefined()
+    const { slug } = await port.create({ ...input('Styled'), color: 'plum', symbol: 'leaf' })
+    expect(await port.get(slug)).toMatchObject({ color: 'plum', symbol: 'leaf' })
+    expect(await port.update(slug, input('Renamed'))).toMatchObject({ name: 'Renamed', color: 'plum', symbol: 'leaf' })
+    expect(await port.update(slug, { ...input('Renamed'), color: 'red' })).toMatchObject({ color: 'red', symbol: 'leaf' })
+  })
+
+  /** Scenario: an id outside the closed lists is refused with `profile_invalid_look`, on create and on update. */
+  it('refuses unknown colours and symbols', async () => {
+    const port = createMemoryProfiles()
+    await expect(port.create({ ...input('A'), color: 'pink' })).rejects.toMatchObject({ code: 'profile_invalid_look' })
+    const { slug } = await port.create(input('B'))
+    await expect(port.update(slug, { ...input('B'), symbol: 'nope' })).rejects.toBeInstanceOf(ProfileError)
   })
 })

@@ -460,7 +460,7 @@ pub(crate) mod tests {
     let sel = PluginSelection::from([("acme".to_string(), PluginChoice::new(true))]);
     let a = profiles::create(
       &d.0,
-      profiles::ProfileInput { name: "A".into(), description: String::new(), instructions: String::new(), plugins: Some(sel) },
+      profiles::ProfileInput { name: "A".into(), description: String::new(), instructions: String::new(), plugins: Some(sel), ..Default::default() },
       "t",
     )
     .unwrap();
@@ -521,7 +521,7 @@ pub(crate) mod tests {
     let sel = PluginSelection::from([("acme".to_string(), PluginChoice::new(true))]);
     let a = profiles::create(
       &d.0,
-      profiles::ProfileInput { name: "A".into(), description: String::new(), instructions: String::new(), plugins: Some(sel) },
+      profiles::ProfileInput { name: "A".into(), description: String::new(), instructions: String::new(), plugins: Some(sel), ..Default::default() },
       "t",
     )
     .unwrap();

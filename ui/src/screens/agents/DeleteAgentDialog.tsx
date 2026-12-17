@@ -1,15 +1,20 @@
 /**
- * Confirmation before deleting an agent. Explains the side effect: its chats switch to the built-in agent.
+ * Confirmation before deleting an agent. Explains the side effect: its chats stay and pass to the built-in agent.
  *
- * Ported from AION_Agents chat-ui (`components/my-profiles/DeleteMyProfileDialog.tsx`, commit c860fcd,
- * Apache-2.0); see docs/architettura.md, "Profili (agenti)". The text does not mention automations, which do not exist here.
- * Used by: `AgentsPage`, which owns the actual deletion.
+ * Role: small modal in the style of the Agents page. Deleting cannot be undone, so the user must first type the
+ * agent's name by hand: the delete button stays disabled until it matches, and the field refuses pasted or dropped
+ * text (the name shown here cannot be selected either). Only the page owns the actual deletion; this dialog shows
+ * the question, the progress and the error of the last attempt (the page behind is covered).
+ * Used by: `AgentsPage`.
  */
-import { AlertTriangle, Loader2, Trash2 } from 'lucide-react'
+import { AlertTriangle, Loader2 } from 'lucide-react'
+import { useState, type FormEvent, type SyntheticEvent } from 'react'
 
-import { ModalShell, secondaryBtn } from '@/components/ui/ModalShell'
 import type { AgentProfile } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
+import { nameMatches } from './agent-form'
+import './agents.css'
+import { useModalDialog } from './useDialog'
 
 export function DeleteAgentDialog({
   agent,
@@ -19,51 +24,87 @@ export function DeleteAgentDialog({
   onClose,
 }: {
   agent: AgentProfile
-  /** The deletion is running: the buttons are disabled and the dialog cannot be closed. */
+  /** The deletion is running: the controls are locked and the dialog cannot be dismissed. */
   deleting: boolean
-  /** Error of the last attempt, shown here because the page behind is covered. */
+  /** Error of the last attempt. */
   error: string | null
+  /** Called only once the typed name matches the agent's. */
   onConfirm: () => void
   onClose: () => void
 }) {
   const t = useT()
+  const ref = useModalDialog(() => {
+    if (!deleting) onClose()
+  })
+  const [typed, setTyped] = useState('')
+  /** The last thing the user tried was pasting or dropping: the hint says why nothing happened. */
+  const [pasteRefused, setPasteRefused] = useState(false)
+  const confirmed = nameMatches(typed, agent.name)
+
+  /** Typing the name is the point of the check, so text coming from the clipboard or a drag is refused. */
+  const refuse = (e: SyntheticEvent) => {
+    e.preventDefault()
+    setPasteRefused(true)
+  }
+
+  // A form, so Enter confirms; the guard covers Enter pressed before the name matches or while deleting.
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (confirmed && !deleting) onConfirm()
+  }
+
   return (
-    <ModalShell
-      danger
-      icon={<Trash2 className="h-5 w-5" aria-hidden />}
-      title={t('myProfilesPage.delete_title')}
-      subtitle={agent.name}
-      closeLabel={t('myProfilesPage.cancel')}
-      onClose={() => !deleting && onClose()}
-      footer={
-        <>
-          <button type="button" onClick={onClose} disabled={deleting} className={secondaryBtn}>
-            {t('myProfilesPage.cancel')}
+    <dialog ref={ref} className="ag-dlg ag-del ag-scope" aria-labelledby="ag-del-title" aria-describedby="ag-del-text">
+      {/* The padding is on the form, not on the dialog: a click on the dialog itself means "outside" and closes it. */}
+      <form onSubmit={submit} autoComplete="off">
+        <div className="hd">
+          <h2 id="ag-del-title">{t('desktop.agents.deleteTitle', { name: agent.name })}</h2>
+          <p id="ag-del-text">{t('desktop.agents.deleteText')}</p>
+        </div>
+        <div>
+          <label htmlFor="ag-del-name">
+            {t('desktop.agents.deleteTypeName')} <b>{agent.name}</b>
+          </label>
+          {/* First focusable element, so the dialog opens with the caret here. Read-only (not disabled) while
+              deleting, so a failed attempt leaves the focus in place. */}
+          <input
+            id="ag-del-name"
+            className="ag-in"
+            type="text"
+            value={typed}
+            readOnly={deleting}
+            onChange={(e) => {
+              setTyped(e.target.value)
+              setPasteRefused(false)
+            }}
+            onPaste={refuse}
+            onDrop={refuse}
+            aria-describedby="ag-del-hint"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+          />
+          <p id="ag-del-hint" className={`hint${pasteRefused ? ' bad' : ''}`} aria-live="polite">
+            {pasteRefused ? t('desktop.agents.deleteNoPaste') : t('desktop.agents.deleteTypeHint')}
+          </p>
+        </div>
+        {error ? (
+          <p role="alert" className="ag-err-banner">
+            <AlertTriangle aria-hidden />
+            {error}
+          </p>
+        ) : null}
+        <div className="row">
+          <button type="button" className="ag-btn" onClick={onClose} disabled={deleting}>
+            {t('desktop.agents.cancel')}
           </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={deleting}
-            className="flex cursor-pointer items-center gap-2 rounded-xl bg-destructive px-5 py-2 text-xs font-semibold text-destructive-foreground shadow-sm transition hover:bg-destructive/90 disabled:opacity-50"
-          >
-            {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Trash2 className="h-3.5 w-3.5" aria-hidden />}
-            {t('myProfilesPage.delete_confirm')}
+          <button type="submit" className="ag-btn danger" disabled={!confirmed || deleting}>
+            {deleting ? <Loader2 className="animate-spin" aria-hidden /> : null}
+            {t('desktop.agents.deleteConfirm')}
           </button>
-        </>
-      }
-    >
-      <div className="space-y-1.5 rounded-2xl border border-destructive/25 bg-destructive/10 p-4 text-xs leading-relaxed">
-        <p className="flex items-center gap-2 font-bold text-destructive">
-          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
-          {t('myProfilesPage.delete_warning')}
-        </p>
-        <p className="text-muted-foreground">{t('desktop.agents.deleteDescription', { name: agent.name })}</p>
-      </div>
-      {error ? (
-        <p role="alert" className="mt-4 text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-    </ModalShell>
+        </div>
+      </form>
+    </dialog>
   )
 }

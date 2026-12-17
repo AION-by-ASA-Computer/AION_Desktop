@@ -1,207 +1,308 @@
 /**
- * Dialog to create or edit an agent: name, description and instructions (the prompt).
+ * Create / edit dialog of an agent: a live poster on the left, the steps on the right.
  *
- * Ported from AION_Agents chat-ui (`components/my-profiles/MyProfileEditorDialog.tsx`, commit c860fcd,
- * Apache-2.0); see docs/architettura.md, "Profili (agenti)". Differences: one dialog for both creating and editing (the web
- * one asks for a name first), and only two tabs, Instructions and Skills (plugins and their skills; tools and model do not exist here yet).
- * The dialog owns the draft and saves through the `profiles` port.
- * Used by: `AgentsPage`, which reloads its list in `onSaved`.
+ * Role: owns the draft (`AgentProfileInput`) and talks to the `profiles` port. Creating walks through four
+ * steps (Inizio: pick an example, Aspetto, Comportamento, Capacità), editing shows the last three as free tabs.
+ * The poster always shows the draft as the agent will look in the grid, so colour, name and description are
+ * checked at a glance. The X, Esc and a click outside are the ways out (there is no Cancel button); with unsaved
+ * changes they ask first, in the top bar where the X was ("Scarta le modifiche" / "Continua a modificare").
+ * "Improve with AI" (Comportamento step) is driven from here, so it goes on while another step is shown; saving waits
+ * for it and closing the dialog stops it.
+ * Saving an existing agent keeps the dialog open (a "Saved" note appears); creating one closes it via `onSaved`.
+ * Side effects: `profiles.create` / `profiles.update` on save, then `onSaved`; it loads the installed plugins
+ * once (`plugins.list()`) to list the capabilities. The look (colour, symbol) is presentation only.
+ * Used by: `AgentsPage`.
  */
-import { useEffect, useState } from 'react'
-import { Bot, Loader2 } from 'lucide-react'
+import { ArrowLeft, Check, Pencil, Sparkles, Trash2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
-import { fieldCls, ModalShell, primaryBtn, secondaryBtn } from '@/components/ui/ModalShell'
-import { useData } from '@/data/data-context'
-import { AGENT_LIMITS } from '@/data/profiles'
 import type { AgentProfile, AgentProfileInput, PluginInfo } from '@/domain/entities'
+import { useData } from '@/data/data-context'
 import { useT } from '@/i18n/use-t'
-import { cn } from '@/lib/cn'
-import { agentErrorText, canSave, formOf, isDirty } from './agent-form'
+import { applyExample, type AgentExample } from './agent-examples'
+import { agentErrorText, canSave, formOf, isDirty, stepsFor, stepWithProblem, type EditorStep } from './agent-form'
+import { colorStyle, lookOf, NEW_AGENT_LOOK, SymbolIcon } from './agent-look'
+import { BehaviorStep, draftLook, LookStep, StartStep } from './EditorSteps'
 import { SkillPicker } from './SkillPicker'
-
-/** Caption above each field. */
-const labelCls = 'text-xs font-semibold text-foreground'
+import { activeCapabilityTotal } from './skill-selection'
+import { useModalDialog } from './useDialog'
+import { useInstructionsWriter } from './useInstructionsWriter'
+import './agents.css'
 
 export function AgentEditorDialog({
   agent,
-  onSaved,
+  startWith,
   onClose,
+  onSaved,
 }: {
-  /** The agent to edit, or null to create one. */
+  /** The agent to edit, or `null` to create one. */
   agent: AgentProfile | null
-  /** Called after a successful save; the caller closes the dialog. */
-  onSaved: () => void
+  /** When creating: an example to start from, skipping the Inizio step (the first-run buttons use it). */
+  startWith?: AgentExample
   onClose: () => void
+  /** Called after a successful save with the stored agent and whether it was just created. */
+  onSaved: (saved: AgentProfile, created: boolean) => void
 }) {
   const t = useT()
-  const { profiles, plugins } = useData()
-  const [form, setForm] = useState<AgentProfileInput>(() => formOf(agent))
+  const { profiles, plugins: pluginsPort } = useData()
+  const creating = agent === null
+  // The agent as last stored: starts as the one opened and follows each save, because saving an existing agent
+  // keeps the dialog open (the draft is compared with this, not with the stale prop).
+  const [stored, setStored] = useState<AgentProfile | null>(agent)
+  /** True right after an edit was saved, until the next change: shows the "Saved" note in the footer. */
+  const [justSaved, setJustSaved] = useState(false)
+  const steps = stepsFor(creating)
+
+  const [form, setForm] = useState<AgentProfileInput>(() => (startWith ? applyExample(startWith, [], t) : formOf(agent)))
+  const [step, setStep] = useState<EditorStep>(startWith ? 'look' : steps[0])
+  // Furthest step reached while creating: later steps stay disabled until the user gets there.
+  const [reached, setReached] = useState(startWith ? 1 : 0)
+  // True once the user changed something: the capability list arriving late must not overwrite their work.
+  const touched = useRef(false)
+  const [nameError, setNameError] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  // The user tried to close with unsaved changes: the footer asks what to do instead of closing.
+  /** The "unsaved changes" question is shown in place of the steps and the X. */
   const [confirmingClose, setConfirmingClose] = useState(false)
+  /** What had the focus when the question appeared. */
+  const focusBefore = useRef<HTMLElement | null>(null)
+  const [installed, setInstalled] = useState<PluginInfo[]>([])
+  const nameRef = useRef<HTMLInputElement | null>(null)
+  const instructionsRef = useRef<HTMLTextAreaElement | null>(null)
 
-  const [tab, setTab] = useState<'instructions' | 'skills'>('instructions')
-  /** Installed plugins for the Skills tab; null while loading. */
-  const [installed, setInstalled] = useState<PluginInfo[] | null>(null)
-  const [pluginsError, setPluginsError] = useState<string | null>(null)
-
-  // Loaded once per open dialog: plugins only change from their own page.
+  // The capability list does not change while the dialog is open, so it is read once.
   useEffect(() => {
-    let cancelled = false
-    plugins
+    let alive = true
+    pluginsPort
       .list()
-      .then((list) => !cancelled && setInstalled(list))
-      .catch((err) => !cancelled && setPluginsError(agentErrorText(err, t)))
+      .then((list) => {
+        if (!alive) return
+        setInstalled(list)
+        // An example opened before the list was known gets its matching skills now, if nothing was typed yet.
+        if (startWith && !touched.current) setForm(applyExample(startWith, list, t))
+      })
+      .catch(() => alive && setInstalled([]))
     return () => {
-      cancelled = true
+      alive = false
     }
-  }, [plugins, t])
+    // Runs once per open dialog: `startWith` and `t` are fixed for its lifetime.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pluginsPort])
 
-  const tooLong = form.instructions.length > AGENT_LIMITS.instructions
+  // Only the finished text and the undo get here. The "unsaved changes" question, if open, stays: it is still true.
+  const writer = useInstructionsWriter(step === 'behavior', (instructions) => {
+    touched.current = true
+    setForm((f) => ({ ...f, instructions }))
+  })
+  const writing = writer.state.phase === 'writing'
 
-  /** Update some fields; typing again also means the user chose to keep editing. */
-  const change = (patch: Partial<AgentProfileInput>) => {
-    setForm((f) => ({ ...f, ...patch }))
+  // A text being written counts as unsaved work: closing would throw it away.
+  const dirty = isDirty(form, stored) || writing
+  const request = () => {
+    if (saving) return
+    if (!dirty) return onClose()
+    // Asking twice (Esc again, another click outside) must not overwrite the place to go back to.
+    if (!confirmingClose) focusBefore.current = document.activeElement as HTMLElement | null
+    setConfirmingClose(true)
+  }
+  const dialogRef = useModalDialog(request)
+
+  /** Dismiss the question and put the focus back where it was; on the dialog when that was the X, now replaced. */
+  const keepEditing = () => {
     setConfirmingClose(false)
+    const back = focusBefore.current
+    ;(back?.isConnected && dialogRef.current?.contains(back) ? back : dialogRef.current)?.focus()
   }
 
-  /** Close, unless a save is running or there is something to lose (a click on the backdrop is easy to make). */
-  const requestClose = () => {
-    if (saving) return
-    if (isDirty(form, agent)) setConfirmingClose(true)
-    else onClose()
+  // Colour and symbol the poster is drawn with: the draft's, else what the stored agent is drawn with in the grid.
+  const fallback = stored ? lookOf(stored) : NEW_AGENT_LOOK
+  const look = draftLook(form, fallback)
+  const capabilityTotal = useMemo(() => activeCapabilityTotal(form.plugins, installed), [form.plugins, installed])
+
+  const change = (patch: Partial<AgentProfileInput>) => {
+    touched.current = true
+    setForm((f) => ({ ...f, ...patch }))
+    setConfirmingClose(false)
+    setJustSaved(false)
+    // Typing in the field makes "Improved. Undo" and a past error out of date.
+    if (patch.instructions !== undefined) writer.reset()
+    if (patch.name !== undefined && patch.name.trim() !== '') setNameError(false)
+  }
+
+  // Move focus to the field of the step just shown, so the user can type at once.
+  const goTo = (next: EditorStep, focus = true) => {
+    // A name is required before leaving the "look" step forward (Next button or step tabs): otherwise the user
+    // could walk through the whole wizard and only learn about the missing name at save time.
+    if (step === 'look' && steps.indexOf(next) > steps.indexOf('look') && form.name.trim() === '') {
+      setNameError(true)
+      nameRef.current?.focus()
+      return
+    }
+    setStep(next)
+    // Moving on with the footer buttons is an answer too: the user keeps editing.
+    setConfirmingClose(false)
+    setReached((r) => Math.max(r, steps.indexOf(next)))
+    if (focus) setTimeout(() => (next === 'look' ? nameRef.current : next === 'behavior' ? instructionsRef.current : null)?.focus(), 0)
+  }
+  useEffect(() => {
+    // On open `showModal()` focuses the first button, the "Start" step, which then looks marked by a red ring.
+    // Put the focus on the name when the dialog opens on it; on the examples, on the dialog itself: nothing is
+    // highlighted, screen readers announce its title and Tab starts from the top.
+    const target = nameRef.current ?? dialogRef.current
+    target?.focus()
+    // Only on open: later steps move the focus through `goTo`.
+  }, [dialogRef])
+
+  const pickExample = (ex: AgentExample) => {
+    touched.current = true
+    // The example brings its own instructions: a text still being written must not land on them.
+    writer.reset()
+    setForm(applyExample(ex, installed, t))
+    goTo('look')
   }
 
   const save = async () => {
-    if (saving || !canSave(form)) return
+    // Saving now would store the old draft while the new one is about to appear.
+    if (writing) return
+    const problem = stepWithProblem(form)
+    if (problem || !canSave(form)) {
+      // Show the step with the problem; an empty name also marks and focuses the field.
+      if (form.name.trim() === '') setNameError(true)
+      goTo(problem ?? 'look')
+      return
+    }
     setSaving(true)
-    setError(null)
+    setSaveError(null)
+    setConfirmingClose(false)
     try {
-      if (agent) await profiles.update(agent.slug, form)
-      else await profiles.create(form)
-      onSaved()
+      const saved = creating ? await profiles.create(form) : await profiles.update(stored!.slug, form)
+      if (!creating) {
+        // Editing: stay in the dialog; the new stored agent becomes the baseline for "unsaved changes".
+        setStored(saved)
+        setJustSaved(true)
+        setSaving(false)
+      }
+      onSaved(saved, creating)
     } catch (err) {
-      // The dialog stays open with the draft, so nothing the user wrote is lost.
-      setError(agentErrorText(err, t))
+      setSaveError(agentErrorText(err, t))
       setSaving(false)
     }
   }
 
+  const index = steps.indexOf(step)
+  const last = index === steps.length - 1
+  const stepLabel: Record<EditorStep, string> = {
+    start: t('desktop.agents.stepStart'),
+    look: t('desktop.agents.stepLook'),
+    behavior: t('desktop.agents.stepBehavior'),
+    abilities: t('desktop.agents.stepAbilities'),
+  }
+
+  // Enter inside a text field must not submit or close anything: saving is always an explicit button.
+  const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') e.preventDefault()
+  }
+
+  const capsLine = capabilityTotal === 0 ? t('desktop.agents.capsNone') : capabilityTotal === 1 ? t('desktop.agents.capsOne') : t('desktop.agents.capsMany', { count: capabilityTotal })
+
   return (
-    <ModalShell
-      wide
-      icon={<Bot className="h-5 w-5" aria-hidden />}
-      title={agent ? t('myProfilesPage.edit_title', { name: agent.name }) : t('myProfilesPage.new')}
-      subtitle={agent ? t('desktop.agents.editSubtitle') : t('desktop.agents.newSubtitle')}
-      closeLabel={t('myProfilesPage.cancel')}
-      onClose={requestClose}
-      footer={
-        confirmingClose ? (
-          <>
-            <p role="alert" className="mr-auto text-xs font-medium text-foreground">
-              {t('desktop.agents.unsaved')}
-            </p>
-            <button type="button" onClick={() => setConfirmingClose(false)} className={secondaryBtn}>
-              {t('desktop.agents.keepEditing')}
-            </button>
-            <button type="button" onClick={onClose} className={cn(secondaryBtn, 'text-destructive')}>
-              {t('desktop.agents.discard')}
-            </button>
-          </>
-        ) : (
-          <>
-            <button type="button" onClick={requestClose} disabled={saving} className={secondaryBtn}>
-              {t('myProfilesPage.cancel')}
-            </button>
-            <button type="button" onClick={() => void save()} disabled={saving || !canSave(form)} className={primaryBtn}>
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-              {saving ? t('myProfilesPage.saving') : agent ? t('myProfilesPage.save') : t('myProfilesPage.create')}
-            </button>
-          </>
-        )
-      }
-    >
-      <div className="space-y-5">
-        {error ? (
-          <p role="alert" className="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive">
-            {error}
+    <dialog ref={dialogRef} tabIndex={-1} className="ag-dlg ag-edit ag-scope" aria-label={creating ? t('desktop.agents.newAgent') : t('desktop.agents.editing', { name: agent.name })}>
+      <form noValidate onSubmit={(e) => e.preventDefault()} onKeyDown={onKeyDown} style={colorStyle(look.color)}>
+        {/* Live poster: the agent as it will look in the grid. */}
+        <div className="ag-ps ag-pv">
+          <SymbolIcon symbol={look.symbol} className="big" />
+          <h2>{form.name.trim() || t('desktop.agents.previewFallback')}</h2>
+          {form.description.trim() ? <p>{form.description}</p> : null}
+          <p className="kn">
+            <Sparkles aria-hidden />
+            {capsLine}
           </p>
-        ) : null}
-        <label className="block space-y-1.5">
-          <span className={labelCls}>{t('myProfilesPage.field_name')}</span>
-          <input
-            autoFocus
-            className={fieldCls}
-            value={form.name}
-            maxLength={AGENT_LIMITS.name}
-            placeholder={t('myProfilesPage.name_placeholder')}
-            onChange={(e) => change({ name: e.target.value })}
-          />
-        </label>
-        <label className="block space-y-1.5">
-          <span className={labelCls}>{t('myProfilesPage.field_description')}</span>
-          <input
-            className={fieldCls}
-            value={form.description}
-            maxLength={AGENT_LIMITS.description}
-            placeholder={t('desktop.agents.descriptionPlaceholder')}
-            onChange={(e) => change({ description: e.target.value })}
-          />
-        </label>
-        <div role="tablist" aria-label={t('desktop.agents.tabsLabel')} className="inline-flex rounded-xl border border-border bg-background p-0.5">
-          {(['instructions', 'skills'] as const).map((id) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              onClick={() => setTab(id)}
-              className={cn(
-                'focus-ring h-8 rounded-[10px] px-3.5 text-sm font-medium transition-colors',
-                tab === id ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground',
+        </div>
+        <div className="ag-rt">
+          {/* The keys keep the two bars apart: without them React would turn the X, focus included, into "Discard". */}
+          {confirmingClose ? (
+            <div key="ask" className="ag-steps ask">
+              <p role="alert">{t('desktop.agents.unsaved')}</p>
+              {/* Red from the start: it is the one that throws work away. */}
+              <button type="button" className="ag-btn del-now" onClick={onClose}>
+                <Trash2 aria-hidden />
+                {t('desktop.agents.discard')}
+              </button>
+              {/* Last, so it sits under the pointer that pressed the X: a double click never discards the work. */}
+              <button type="button" className="ag-btn pri" onClick={keepEditing} autoFocus>
+                <Pencil aria-hidden />
+                {t('desktop.agents.keepEditing')}
+              </button>
+            </div>
+          ) : (
+            <div key="steps" className="ag-steps">
+              <ol aria-label={t('desktop.agents.stepsLabel')}>
+                {steps.map((s, i) => (
+                  <li key={s}>
+                    <button type="button" aria-current={step === s ? 'step' : undefined} disabled={creating && i > reached} onClick={() => goTo(s)}>
+                      {creating && i < index ? <Check aria-hidden /> : null}
+                      {stepLabel[s]}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              <button type="button" className="ag-btn q sq" onClick={request} aria-label={t('desktop.agents.close')} title={t('desktop.agents.close')}>
+                <X aria-hidden />
+              </button>
+            </div>
+          )}
+          <div className="ag-pn">
+            {step === 'start' ? <StartStep onExample={pickExample} onScratch={() => goTo('look')} /> : null}
+            {step === 'look' ? <LookStep form={form} onChange={change} nameError={nameError} nameRef={nameRef} color={look.color} symbol={look.symbol} /> : null}
+            {step === 'behavior' ? <BehaviorStep form={form} onChange={change} instructionsRef={instructionsRef} writer={writer} /> : null}
+            {step === 'abilities' ? (
+              <>
+                <h2>{t('desktop.agents.abilitiesTitle')}</h2>
+                <p>{t('desktop.agents.abilitiesText')}</p>
+                <SkillPicker plugins={installed} selection={form.plugins} onChange={(next) => change({ plugins: next })} />
+              </>
+            ) : null}
+          </div>
+          {/* The examples step has no footer: picking an example or "start from scratch" moves on. */}
+          {step === 'start' ? null : (
+            <div className="ag-df">
+              {saveError ? (
+                <p role="alert" style={{ color: 'hsl(var(--dt))' }}>
+                  {saveError}
+                </p>
+              ) : justSaved ? (
+                <p role="status">{t('desktop.agents.saved')}</p>
+              ) : writing && step !== 'behavior' ? (
+                // On the other steps nothing else tells why saving is off.
+                <p>{t('desktop.agents.improving')}</p>
+              ) : null}
+              {creating ? (
+                <>
+                  <button type="button" className="ag-btn q" onClick={() => goTo(steps[index - 1], false)}>
+                    <ArrowLeft aria-hidden />
+                    {t('desktop.agents.back')}
+                  </button>
+                  <span className="sp" />
+                  {last ? (
+                    <button type="button" className="ag-btn pri" onClick={save} disabled={saving || writing}>
+                      {saving ? t('desktop.agents.saving') : t('desktop.agents.create')}
+                    </button>
+                  ) : (
+                    <button type="button" className="ag-btn pri" onClick={() => goTo(steps[index + 1])}>
+                      {t('desktop.agents.next')}
+                    </button>
+                  )}
+                </>
+              ) : (
+                // Nothing to save until the next change: the button stays off right after a save.
+                <button type="button" className="ag-btn pri" onClick={save} disabled={saving || writing || !dirty}>
+                  {saving ? t('desktop.agents.saving') : t('desktop.agents.save')}
+                </button>
               )}
-            >
-              {id === 'instructions' ? t('myProfilesPage.tab_instructions') : t('myProfilesPage.tab_skills')}
-            </button>
-          ))}
+            </div>
+          )}
         </div>
-        {tab === 'skills' ? (
-          <div role="tabpanel">
-            {pluginsError ? (
-              <p role="alert" className="text-xs text-destructive">
-                {pluginsError}
-              </p>
-            ) : installed === null ? (
-              <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                {t('desktop.plugins.loading')}
-              </p>
-            ) : (
-              <SkillPicker plugins={installed} selection={form.plugins} onChange={(next) => change({ plugins: next })} />
-            )}
-          </div>
-        ) : null}
-        <div className={cn('space-y-1.5', tab !== 'instructions' && 'hidden')}>
-          <label className="block space-y-1.5">
-            <span className={labelCls}>{t('myProfilesPage.tab_instructions')}</span>
-            {/* No maxLength: it would silently cut a long pasted prompt. The counter and Save explain the limit. */}
-            <textarea
-              className={cn(fieldCls, 'min-h-[18rem] resize-y font-mono text-xs leading-relaxed', tooLong && 'border-destructive/60')}
-              value={form.instructions}
-              aria-invalid={tooLong}
-              placeholder={t('myProfilesPage.instructions_placeholder')}
-              onChange={(e) => change({ instructions: e.target.value })}
-            />
-          </label>
-          <div className="flex items-start justify-between gap-4 text-xs text-muted-foreground">
-            <p>{t('desktop.agents.instructionsHint')}</p>
-            <p className={cn('shrink-0 tabular-nums', tooLong && 'text-destructive')}>
-              {form.instructions.length.toLocaleString()} / {AGENT_LIMITS.instructions.toLocaleString()}
-            </p>
-          </div>
-        </div>
-      </div>
-    </ModalShell>
+      </form>
+    </dialog>
   )
 }

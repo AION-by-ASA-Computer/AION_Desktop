@@ -146,6 +146,13 @@ export interface AgentProfileInput {
    * (only the built-in `aion` plugin on) for an agent that never chose.
    */
   plugins?: AgentPluginSelection
+  /**
+   * Colour id from `AGENT_COLORS`. Omitted = "keep what is stored" on save; an agent that never chose has
+   * none and the UI shows a stable default. Presentation only: it never reaches the model.
+   */
+  color?: string
+  /** Symbol id from `AGENT_SYMBOLS`; same rules as `color`. */
+  symbol?: string
 }
 
 /** What one agent decided about one plugin. */

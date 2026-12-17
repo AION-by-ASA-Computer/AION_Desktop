@@ -9,6 +9,9 @@
 //! `switch_session`. It can be restarted (after a crash, or when a provider key changes). One process per
 //! conversation, idle shutdown and Windows Job Objects come later (architecture doc, "Ciclo di
 //! vita di pi"). Protocol reference: `pi/bin/pi/docs/rpc.md`.
+//!
+//! The one exception is `agent_writer.rs`, which runs a short-lived pi of its own next to this one; it
+//! shares the binary lookup, the environment ([`pi_environment`]) and the keys ([`provider_env`]).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -204,13 +207,7 @@ impl PiProcess {
     let data_dir =
       app.path().app_data_dir().map_err(|e| format!("cannot resolve the app data folder: {e}"))?;
 
-    // Provider keys come from the OS keychain and reach pi only as environment variables.
-    let mut provider_env = secrets::load_env(&secrets::Keychain);
-    // While a local model is ready, pi's llama.cpp provider is pointed at it (endpoint and
-    // session key come from memory, never from a file).
-    if let Some(models) = app.try_state::<crate::models::ModelsState>() {
-      provider_env.extend(models.runtime.pi_env());
-    }
+    let provider_env = provider_env(app);
     // The nonce of the private MCP channel is valid for this process only. Local MCP servers must
     // not inherit the provider keys pi holds, so the bridge also learns which variables to blank.
     let nonce = mcp_bridge::new_nonce();
@@ -313,12 +310,25 @@ fn write_record(stdin: &Mutex<Option<ChildStdin>>, command: &Value) -> Result<()
     .map_err(|e| format!("cannot write to pi (has it exited?): {e}"))
 }
 
+/// Environment variables that let pi reach the model providers.
+///
+/// Provider keys come from the OS keychain and reach pi only as environment variables. While a local
+/// model is ready, its session key is added too (it comes from memory, never from a file). Read at
+/// every spawn, so each process gets the keys saved at that moment.
+pub(crate) fn provider_env(app: &AppHandle) -> Vec<(String, String)> {
+  let mut env = secrets::load_env(&secrets::Keychain);
+  if let Some(models) = app.try_state::<crate::models::ModelsState>() {
+    env.extend(models.runtime.pi_env());
+  }
+  env
+}
+
 /// Finds the pi executable.
 ///
 /// `AION_PI_BIN` overrides everything (useful to try another pi build). In debug builds the
 /// default is the copy downloaded into `pi/bin/pi/` of the repository. Release builds will
 /// use the binary bundled with the app, which is not wired yet.
-fn resolve_binary() -> Result<PathBuf, String> {
+pub(crate) fn resolve_binary() -> Result<PathBuf, String> {
   if let Some(path) = std::env::var_os("AION_PI_BIN") {
     return Ok(PathBuf::from(path));
   }
@@ -362,7 +372,8 @@ fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 3]> {
   Ok([prompt, plugins, mcp])
 }
 
-/// Builds the command that starts pi in RPC mode, creating the folders and files it needs.
+/// Applies to `cmd` what every pi process of the app needs, whatever its mode: folders (created here),
+/// working folder, environment and piped streams.
 ///
 /// `data_dir` is the app data folder: pi's config, sessions and working folder all live
 /// under it, so pi never reads or writes the user's own `~/.pi`. The chat folders themselves
@@ -371,11 +382,11 @@ fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 3]> {
 /// inherited on purpose, so a provider key exported in the terminal reaches pi during
 /// development. `provider_env` holds the keys read from the OS keychain; they are applied last
 /// so a key saved in the app wins over one exported in the terminal.
-pub fn rpc_command(
-  bin: &Path,
+pub(crate) fn pi_environment(
+  cmd: &mut Command,
   data_dir: &Path,
   provider_env: &[(String, String)],
-) -> std::io::Result<Command> {
+) -> std::io::Result<()> {
   let agent_dir = layout::pi_dir(data_dir);
   // pi's own session directory is the STAGING folder `sessions/_pi/`, not `sessions/`: the files pi
   // creates by itself (the `fork` command) land there and `conv_set_session` moves them into the
@@ -385,12 +396,35 @@ pub fn rpc_command(
   for dir in [&agent_dir, &session_dir] {
     std::fs::create_dir_all(dir)?;
   }
+  cmd
+    // Startup cwd only: `switch_session` moves pi to `sessions/<chat>/workspace/` before a chat's
+    // first prompt. The staging folder is used so pi never starts in the folder the app was launched from.
+    .current_dir(&session_dir)
+    // Never contact pi.dev at startup (version checks, model catalog): see CLAUDE.md.
+    .env("PI_OFFLINE", "1")
+    .env("PI_CODING_AGENT_DIR", &agent_dir)
+    .env("PI_CODING_AGENT_SESSION_DIR", &session_dir)
+    .envs(provider_env.iter().map(|(k, v)| (k, v)))
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+  Ok(())
+}
+
+/// Builds the command that starts pi in RPC mode, creating the folders and files it needs.
+/// Folders, environment and the meaning of the parameters: see [`pi_environment`].
+pub fn rpc_command(
+  bin: &Path,
+  data_dir: &Path,
+  provider_env: &[(String, String)],
+) -> std::io::Result<Command> {
   let [prompt_extension, plugins_extension, mcp_extension] = install_extensions(data_dir)?;
 
   let mut cmd = Command::new(bin);
+  pi_environment(&mut cmd, data_dir, provider_env)?;
   cmd
     // No `--no-session`: pi persists the chat contexts as JSONL files. The shell decides where the
-    // main ones live (`session.rs`, `switch_session`); `session_dir` (staging) only receives the
+    // main ones live (`session.rs`, `switch_session`); the staging folder only receives the
     // files pi creates itself. It creates no file at startup (spike T0), only once a conversation
     // is switched to or prompted.
     .args(["--mode", "rpc", "--tools", PI_TOOLS])
@@ -411,18 +445,7 @@ pub fn rpc_command(
     // tokens in the keychain. The channel nonce is added by `PiProcess::start`.
     .arg("--no-mcp")
     .arg("--extension")
-    .arg(mcp_extension)
-    // Startup cwd only: `switch_session` moves pi to `sessions/<chat>/workspace/` before a chat's
-    // first prompt. The staging folder is used so pi never starts in the folder the app was launched from.
-    .current_dir(&session_dir)
-    // Never contact pi.dev at startup (version checks, model catalog): see CLAUDE.md.
-    .env("PI_OFFLINE", "1")
-    .env("PI_CODING_AGENT_DIR", &agent_dir)
-    .env("PI_CODING_AGENT_SESSION_DIR", &session_dir)
-    .envs(provider_env.iter().map(|(k, v)| (k, v)))
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    .arg(mcp_extension);
   Ok(cmd)
 }
 
@@ -554,8 +577,9 @@ pub fn pi_restart(state: tauri::State<'_, PiState>) -> Result<(), String> {
   state.restart()
 }
 
+// Visible to the crate: the tests of `agent_writer.rs` reuse the fake model server.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
   use super::*;
   use std::sync::mpsc;
 
@@ -656,7 +680,7 @@ mod tests {
 
   /// Minimal OpenAI-compatible server for the test below: answers "ok" to every request and sends the
   /// request bodies to `seen`, so the test can look at what the model would receive.
-  fn fake_model_server(seen: mpsc::Sender<String>) -> u16 {
+  pub(crate) fn fake_model_server(seen: mpsc::Sender<String>) -> u16 {
     scripted_model_server(seen, Arc::new(Mutex::new(std::collections::VecDeque::new())))
   }
 
@@ -1040,6 +1064,7 @@ mod tests {
         description: String::new(),
         instructions: String::new(),
         plugins: Some(plugins.unwrap_or_default()),
+        ..Default::default()
       };
       crate::profiles::create(&data, input, "2026-01-01T00:00:00Z").unwrap().slug
     };

@@ -1,6 +1,7 @@
 /** Tests of the plugin selection helpers: the defaults of an agent that never chose, and the switches. */
 import { describe, expect, it } from 'vitest'
-import { allowedToolsOf, isPluginOn, isServerOn, isSkillOn, revokeTool, setPluginOn, setServerOn, setSkillOn } from './skill-selection'
+import type { PluginInfo } from '@/domain/entities'
+import { activeCapabilityTotal, allowedToolsOf, capabilityCount, isCapabilityOn, setAllCapabilities, setCapabilityOn, isPluginOn, isServerOn, isSkillOn, revokeTool, setPluginOn, setServerOn, setSkillOn } from './skill-selection'
 
 describe('plugin selection', () => {
   /** Scenario: an agent created before plugins existed uses only the built-in plugin, with all its skills. */
@@ -85,5 +86,33 @@ describe('MCP servers and allowed tools in the selection', () => {
     setServerOn(chosen, 'x', 'srv', true)
     revokeTool(chosen, 'x', 'srv/wipe')
     expect(chosen).toEqual(before)
+  })
+})
+
+/** Minimal plugin with one supported and one unsupported MCP server, for the capability helpers. */
+const acme = { id: 'acme', skills: [{ name: 'a' }, { name: 'b' }], mcpServers: [{ name: 'srv', unsupported: false }, { name: 'old', unsupported: true }] } as unknown as PluginInfo
+
+describe('capability helpers', () => {
+  /** Scenario: touching one tile of a plugin that is off lights up only that tile. */
+  it('switches on a single capability of an off plugin', () => {
+    const sel = setCapabilityOn(undefined, acme, 'skill', 'a', true)
+    expect(isCapabilityOn(sel, 'acme', 'skill', 'a')).toBe(true)
+    expect(isCapabilityOn(sel, 'acme', 'skill', 'b')).toBe(false)
+    expect(isCapabilityOn(sel, 'acme', 'server', 'srv')).toBe(false)
+    expect(capabilityCount(sel, acme)).toEqual({ on: 1, total: 3 })
+  })
+
+  /** Scenario: "all on" / "all off" for a plugin; unsupported servers are never offered nor counted. */
+  it('switches a whole plugin on and off', () => {
+    const all = setAllCapabilities(undefined, acme, true)
+    expect(capabilityCount(all, acme)).toEqual({ on: 3, total: 3 })
+    expect(capabilityCount(setAllCapabilities(all, acme, false), acme).on).toBe(0)
+  })
+
+  /** Scenario: the poster total adds every plugin; damaged plugins count for nothing. */
+  it('totals the active capabilities, ignoring damaged plugins', () => {
+    const sel = setAllCapabilities(undefined, acme, true)
+    const bad = { ...acme, id: 'bad', error: 'x' } as PluginInfo
+    expect(activeCapabilityTotal(sel, [acme, bad])).toBe(3)
   })
 })
