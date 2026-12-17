@@ -132,7 +132,9 @@ mod tests {
     let d = Tmp::new("perm-pick");
     let p = paths::tests::fixture(&d);
     write(&d.0, "home/Projects/site/.env", "");
-    let site = p.home.join("Projects/site");
+    // One component at a time: `join("Projects/site")` would keep a `/` on Windows, while
+    // `folder_grant` returns the path with native separators.
+    let site = p.home.join("Projects").join("site");
     let path = site.to_str().unwrap().to_string();
     assert_eq!(folder_grant(&p, &site).unwrap(), GrantKind::Folder { path });
     assert_eq!(folder_grant(&p, &site.join("index.html")).unwrap_err().code, "invalid_input");

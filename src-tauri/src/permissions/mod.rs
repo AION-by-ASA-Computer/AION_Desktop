@@ -444,13 +444,19 @@ pub(crate) mod tests {
     }
   }
 
+  /// `~/Projects/site` of the fixture, joined one component at a time. Joining `"Projects/site"`
+  /// would keep the `/` on Windows (`...\home\Projects/site`), while the rules return paths with
+  /// native separators, so expected values built that way would never match there.
+  fn site_dir(ctx: &Context) -> std::path::PathBuf {
+    ctx.places.home.join("Projects").join("site")
+  }
+
   /// Scenario: every row of the behaviour table in `docs/architettura.md`, in the three modes.
   #[test]
   fn behaviour_table() {
     let d = Tmp::new("perm-table");
     let ctx = context(&d);
-    let site = ctx.places.home.join("Projects/site");
-    let outside = site.join("index.html").display().to_string();
+    let outside = site_dir(&ctx).join("index.html").display().to_string();
     let file = |p: &str| json!({ "path": p });
     let cmd = |c: &str| request("bash", json!({ "command": c }));
     let mcp = |t: &str| request(t, json!({ "q": 1 }));
@@ -496,7 +502,7 @@ pub(crate) mod tests {
     let d = Tmp::new("perm-grants");
     let ctx = context(&d);
     write(&d.0, "home/Projects/site-2/x", "");
-    let site = ctx.places.home.join("Projects/site").display().to_string();
+    let site = site_dir(&ctx).display().to_string();
     let at = |tool: &str, p: &str| request(tool, json!({ "path": p }));
     let folder = |access| GrantKind::Path { path: site.clone(), directory: true, access };
 
@@ -511,7 +517,7 @@ pub(crate) mod tests {
     assert!(passes(&ctx, &write, &at("read", "~/Projects/site/index.html")));
 
     let file = GrantKind::Path {
-      path: format!("{site}/index.html"),
+      path: site_dir(&ctx).join("index.html").display().to_string(),
       directory: false,
       access: Access::Write,
     };
@@ -540,8 +546,7 @@ pub(crate) mod tests {
     let ctx = context(&d);
     write(&d.0, "home/Projects/site-2/x", "");
     write(&d.0, "home/Projects/site/.env", "K=1");
-    let site = ctx.places.home.join("Projects/site").display().to_string();
-    let attached = [GrantKind::Folder { path: site }];
+    let attached = [GrantKind::Folder { path: site_dir(&ctx).display().to_string() }];
     let at = |tool: &str, p: &str| request(tool, json!({ "path": p }));
     let cmd = |c: &str| request("bash", json!({ "command": c }));
     // Request, then: passes in Ask, Auto, Full.
@@ -577,6 +582,10 @@ pub(crate) mod tests {
     let p = perms(Mode::Auto, &[everything]);
     let cmd = |c: &str| request("bash", json!({ "command": c }));
     let at = |tool: &str, p: &str| request(tool, json!({ "path": p }));
+    // `git show` also checks its whole `HEAD:.env` argument as a path. On Windows a name with `:`
+    // addresses a hidden stream of a file, so that path is reported as not verifiable first
+    // (`paths::odd_windows_name`): the command still asks, only the reason shown differs.
+    let git_show_warning = if cfg!(windows) { "unverifiable" } else { "env_file" };
     for (req, warning) in [
       (at("read", "~/.ssh/id_ed25519"), "secrets"),
       (at("read", "~/appdata/index.db"), "app_data"),
@@ -589,7 +598,7 @@ pub(crate) mod tests {
       (cmd("cat .env"), "env_file"),
       (cmd("cat .e*"), "env_file"),
       (cmd("grep -r K ."), "env_file"),
-      (cmd("git show HEAD:.env"), "env_file"),
+      (cmd("git show HEAD:.env"), git_show_warning),
       (cmd("cp .env x"), "env_file"),
     ] {
       let asked = ask(&ctx, &p, &req);
@@ -610,8 +619,7 @@ pub(crate) mod tests {
     let d = Tmp::new("perm-ask");
     let ctx = context(&d);
     let p = perms(Mode::Ask, &[]);
-    let home = &ctx.places.home;
-    let site = home.join("Projects/site").display().to_string();
+    let site = site_dir(&ctx).display().to_string();
 
     let file = ask(&ctx, &p, &request("read", json!({ "path": "~/Projects/site/index.html" })));
     assert_eq!(
