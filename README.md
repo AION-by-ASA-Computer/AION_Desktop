@@ -1,9 +1,13 @@
 # AION Agents Desktop
 
-App desktop privata (Windows, poi macOS e Linux) che fa girare un assistente AION in locale, senza server.
+App desktop (Windows, macOS e Linux) che fa girare un assistente AION in locale, senza server.
 Shell **Tauri 2** in Rust, **pi** come unico backend (`pi --mode rpc`) e UI **React + Vite** costruita con i componenti di chat-ui di AION_Agents.
 
 Architettura completa: [docs/architettura.md](docs/architettura.md).
+
+Il repository è **pubblico**. Gli installer e gli aggiornamenti si pubblicano nelle sue
+[GitHub Releases](https://github.com/AION-by-ASA-Computer/AION_Desktop/releases); come si pubblica una versione e
+come si installa una build non ancora firmata: [docs/rilascio.md](docs/rilascio.md).
 
 ## Struttura
 
@@ -16,7 +20,7 @@ src-tauri/           shell Rust
 build/               packaging e firma
 patches/             patch di ultima risorsa
 docs/                documentazione del progetto
-.github/workflows/   CI privata
+.github/workflows/   CI e rilascio (GitHub Actions)
 ```
 
 ## Prerequisiti

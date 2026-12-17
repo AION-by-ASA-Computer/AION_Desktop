@@ -15,7 +15,8 @@ Checks (each maps to a rule in CLAUDE.md):
      must set PI_OFFLINE.
   4. No secrets tracked: .env*, keys, certificates and pi's auth.json.
   5. No forbidden dependencies (AGPL / proprietary) in manifests or lockfiles,
-     and no proprietary skills directory.
+     and no proprietary skills directory. (pymupdf/pymupdf4llm are allowed only for the
+     PDF extractor, see check 6; pymupdf_layout never.)
   6. The PDF extractor stays on its pinned pymupdf4llm/pymupdf versions (the
      same in extract.rs and extract_pdf.py), never references pymupdf_layout,
      and build/uv-version.json pins uv with a sha256 for all six platforms.
@@ -50,6 +51,14 @@ CODE_DIRS = ("src-tauri/src", "ui/src", "pi/extensions", "build", "scripts", ".g
 
 # Packages banned by the licensing constraint (AGPL or commercial). Matched as
 # whole dependency names in manifests/lockfiles, case-insensitive.
+# pymupdf and pymupdf4llm are on the list on purpose even though CLAUDE.md allows them for ONE
+# use: the PDF-upload extractor (python/aion_extract/, src-tauri/src/extract.rs), which fetches
+# them with `uv run --with <pkg>==<version>` at first use. That use never appears in a manifest or
+# lockfile, so listing them here still blocks every other way of depending on them (a
+# pyproject.toml, package.json, Cargo.toml...), while check_pdf_extractor_pins() below enforces
+# the exact versions of the one allowed use. pymupdf_layout is forbidden everywhere, no exception.
+# Open licence decision (AGPL vs. a public repo without LICENSE): docs/architettura.md,
+# "Decisione aperta: licenza del progetto e pymupdf".
 FORBIDDEN_PACKAGES = ("pymupdf", "pymupdf4llm", "pymupdf-layout", "poppler", "unsloth")
 
 MANIFEST_NAMES = (

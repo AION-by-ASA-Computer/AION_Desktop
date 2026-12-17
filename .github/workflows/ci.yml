@@ -1,4 +1,4 @@
-# Main CI pipeline for AION Desktop (private repository).
+# Main CI pipeline for AION Desktop (public repository).
 #
 # Runs on every PR and on every push to the default branch. The job `name:` values
 # below are the REQUIRED status checks of the branch ruleset: renaming a job here
@@ -46,7 +46,7 @@ jobs:
         uses: pnpm/action-setup@b0f76dfb45f55f8421693e4803ac7bb65143bd34 # v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v6
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -195,8 +195,8 @@ jobs:
         with:
           submodules: false
 
-      # Closed-source product: only licenses listed in src-tauri/deny.toml are
-      # allowed (no AGPL/GPL). Advisories are covered by the security job.
+      # Shipped Rust code must stay compatible with a closed-source product: only licenses listed
+      # in src-tauri/deny.toml are allowed (no AGPL/GPL), even though the repository itself is public. Advisories are covered by the security job.
       - name: Check Rust dependency licenses (cargo-deny)
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:

@@ -2,6 +2,10 @@
 
 Packaging scripts: sidecar download (pi, uv), installers (NSIS/dmg/AppImage/deb) and code signing.
 
+How to publish a version, install an unsigned build, what is still unverified and how to turn signing on
+(Italian, like the other project docs): [`docs/rilascio.md`](../docs/rilascio.md). This file holds the technical
+reasons behind each setting. The repository is public; installers and updates are served from its GitHub Releases.
+
 ## Sidecars (`fetch-sidecars.mjs`)
 
 A release bundle carries its own copy of two official binaries:
@@ -37,7 +41,7 @@ JSON cannot carry comments, so the reasons for each choice are written here.
 | `windows.nsis.languages` | Italian, English | The two supported UI languages; the installer shows a language selector. |
 | `windows.webviewInstallMode` | `embedBootstrapper` | The small WebView2 bootstrapper is embedded, so a machine without WebView2 still installs offline-first, without a separate download page. |
 | `macOS.minimumSystemVersion` | `13.0` | Read from the shipped binaries (`otool -l`, `minos`): pi (Bun) requires macOS 13.0 on both architectures, uv 11.0, the app's own binary 13.0. An older floor would install and then fail at launch. |
-| `macOS.signingIdentity` | `-` | Ad-hoc signature: Apple Silicon refuses to run completely unsigned code. Replaced by a real identity at signing time (see `release.yml`, "Passo 7" of the installer plan). |
+| `macOS.signingIdentity` | `-` | Ad-hoc signature: Apple Silicon refuses to run completely unsigned code. Replaced by a real identity at signing time (see `release.yml` and the signing section of `docs/rilascio.md`). |
 | `resources` | `pi/`, `uv/`, `THIRD_PARTY_NOTICES.txt` | The sidecars and the license notices that must travel with the product. |
 
 `src-tauri/entitlements.plist` is **not** referenced by the Tauri config: macOS entitlements apply

@@ -147,7 +147,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # The UI no longer compiles anything from vendor/aion-agent (components were copied into
-          # ui/src), so the private-to-public submodule is not needed to build an installer.
+          # ui/src), so the vendor/aion-agent submodule is not needed to build an installer.
           submodules: false
           persist-credentials: false
 

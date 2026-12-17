@@ -24,6 +24,10 @@ Le versioni stanno in tre punti che devono restare uguali: `extract.rs` (argomen
 `extract_pdf.py` (`PINNED`, protegge il ripiego su Python di sistema, uscita 5 se non corrispondono)
 e questo file. `scripts/check_project_constraints.py` lo controlla in CI e vieta `pymupdf_layout`.
 
+I due pacchetti non stanno in nessun manifest e **non sono inclusi nell'installer**: li scarica uv al primo PDF.
+La licenza (AGPL-3.0, repository pubblico senza `LICENSE`) è una decisione aperta, con pypdfium2/pdfminer.six come
+alternativa: vedi [docs/architettura.md](../../docs/architettura.md#decisione-aperta-licenza-del-progetto-e-pymupdf).
+
 ### Quale uv viene usato
 
 In ordine: l'uv incluso nell'app (`<risorse>/uv/`, scaricato da `build/fetch-sidecars.mjs`),
