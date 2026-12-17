@@ -13,7 +13,7 @@
  * as a {@link ShellCommandError} carrying the code and the shell message.
  */
 import { invoke } from '@tauri-apps/api/core'
-import type { AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, PluginInfo, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
+import type { McpActionResult, PluginConfigValue, AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, PluginInfo, SkillContent, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
 import type { TurnSegment } from '@/domain/sse/types'
 import type { ForkResult } from '@/data/conversations'
 import { FolderError, type FolderErrorCode } from '@/data/folders'
@@ -36,6 +36,21 @@ const PLUGIN_CODES: readonly string[] = [
   'plugin_not_found',
   'plugin_builtin',
   'plugin_invalid',
+  'skill_invalid',
+  'plugin_reserved_id',
+  'plugin_too_large',
+  'plugin_unsafe_path',
+  'plugin_unsafe_mcp',
+  'invalid_id',
+  'config_unknown_field',
+  'config_invalid',
+  'keychain',
+  'mcp_action_unknown',
+  'server_not_found',
+  'pi_unavailable',
+  'mcp_busy',
+  'mcp_timeout',
+  'mcp_failed',
 ]
 
 /** Shape of a command failure as serialized by the shell. */
@@ -59,7 +74,7 @@ function mapError(err: unknown): Error {
   const e = (typeof err === 'object' && err !== null ? err : {}) as ShellError
   if (e.code && FOLDER_CODES.includes(e.code)) return new FolderError(e.code as FolderErrorCode)
   if (e.code && PROFILE_CODES.includes(e.code)) return new ProfileError(e.code as ProfileErrorCode)
-  if (e.code && PLUGIN_CODES.includes(e.code)) return new PluginError(e.code as PluginErrorCode)
+  if (e.code && PLUGIN_CODES.includes(e.code)) return new PluginError(e.code as PluginErrorCode, e.message)
   if (err instanceof Error) return err
   return new ShellCommandError(e.code ?? 'unknown', e.message ?? (typeof err === 'string' ? err : 'shell command failed'))
 }
@@ -111,12 +126,21 @@ export const profileActivate = (conversationId: string) => call<void>('profile_a
 export const pluginList = () => call<PluginInfo[]>('plugin_list')
 /** Opens the native file dialog in the shell; the WebView never handles a path. Null when cancelled. */
 export const pluginImportInspect = () => call<ImportPreview | null>('plugin_import_inspect')
+export const pluginImportMcp = (name: string, config: string) => call<ImportPreview>('plugin_import_mcp', { name, config })
 export const pluginImportInstall = (stagingId: string, agents: string[]) => call<void>('plugin_import_install', { stagingId, agents })
 export const pluginImportDiscard = (stagingId: string) => call<void>('plugin_import_discard', { stagingId })
 export const pluginUninstall = (id: string) => call<void>('plugin_uninstall', { id })
+// Read-only, any plugin. Tauri maps `pluginId` to the Rust parameter `plugin_id`.
+export const pluginConfigGet = (id: string) => call<Record<string, PluginConfigValue>>('plugin_config_get', { id })
+export const pluginConfigSet = (id: string, values: Record<string, string | null>) => call<void>('plugin_config_set', { id, values })
+export const mcpAction = (action: string, plugin: string, server: string) => call<McpActionResult>('mcp_action', { action, plugin, server })
+export const mcpCancel = () => call<void>('mcp_cancel')
+export const pluginSkillGet = (pluginId: string, name: string) => call<SkillContent>('plugin_skill_get', { pluginId, name })
 export const skillGet = (name: string) => call<SkillInput>('skill_get', { name })
-export const skillCreate = (input: SkillInput) => call<void>('skill_create', { ...input })
-export const skillUpdate = (name: string, input: SkillInput) => call<void>('skill_update', { ...input, name })
+// The Rust commands take the whole skill as ONE parameter called `input`, so the fields must be nested.
+export const skillCreate = (input: SkillInput) => call<void>('skill_create', { input })
+/** The skill to save is found by `input.name`; `name` wins over the form because a skill is never renamed. */
+export const skillUpdate = (name: string, input: SkillInput) => call<void>('skill_update', { input: { ...input, name } })
 export const skillDelete = (name: string) => call<void>('skill_delete', { name })
 
 // --- files -------------------------------------------------------------------------------------

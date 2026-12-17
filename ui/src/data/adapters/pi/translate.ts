@@ -8,6 +8,7 @@
  * gets chunks, side-effect replies and a "turn settled" flag back, which keeps it unit-testable
  * with recorded fixtures. Used by `chat.ts` (the `chat` port on pi).
  */
+import { t } from '@/i18n/i18n-store'
 import type { ChatChunk } from '@/domain/sse/types'
 import type { PiCommand, PiRecord } from './client'
 
@@ -44,6 +45,19 @@ const CHOICE_SEPARATOR = ':'
 
 /** Option labels that mean "refuse"; chat-ui decides granted/denied from a `DENY` value prefix. */
 const DENY_LABEL = /^(deny|block|no|reject|refuse|cancel|don't|do not|nega|blocca|rifiuta)/i
+
+/**
+ * Question the `aion-mcp` extension asks before an MCP tool that is not declared read-only runs
+ * (`pi/extensions/aion-mcp.ts`): title `Run <tool> on <server>?` then the arguments as JSON, with exactly
+ * these three options. The option strings are also the values pi gets back, so they never change here: only
+ * the labels the user reads are translated.
+ */
+const MCP_ASK_TITLE = /^Run (\S+) on (\S+)\?\n([\s\S]*)$/
+const MCP_ASK_OPTIONS: Record<string, string> = {
+  'Allow once': 'desktop.mcp.allowOnce',
+  'Always allow for this agent': 'desktop.mcp.allowAlways',
+  Deny: 'desktop.mcp.deny',
+}
 
 /** Content block of a pi message (only the parts we read). */
 type Block = { type?: string; text?: string; thinking?: string }
@@ -298,6 +312,29 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
   const id = String(record.id ?? '')
   const method = String(record.method ?? '')
   const title = typeof record.title === 'string' ? record.title : undefined
+
+  // The MCP tool question becomes a card naming the server and the tool, with the arguments shown as code.
+  const mcp = method === 'select' && title ? MCP_ASK_TITLE.exec(title) : null
+  const rawOptions = Array.isArray(record.options) ? (record.options as unknown[]).map(String) : []
+  const isMcpAsk = mcp !== null && rawOptions.length === 3 && rawOptions.every((o) => o in MCP_ASK_OPTIONS)
+
+  if (isMcpAsk && mcp) {
+    openCards.add(id)
+    const args = mcp[3].trim()
+    out.chunks.push({
+      type: 'tool_event',
+      event: {
+        type: 'mcp_elicitation',
+        id,
+        // Pi's name for the server is `plugin_<plugin>_<server>`: the prefix says nothing to the user.
+        server: mcp[2].replace(/^plugin_/, ''),
+        tool_name: mcp[1],
+        message: args && args !== '{}' ? '````json\n' + args + '\n````' : undefined,
+        options: rawOptions.map((opt) => ({ value: encodeChoice('select', !DENY_LABEL.test(opt), opt), label: t(MCP_ASK_OPTIONS[opt]) })),
+      },
+    })
+    return
+  }
 
   if (method === 'confirm' || method === 'select') {
     const options =

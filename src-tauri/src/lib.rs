@@ -5,12 +5,15 @@
 //! [`models`]); as the project grows also the chat index, automations, login and Python environment.
 //! See `docs/architettura.md`, section "Shell Tauri".
 
+mod exec_path;
 mod extract;
 mod files;
 mod layout;
+mod mcp_bridge;
 mod models;
 mod pi;
 mod plugins;
+mod plugins_builtin;
 mod profiles;
 mod secrets;
 mod session;
@@ -54,8 +57,9 @@ pub fn run() {
         files::remove_legacy_layout(&data_dir);
       }
 
-      // Imports the user never confirmed last time (app closed on the preview) are dropped.
-      plugins::cleanup_at_startup(&data_dir);
+      // Imports the user never confirmed last time (app closed on the preview) are dropped, and the
+      // bundled `aion` plugin is refreshed to this version of the app.
+      plugins::prepare_at_startup(&data_dir);
 
       // Drop chat folders whose chat was never created (uploads in an unsent chat) after 24 h.
       files::cleanup_at_startup(&data_dir, &app.state::<store::IndexState>());
@@ -132,10 +136,16 @@ pub fn run() {
       plugins::plugin_list,
       plugins::plugin_get,
       plugins::plugin_import_inspect,
+      plugins::plugin_import_mcp,
       plugins::plugin_import_install,
       plugins::plugin_import_discard,
       plugins::plugin_uninstall,
+      plugins::plugin_config_get,
+      plugins::plugin_config_set,
+      mcp_bridge::mcp_action,
+      mcp_bridge::mcp_cancel,
       plugins::skill_get,
+      plugins::plugin_skill_get,
       plugins::skill_create,
       plugins::skill_update,
       plugins::skill_delete,

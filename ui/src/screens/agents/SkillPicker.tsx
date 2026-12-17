@@ -4,7 +4,8 @@
  * Ported from AION_Agents chat-ui (`components/my-profiles/BlockPicker.tsx`, commit c860fcd, Apache-2.0):
  * the row-as-switch look, the search field and the "All / Attached" filter are the same. Differences: items
  * come in two levels (a switch for the whole plugin, then one per skill), the name of a skill is its
- * `name`, there are no "revoked" items (no admin rules on the desktop) and a damaged plugin is listed
+ * `name`, an MCP server is a row like a skill (its own switch, plus the tools allowed for good, which can be
+ * withdrawn here), there are no "revoked" items (no admin rules on the desktop) and a damaged plugin is listed
  * but locked. Controlled: the parent owns the selection and gets the next one in `onChange`.
  * Used by: `AgentEditorDialog` (Skills tab).
  */
@@ -14,7 +15,7 @@ import { PERSONAL_PLUGIN_ID } from '@/data/plugins'
 import type { AgentPluginSelection, PluginInfo } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
-import { isPluginOn, isSkillOn, pickablePlugins, setPluginOn, setSkillOn } from './skill-selection'
+import { allowedToolsOf, isPluginOn, isServerOn, isSkillOn, pickablePlugins, revokeTool, setPluginOn, setServerOn, setSkillOn } from './skill-selection'
 
 /** Visual switch (the whole row is the button). */
 function SwitchMark({ on, muted }: { on: boolean; muted?: boolean }) {
@@ -59,8 +60,12 @@ export function SkillPicker({
         const skills = plugin.skills.filter(
           (s) => (pluginMatches || has(s.name, q) || has(s.description, q)) && (!attachedOnly || isSkillOn(selection, plugin.id, s.name)),
         )
-        const visible = skills.length > 0 || (pluginMatches && !attachedOnly && plugin.skills.length === 0) || (pluginMatches && attachedOnly && isPluginOn(selection, plugin.id) && plugin.skills.length === 0)
-        return { plugin, skills, visible }
+        const servers = plugin.mcpServers.filter(
+          (s) => !s.unsupported && (pluginMatches || has(s.name, q)) && (!attachedOnly || isServerOn(selection, plugin.id, s.name)),
+        )
+        const empty = plugin.skills.length === 0 && plugin.mcpServers.length === 0
+        const visible = skills.length > 0 || servers.length > 0 || (pluginMatches && !attachedOnly && empty) || (pluginMatches && attachedOnly && isPluginOn(selection, plugin.id) && empty)
+        return { plugin, skills, servers, visible }
       })
       .filter((g) => g.visible)
   }, [plugins, query, attachedOnly, selection])
@@ -98,7 +103,7 @@ export function SkillPicker({
 
       {groups.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">{t('desktop.agents.skillsNone')}</p> : null}
 
-      {groups.map(({ plugin, skills }) => {
+      {groups.map(({ plugin, skills, servers }) => {
         const pluginOn = isPluginOn(selection, plugin.id)
         const locked = Boolean(plugin.error)
         return (
@@ -158,6 +163,56 @@ export function SkillPicker({
                   )
                 })}
               </ul>
+            ) : null}
+            {/* Server rows: same switch as a skill; a server this app cannot run is not offered. */}
+            {servers.length > 0 ? (
+              <ul className="divide-y divide-border/50 border-t border-border/50">
+                {servers.map((server) => {
+                  const on = isServerOn(selection, plugin.id, server.name)
+                  return (
+                    <li key={server.name}>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={on}
+                        disabled={locked}
+                        onClick={() => onChange(setServerOn(selection, plugin.id, server.name, !on))}
+                        className="focus-ring flex w-full min-w-0 items-center gap-3.5 py-3 pl-8 pr-4 text-left transition-colors hover:bg-secondary/50 disabled:cursor-not-allowed"
+                      >
+                        <SwitchMark on={on} muted={!pluginOn || locked} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-mono text-[13px] font-medium">
+                            {server.name} <span className="font-sans text-xs font-normal text-muted-foreground">· {t('desktop.agents.serverTag')}</span>
+                          </span>
+                          <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground" title={server.target}>
+                            {server.target}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : null}
+            {/* Tools allowed for good: listed so the user can take the permission back. */}
+            {allowedToolsOf(selection, plugin.id).length > 0 ? (
+              <div className="border-t border-border/50 px-4 py-2.5 pl-8">
+                <p className="text-xs font-medium text-muted-foreground">{t('desktop.plugins.agentAllowed')}</p>
+                <ul className="mt-1 space-y-1">
+                  {allowedToolsOf(selection, plugin.id).map((tool) => (
+                    <li key={tool} className="flex items-center gap-2">
+                      <code className="min-w-0 flex-1 truncate font-mono text-xs">{tool}</code>
+                      <button
+                        type="button"
+                        onClick={() => onChange(revokeTool(selection, plugin.id, tool))}
+                        className="focus-ring h-6 shrink-0 cursor-pointer rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        {t('desktop.plugins.agentAskAgain')}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ) : null}
           </section>
         )

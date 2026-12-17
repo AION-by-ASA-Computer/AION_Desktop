@@ -15,7 +15,7 @@
 //! - MCP values that run a command are refused (see `manifest.rs`).
 //!
 //! Warnings are stable codes the UI translates: `single_skill`, `replaces:<id or skill>`,
-//! `scripts`, `mcp_not_started`.
+//! `scripts`, `mcp_local`, `mcp_secrets_reset`.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -25,9 +25,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::manifest::{self, Loaded};
+use super::{config, mcp};
 use super::store::{self, Installed};
 use super::{AION_PLUGIN, Inspection, InstallResult, PERSONAL_PLUGIN, skill};
 use crate::layout;
+use crate::profiles;
+use crate::secrets::KeyStore;
 use crate::store::{Result, StoreError, is_safe_id};
 
 /// Most files an import may contain.
@@ -276,6 +279,12 @@ fn has_scripts(files: &[PathBuf]) -> bool {
   })
 }
 
+/// True when the plugin folder at `root` holds something that looks like a script. Best effort
+/// for the UI note: an unreadable folder counts as "no scripts" (the plugin load reports damage).
+pub fn folder_has_scripts(root: &Path) -> bool {
+  files_of(root).map(|files| has_scripts(&files)).unwrap_or(false)
+}
+
 /// Stages `source` and describes it. On any error the staging folder is removed.
 ///
 /// `source` is a folder, a `.zip` / `.skill` archive or a single `.md` skill. Errors:
@@ -292,6 +301,42 @@ pub fn inspect(data: &Path, source: &Path) -> Result<Inspection> {
       Err(e)
     }
   }
+}
+
+/// Stages a single MCP server typed (or pasted) by the user, as a plugin that holds only an
+/// `.mcp.json`.
+///
+/// Role: lets the UI add a server without the user writing a plugin folder. The server still goes
+/// through exactly the same path as any import (preview with the exact command or URL, warnings,
+/// agent choice, `install`), so "servers come only from plugins" stays true.
+///
+/// `name` becomes the plugin id (sanitized like a folder name). `config` is JSON in any of the
+/// shapes found in server docs: `{"mcpServers": {...}}`, a map of servers, or one server
+/// (`{"command": ...}` / `{"url": ...}`), which is then named after the plugin.
+/// Errors: `plugin_invalid` (bad JSON or name), plus those of [`inspect`].
+pub fn inspect_mcp(data: &Path, name: &str, config: &str) -> Result<Inspection> {
+  let id = sanitize_stem(name);
+  let value: serde_json::Value =
+    serde_json::from_str(config).map_err(|e| invalid(format!("the MCP config is not valid JSON: {e}")))?;
+  let obj = value.as_object().ok_or_else(|| invalid("the MCP config must be a JSON object"))?;
+  // A lone server has `command` or `url` at the top level; wrap it so the loader sees a map.
+  let wrapped = if obj.contains_key("mcpServers") {
+    value.clone()
+  } else if obj.contains_key("command") || obj.contains_key("url") {
+    serde_json::json!({ "mcpServers": { id.clone(): value } })
+  } else {
+    serde_json::json!({ "mcpServers": value })
+  };
+  // Write the file into a throwaway folder named after the id (the folder name is the plugin id
+  // for a manifest-less plugin) and import it like any other folder; the folder is removed after.
+  let tmp = layout::plugins_staging_dir(data, &format!("mcp-{}", uuid::Uuid::new_v4().simple()))?;
+  let src = tmp.join(&id);
+  fs::create_dir_all(&src)?;
+  let result = fs::write(src.join(".mcp.json"), wrapped.to_string())
+    .map_err(StoreError::from)
+    .and_then(|_| inspect(data, &src));
+  let _ = fs::remove_dir_all(&tmp);
+  result
 }
 
 fn stage(data: &Path, source: &Path, staging_id: &str, staging: &Path) -> Result<Inspection> {
@@ -326,8 +371,10 @@ fn stage(data: &Path, source: &Path, staging_id: &str, staging: &Path) -> Result
   if has_scripts(&files) {
     warnings.push("scripts".to_string());
   }
-  if !loaded.mcp_servers.is_empty() {
-    warnings.push("mcp_not_started".to_string());
+  // A local MCP server is a program that will run on this computer with the user's rights: the
+  // preview says so next to the exact command line (the UI shows `plugin.mcpServers`).
+  if loaded.mcp_servers.iter().any(|s| s.raw.get("command").is_some()) {
+    warnings.push("mcp_local".to_string());
   }
 
   let (kind, id, plugin) = if loaded.single_root_skill {
@@ -352,10 +399,18 @@ fn stage(data: &Path, source: &Path, staging_id: &str, staging: &Path) -> Result
         "invalid plugin name {id:?}: use lowercase letters, digits and hyphens"
       )));
     }
-    if layout::plugin_dir(data, &id)?.exists() {
+    let existing = layout::plugin_dir(data, &id)?;
+    if existing.exists() {
       warnings.push(format!("replaces:{id}"));
+      // Tell the user before they confirm that this update will delete what they saved.
+      let old = manifest::load(&existing).map(|l| l.mcp_servers).unwrap_or_default();
+      if mcp::servers_changed(&old, &loaded.mcp_servers) {
+        warnings.push("mcp_secrets_reset".to_string());
+      }
     }
-    (Kind::Plugin, id.clone(), store::info_from(&id, &loaded, ""))
+    let mut plugin = store::info_from(&id, &loaded, "");
+    plugin.has_scripts = warnings.iter().any(|w| w == "scripts");
+    (Kind::Plugin, id.clone(), plugin)
   };
 
   let rel_root =
@@ -375,11 +430,20 @@ fn open_staging(data: &Path, staging_id: &str) -> Result<(PathBuf, StagingMeta)>
 }
 
 /// Installs a staged import. `agents` are the agents the user chose; they are only validated and
-/// echoed back, because writing `agent.json` belongs to `profiles.rs` (see [`InstallResult`]).
+/// echoed back: `plugin_import_install` enables them through `profiles.rs`, owner of `agent.json`.
 ///
-/// An existing plugin (or personal skill) with the same id is replaced. Errors: `plugin_not_found`
-/// (unknown or expired staging id), `invalid_id`.
-pub fn install(data: &Path, staging_id: &str, agents: Vec<String>) -> Result<InstallResult> {
+/// An existing plugin (or personal skill) with the same id is replaced. When the replacement changes
+/// what one of the plugin's MCP servers runs or calls, what the user saved for it goes: entered
+/// secrets (`secrets`), OAuth tokens (`oauth`) and the agents' "always allow" choices, because
+/// they were granted to the old target. Errors: `plugin_not_found` (unknown or expired staging id),
+/// `invalid_id`, `keychain`.
+pub fn install(
+  data: &Path,
+  staging_id: &str,
+  agents: Vec<String>,
+  secrets: &dyn KeyStore,
+  oauth: &dyn KeyStore,
+) -> Result<InstallResult> {
   if let Some(bad) = agents.iter().find(|a| !is_safe_id(a)) {
     return Err(StoreError::new("invalid_id", format!("invalid agent {bad:?}")));
   }
@@ -390,6 +454,13 @@ pub fn install(data: &Path, staging_id: &str, agents: Vec<String>) -> Result<Ins
     Kind::Plugin => {
       let dest = layout::plugin_dir(data, &meta.id)?;
       if dest.exists() {
+        let old = manifest::load(&dest).map(|l| l.mcp_servers).unwrap_or_default();
+        let new = manifest::load(&root)?.mcp_servers;
+        if mcp::servers_changed(&old, &new) {
+          store::forget_oauth(oauth, &meta.id, &old)?;
+          config::clear_secrets(data, secrets, &meta.id)?;
+          profiles::revoke_allowed_tools(data, &meta.id)?;
+        }
         fs::remove_dir_all(&dest)?;
       }
       fs::create_dir_all(layout::plugins_root(data))?;
@@ -439,6 +510,7 @@ pub fn cleanup_staging(data: &Path) {
 
 #[cfg(test)]
 mod tests {
+  use super::super::config::tests::Fake;
   use super::manifest::tests::{Tmp, skill_md, write};
   use super::*;
 
@@ -479,14 +551,14 @@ mod tests {
     assert!(found.warnings.contains(&"scripts".to_string()));
     // Nothing is installed before the confirmation.
     assert!(!data.0.join("plugins/acme").exists());
-    let done = install(&data.0, &found.staging_id, vec!["sales-1".into()]).unwrap();
+    let done = install(&data.0, &found.staging_id, vec!["sales-1".into()], &Fake::default(), &Fake::default()).unwrap();
     assert_eq!(done.agents, ["sales-1"]);
     assert!(data.0.join("plugins/acme/skills/s/SKILL.md").is_file());
     assert_eq!(staged(&data.0), 0);
     let reg = store::read_registry(&data.0);
     assert_eq!(reg.plugins["acme"].version, "1.0.0");
     assert_eq!(reg.plugins["acme"].sha256.len(), 64);
-    store::uninstall(&data.0, "acme").unwrap();
+    store::uninstall(&data.0, &Fake::default(), &Fake::default(), "acme").unwrap();
     assert!(!data.0.join("plugins/acme").exists());
   }
 
@@ -508,7 +580,7 @@ mod tests {
     );
     let found = inspect(&data.0, &zip).unwrap();
     assert_eq!(found.plugin.id, "wrapped");
-    install(&data.0, &found.staging_id, vec![]).unwrap();
+    install(&data.0, &found.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap();
     #[cfg(unix)]
     {
       use std::os::unix::fs::PermissionsExt;
@@ -621,16 +693,35 @@ mod tests {
     assert_eq!(staged(&data.0), 0);
   }
 
-  /// Scenario: MCP servers are listed with a warning but not started or installed as anything else.
+  /// Scenario: a pasted server (single remote, single local, or `mcpServers` wrapper) is staged as
+  /// a plugin named after the typed name; bad JSON is refused.
   #[test]
-  fn mcp_servers_are_reported_not_started() {
+  fn typed_mcp_server_is_staged_as_a_plugin() {
+    let data = Tmp::new("data");
+    let remote = inspect_mcp(&data.0, "My Docs", r#"{"url":"https://a/mcp"}"#).unwrap();
+    assert_eq!(remote.plugin.id, "my-docs");
+    assert_eq!(remote.plugin.mcp_servers[0].target, "https://a/mcp");
+    assert!(!remote.warnings.contains(&"mcp_local".to_string()));
+    let local = inspect_mcp(&data.0, "files", r#"{"mcpServers":{"f":{"command":"npx","args":["-y","p"]}}}"#).unwrap();
+    assert!(local.warnings.contains(&"mcp_local".to_string()));
+    assert_eq!(inspect_mcp(&data.0, "x", "nope").unwrap_err().code, "plugin_invalid");
+  }
+
+  /// Scenario: the preview lists each MCP server with the exact command it runs and warns that a
+  /// local one runs a program; a remote-only plugin gets no such warning.
+  #[test]
+  fn mcp_servers_are_previewed_with_their_command() {
     let data = Tmp::new("data");
     let src = Tmp::new("src");
     plugin_files(&src.0, "acme");
-    write(&src.0, ".mcp.json", r#"{"mcpServers":{"files":{"command":"npx"}}}"#);
+    write(&src.0, ".mcp.json", r#"{"mcpServers":{"files":{"command":"npx","args":["-y","pkg"]}}}"#);
     let found = inspect(&data.0, &src.0).unwrap();
-    assert_eq!(found.plugin.mcp_servers, ["files"]);
-    assert!(found.warnings.contains(&"mcp_not_started".to_string()));
+    assert_eq!(found.plugin.mcp_servers[0].name, "files");
+    assert_eq!(found.plugin.mcp_servers[0].target, "npx -y pkg");
+    assert!(found.warnings.contains(&"mcp_local".to_string()));
+    write(&src.0, ".mcp.json", r#"{"mcpServers":{"web":{"url":"https://a/mcp"}}}"#);
+    let remote = inspect(&data.0, &src.0).unwrap();
+    assert!(!remote.warnings.contains(&"mcp_local".to_string()));
   }
 
   /// Scenario: importing a plugin with an existing id warns and replaces it.
@@ -640,11 +731,11 @@ mod tests {
     let src = Tmp::new("src");
     plugin_files(&src.0, "acme");
     let first = inspect(&data.0, &src.0).unwrap();
-    install(&data.0, &first.staging_id, vec![]).unwrap();
+    install(&data.0, &first.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap();
     write(&src.0, "skills/t/SKILL.md", &skill_md("t"));
     let second = inspect(&data.0, &src.0).unwrap();
     assert!(second.warnings.contains(&"replaces:acme".to_string()));
-    let done = install(&data.0, &second.staging_id, vec![]).unwrap();
+    let done = install(&data.0, &second.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap();
     assert_eq!(done.plugin.skills.len(), 2);
   }
 
@@ -657,7 +748,7 @@ mod tests {
     let found = inspect(&data.0, &src.0.join("My Skill.md")).unwrap();
     assert_eq!(found.plugin.id, "personal");
     assert!(found.warnings.contains(&"single_skill".to_string()));
-    let done = install(&data.0, &found.staging_id, vec![]).unwrap();
+    let done = install(&data.0, &found.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap();
     assert_eq!(done.plugin.id, "personal");
     assert!(data.0.join("plugins/personal/skills/my-skill/SKILL.md").is_file());
     // The same skill again warns that it replaces the first.
@@ -682,12 +773,12 @@ mod tests {
     discard(&data.0, &found.staging_id).unwrap();
     let again = inspect(&data.0, &src.0).unwrap();
     cleanup_staging(&data.0);
-    assert_eq!(install(&data.0, &again.staging_id, vec![]).unwrap_err().code, "plugin_not_found");
+    assert_eq!(install(&data.0, &again.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap_err().code, "plugin_not_found");
     for bad in ["..", "../acme", "a/b", ""] {
       assert_eq!(discard(&data.0, bad).unwrap_err().code, "invalid_id", "{bad:?}");
-      assert_eq!(install(&data.0, bad, vec![]).unwrap_err().code, "invalid_id", "{bad:?}");
+      assert_eq!(install(&data.0, bad, vec![], &Fake::default(), &Fake::default()).unwrap_err().code, "invalid_id", "{bad:?}");
     }
-    assert_eq!(install(&data.0, "abc", vec!["../x".into()]).unwrap_err().code, "invalid_id");
+    assert_eq!(install(&data.0, "abc", vec!["../x".into()], &Fake::default(), &Fake::default()).unwrap_err().code, "invalid_id");
   }
 
   /// Scenario: an unsupported file type is refused; the hash does not depend on file order.

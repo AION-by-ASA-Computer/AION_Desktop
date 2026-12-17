@@ -12,12 +12,18 @@ export function createShellPlugins(): PluginsPort {
   return {
     list: ipc.pluginList,
     importInspect: ipc.pluginImportInspect,
+    importMcp: ipc.pluginImportMcp,
     importInstall: ipc.pluginImportInstall,
     importDiscard: ipc.pluginImportDiscard,
     uninstall: ipc.pluginUninstall,
+    readSkill: ipc.pluginSkillGet,
     getSkill: ipc.skillGet,
     createSkill: ipc.skillCreate,
     updateSkill: ipc.skillUpdate,
     deleteSkill: ipc.skillDelete,
+    configGet: ipc.pluginConfigGet,
+    configSet: ipc.pluginConfigSet,
+    mcpAction: ipc.mcpAction,
+    mcpCancel: ipc.mcpCancel,
   }
 }

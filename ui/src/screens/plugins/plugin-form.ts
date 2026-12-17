@@ -1,5 +1,6 @@
 /**
- * Pure helpers of the Plugins screen: skill form state, limits check, usage counts and error texts.
+ * Pure helpers of the Plugins screen: skill form state, limits check, usage counts, error texts and the
+ * rules of the plugin settings form (what is missing, what to save).
  *
  * Role: keeps the rules testable without rendering. The limits are enforced again by the port (Rust in the
  * app); these checks only explain a problem before the user presses Save. `enableForAgents` is the one
@@ -8,7 +9,7 @@
  */
 import { PluginError, SKILL_LIMITS, SKILL_NAME_PATTERN } from '@/data/plugins'
 import type { ProfilesPort } from '@/data/profiles'
-import type { AgentProfile, SkillInput } from '@/domain/entities'
+import type { AgentProfile, PluginConfigField, PluginConfigValue, SkillInput } from '@/domain/entities'
 import type { useT } from '@/i18n/use-t'
 import { formOf } from '../agents/agent-form'
 import { isPluginOn, setPluginOn } from '../agents/skill-selection'
@@ -60,6 +61,19 @@ export async function enableForAgents(profiles: ProfilesPort, agents: AgentProfi
   }
 }
 
+/**
+ * Text of an import warning. The shell sends stable codes (`src-tauri/src/plugins/import.rs`); an unknown one
+ * is shown as is. Null is reserved for codes the dialog shows elsewhere (none today).
+ */
+export function importWarningText(warning: string, t: Translate): string | null {
+  if (warning === 'mcp_local') return t('desktop.plugins.warnMcpLocal')
+  if (warning === 'mcp_secrets_reset') return t('desktop.plugins.warnMcpSecretsReset')
+  if (warning === 'scripts') return t('desktop.plugins.warnScripts')
+  if (warning === 'single_skill') return t('desktop.plugins.warnSingleSkill')
+  if (warning.startsWith('replaces:')) return t('desktop.plugins.warnReplaces', { name: warning.slice('replaces:'.length) })
+  return warning
+}
+
 /** Text shown for a failed operation: a precise message for known codes, the raw error otherwise. */
 export function pluginErrorText(err: unknown, t: Translate): string {
   if (err instanceof PluginError) {
@@ -74,12 +88,71 @@ export function pluginErrorText(err: unknown, t: Translate): string {
         return t('desktop.plugins.errorExists')
       case 'skill_not_found':
       case 'plugin_not_found':
+      case 'invalid_id':
         return t('desktop.plugins.errorNotFound')
       case 'plugin_builtin':
         return t('desktop.plugins.errorBuiltin')
       case 'plugin_invalid':
+      case 'skill_invalid':
         return t('desktop.plugins.errorInvalid')
+      case 'plugin_reserved_id':
+        return t('desktop.plugins.errorReserved')
+      case 'plugin_too_large':
+        return t('desktop.plugins.errorTooLarge')
+      case 'plugin_unsafe_path':
+      case 'plugin_unsafe_mcp':
+        return t('desktop.plugins.errorUnsafe')
+      case 'config_unknown_field':
+        return t('desktop.plugins.errorConfigField')
+      case 'config_invalid':
+        return t('desktop.plugins.errorConfigInvalid')
+      case 'keychain':
+        return t('desktop.plugins.errorKeychain')
+      case 'mcp_busy':
+        return t('desktop.plugins.mcpErrorBusy')
+      case 'mcp_timeout':
+        return t('desktop.plugins.mcpErrorTimeout')
+      case 'pi_unavailable':
+        return t('desktop.plugins.mcpErrorUnavailable')
+      case 'server_not_found':
+      case 'mcp_action_unknown':
+        return t('desktop.plugins.mcpErrorNotFound')
+      case 'mcp_failed':
+        // pi's own text is the useful part (a missing `npx`, a refused connection…): shown as it came.
+        return t('desktop.plugins.mcpErrorFailed', { error: err.detail || err.code })
     }
   }
   return t('myProfilesPage.error_generic', { error: err instanceof Error ? err.message : String(err) })
+}
+
+/** Key of the translated reason for a server's `unsupported` code (`unsupported_transport:sse`, `auth`…). */
+export function unsupportedReasonKey(code: string): string {
+  if (code === 'unsupported_transport:sse') return 'desktop.plugins.mcpReason_sse'
+  if (code === 'unsupported_transport:ws') return 'desktop.plugins.mcpReason_ws'
+  if (code.startsWith('unsupported_transport')) return 'desktop.plugins.mcpReason_transport'
+  const known = ['auth', 'headers_helper', 'oauth_client_secret', 'oauth_cimd', 'no_command_or_url']
+  return known.includes(code) ? `desktop.plugins.mcpReason_${code}` : 'desktop.plugins.mcpReason_other'
+}
+
+/** Keys of the required fields that still have nothing: no stored value, no secret saved, no default. */
+export function missingRequired(fields: PluginConfigField[], stored: Record<string, PluginConfigValue>): string[] {
+  return fields.filter((f) => f.required && !stored[f.key]?.set && !f.default).map((f) => f.key)
+}
+
+/**
+ * What to send to `configSet` for the form's `draft`: only the fields the user touched. A sensitive field left
+ * empty is skipped (it keeps the saved secret); an empty normal field clears the stored value (`null`).
+ */
+export function configUpdate(fields: PluginConfigField[], stored: Record<string, PluginConfigValue>, draft: Record<string, string>): Record<string, string | null> {
+  const out: Record<string, string | null> = {}
+  for (const f of fields) {
+    const typed = draft[f.key]
+    if (typed === undefined) continue
+    if (f.sensitive) {
+      if (typed !== '') out[f.key] = typed
+    } else if (typed !== (stored[f.key]?.value ?? '')) {
+      out[f.key] = typed === '' ? null : typed
+    }
+  }
+  return out
 }

@@ -3,8 +3,11 @@
 //!
 //! Role: persistent side of the `plugins` module. The registry `<data>/plugins/installed.json`
 //! records what was imported (version, origin, hash, date); the plugin folders hold the content.
-//! The built-in `aion` plugin is written by the shell at startup (step 5 of the plugin plan) and
+//! The built-in `aion` plugin is written by the shell at startup (`plugins_builtin.rs`) and
 //! is listed when its folder exists; `personal` always exists, as the home of the user's skills.
+//!
+//! Also decides which MCP servers an agent has ([`active_servers`], by reference) and resolves
+//! those references into pi's config ([`resolve_refs`]) when pi asks for them.
 //!
 //! Every function takes the app data folder, so the tests run without Tauri.
 
@@ -13,12 +16,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::manifest::{self, Loaded};
+use super::manifest::{self, FoundSkill, Loaded};
+use super::mcp::{self, Problem, ServerDef};
 use super::skill::{self, SkillInput};
-use super::{
-  AION_PLUGIN, ActiveSkill, Origin, PERSONAL_PLUGIN, PluginInfo, PluginSelection, SkillSummary,
-};
+use super::{AION_PLUGIN, Origin, PERSONAL_PLUGIN, PluginInfo, SkillContent, SkillSummary, config};
 use crate::layout;
+use crate::profiles::{ActiveSkill, PluginSelection, ServerRef};
+use crate::secrets::KeyStore;
 use crate::store::{Result, StoreError};
 
 /// One entry of `installed.json`.
@@ -119,10 +123,13 @@ pub fn info_from(id: &str, loaded: &Loaded, version_fallback: &str) -> PluginInf
     skills: loaded
       .skills
       .iter()
-      .map(|s| SkillSummary { name: s.name.clone(), description: s.description.clone() })
+      .map(|s| SkillSummary { name: s.name.clone(), title: s.title.clone(), description: s.description.clone() })
       .collect(),
-    mcp_servers: loaded.mcp_servers.clone(),
+    mcp_servers: loaded.mcp_servers.iter().map(mcp::info_of).collect(),
+    config_fields: loaded.config_fields.clone(),
     unsupported: loaded.unsupported.clone(),
+    // Needs the folder, which `Loaded` does not carry: the callers that have it set the flag.
+    has_scripts: false,
     error: None,
   }
 }
@@ -133,7 +140,11 @@ fn info(data: &Path, id: &str, registry: &Registry) -> Result<PluginInfo> {
   let root = layout::plugin_dir(data, id)?;
   let version = registry.plugins.get(id).map(|i| i.version.as_str()).unwrap_or("");
   match manifest::load(&root) {
-    Ok(loaded) => Ok(info_from(id, &loaded, version)),
+    Ok(loaded) => {
+      let mut plugin = info_from(id, &loaded, version);
+      plugin.has_scripts = super::import::folder_has_scripts(&root);
+      Ok(plugin)
+    }
     Err(e) => Ok(PluginInfo {
       id: id.to_string(),
       name: id.to_string(),
@@ -142,7 +153,9 @@ fn info(data: &Path, id: &str, registry: &Registry) -> Result<PluginInfo> {
       origin: origin_of(id),
       skills: Vec::new(),
       mcp_servers: Vec::new(),
+      config_fields: Vec::new(),
       unsupported: Vec::new(),
+      has_scripts: false,
       error: Some(e.message),
     }),
   }
@@ -162,19 +175,36 @@ pub fn get(data: &Path, id: &str) -> Result<PluginInfo> {
   info(data, id, &read_registry(data))
 }
 
-/// Removes an imported plugin: its folder and its registry entry.
+/// Deletes the OAuth tokens (keychain) of every server `servers` declares for plugin `id`.
+pub fn forget_oauth(oauth: &dyn KeyStore, id: &str, servers: &[ServerDef]) -> Result<()> {
+  for def in servers {
+    oauth
+      .delete(&mcp::pi_name(id, &def.name))
+      .map_err(|e| StoreError::new("keychain", e))?;
+  }
+  Ok(())
+}
+
+/// Removes an imported plugin: its folder, its registry entry and everything it saved (entered
+/// values, secrets, OAuth tokens, data folder).
 ///
-/// The built-in and personal plugins cannot be removed. Agents that selected the plugin keep a
-/// stale entry in their `agent.json` until the caller (`profiles.rs`) cleans them; the entry is
-/// harmless because [`active_skills`] only looks at plugins that exist.
-pub fn uninstall(data: &Path, id: &str) -> Result<()> {
+/// The built-in and personal plugins cannot be removed. The agents' references go first: if removing
+/// the files then fails, the plugin is merely off everywhere, while the opposite order could leave a
+/// reference that silently re-enables third-party code after a reinstall. `secrets` and `oauth` are
+/// the keychain stores of plugin values and of MCP tokens.
+pub fn uninstall(data: &Path, secrets: &dyn KeyStore, oauth: &dyn KeyStore, id: &str) -> Result<()> {
   if id == AION_PLUGIN || id == PERSONAL_PLUGIN {
-    return Err(StoreError::new("plugin_reserved_id", "this plugin cannot be removed"));
+    return Err(StoreError::new("plugin_builtin", "this plugin cannot be removed"));
   }
   let root = layout::plugin_dir(data, id)?;
   if !root.is_dir() {
     return Err(StoreError::new("plugin_not_found", format!("plugin {id} is not installed")));
   }
+  // Read the servers before the folder disappears: their names are the keys of the saved tokens.
+  let servers = manifest::load(&root).map(|l| l.mcp_servers).unwrap_or_default();
+  crate::profiles::remove_plugin_references(data, id)?;
+  forget_oauth(oauth, id, &servers)?;
+  config::remove_all(data, secrets, id)?;
   std::fs::remove_dir_all(&root)?;
   let mut registry = read_registry(data);
   if registry.plugins.remove(id).is_some() {
@@ -188,12 +218,12 @@ pub fn uninstall(data: &Path, id: &str) -> Result<()> {
 /// `<data>/plugins/personal/skills/<name>/SKILL.md`, after validating the name.
 fn personal_file(data: &Path, name: &str) -> Result<std::path::PathBuf> {
   if !skill::is_valid_name(name) {
-    return Err(StoreError::new("skill_invalid", "invalid skill name"));
+    return Err(StoreError::new("skill_name_invalid", "invalid skill name"));
   }
   Ok(layout::personal_skills_dir(data).join(name).join("SKILL.md"))
 }
 
-/// Creates a personal skill. Errors: `skill_invalid`, `skill_exists`.
+/// Creates a personal skill. Errors: those of [`skill::validate_input`], `skill_exists`.
 pub fn skill_create(data: &Path, input: &SkillInput) -> Result<SkillInput> {
   skill::validate_input(input)?;
   let file = personal_file(data, &input.name)?;
@@ -217,9 +247,42 @@ pub fn skill_get(data: &Path, name: &str) -> Result<SkillInput> {
   Ok(SkillInput { name, description, body: parsed.body.trim_end().to_string() })
 }
 
+/// Reads one skill of any plugin (built-in, personal or imported) for the reader, read-only.
+///
+/// Both arguments come from the WebView, so neither is ever turned into a path: the plugin id must
+/// pass the safe-id rule, and the skill is found by *name* among the skills the manifest loader
+/// discovered (which never follows links), then its file is confirmed to sit inside the plugin
+/// folder. Errors: `invalid_id`, `skill_name_invalid`, `plugin_not_found`, `skill_not_found`, plus
+/// the load errors of a damaged plugin.
+pub fn plugin_skill_get(data: &Path, plugin_id: &str, skill_name: &str) -> Result<SkillContent> {
+  if !skill::is_valid_name(skill_name) {
+    return Err(StoreError::new("skill_name_invalid", "invalid skill name"));
+  }
+  let root = layout::plugin_dir(data, plugin_id)?;
+  if !root.is_dir() {
+    return Err(StoreError::new("plugin_not_found", format!("plugin {plugin_id} not found")));
+  }
+  let loaded = manifest::load(&root)?;
+  let found = loaded
+    .skills
+    .iter()
+    .find(|s| s.name == skill_name)
+    .ok_or_else(|| StoreError::new("skill_not_found", format!("skill {skill_name} not found")))?;
+  let file = layout::resolve_inside(&root, &found.file)?;
+  let source = std::fs::read_to_string(&file)?;
+  let parsed = skill::parse(&source)?;
+  Ok(SkillContent {
+    name: found.name.clone(),
+    title: found.title.clone(),
+    description: found.description.clone(),
+    body: parsed.body.trim_end().to_string(),
+    source,
+  })
+}
+
 /// Saves a personal skill, keeping the frontmatter fields the editor does not know and the other
 /// files of the skill folder (scripts). The name cannot change: it is the folder, and agents
-/// refer to the skill by it. Errors: `skill_invalid`, `skill_not_found`.
+/// refer to the skill by it. Errors: those of [`skill::validate_input`], `skill_not_found`.
 pub fn skill_update(data: &Path, input: &SkillInput) -> Result<SkillInput> {
   skill::validate_input(input)?;
   let file = personal_file(data, &input.name)?;
@@ -242,35 +305,21 @@ pub fn skill_delete(data: &Path, name: &str) -> Result<()> {
 
 // --- active skills -------------------------------------------------------------------------------
 
-#[allow(dead_code)] // wired by the agent steps, see `ActiveSkill`
-/// Selection used when an agent has no `plugins` field (agents made before plugins existed, the
-/// built-in agent): only the `aion` plugin is on.
-pub fn default_selection() -> BTreeMap<String, PluginSelection> {
-  BTreeMap::new()
-}
-
-#[allow(dead_code)] // wired by the agent steps, see `ActiveSkill`
 /// Skills the agent with `selection` may use, in display order.
 ///
-/// Rules: a plugin missing from `selection` is on only if it is `aion`; an enabled plugin offers
+/// Rules: a plugin missing from `selection` is off, as the agent editor shows it (an agent that
+/// never chose arrives here with `profiles::default_plugins`, i.e. `aion` on); an enabled plugin offers
 /// all its skills except the ones listed in `disabledSkills` (so a skill added by an update is on
 /// by itself) and the ones that ask not to be shown to the model; `personal` skills keep their
 /// bare name, the others are `plugin:skill`. A damaged plugin is skipped: it must not stop a chat.
-pub fn active_skills(
-  data: &Path,
-  selection: &BTreeMap<String, PluginSelection>,
-) -> Vec<ActiveSkill> {
+pub fn active_skills(data: &Path, selection: &PluginSelection) -> Vec<ActiveSkill> {
   let mut out = Vec::new();
   for id in plugin_ids(data) {
-    let on = selection.get(&id).map(|s| s.enabled).unwrap_or(id == AION_PLUGIN);
-    if !on {
-      continue;
-    }
+    let Some(choice) = selection.get(&id).filter(|c| c.enabled) else { continue };
     let Ok(root) = layout::plugin_dir(data, &id) else { continue };
     let Ok(loaded) = manifest::load(&root) else { continue };
-    let disabled: &[String] =
-      selection.get(&id).map(|s| s.disabled_skills.as_slice()).unwrap_or(&[]);
-    for s in loaded.skills.iter().filter(|s| !s.hidden && !disabled.contains(&s.name)) {
+    let offered = |s: &&FoundSkill| !s.hidden && !choice.disabled_skills.contains(&s.name);
+    for s in loaded.skills.iter().filter(offered) {
       let name = if id == PERSONAL_PLUGIN { s.name.clone() } else { format!("{id}:{}", s.name) };
       out.push(ActiveSkill {
         name,
@@ -282,10 +331,113 @@ pub fn active_skills(
   out
 }
 
+// --- active MCP servers ------------------------------------------------------------------------
+
+/// MCP servers the agent with `selection` may use, by reference, in display order.
+///
+/// Same rules as [`active_skills`]: a plugin missing from `selection` or switched off offers nothing,
+/// a server listed in `disabledServers` is skipped, a damaged plugin is skipped. Unsupported servers
+/// are still referenced: resolving them reports why they cannot run, which the chat then shows.
+pub fn active_servers(data: &Path, selection: &PluginSelection) -> Vec<ServerRef> {
+  let mut out = Vec::new();
+  for id in plugin_ids(data) {
+    let Some(choice) = selection.get(&id).filter(|c| c.enabled) else { continue };
+    let Ok(root) = layout::plugin_dir(data, &id) else { continue };
+    let Ok(loaded) = manifest::load(&root) else { continue };
+    for def in loaded.mcp_servers.iter().filter(|d| !choice.disabled_servers.contains(&d.name)) {
+      out.push(ServerRef { plugin: id.clone(), server: def.name.clone() });
+    }
+  }
+  out
+}
+
+/// The installed server whose pi name is `pi_name`, if any.
+///
+/// The extension inside pi only knows pi names (`plugin_<plugin>_<server>`); the shell maps them
+/// back to a plugin and a server itself, so a request can never name a keychain entry or a
+/// plugin that does not exist.
+pub fn find_by_pi_name(data: &Path, pi_name: &str) -> Option<ServerRef> {
+  for id in plugin_ids(data) {
+    let Ok(root) = layout::plugin_dir(data, &id) else { continue };
+    let Ok(loaded) = manifest::load(&root) else { continue };
+    if let Some(def) = loaded.mcp_servers.iter().find(|d| mcp::pi_name(&id, &d.name) == pi_name) {
+      return Some(ServerRef { plugin: id.clone(), server: def.name.clone() });
+    }
+  }
+  None
+}
+
+/// One referenced server after resolution.
+#[derive(Debug, Clone)]
+pub struct ActiveServer {
+  pub plugin: String,
+  /// Name in the plugin's `.mcp.json`.
+  pub server: String,
+  /// Name pi knows it by.
+  pub pi_name: String,
+  /// pi's config, or why the server cannot start.
+  pub outcome: std::result::Result<serde_json::Value, Problem>,
+}
+
+/// Resolves `refs` for a chat working in `project_dir`.
+///
+/// `secrets` is the keychain store of plugin values; `blank_env` the variables to blank in local
+/// servers (see `mcp::Context`). A reference to something that vanished or is unreadable becomes a
+/// problem entry rather than an error, and two servers whose pi names would collide (names that
+/// differ only by `-` / `_` are the same to pi) cannot both start: the later one gets `name_clash`.
+pub fn resolve_refs(
+  data: &Path,
+  refs: &[ServerRef],
+  project_dir: Option<&str>,
+  blank_env: &[String],
+  secrets: &dyn KeyStore,
+) -> Vec<ActiveServer> {
+  let mut out: Vec<ActiveServer> = Vec::new();
+  for r in refs {
+    let pi_name = mcp::pi_name(&r.plugin, &r.server);
+    let outcome = resolve_one(data, r, project_dir, blank_env, secrets).map(|res| res.config);
+    out.push(ActiveServer { plugin: r.plugin.clone(), server: r.server.clone(), pi_name, outcome });
+  }
+  let mut seen = std::collections::HashSet::new();
+  for server in &mut out {
+    if !seen.insert(mcp::name_key(&server.pi_name)) {
+      server.outcome = Err(Problem { code: "name_clash".into(), detail: server.pi_name.clone() });
+    }
+  }
+  out
+}
+
+fn resolve_one(
+  data: &Path,
+  r: &ServerRef,
+  project_dir: Option<&str>,
+  blank_env: &[String],
+  secrets: &dyn KeyStore,
+) -> std::result::Result<mcp::Resolved, Problem> {
+  let gone = || Problem { code: "server_not_found".into(), detail: r.server.clone() };
+  let root = layout::plugin_dir(data, &r.plugin).map_err(|_| gone())?;
+  let loaded = manifest::load(&root).map_err(|_| gone())?;
+  let def = loaded.mcp_servers.iter().find(|d| d.name == r.server).ok_or_else(gone)?;
+  let values = config::load_values(data, secrets, &r.plugin, &loaded.config_fields);
+  let data_dir = layout::plugin_data_dir(data, &r.plugin).map_err(|_| gone())?;
+  let ctx = mcp::Context {
+    plugin_id: &r.plugin,
+    root: &root,
+    data_dir: &data_dir,
+    project_dir,
+    fields: &loaded.config_fields,
+    values: &values,
+    blank_env,
+  };
+  mcp::resolve(&ctx, def)
+}
+
 #[cfg(test)]
 mod tests {
+  use super::super::config::tests::Fake;
   use super::manifest::tests::{Tmp, skill_md, write};
   use super::*;
+  use crate::profiles::{PluginChoice, default_plugins};
 
   fn input(name: &str) -> SkillInput {
     SkillInput { name: name.into(), description: format!("About {name}"), body: "Do it.".into() }
@@ -319,9 +471,91 @@ mod tests {
   fn personal_skill_names_cannot_escape() {
     let d = Tmp::new("escape");
     for bad in ["..", "../x", "a/b", ""] {
-      assert_eq!(skill_create(&d.0, &input(bad)).unwrap_err().code, "skill_invalid", "{bad:?}");
-      assert_eq!(skill_delete(&d.0, bad).unwrap_err().code, "skill_invalid", "{bad:?}");
+      assert_eq!(
+        skill_create(&d.0, &input(bad)).unwrap_err().code,
+        "skill_name_invalid",
+        "{bad:?}"
+      );
+      assert_eq!(skill_delete(&d.0, bad).unwrap_err().code, "skill_name_invalid", "{bad:?}");
     }
+  }
+
+  /// Scenario: the reader returns body, source and title of a skill from a built-in-like, a
+  /// personal and an imported plugin; the title falls back to the name without a `# ` heading.
+  #[test]
+  fn plugin_skill_get_reads_any_plugin() {
+    let d = Tmp::new("read-any");
+    write(&d.0, "plugins/aion/skills/docs/SKILL.md", &skill_md("docs"));
+    write(&d.0, "plugins/personal/skills/mine/SKILL.md", "---\nname: mine\ndescription: d\n---\n\n# Mia skill\n\nTesto\n");
+    write(&d.0, "plugins/acme/skills/z/SKILL.md", &skill_md("z"));
+    let a = plugin_skill_get(&d.0, "aion", "docs").unwrap();
+    assert_eq!((a.title.as_str(), a.body.as_str()), ("docs", "Body of docs"));
+    assert!(a.source.starts_with("---\nname: docs"));
+    let p = plugin_skill_get(&d.0, "personal", "mine").unwrap();
+    assert_eq!(p.title, "Mia skill");
+    assert!(p.body.starts_with("# Mia skill"));
+    assert_eq!(plugin_skill_get(&d.0, "acme", "z").unwrap().name, "z");
+  }
+
+  /// Scenario: unknown plugin or skill give stable codes, and a damaged plugin is an error.
+  #[test]
+  fn plugin_skill_get_reports_missing_things() {
+    let d = Tmp::new("read-missing");
+    write(&d.0, "plugins/aion/skills/docs/SKILL.md", &skill_md("docs"));
+    write(&d.0, "plugins/broken/.claude-plugin/plugin.json", "{");
+    assert_eq!(plugin_skill_get(&d.0, "ghost", "docs").unwrap_err().code, "plugin_not_found");
+    assert_eq!(plugin_skill_get(&d.0, "aion", "nope").unwrap_err().code, "skill_not_found");
+    assert!(plugin_skill_get(&d.0, "broken", "docs").is_err());
+  }
+
+  /// Scenario: neither argument can steer the read outside the plugin folder, whatever it holds.
+  #[test]
+  fn plugin_skill_get_cannot_escape() {
+    let d = Tmp::new("read-escape");
+    write(&d.0, "plugins/aion/skills/docs/SKILL.md", &skill_md("docs"));
+    write(&d.0, "secret/skills/docs/SKILL.md", &skill_md("docs"));
+    for bad in ["..", "../x", "a/b", "", "/etc/passwd", "..\\x", "Docs", "-x"] {
+      assert_eq!(
+        plugin_skill_get(&d.0, "aion", bad).unwrap_err().code,
+        "skill_name_invalid",
+        "skill {bad:?}"
+      );
+    }
+    for bad in ["..", "../secret", "a/b", "", "/etc", ".staging", "aion/../../secret"] {
+      assert_eq!(
+        plugin_skill_get(&d.0, bad, "docs").unwrap_err().code,
+        "invalid_id",
+        "plugin {bad:?}"
+      );
+    }
+  }
+
+  /// Scenario: a skill folder that is a symlink to a folder outside the plugin is never served.
+  #[cfg(unix)]
+  #[test]
+  fn plugin_skill_get_ignores_symlinked_skill() {
+    let d = Tmp::new("read-link");
+    write(&d.0, "outside/evil/SKILL.md", &skill_md("evil"));
+    write(&d.0, "plugins/acme/skills/z/SKILL.md", &skill_md("z"));
+    std::os::unix::fs::symlink(d.0.join("outside/evil"), d.0.join("plugins/acme/skills/evil"))
+      .unwrap();
+    assert_eq!(plugin_skill_get(&d.0, "acme", "evil").unwrap_err().code, "skill_not_found");
+  }
+
+  /// Scenario: the plugin list carries skill titles and the scripts flag.
+  #[test]
+  fn list_reports_titles_and_scripts() {
+    let d = Tmp::new("titles");
+    write(&d.0, "plugins/acme/skills/z/SKILL.md", "---\nname: z\ndescription: d\n---\n# Zeta\n");
+    write(&d.0, "plugins/acme/skills/z/run.sh", "echo");
+    write(&d.0, "plugins/clean/skills/c/SKILL.md", &skill_md("c"));
+    let infos = list(&d.0).unwrap();
+    let acme = infos.iter().find(|p| p.id == "acme").unwrap();
+    assert_eq!(acme.skills[0].title, "Zeta");
+    assert!(acme.has_scripts);
+    let clean = infos.iter().find(|p| p.id == "clean").unwrap();
+    assert_eq!(clean.skills[0].title, "c");
+    assert!(!clean.has_scripts);
   }
 
   /// Scenario: the list always has `personal`, shows `aion` when present, and keeps a damaged
@@ -356,14 +590,14 @@ mod tests {
       },
     );
     write_registry(&d.0, &reg).unwrap();
-    uninstall(&d.0, "acme").unwrap();
+    uninstall(&d.0, &Fake::default(), &Fake::default(), "acme").unwrap();
     assert!(!d.0.join("plugins/acme").exists());
     assert!(read_registry(&d.0).plugins.is_empty());
-    assert_eq!(uninstall(&d.0, "acme").unwrap_err().code, "plugin_not_found");
+    assert_eq!(uninstall(&d.0, &Fake::default(), &Fake::default(), "acme").unwrap_err().code, "plugin_not_found");
     for id in ["aion", "personal"] {
-      assert_eq!(uninstall(&d.0, id).unwrap_err().code, "plugin_reserved_id");
+      assert_eq!(uninstall(&d.0, &Fake::default(), &Fake::default(), id).unwrap_err().code, "plugin_builtin");
     }
-    assert_eq!(uninstall(&d.0, "../x").unwrap_err().code, "invalid_id");
+    assert_eq!(uninstall(&d.0, &Fake::default(), &Fake::default(), "../x").unwrap_err().code, "invalid_id");
   }
 
   /// Scenario: which skills an agent sees (default, disabled plugin, disabled skill, hidden
@@ -381,23 +615,141 @@ mod tests {
     );
     write(&d.0, "plugins/broken/.claude-plugin/plugin.json", "{");
     skill_create(&d.0, &input("mine")).unwrap();
-    let names = |sel: &BTreeMap<String, PluginSelection>| -> Vec<String> {
+    let names = |sel: &PluginSelection| -> Vec<String> {
       active_skills(&d.0, sel).into_iter().map(|s| s.name).collect()
     };
-    // Default: only aion.
-    assert_eq!(names(&default_selection()), ["aion:docs"]);
-    let mut sel = BTreeMap::new();
+    // An agent that never chose: only aion. A plugin the agent does not mention is off, aion included.
+    assert_eq!(names(&default_plugins()), ["aion:docs"]);
+    assert!(names(&PluginSelection::new()).is_empty());
+    let mut sel = default_plugins();
     sel.insert(
       "acme".to_string(),
-      PluginSelection { enabled: true, disabled_skills: vec!["b".into()] },
+      PluginChoice { disabled_skills: vec!["b".into()], ..PluginChoice::new(true) },
     );
-    sel.insert("personal".to_string(), PluginSelection { enabled: true, disabled_skills: vec![] });
-    sel.insert("broken".to_string(), PluginSelection { enabled: true, disabled_skills: vec![] });
-    // aion stays on (not mentioned), acme without `b` and without the hidden skill, personal bare.
+    sel.insert("personal".to_string(), PluginChoice::new(true));
+    sel.insert("broken".to_string(), PluginChoice::new(true));
+    // aion is on by default, acme without `b` and without the hidden skill, personal bare.
     assert_eq!(names(&sel), ["aion:docs", "mine", "acme:a"]);
-    sel.insert("aion".to_string(), PluginSelection { enabled: false, disabled_skills: vec![] });
+    sel.insert("aion".to_string(), PluginChoice::new(false));
     assert_eq!(names(&sel), ["mine", "acme:a"]);
     // Every entry points at a real SKILL.md.
     assert!(active_skills(&d.0, &sel).iter().all(|s| Path::new(&s.file_path).is_file()));
+  }
+
+  /// Writes plugin `acme` with a remote server needing a secret token and a second, local one.
+  fn write_mcp_plugin(d: &Tmp) {
+    write(
+      &d.0,
+      "plugins/acme/.claude-plugin/plugin.json",
+      r#"{"name":"acme","version":"1.0.0","userConfig":{"token":{"type":"string","title":"Token","sensitive":true,"required":true}}}"#,
+    );
+    let cmd = std::env::current_exe().unwrap().to_string_lossy().replace('\\', "/");
+    write(
+      &d.0,
+      "plugins/acme/.mcp.json",
+      &format!(
+        r#"{{"mcpServers":{{
+          "web":{{"url":"https://api.example.com/mcp","headers":{{"Authorization":"Bearer ${{user_config.token}}"}}}},
+          "local":{{"command":"{cmd}","args":["--x"]}}
+        }}}}"#
+      ),
+    );
+  }
+
+  /// Scenario: which servers an agent gets (off plugin, disabled server, damaged plugin).
+  #[test]
+  fn active_servers_follow_the_selection() {
+    let d = Tmp::new("servers");
+    write_mcp_plugin(&d);
+    write(&d.0, "plugins/broken/.claude-plugin/plugin.json", "{");
+    let names = |sel: &PluginSelection| -> Vec<String> {
+      active_servers(&d.0, sel).into_iter().map(|r| format!("{}/{}", r.plugin, r.server)).collect()
+    };
+    // Nothing chosen (aion only) and a plugin that is off offer no server.
+    assert!(names(&default_plugins()).is_empty());
+    let mut sel = PluginSelection::from([("acme".to_string(), PluginChoice::new(false))]);
+    assert!(names(&sel).is_empty());
+    sel.insert("acme".into(), PluginChoice::new(true));
+    sel.insert("broken".into(), PluginChoice::new(true));
+    assert_eq!(names(&sel), ["acme/local", "acme/web"]);
+    sel.insert(
+      "acme".into(),
+      PluginChoice { disabled_servers: vec!["web".into()], ..PluginChoice::new(true) },
+    );
+    assert_eq!(names(&sel), ["acme/local"]);
+  }
+
+  /// Scenario: references are resolved with the values saved in the keychain; a missing required
+  /// secret, a vanished server and a name clash are reported per server, never as a global error.
+  #[test]
+  fn references_resolve_with_saved_values_and_report_problems() {
+    let d = Tmp::new("resolve");
+    write_mcp_plugin(&d);
+    let kc = Fake::default();
+    let refs = vec![
+      ServerRef { plugin: "acme".into(), server: "web".into() },
+      ServerRef { plugin: "acme".into(), server: "local".into() },
+      ServerRef { plugin: "acme".into(), server: "ghost".into() },
+    ];
+    let blank = vec!["OPENAI_API_KEY".to_string()];
+    let out = resolve_refs(&d.0, &refs, Some("/work"), &blank, &kc);
+    // The token was never entered: the remote server asks for it, the others are unaffected.
+    let problem = out[0].outcome.as_ref().unwrap_err();
+    assert_eq!((problem.code.as_str(), problem.detail.as_str()), ("missing_config", "token"));
+    let local = out[1].outcome.as_ref().unwrap();
+    assert_eq!(local["env"]["OPENAI_API_KEY"], serde_json::json!(""));
+    assert_eq!(out[2].outcome.as_ref().unwrap_err().code, "server_not_found");
+    assert_eq!(out[0].pi_name, "plugin_acme_web");
+
+    // With the secret saved the header carries it (escaped for pi) and nothing is stored in clear.
+    let fields = manifest::load(&d.0.join("plugins/acme")).unwrap().config_fields;
+    let answer = BTreeMap::from([("token".to_string(), Some("t$k".to_string()))]);
+    config::set(&d.0, &kc, "acme", &fields, &answer).unwrap();
+    let web = &resolve_refs(&d.0, &refs[..1], None, &blank, &kc)[0];
+    assert_eq!(web.outcome.as_ref().unwrap()["headers"]["Authorization"], "Bearer t$$k");
+
+    // Two references whose pi names differ only by `-` / `_` cannot both run.
+    write(
+      &d.0,
+      "plugins/a-b/.mcp.json",
+      r#"{"mcpServers":{"c":{"url":"https://x.example/mcp"}}}"#,
+    );
+    write(
+      &d.0,
+      "plugins/a_b/.mcp.json",
+      r#"{"mcpServers":{"c":{"url":"https://y.example/mcp"}}}"#,
+    );
+    let clash = vec![
+      ServerRef { plugin: "a-b".into(), server: "c".into() },
+      ServerRef { plugin: "a_b".into(), server: "c".into() },
+    ];
+    let out = resolve_refs(&d.0, &clash, None, &blank, &kc);
+    assert!(out[0].outcome.is_ok());
+    assert_eq!(out[1].outcome.as_ref().unwrap_err().code, "name_clash");
+  }
+
+  /// Scenario: uninstalling deletes the saved values, secrets, OAuth tokens, "always allow" choices
+  /// and the data folder of the plugin, and leaves those of other plugins alone.
+  #[test]
+  fn uninstall_forgets_everything_the_plugin_saved() {
+    let d = Tmp::new("uninstall-mcp");
+    write_mcp_plugin(&d);
+    write(&d.0, "plugins/other/.mcp.json", r#"{"mcpServers":{"s":{"url":"https://o.example/mcp"}}}"#);
+    let (secrets, oauth) = (Fake::default(), Fake::default());
+    let fields = manifest::load(&d.0.join("plugins/acme")).unwrap().config_fields;
+    let answer = BTreeMap::from([("token".to_string(), Some("secret".to_string()))]);
+    config::set(&d.0, &secrets, "acme", &fields, &answer).unwrap();
+    oauth.set("plugin_acme_web", "{\"access\":\"x\"}").unwrap();
+    oauth.set("plugin_other_s", "{}").unwrap();
+    secrets.set("other/k", "v").unwrap();
+    write(&d.0, "plugins/.data/acme/cache.db", "x");
+    uninstall(&d.0, &secrets, &oauth, "acme").unwrap();
+    assert!(secrets.0.borrow().get("acme/token").is_none());
+    assert!(oauth.0.borrow().get("plugin_acme_web").is_none());
+    assert!(!d.0.join("plugins/.data/acme").exists());
+    assert!(!layout::plugin_config_file(&d.0, "acme").unwrap().exists());
+    // Another plugin's entries are untouched.
+    assert!(oauth.0.borrow().contains_key("plugin_other_s"));
+    assert!(secrets.0.borrow().contains_key("other/k"));
   }
 }

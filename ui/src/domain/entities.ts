@@ -153,6 +153,10 @@ export interface AgentPluginChoice {
   enabled: boolean
   /** Skills of the plugin switched off; a skill added by a later update is therefore on by default. */
   disabledSkills: string[]
+  /** MCP servers of the plugin switched off; a server added by a later update is therefore on by default. */
+  disabledServers?: string[]
+  /** Tools the user allowed for good on this agent, as `<server>/<tool>`; the app stops asking about them. */
+  allowedTools?: string[]
 }
 
 /** Per-agent plugin selection, keyed by plugin id (mirror of `agent.json` `plugins` in the shell). */
@@ -164,7 +168,69 @@ export type PluginOrigin = 'builtin' | 'personal' | 'import'
 /** One skill of a plugin, as listed (the body is read apart with `plugins.getSkill`). */
 export interface SkillSummary {
   name: string
+  /** Label for the tree: the first `# heading` of the instructions, or the name when there is none. */
+  title: string
   description: string
+}
+
+/** One skill in full, read-only, for the reader of the plugins page (`plugins.readSkill`). */
+export interface SkillContent {
+  name: string
+  title: string
+  description: string
+  /** The instructions, Markdown, without the frontmatter. Untrusted for imported plugins. */
+  body: string
+  /** The whole `SKILL.md` as stored, for the "source" view. */
+  source: string
+}
+
+/** One MCP server a plugin declares (mirror of `ServerInfo` in `src-tauri/src/plugins/mcp.rs`). */
+export interface McpServerInfo {
+  name: string
+  /** `stdio` runs a program on this computer, `http` calls a URL, `other` is not supported. */
+  transport: 'stdio' | 'http' | 'other'
+  /** The command line or URL exactly as declared, so the user sees what will run or be called. */
+  target: string
+  /** Stable code of why this app cannot run it (`unsupported_transport:sse`, `auth`…); absent when it can. */
+  unsupported?: string
+}
+
+/** One value a plugin asks the user for (mirror of `ConfigField` in `src-tauri/src/plugins/mcp.rs`). */
+export interface PluginConfigField {
+  key: string
+  /** `string`, `number`, `boolean`, `directory` or `file`: how the input is shown. */
+  kind: string
+  title: string
+  description: string
+  required: boolean
+  default: string | null
+  /** Stored in the OS keychain; the UI never receives the value back, only whether it is set. */
+  sensitive: boolean
+}
+
+/** What is stored for one field: the value for a normal field, only the `set` flag for a sensitive one. */
+export interface PluginConfigValue {
+  value: string | null
+  set: boolean
+}
+
+/** State of an MCP server after an action (`mcpAction`). */
+export type McpStatus = 'connected' | 'needs_login' | 'pending' | 'failed' | 'unknown'
+
+/** A tool a server offers; `readOnly` is the server's own declaration, which the app trusts only to skip a question. */
+export interface McpToolInfo {
+  name: string
+  description: string
+  readOnly: boolean
+}
+
+/** Outcome of an MCP action on one server. */
+export interface McpActionResult {
+  ok: boolean
+  /** Text produced by pi for the user (sign-in link, error…). May be empty. */
+  message: string
+  status: McpStatus
+  tools: McpToolInfo[]
 }
 
 /** An installed plugin, as the `plugins` port lists it. */
@@ -175,10 +241,14 @@ export interface PluginInfo {
   description: string
   origin: PluginOrigin
   skills: SkillSummary[]
-  /** MCP servers the plugin declares. Not started yet in this phase: shown only so the user knows. */
-  mcpServers: string[]
+  /** MCP servers the plugin declares, with what each one runs or calls and whether this app supports it. */
+  mcpServers: McpServerInfo[]
+  /** Values the user has to fill in for those servers (API keys, folders…). */
+  configFields: PluginConfigField[]
   /** Components of the Claude plugin format that AION ignores (commands, agents, hooks…). */
   unsupported: string[]
+  /** The plugin folder holds files that look like scripts the model could run. */
+  hasScripts: boolean
   /** Set when the plugin is damaged: it is listed but none of its skills is used. */
   error?: string
 }

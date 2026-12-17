@@ -22,7 +22,7 @@ const defaultPlugins = (): AgentPluginSelection => ({ [BUILTIN_PLUGIN]: { enable
 
 /** Deep copy, so a caller changing a returned selection never alters the store. */
 const copyPlugins = (plugins: AgentPluginSelection): AgentPluginSelection =>
-  Object.fromEntries(Object.entries(plugins).map(([id, c]) => [id, { enabled: c.enabled, disabledSkills: [...c.disabledSkills] }]))
+  Object.fromEntries(Object.entries(plugins).map(([id, c]) => [id, { ...c, disabledSkills: [...c.disabledSkills], ...(c.disabledServers ? { disabledServers: [...c.disabledServers] } : {}), ...(c.allowedTools ? { allowedTools: [...c.allowedTools] } : {}) }]))
 
 /** Normalize and check the editable fields (see `ProfileInput::validated` in Rust). */
 function validated(input: AgentProfileInput): Omit<AgentProfileInput, 'plugins'> & { plugins?: AgentPluginSelection } {

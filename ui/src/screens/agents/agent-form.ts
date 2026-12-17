@@ -38,7 +38,7 @@ function selectionKey(plugins: AgentProfileInput['plugins']): string {
   return JSON.stringify(
     Object.keys(plugins)
       .sort()
-      .map((id) => [id, plugins[id].enabled, [...plugins[id].disabledSkills].sort()]),
+      .map((id) => [id, plugins[id].enabled, [...plugins[id].disabledSkills].sort(), [...(plugins[id].disabledServers ?? [])].sort(), [...(plugins[id].allowedTools ?? [])].sort()]),
   )
 }
 

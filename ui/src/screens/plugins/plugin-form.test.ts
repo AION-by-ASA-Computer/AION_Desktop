@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { createMemoryPlugins } from '@/data/adapters/store/plugins'
 import { createMemoryProfiles } from '@/data/adapters/store/profiles'
 import { PluginError, SKILL_LIMITS } from '@/data/plugins'
-import type { PluginInfo } from '@/domain/entities'
+import type { PluginConfigField, PluginInfo } from '@/domain/entities'
 import { t } from '@/i18n/i18n-store'
-import { agentsUsing, emptySkill, enableForAgents, pluginErrorText, skillCanSave, skillIsDirty, skillNameProblem } from './plugin-form'
+import { agentsUsing, configUpdate, emptySkill, enableForAgents, importWarningText, missingRequired, pluginErrorText, skillCanSave, skillIsDirty, skillNameProblem, unsupportedReasonKey } from './plugin-form'
 
 const skill = { name: 'my-skill', description: 'Does a thing', body: 'Steps.' }
 
@@ -31,7 +31,52 @@ describe('skill form', () => {
   /** Scenario: a known error code gets its own sentence, anything else shows the original text. */
   it('translates known errors and reports the others', () => {
     expect(pluginErrorText(new PluginError('skill_exists'), t)).toBe(t('desktop.plugins.errorExists'))
+    expect(pluginErrorText(new PluginError('plugin_unsafe_path'), t)).toBe(t('desktop.plugins.errorUnsafe'))
     expect(pluginErrorText(new Error('disk full'), t)).toContain('disk full')
+  })
+
+  /** Scenario: the shell's warning codes become sentences, including the two about MCP servers; unknown ones stay visible. */
+  it('translates import warnings', () => {
+    expect(importWarningText('scripts', t)).toBe(t('desktop.plugins.warnScripts'))
+    expect(importWarningText('replaces:acme', t)).toContain('acme')
+    expect(importWarningText('mcp_local', t)).toBe(t('desktop.plugins.warnMcpLocal'))
+    expect(importWarningText('mcp_secrets_reset', t)).toBe(t('desktop.plugins.warnMcpSecretsReset'))
+    expect(importWarningText('new_code', t)).toBe('new_code')
+  })
+})
+
+const field = (over: Partial<PluginConfigField>): PluginConfigField => ({ key: 'K', kind: 'string', title: 'K', description: '', required: false, default: null, sensitive: false, ...over })
+
+describe('MCP helpers of the plugin forms', () => {
+  /** Scenario: MCP failures have their own sentences; a failed action shows pi's own text. */
+  it('translates MCP errors', () => {
+    expect(pluginErrorText(new PluginError('mcp_busy'), t)).toBe(t('desktop.plugins.mcpErrorBusy'))
+    expect(pluginErrorText(new PluginError('keychain'), t)).toBe(t('desktop.plugins.errorKeychain'))
+    expect(pluginErrorText(new PluginError('mcp_failed', 'npx not found'), t)).toContain('npx not found')
+  })
+
+  /** Scenario: each "unsupported" code of the shell maps to a reason; an unknown one still gets a generic text. */
+  it('maps unsupported codes to reasons', () => {
+    expect(unsupportedReasonKey('unsupported_transport:sse')).toBe('desktop.plugins.mcpReason_sse')
+    expect(unsupportedReasonKey('unsupported_transport:grpc')).toBe('desktop.plugins.mcpReason_transport')
+    expect(unsupportedReasonKey('headers_helper')).toBe('desktop.plugins.mcpReason_headers_helper')
+    expect(unsupportedReasonKey('brand_new')).toBe('desktop.plugins.mcpReason_other')
+  })
+
+  /** Scenario: a required field with no stored value, no secret and no default blocks the servers; the others do not. */
+  it('finds the required settings still missing', () => {
+    const fields = [field({ key: 'A', required: true }), field({ key: 'B', required: true, default: 'x' }), field({ key: 'C', required: true, sensitive: true }), field({ key: 'D' })]
+    expect(missingRequired(fields, { C: { value: null, set: true } })).toEqual(['A'])
+    expect(missingRequired(fields, {})).toEqual(['A', 'C'])
+  })
+
+  /** Scenario: saving sends only what changed; an empty secret box keeps the saved secret, an emptied normal field clears it. */
+  it('builds the settings update from the touched fields', () => {
+    const fields = [field({ key: 'SECRET', sensitive: true }), field({ key: 'DIR' }), field({ key: 'KEEP' })]
+    const stored = { SECRET: { value: null, set: true }, DIR: { value: '/a', set: true }, KEEP: { value: 'k', set: true } }
+    expect(configUpdate(fields, stored, { SECRET: '', DIR: '', KEEP: 'k' })).toEqual({ DIR: null })
+    expect(configUpdate(fields, stored, { SECRET: 'new', DIR: '/b' })).toEqual({ SECRET: 'new', DIR: '/b' })
+    expect(configUpdate(fields, stored, {})).toEqual({})
   })
 })
 
@@ -49,9 +94,44 @@ describe('in-memory plugins port', () => {
     await expect(port.getSkill('my-skill')).rejects.toMatchObject({ code: 'skill_not_found' })
   })
 
+  /** Scenario: the reader gets the body, title and source of a built-in, personal and imported skill; unknown ones fail. */
+  it('reads the content of a skill of any plugin', async () => {
+    const plugin: PluginInfo = { id: 'acme', name: 'Acme', version: '1.0.0', description: '', origin: 'import', skills: [{ name: 's', title: 'Esse', description: 'd' }], mcpServers: [], configFields: [], unsupported: [], hasScripts: false }
+    const port = createMemoryPlugins({ nextImport: { plugin, bodies: { s: '# Esse\n\nTesto' } } })
+    await port.createSkill({ name: 'mine', description: 'My', body: '# Mia\n\nCiao' })
+    const preview = await port.importInspect()
+    await port.importInstall(preview!.stagingId, [])
+    expect(await port.readSkill('acme', 's')).toMatchObject({ title: 'Esse', body: '# Esse\n\nTesto' })
+    const mine = await port.readSkill('personal', 'mine')
+    expect(mine.title).toBe('Mia')
+    expect(mine.source).toContain('name: mine')
+    expect((await port.readSkill('aion', 'charts')).body).toContain('Charts')
+    await expect(port.readSkill('ghost', 's')).rejects.toMatchObject({ code: 'plugin_not_found' })
+    await expect(port.readSkill('acme', 'nope')).rejects.toMatchObject({ code: 'skill_not_found' })
+  })
+
+  /** Scenario: settings are stored per plugin, a sensitive value is never given back, unknown fields are refused, actions need a real server. */
+  it('keeps plugin settings and answers MCP actions', async () => {
+    const plugin: PluginInfo = {
+      id: 'acme', name: 'Acme', version: '1', description: '', origin: 'import', skills: [], unsupported: [], hasScripts: false,
+      mcpServers: [{ name: 'fake', transport: 'stdio', target: 'node x.mjs' }],
+      configFields: [field({ key: 'TOKEN', sensitive: true }), field({ key: 'DIR' })],
+    }
+    const port = createMemoryPlugins({ nextImport: { plugin } })
+    const preview = await port.importInspect()
+    await port.importInstall(preview!.stagingId, [])
+    await port.configSet('acme', { TOKEN: 's3cret', DIR: '/data' })
+    expect(await port.configGet('acme')).toEqual({ TOKEN: { value: null, set: true }, DIR: { value: '/data', set: true } })
+    await port.configSet('acme', { DIR: null })
+    expect((await port.configGet('acme')).DIR).toEqual({ value: null, set: false })
+    await expect(port.configSet('acme', { NOPE: 'x' })).rejects.toMatchObject({ code: 'config_unknown_field' })
+    expect(await port.mcpAction('check', 'acme', 'fake')).toMatchObject({ ok: true, status: 'connected' })
+    await expect(port.mcpAction('check', 'acme', 'ghost')).rejects.toMatchObject({ code: 'server_not_found' })
+  })
+
   /** Scenario: an import is staged, shown, then installed (or discarded); the built-in plugin cannot be removed. */
   it('stages an import and refuses to remove the built-in plugin', async () => {
-    const plugin: PluginInfo = { id: 'acme', name: 'Acme', version: '1.0.0', description: '', origin: 'import', skills: [{ name: 's', description: 'd' }], mcpServers: [], unsupported: [] }
+    const plugin: PluginInfo = { id: 'acme', name: 'Acme', version: '1.0.0', description: '', origin: 'import', skills: [{ name: 's', title: 'S', description: 'd' }], mcpServers: [], configFields: [], unsupported: [], hasScripts: false }
     const port = createMemoryPlugins({ nextImport: { plugin, warnings: ['w'] } })
     const preview = await port.importInspect()
     expect(preview?.warnings).toEqual(['w'])

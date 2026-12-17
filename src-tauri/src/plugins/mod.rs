@@ -1,44 +1,49 @@
 //! Plugins and skills: the Claude-format packages the user's agents can draw skills from.
 //!
 //! Role: persistent implementation of the UI port `plugins` (step 4 of the plugin plan), reached
-//! through the `plugin_*` / `skill_*` Tauri commands, plus [`active_skills`], which `profiles.rs`
-//! (step 3) calls to tell pi which skills the current agent may use. The unit is a *plugin*: a
+//! through the `plugin_*` / `skill_*` Tauri commands, plus [`InstalledSkills`], which
+//! `profiles.rs` uses to tell pi which skills the current agent may use. The unit is a *plugin*: a
 //! folder in Claude's layout (`.claude-plugin/plugin.json`, `skills/<name>/SKILL.md`, `.mcp.json`).
-//! This phase uses only the skills; MCP servers are read and listed but never started.
+//! A plugin brings skills and MCP servers; the servers are started inside pi by the `aion-mcp`
+//! extension, which asks the shell for them through `mcp_bridge.rs`.
 //!
 //! ```text
 //! manifest.rs  reads a plugin folder (manifest, skills, MCP servers, ignored parts)
+//! mcp.rs       MCP declarations (Claude format) and their conversion to pi's server config
+//! config.rs    values the user entered for a plugin's servers (secrets in the keychain)
 //! skill.rs     SKILL.md frontmatter: parse, validate, write keeping unknown fields
-//! store.rs     registry, listing, personal skills CRUD, uninstall, active skills
+//! store.rs     registry, listing, personal skills CRUD, uninstall, active skills and servers
 //! import.rs    two-step import (stage + preview, then install) with the safety checks
 //! ```
 //!
 //! Wire format: every struct is serialized in `camelCase`. Errors are
 //! [`StoreError`](crate::store::StoreError) with a stable `code` (`plugin_not_found`,
 //! `plugin_invalid`, `plugin_reserved_id`, `plugin_too_large`, `plugin_unsafe_path`,
-//! `plugin_unsafe_mcp`, `plugin_exists`, `skill_invalid`, `skill_exists`, `skill_not_found`,
-//! `cancelled`, `invalid_id`) that the UI translates.
+//! `plugin_unsafe_mcp`, `plugin_builtin`, `config_unknown_field`, `config_invalid`, `keychain`, `skill_invalid`, `skill_name_invalid`,
+//! `skill_description_required`, `skill_too_long`, `skill_exists`, `skill_not_found`, `invalid_id`)
+//! that the UI translates (`PluginErrorCode` in `ui/src/data/plugins.ts`: keep the two lists aligned).
 //!
 //! Which agents use which plugin is stored in each agent's `agent.json` (`profiles.rs`), not here:
-//! `plugin_import_install` only validates and echoes the chosen agents, and the caller applies them.
+//! the commands here call it to enable an import for the chosen agents and to clean up on uninstall.
 
+pub(crate) mod config;
 mod import;
-mod manifest;
+pub(crate) mod manifest;
+pub mod mcp;
 mod skill;
-mod store;
+pub mod store;
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::store::{Result, StoreError};
+use crate::profiles::{self, ActiveSkill, PluginSelection, ServerRef, SkillSource};
+use crate::secrets::{Chunked, MCP_OAUTH_SERVICE, PLUGIN_SECRETS_SERVICE, ServiceKeychain};
+use crate::store::{IndexState, Result, StoreError, conversations};
+use crate::{layout, plugins_builtin};
 pub use skill::SkillInput;
-// Used by `profiles.rs` once agents carry their plugin selection (step 3).
-#[allow(unused_imports)]
-pub use store::{active_skills, default_selection};
 
 /// Id of the plugin shipped with the app.
 pub const AION_PLUGIN: &str = "aion";
@@ -54,11 +59,26 @@ pub enum Origin {
   Import,
 }
 
-/// Name and description of a skill, as listed in the UI.
+/// Name, title and description of a skill, as listed in the UI.
 #[derive(Debug, Clone, Serialize)]
 pub struct SkillSummary {
   pub name: String,
+  /// First `# ` heading of the instructions, or the name: the label the UI shows in the tree.
+  pub title: String,
   pub description: String,
+}
+
+/// One skill's full content, as the reader of the plugins page shows it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillContent {
+  pub name: String,
+  pub title: String,
+  pub description: String,
+  /// Instructions (the file without its frontmatter), trailing whitespace trimmed.
+  pub body: String,
+  /// The whole `SKILL.md` as stored, for the "source" view.
+  pub source: String,
 }
 
 /// A plugin as the UI sees it.
@@ -71,10 +91,14 @@ pub struct PluginInfo {
   pub description: String,
   pub origin: Origin,
   pub skills: Vec<SkillSummary>,
-  /// MCP servers the plugin declares (listed only: they are not started in this phase).
-  pub mcp_servers: Vec<String>,
+  /// MCP servers the plugin declares, with what they run or call and whether this app supports them.
+  pub mcp_servers: Vec<mcp::ServerInfo>,
+  /// Values the user has to provide for those servers (API keys, folders…).
+  pub config_fields: Vec<mcp::ConfigField>,
   /// Parts of the Claude format found in the folder that this app ignores.
   pub unsupported: Vec<String>,
+  /// The folder holds files that look like scripts (the model could run them): the UI notes it.
+  pub has_scripts: bool,
   /// Why the plugin could not be read; the other fields are then empty.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub error: Option<String>,
@@ -87,12 +111,13 @@ pub struct Inspection {
   /// Handle to pass to `plugin_import_install` or `plugin_import_discard`.
   pub staging_id: String,
   pub plugin: PluginInfo,
-  /// Stable codes: `single_skill`, `replaces:<id>`, `scripts`, `mcp_not_started`.
+  /// Stable codes: `single_skill`, `replaces:<id>`, `scripts`, `mcp_local` (a server runs a program on
+  /// this computer), `mcp_secrets_reset` (a replaced plugin's servers changed: saved secrets are deleted).
   pub warnings: Vec<String>,
 }
 
-/// Outcome of an install: the plugin now present, and the agents the user chose for it. Applying
-/// the choice to `agent.json` is up to the caller (`profile_update`), which owns that file.
+/// Outcome of an install: the plugin now present, and the agents the user chose for it, which
+/// [`plugin_import_install`] then enables through `profiles.rs` (the owner of `agent.json`).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallResult {
@@ -100,34 +125,27 @@ pub struct InstallResult {
   pub agents: Vec<String>,
 }
 
-/// What one agent chose for one plugin (an entry of `agent.json` → `plugins`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PluginSelection {
-  /// Missing means on: only the explicit "off" is stored as `false`.
-  #[serde(default = "enabled_by_default")]
-  pub enabled: bool,
-  /// Skills switched off one by one; a skill added later by an update is therefore on.
-  #[serde(default)]
-  pub disabled_skills: Vec<String>,
+/// The skills of the plugins present on disk, as [`profiles`] needs them to activate an agent.
+pub struct InstalledSkills;
+
+impl SkillSource for InstalledSkills {
+  fn active_skills(&self, data: &Path, selection: &PluginSelection) -> Result<Vec<ActiveSkill>> {
+    Ok(store::active_skills(data, selection))
+  }
+
+  fn active_servers(&self, data: &Path, selection: &PluginSelection) -> Result<Vec<ServerRef>> {
+    Ok(store::active_servers(data, selection))
+  }
 }
 
-fn enabled_by_default() -> bool {
-  true
+/// Keychain store of the values users enter for plugins' MCP servers.
+pub fn secrets_store() -> Chunked<ServiceKeychain> {
+  Chunked(ServiceKeychain(PLUGIN_SECRETS_SERVICE))
 }
 
-// Called by the agent steps (profiles / aion-plugins) that wire the per-agent choice; until they
-// land in the shell nothing calls it, hence the allow.
-#[allow(dead_code)]
-/// A skill offered to the model: what the `aion-plugins` extension hands to pi.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ActiveSkill {
-  /// `plugin:skill`, or the bare name for the user's own skills.
-  pub name: String,
-  pub description: String,
-  /// Absolute path of the `SKILL.md` the model opens with `read`.
-  pub file_path: String,
+/// Keychain store of the OAuth tokens of MCP servers.
+pub fn oauth_store() -> Chunked<ServiceKeychain> {
+  Chunked(ServiceKeychain(MCP_OAUTH_SERVICE))
 }
 
 /// App data folder, or an `internal` error the UI can show.
@@ -135,9 +153,13 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf> {
   app.path().app_data_dir().map_err(|e| StoreError::new("internal", e.to_string()))
 }
 
-/// Removes imports left pending by the previous run. Called once at startup (`lib.rs`).
-pub fn cleanup_at_startup(data: &std::path::Path) {
+/// Removes imports left pending by the previous run and refreshes the bundled `aion` plugin. Called
+/// once at startup (`lib.rs`). A failed refresh is only logged: the app works without those skills.
+pub fn prepare_at_startup(data: &Path) {
   import::cleanup_staging(data);
+  if let Err(e) = plugins_builtin::write_builtin(&layout::plugins_root(data)) {
+    log::error!("bundled plugin not written: {e}");
+  }
 }
 
 /// Runs blocking disk work off the async runtime.
@@ -165,9 +187,12 @@ pub async fn plugin_get(app: AppHandle, id: String) -> Result<PluginInfo> {
 ///
 /// `kind` is `"folder"` to pick a folder; anything else (or nothing) picks a file (`.zip`,
 /// `.skill` or `.md`). The dialog is opened here, in the shell, so the WebView never supplies a
-/// path. Cancelling is the error `cancelled`.
+/// path. `None` when the user closes the dialog without choosing.
 #[tauri::command]
-pub async fn plugin_import_inspect(app: AppHandle, kind: Option<String>) -> Result<Inspection> {
+pub async fn plugin_import_inspect(
+  app: AppHandle,
+  kind: Option<String>,
+) -> Result<Option<Inspection>> {
   let data = data_dir(&app)?;
   let handle = app.clone();
   let picked = blocking(move || {
@@ -178,23 +203,43 @@ pub async fn plugin_import_inspect(app: AppHandle, kind: Option<String>) -> Resu
       dialog.add_filter("Plugin or skill", &["zip", "skill", "md"]).blocking_pick_file()
     };
     chosen
-      .ok_or_else(|| StoreError::new("cancelled", "no file was chosen"))?
-      .into_path()
-      .map_err(|e| StoreError::new("plugin_invalid", e.to_string()))
+      .map(|path| path.into_path().map_err(|e| StoreError::new("plugin_invalid", e.to_string())))
+      .transpose()
   })
   .await?;
-  blocking(move || import::inspect(&data, &picked)).await
+  // Closing the dialog is a normal choice, not a failure: the UI then shows nothing.
+  let Some(picked) = picked else { return Ok(None) };
+  blocking(move || import::inspect(&data, &picked).map(Some)).await
 }
 
-/// Installs a staged import. Errors: `plugin_not_found` (expired), `invalid_id`.
+/// Stages one MCP server given by the user as a plugin with only an `.mcp.json`; the UI then
+/// shows the usual preview and calls `plugin_import_install` / `plugin_import_discard`.
+/// See [`import::inspect_mcp`] for the accepted `config` shapes.
+#[tauri::command]
+pub async fn plugin_import_mcp(app: AppHandle, name: String, config: String) -> Result<Inspection> {
+  let data = data_dir(&app)?;
+  blocking(move || import::inspect_mcp(&data, &name, &config)).await
+}
+
+/// Installs a staged import and switches it on for `agents` (slugs). Errors: `plugin_not_found`
+/// (expired), `invalid_id`.
 #[tauri::command]
 pub async fn plugin_import_install(
   app: AppHandle,
+  state: State<'_, IndexState>,
   staging_id: String,
   agents: Vec<String>,
 ) -> Result<InstallResult> {
   let data = data_dir(&app)?;
-  blocking(move || import::install(&data, &staging_id, agents)).await
+  // The index is only used as a clock, like in the `profile_*` commands.
+  let now = state.with(conversations::now)?;
+  blocking(move || {
+    let done = import::install(&data, &staging_id, agents, &secrets_store(), &oauth_store())?;
+    // For a lone skill the id is `personal`: that is the plugin the skill was added to.
+    profiles::enable_plugin(&data, &done.agents, &done.plugin.id, &now)?;
+    Ok(done)
+  })
+  .await
 }
 
 /// Discards a staged import.
@@ -204,11 +249,62 @@ pub async fn plugin_import_discard(app: AppHandle, staging_id: String) -> Result
   blocking(move || import::discard(&data, &staging_id)).await
 }
 
-/// Removes an imported plugin. The built-in and personal plugins cannot be removed.
+/// Removes an imported plugin and the agents' references to it. The built-in and personal
+/// plugins cannot be removed.
 #[tauri::command]
 pub async fn plugin_uninstall(app: AppHandle, id: String) -> Result<()> {
   let data = data_dir(&app)?;
-  blocking(move || store::uninstall(&data, &id)).await
+  blocking(move || store::uninstall(&data, &secrets_store(), &oauth_store(), &id)).await
+}
+
+/// The fields a plugin asks the user to fill in, read from the installed files. The built-in and
+/// personal plugins have none. Errors: `plugin_not_found`, `invalid_id`.
+fn plugin_fields(data: &Path, id: &str) -> Result<Vec<mcp::ConfigField>> {
+  let root = layout::plugin_dir(data, id)?;
+  if !root.is_dir() {
+    return Ok(Vec::new());
+  }
+  Ok(manifest::load(&root)?.config_fields)
+}
+
+/// What is saved for the plugin's fields, for the configuration form. A secret is reported only
+/// as "set" (see [`config::FieldView`]): its value never leaves the keychain towards the WebView.
+/// Errors: `invalid_id`, `plugin_not_found`.
+#[tauri::command]
+pub async fn plugin_config_get(
+  app: AppHandle,
+  id: String,
+) -> Result<std::collections::BTreeMap<String, config::FieldView>> {
+  let data = data_dir(&app)?;
+  blocking(move || config::view(&data, &id, &plugin_fields(&data, &id)?)).await
+}
+
+/// Saves the values typed in the configuration form: normal ones in a file, secrets in the
+/// keychain. `None` clears a field, a missing key leaves it as it is. Side effects: servers use
+/// the new values from the next message (they are restarted when the chat changes or the agent
+/// is activated again). Errors: `config_unknown_field`, `config_invalid`, `keychain`.
+#[tauri::command]
+pub async fn plugin_config_set(
+  app: AppHandle,
+  id: String,
+  values: std::collections::BTreeMap<String, Option<String>>,
+) -> Result<()> {
+  let data = data_dir(&app)?;
+  blocking(move || config::set(&data, &secrets_store(), &id, &plugin_fields(&data, &id)?, &values))
+    .await
+}
+
+/// One skill of any plugin, read-only, for the plugins page reader. Both arguments are validated
+/// (never used as a path), see [`store::plugin_skill_get`]. Errors: `invalid_id`,
+/// `skill_name_invalid`, `plugin_not_found`, `skill_not_found`.
+#[tauri::command]
+pub async fn plugin_skill_get(
+  app: AppHandle,
+  plugin_id: String,
+  name: String,
+) -> Result<SkillContent> {
+  let data = data_dir(&app)?;
+  blocking(move || store::plugin_skill_get(&data, &plugin_id, &name)).await
 }
 
 /// A personal skill, for the editor. Errors: `skill_not_found`.
@@ -218,14 +314,16 @@ pub async fn skill_get(app: AppHandle, name: String) -> Result<SkillInput> {
   blocking(move || store::skill_get(&data, &name)).await
 }
 
-/// Creates a personal skill. Errors: `skill_invalid`, `skill_exists`.
+/// Creates a personal skill. Errors: `skill_name_invalid`, `skill_description_required`,
+/// `skill_too_long`, `skill_exists`.
 #[tauri::command]
 pub async fn skill_create(app: AppHandle, input: SkillInput) -> Result<SkillInput> {
   let data = data_dir(&app)?;
   blocking(move || store::skill_create(&data, &input)).await
 }
 
-/// Saves a personal skill (its name cannot change). Errors: `skill_invalid`, `skill_not_found`.
+/// Saves a personal skill (its name cannot change). Errors: as `skill_create`, but
+/// `skill_not_found` instead of `skill_exists`.
 #[tauri::command]
 pub async fn skill_update(app: AppHandle, input: SkillInput) -> Result<SkillInput> {
   let data = data_dir(&app)?;
@@ -238,7 +336,3 @@ pub async fn skill_delete(app: AppHandle, name: String) -> Result<()> {
   let data = data_dir(&app)?;
   blocking(move || store::skill_delete(&data, &name)).await
 }
-
-/// Map of per-agent selections, as stored in `agent.json`.
-#[allow(dead_code)]
-pub type Selection = BTreeMap<String, PluginSelection>;

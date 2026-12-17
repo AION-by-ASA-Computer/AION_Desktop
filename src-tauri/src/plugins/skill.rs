@@ -113,20 +113,24 @@ impl ParsedSkill {
 }
 
 /// Checks the editor input of a personal skill: name format, description required and bounded,
-/// file size bounded. Strict on purpose: imported skills are read leniently, written ones are not.
+/// file size bounded. Each failure has its own code (`skill_name_invalid`,
+/// `skill_description_required`, `skill_too_long`) so the UI can say what to fix. Strict on purpose: imported skills are read leniently, written ones are not.
 pub fn validate_input(input: &SkillInput) -> Result<()> {
   if !is_valid_name(&input.name) {
-    return Err(invalid("the name must be 1-64 characters: lowercase letters, digits and hyphens"));
+    return Err(StoreError::new(
+      "skill_name_invalid",
+      "the name must be 1-64 characters: lowercase letters, digits and hyphens",
+    ));
   }
   let description = input.description.trim();
   if description.is_empty() {
-    return Err(invalid("the description is required"));
+    return Err(StoreError::new("skill_description_required", "the description is required"));
   }
   if description.chars().count() > MAX_DESCRIPTION_LEN {
-    return Err(invalid("the description is too long"));
+    return Err(StoreError::new("skill_too_long", "the description is too long"));
   }
   if input.body.len() + description.len() > MAX_SKILL_FILE {
-    return Err(StoreError::new("skill_invalid", "the skill is too long"));
+    return Err(StoreError::new("skill_too_long", "the skill is too long"));
   }
   Ok(())
 }
@@ -146,9 +150,31 @@ pub fn render_input(existing: Option<&str>, input: &SkillInput) -> Result<String
   parsed.body = input.body.clone();
   let text = parsed.render()?;
   if text.len() > MAX_SKILL_FILE {
-    return Err(invalid("the skill is too long"));
+    return Err(StoreError::new("skill_too_long", "the skill is too long"));
   }
   Ok(text)
+}
+
+/// Display title of a skill: the text of the first `# ` heading of the body, or `fallback` (the
+/// skill name) when there is none. Computed in the shell so the UI can draw the whole tree from
+/// the plugin list without reading every skill. Only a level-1 ATX heading counts, and fenced
+/// code is skipped so a `# comment` inside a code block is never mistaken for a title.
+pub fn title_of(body: &str, fallback: &str) -> String {
+  let mut in_fence = false;
+  for line in body.lines() {
+    let t = line.trim_start();
+    if t.starts_with("```") || t.starts_with("~~~") {
+      in_fence = !in_fence;
+    } else if !in_fence {
+      if let Some(h) = line.strip_prefix("# ") {
+        let h = h.trim().trim_end_matches('#').trim();
+        if !h.is_empty() {
+          return h.to_string();
+        }
+      }
+    }
+  }
+  fallback.to_string()
 }
 
 /// Name and description of a skill read from disk, with the fallbacks used for imported files:
@@ -181,6 +207,16 @@ pub fn read_meta(parsed: &ParsedSkill, folder_name: &str) -> Result<(String, Str
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Scenario: the title is the first level-1 heading, ignoring code fences and deeper headings.
+  #[test]
+  fn title_of_takes_first_h1_or_falls_back() {
+    assert_eq!(title_of("# Charts\n\ntext", "charts"), "Charts");
+    assert_eq!(title_of("intro\n## Sub\n# Real ##\n", "x"), "Real");
+    assert_eq!(title_of("```\n# comment\n```\n# After", "x"), "After");
+    assert_eq!(title_of("no heading\n## only h2", "fallback"), "fallback");
+    assert_eq!(title_of("#nospace", "fallback"), "fallback");
+  }
 
   fn input(name: &str) -> SkillInput {
     SkillInput { name: name.into(), description: "Does a thing".into(), body: "Steps.".into() }
@@ -224,7 +260,7 @@ mod tests {
   fn validate_input_enforces_limits() {
     assert!(validate_input(&input("ok-name-1")).is_ok());
     for bad in ["", "Upper", "a b", "-a", "a-", "a/b", "..", &"a".repeat(65)] {
-      assert_eq!(validate_input(&input(bad)).unwrap_err().code, "skill_invalid", "{bad:?}");
+      assert_eq!(validate_input(&input(bad)).unwrap_err().code, "skill_name_invalid", "{bad:?}");
     }
     let mut no_desc = input("a");
     no_desc.description = "  ".into();

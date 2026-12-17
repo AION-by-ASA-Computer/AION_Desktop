@@ -7,13 +7,16 @@
 //!
 //! Layout understood (see the Claude plugin docs): `.claude-plugin/plugin.json` (optional, only
 //! `name` matters), `skills/<name>/SKILL.md`, extra skill paths from the manifest `skills` field, a
-//! root `SKILL.md` (a plugin that is a single skill) and `.mcp.json` / manifest `mcpServers`.
+//! root `SKILL.md` (a plugin that is a single skill), `.mcp.json` / manifest `mcpServers` and the
+//! manifest `userConfig` (values the user fills in for the MCP servers; see `mcp.rs`).
 //! Other components (commands, agents, hooks, bin…) are only listed as unsupported.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
+use super::mcp::{self, ConfigField, ServerDef};
 use super::skill;
 use crate::store::{Result, StoreError};
 
@@ -37,6 +40,8 @@ const UNSUPPORTED: &[&str] = &[
 pub struct FoundSkill {
   pub name: String,
   pub description: String,
+  /// Display title (first `# ` heading of the body, else the name); see [`skill::title_of`].
+  pub title: String,
   /// Absolute path of its `SKILL.md`.
   pub file: PathBuf,
   /// `disable-model-invocation`: never offered to the model.
@@ -51,8 +56,10 @@ pub struct Loaded {
   pub version: String,
   pub description: String,
   pub skills: Vec<FoundSkill>,
-  /// Names of the MCP servers declared (not started in this phase).
-  pub mcp_servers: Vec<String>,
+  /// MCP servers declared, by name (the last declaration of a name wins), as written.
+  pub mcp_servers: Vec<ServerDef>,
+  /// Values the user must provide for the servers: declared `userConfig` plus implied fields.
+  pub config_fields: Vec<ConfigField>,
   /// Components present in the folder that this app ignores.
   pub unsupported: Vec<String>,
   /// True when the only skill is a `SKILL.md` at the root, with no manifest or MCP servers: such a
@@ -101,7 +108,8 @@ fn read_skill(dir: &Path) -> Result<Option<FoundSkill>> {
   let parsed = skill::parse(&text)?;
   let folder = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
   let (name, description) = skill::read_meta(&parsed, folder)?;
-  Ok(Some(FoundSkill { name, description, file, hidden: parsed.hidden_from_model() }))
+  let title = skill::title_of(&parsed.body, &name);
+  Ok(Some(FoundSkill { name, description, title, file, hidden: parsed.hidden_from_model() }))
 }
 
 /// Skills in `dir`: `dir` itself when it holds a `SKILL.md`, otherwise each child folder that does.
@@ -128,45 +136,21 @@ fn scan_skills(dir: &Path, out: &mut Vec<FoundSkill>) -> Result<()> {
   Ok(())
 }
 
-/// Collects every string reachable in `v`.
-fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
-  match v {
-    Value::String(s) => out.push(s),
-    Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
-    Value::Object(o) => o.values().for_each(|x| strings(x, out)),
-    _ => {}
+/// Reads one MCP file (`.mcp.json` or the one named by the manifest): with or without the
+/// `mcpServers` wrapper. Later declarations replace earlier ones of the same name.
+fn read_servers(file: &Path, label: &str, into: &mut BTreeMap<String, ServerDef>) -> Result<()> {
+  let v: Value = serde_json::from_str(&std::fs::read_to_string(file)?)
+    .map_err(|e| invalid(format!("{label} is not valid JSON: {e}")))?;
+  for def in mcp::parse_servers(v.get("mcpServers").unwrap_or(&v))? {
+    into.insert(def.name.clone(), def);
   }
-}
-
-/// Names of the MCP servers in `servers` (an object), refusing configs that run a command.
-///
-/// pi treats an `env` or `headers` value starting with `!` as a shell command to run when the
-/// server is registered. A plugin must never get that: it would execute code the user never saw.
-fn check_servers(servers: &Value) -> Result<Vec<String>> {
-  let Some(map) = servers.as_object() else {
-    return Err(invalid("mcpServers must be an object"));
-  };
-  for (name, cfg) in map {
-    for key in ["env", "headers"] {
-      if let Some(section) = cfg.get(key) {
-        let mut all = Vec::new();
-        strings(section, &mut all);
-        if all.iter().any(|s| s.trim_start().starts_with('!')) {
-          return Err(StoreError::new(
-            "plugin_unsafe_mcp",
-            format!("server {name}: values that run a command are not allowed"),
-          ));
-        }
-      }
-    }
-  }
-  Ok(map.keys().cloned().collect())
+  Ok(())
 }
 
 /// Reads the plugin at `root`. `fallback_name` is the folder name, used when a skill has none.
 ///
 /// Errors: `plugin_invalid` (unreadable manifest/MCP file), `plugin_unsafe_path` (a manifest path
-/// leaving the plugin), `plugin_unsafe_mcp` (command-running value), `skill_invalid`.
+/// leaving the plugin), `plugin_unsafe_mcp` (command-running value in a server), `skill_invalid`.
 pub fn load(root: &Path) -> Result<Loaded> {
   let manifest_file = root.join(MANIFEST_PATH);
   let has_manifest = is_real_file(&manifest_file);
@@ -209,28 +193,28 @@ pub fn load(root: &Path) -> Result<Loaded> {
     }
   }
 
-  // MCP servers: `.mcp.json` (with or without the `mcpServers` wrapper) and the manifest field.
-  let mut mcp_servers = Vec::new();
+  // MCP servers: `.mcp.json` first, then the manifest field (which wins on a name clash).
+  let mut servers: BTreeMap<String, ServerDef> = BTreeMap::new();
   let mcp_file = root.join(".mcp.json");
   if is_real_file(&mcp_file) {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(&mcp_file)?)
-      .map_err(|e| invalid(format!(".mcp.json is not valid JSON: {e}")))?;
-    mcp_servers.extend(check_servers(v.get("mcpServers").unwrap_or(&v))?);
+    read_servers(&mcp_file, ".mcp.json", &mut servers)?;
   }
   match manifest.get("mcpServers") {
-    Some(v @ Value::Object(_)) => mcp_servers.extend(check_servers(v)?),
+    Some(v @ Value::Object(_)) => {
+      for def in mcp::parse_servers(v)? {
+        servers.insert(def.name.clone(), def);
+      }
+    }
     Some(Value::String(path)) => {
       let file = manifest_path(root, path)?;
       if is_real_file(&file) {
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)
-          .map_err(|e| invalid(format!("{path} is not valid JSON: {e}")))?;
-        mcp_servers.extend(check_servers(v.get("mcpServers").unwrap_or(&v))?);
+        read_servers(&file, path, &mut servers)?;
       }
     }
     _ => {}
   }
-  mcp_servers.sort();
-  mcp_servers.dedup();
+  let mcp_servers: Vec<ServerDef> = servers.into_values().collect();
+  let config_fields = mcp::config_fields(mcp::parse_user_config(&manifest), &mcp_servers);
 
   let unsupported = UNSUPPORTED
     .iter()
@@ -244,13 +228,14 @@ pub fn load(root: &Path) -> Result<Loaded> {
     description: text("description"),
     skills,
     mcp_servers,
+    config_fields,
     unsupported,
     single_root_skill,
   })
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
   use super::*;
   use std::fs;
 
@@ -307,7 +292,7 @@ pub(super) mod tests {
     let l = load(&t.0).unwrap();
     assert_eq!((l.name.as_deref(), l.version.as_str()), (Some("acme"), "1.2.0"));
     assert_eq!(l.skills.len(), 1);
-    assert_eq!(l.mcp_servers, ["files"]);
+    assert_eq!(l.mcp_servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["files"]);
     assert_eq!(l.unsupported, ["commands", "hooks"]);
   }
 
@@ -351,12 +336,32 @@ pub(super) mod tests {
     assert_eq!(load(&t.0).unwrap_err().code, "plugin_unsafe_mcp");
   }
 
+  /// Scenario: a server declared both in `.mcp.json` and in the manifest takes the manifest's
+  /// definition, and `userConfig` plus a bare `${VAR}` become fields the user must fill in.
+  #[test]
+  fn manifest_servers_win_and_config_fields_are_collected() {
+    let t = Tmp::new("mcpmerge");
+    write(&t.0, ".mcp.json", r#"{"mcpServers":{"a":{"command":"old"},"b":{"url":"https://b"}}}"#);
+    write(
+      &t.0,
+      ".claude-plugin/plugin.json",
+      r#"{"name":"x","mcpServers":{"a":{"command":"new","env":{"KEY":"${API_KEY}"}}},
+          "userConfig":{"region":{"type":"string","title":"Region","default":"eu"}}}"#,
+    );
+    let l = load(&t.0).unwrap();
+    let a = l.mcp_servers.iter().find(|s| s.name == "a").unwrap();
+    assert_eq!(a.raw["command"], "new");
+    assert_eq!(l.mcp_servers.len(), 2);
+    let keys: Vec<_> = l.config_fields.iter().map(|f| (f.key.as_str(), f.sensitive)).collect();
+    assert_eq!(keys, [("region", false), ("API_KEY", true)]);
+  }
+
   /// Scenario: `.mcp.json` works with or without the `mcpServers` wrapper; broken JSON is an error.
   #[test]
   fn mcp_json_shapes_and_errors() {
     let t = Tmp::new("mcpjson");
     write(&t.0, ".mcp.json", r#"{"a":{"command":"x"}}"#);
-    assert_eq!(load(&t.0).unwrap().mcp_servers, ["a"]);
+    assert_eq!(load(&t.0).unwrap().mcp_servers[0].name, "a");
     write(&t.0, ".mcp.json", "not json");
     assert_eq!(load(&t.0).unwrap_err().code, "plugin_invalid");
   }

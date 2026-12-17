@@ -6,6 +6,7 @@
  * Final assertions run the chunks through chat-ui's real `reduceChunk` to prove the end result
  * (segments) is what the timeline renders.
  */
+import { t } from '@/i18n/i18n-store'
 import { describe, expect, it } from 'vitest'
 import fixture from './__fixtures__/write-edit-run.json'
 import { newTurn, reduceChunk } from '@/domain/sse/reducer'
@@ -146,6 +147,31 @@ describe('extension approvals', () => {
     const { state } = run([{ type: 'extension_ui_request', id: 'u2', method: 'select', title: 'Run?', options: ['Allow', 'Block'] }])
     const card = state.segments.find((s) => s.kind === 'elicitation')
     expect(card && card.kind === 'elicitation' && card.options.map((o) => o.value)).toEqual(['ALLOW:select:Allow', 'DENY:select:Block'])
+  })
+
+  /** Scenario: the question the aion-mcp extension asks before a non-read-only MCP tool becomes a card naming server and tool, with the arguments as code and translated labels; the values stay the English strings pi compares. */
+  it('turns the MCP tool question into a card with server, tool and arguments', () => {
+    const { state } = run([
+      {
+        type: 'extension_ui_request',
+        id: 'm1',
+        method: 'select',
+        title: 'Run wipe on plugin_acme_fake?\n{"path":"/tmp/x"}',
+        options: ['Allow once', 'Always allow for this agent', 'Deny'],
+      },
+    ])
+    const card = state.segments.find((s) => s.kind === 'elicitation')
+    expect(card).toMatchObject({ kind: 'elicitation', server: 'acme_fake', toolName: 'wipe' })
+    if (!card || card.kind !== 'elicitation') throw new Error('no card')
+    expect(card.message).toContain('{"path":"/tmp/x"}')
+    expect(card.options.map((o) => o.value)).toEqual(['ALLOW:select:Allow once', 'ALLOW:select:Always allow for this agent', 'DENY:select:Deny'])
+    expect(card.options.map((o) => o.label)).toEqual([t('desktop.mcp.allowOnce'), t('desktop.mcp.allowAlways'), t('desktop.mcp.deny')])
+  })
+
+  /** Scenario: a look-alike question (other options) is NOT treated as the MCP one: it stays a plain card. */
+  it('leaves other select questions alone', () => {
+    const { state } = run([{ type: 'extension_ui_request', id: 'm2', method: 'select', title: 'Run wipe on srv?\n{}', options: ['Yes', 'No'] }])
+    expect(state.segments.find((s) => s.kind === 'elicitation')).toMatchObject({ server: 'pi', toolName: '' })
   })
 
   it('cancels unsupported dialogs (input) instead of leaving pi waiting', () => {

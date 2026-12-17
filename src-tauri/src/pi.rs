@@ -22,6 +22,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::mcp_bridge::{self, Bridge};
 use crate::{layout, secrets};
 
 /// Event carrying one stdout record of pi (response, session event or extension UI request).
@@ -51,6 +52,11 @@ const AGENT_PROMPT_FILE_ENV: &str = "AION_AGENT_PROMPT_FILE";
 /// skills pi puts in the prompt with the ones enabled for the chat's agent.
 const AION_PLUGINS_EXTENSION: &str = include_str!("../../pi/extensions/aion-plugins.ts");
 
+/// Source of the `aion-mcp` extension: runs pi's MCP support with the servers of the agent's
+/// plugins, keeps OAuth tokens in the keychain and asks before running a tool. It talks to the
+/// shell through `mcp_bridge.rs`. Embedded like the other extensions.
+const AION_MCP_EXTENSION: &str = include_str!("../../pi/extensions/aion-mcp.ts");
+
 /// Environment variable through which `aion-plugins` finds the JSON file of the active skills.
 const ACTIVE_PLUGINS_FILE_ENV: &str = "AION_ACTIVE_PLUGINS_FILE";
 
@@ -75,7 +81,11 @@ pub struct PiProcess {
   /// Shared with the stdout reader thread, which collects the exit status.
   child: Arc<Mutex<Child>>,
   /// `None` once shutdown has started: dropping stdin is how pi is asked to exit.
-  stdin: Mutex<Option<ChildStdin>>,
+  /// Shared with the MCP bridge, which answers pi's private requests from its own threads.
+  stdin: Arc<Mutex<Option<ChildStdin>>>,
+  /// Private channel to the `aion-mcp` extension (see `mcp_bridge.rs`); one per process because
+  /// its nonce is only valid for the pi it was given to.
+  bridge: Arc<Bridge>,
   /// True while an agent run is in progress (between `agent_start` and `agent_settled`).
   /// Used to avoid restarting pi under a running turn.
   busy: Arc<AtomicBool>,
@@ -97,7 +107,7 @@ pub struct PiStatus {
   /// A pi process was started and its stdin is still open.
   running: bool,
   /// An agent run is in progress.
-  busy: bool,
+  pub busy: bool,
   /// Why pi could not be started, if that is the case.
   error: Option<String>,
 }
@@ -131,6 +141,11 @@ impl PiState {
   /// Sends one RPC command to pi. See [`PiProcess::send`].
   pub fn send(&self, command: &Value) -> Result<(), String> {
     self.current()?.send(command)
+  }
+
+  /// The MCP bridge of the current process, for the commands that start an MCP action.
+  pub fn bridge(&self) -> Result<Arc<Bridge>, String> {
+    Ok(self.current()?.bridge.clone())
   }
 
   /// Reports whether pi is running and whether a turn is in progress.
@@ -196,24 +211,44 @@ impl PiProcess {
     if let Some(models) = app.try_state::<crate::models::ModelsState>() {
       provider_env.extend(models.runtime.pi_env());
     }
-    let mut child = rpc_command(&bin, &data_dir, &provider_env)
-      .map_err(|e| format!("cannot prepare pi folders in {}: {e}", data_dir.display()))?
-      .spawn()
-      .map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
+    // The nonce of the private MCP channel is valid for this process only. Local MCP servers must
+    // not inherit the provider keys pi holds, so the bridge also learns which variables to blank.
+    let nonce = mcp_bridge::new_nonce();
+    let mut command = rpc_command(&bin, &data_dir, &provider_env)
+      .map_err(|e| format!("cannot prepare pi folders in {}: {e}", data_dir.display()))?;
+    command.env(mcp_bridge::NONCE_ENV, &nonce);
+    let mut child =
+      command.spawn().map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
 
     // All three streams are piped by `rpc_command`, so they are always present here.
-    let stdin = child.stdin.take();
+    let stdin = Arc::new(Mutex::new(child.stdin.take()));
     let stdout = child.stdout.take().expect("pi stdout is piped");
     let stderr = child.stderr.take().expect("pi stderr is piped");
     let pid = child.id();
     let child = Arc::new(Mutex::new(child));
     let busy = Arc::new(AtomicBool::new(false));
     let retired = Arc::new(AtomicBool::new(false));
-    spawn_stdout_reader(app.clone(), stdout, child.clone(), busy.clone(), retired.clone());
+    let writer_stdin = stdin.clone();
+    let bridge = Arc::new(Bridge::new(
+      nonce,
+      data_dir.clone(),
+      mcp_bridge::blank_env(&provider_env),
+      Arc::new(move |record| write_record(&writer_stdin, record)),
+      Arc::new(crate::plugins::secrets_store()),
+      Arc::new(crate::plugins::oauth_store()),
+    ));
+    spawn_stdout_reader(
+      app.clone(),
+      stdout,
+      child.clone(),
+      busy.clone(),
+      retired.clone(),
+      bridge.clone(),
+    );
     spawn_stderr_logger(stderr);
 
     log::info!("pi started (pid {pid}) from {}", bin.display());
-    Ok(Self { child, stdin: Mutex::new(stdin), busy, retired })
+    Ok(Self { child, stdin, bridge, busy, retired })
   }
 
   /// True while the OS process is alive (it has not been reaped yet).
@@ -229,17 +264,7 @@ impl PiProcess {
   /// Only the write is checked here: pi answers asynchronously with a `response` record
   /// (matched by the command's `id`) that arrives through [`RECORD_EVENT`].
   fn send(&self, command: &Value) -> Result<(), String> {
-    // serde_json escapes control characters inside strings, so a serialized value never
-    // contains a raw LF: one value is always exactly one record.
-    let mut line = serde_json::to_vec(command).map_err(|e| format!("invalid command: {e}"))?;
-    line.push(b'\n');
-
-    let mut guard = self.stdin.lock().map_err(|_| "pi stdin lock poisoned".to_string())?;
-    let stdin = guard.as_mut().ok_or_else(|| "pi is shutting down".to_string())?;
-    stdin
-      .write_all(&line)
-      .and_then(|()| stdin.flush())
-      .map_err(|e| format!("cannot write to pi (has it exited?): {e}"))
+    write_record(&self.stdin, command)
   }
 
   /// Asks pi to exit by closing its stdin, then kills it if it is still alive after
@@ -272,6 +297,22 @@ impl PiProcess {
   }
 }
 
+/// Writes `command` to pi's stdin as one JSONL record. Shared by [`PiProcess::send`] and the MCP
+/// bridge, which both write from different threads: the mutex keeps records from interleaving.
+fn write_record(stdin: &Mutex<Option<ChildStdin>>, command: &Value) -> Result<(), String> {
+  // serde_json escapes control characters inside strings, so a serialized value never
+  // contains a raw LF: one value is always exactly one record.
+  let mut line = serde_json::to_vec(command).map_err(|e| format!("invalid command: {e}"))?;
+  line.push(b'\n');
+
+  let mut guard = stdin.lock().map_err(|_| "pi stdin lock poisoned".to_string())?;
+  let stdin = guard.as_mut().ok_or_else(|| "pi is shutting down".to_string())?;
+  stdin
+    .write_all(&line)
+    .and_then(|()| stdin.flush())
+    .map_err(|e| format!("cannot write to pi (has it exited?): {e}"))
+}
+
 /// Finds the pi executable.
 ///
 /// `AION_PI_BIN` overrides everything (useful to try another pi build). In debug builds the
@@ -296,18 +337,20 @@ fn resolve_binary() -> Result<PathBuf, String> {
   Err("the bundled pi binary is not wired into release builds yet".to_string())
 }
 
-/// Writes the `aion-prompt` and `aion-plugins` extensions and, if missing, the files they read.
+/// Writes the `aion-prompt`, `aion-plugins` and `aion-mcp` extensions and, if missing, the files they read.
 ///
-/// Returns the two extension paths for `--extension`. The files are created here because
+/// Returns the three extension paths for `--extension`. The files are created here because
 /// `aion-prompt` treats a missing instructions file as an error; existing ones are kept, since pi can
 /// be restarted between the activation of an agent and its prompt (a provider key was saved).
-fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 2]> {
+fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 3]> {
   let dir = layout::pi_aion_dir(data_dir);
   std::fs::create_dir_all(&dir)?;
   let prompt = dir.join("aion-prompt.ts");
   std::fs::write(&prompt, AION_PROMPT_EXTENSION)?;
   let plugins = dir.join("aion-plugins.ts");
   std::fs::write(&plugins, AION_PLUGINS_EXTENSION)?;
+  let mcp = dir.join("aion-mcp.ts");
+  std::fs::write(&mcp, AION_MCP_EXTENSION)?;
   let instructions = layout::active_instructions_file(data_dir);
   if !instructions.exists() {
     std::fs::write(&instructions, "")?;
@@ -316,7 +359,7 @@ fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 2]> {
   if !skills.exists() {
     std::fs::write(&skills, NO_ACTIVE_SKILLS)?;
   }
-  Ok([prompt, plugins])
+  Ok([prompt, plugins, mcp])
 }
 
 /// Builds the command that starts pi in RPC mode, creating the folders and files it needs.
@@ -342,7 +385,7 @@ pub fn rpc_command(
   for dir in [&agent_dir, &session_dir] {
     std::fs::create_dir_all(dir)?;
   }
-  let [prompt_extension, plugins_extension] = install_extensions(data_dir)?;
+  let [prompt_extension, plugins_extension, mcp_extension] = install_extensions(data_dir)?;
 
   let mut cmd = Command::new(bin);
   cmd
@@ -363,6 +406,12 @@ pub fn rpc_command(
     .arg("--extension")
     .arg(plugins_extension)
     .env(ACTIVE_PLUGINS_FILE_ENV, active_plugins_file(data_dir))
+    // MCP: pi's own startup (which reads `mcp.json` files and keeps OAuth tokens in `mcp-auth.json`)
+    // is switched off; `aion-mcp` runs the same support with the plugins' servers only and the
+    // tokens in the keychain. The channel nonce is added by `PiProcess::start`.
+    .arg("--no-mcp")
+    .arg("--extension")
+    .arg(mcp_extension)
     // Startup cwd only: `switch_session` moves pi to `sessions/<chat>/workspace/` before a chat's
     // first prompt. The staging folder is used so pi never starts in the folder the app was launched from.
     .current_dir(&session_dir)
@@ -397,6 +446,7 @@ fn spawn_stdout_reader(
   child: Arc<Mutex<Child>>,
   busy: Arc<AtomicBool>,
   retired: Arc<AtomicBool>,
+  bridge: Arc<Bridge>,
 ) {
   thread::spawn(move || {
     let mut reader = BufReader::new(stdout);
@@ -409,7 +459,7 @@ fn spawn_stdout_reader(
           // After a planned stop nothing more may reach the UI: a new process may already
           // be running and its records must not be mixed with the old one's.
           if !retired.load(Ordering::SeqCst) {
-            forward_record(&app, &buf, &busy);
+            forward_record(&app, &buf, &busy, &bridge);
           }
         }
         Err(err) => {
@@ -430,8 +480,8 @@ fn spawn_stdout_reader(
 
 /// Parses one stdout line and emits it as [`RECORD_EVENT`]. Malformed lines are logged and
 /// dropped: stdout is reserved for protocol records, so they indicate a pi bug.
-/// Also tracks `busy` from the run lifecycle events.
-fn forward_record(app: &AppHandle, raw: &[u8], busy: &AtomicBool) {
+/// Also tracks `busy` from the run lifecycle events and diverts the MCP channel's requests.
+fn forward_record(app: &AppHandle, raw: &[u8], busy: &AtomicBool, bridge: &Arc<Bridge>) {
   match decode_record(raw) {
     Ok(Some(text)) => match serde_json::from_str::<Value>(text) {
       Ok(record) => {
@@ -441,6 +491,11 @@ fn forward_record(app: &AppHandle, raw: &[u8], busy: &AtomicBool) {
           // can still follow an `agent_end` (rpc.md).
           Some("agent_settled") => busy.store(false, Ordering::SeqCst),
           _ => {}
+        }
+        // Requests of the private MCP channel carry configuration and are answered by the shell:
+        // the WebView never sees them.
+        if bridge.intercept(&record) {
+          return;
         }
         if let Err(err) = app.emit(RECORD_EVENT, record) {
           log::warn!("cannot forward pi record to the UI: {err}");
@@ -559,7 +614,7 @@ mod tests {
     let _ = std::fs::remove_dir_all(&data_dir);
   }
 
-  /// Scenario: pi is started with the `aion-prompt` and `aion-plugins` extensions, `--no-skills`, and the
+  /// Scenario: pi is started with the `aion-prompt`, `aion-plugins` and `aion-mcp` extensions, `--no-mcp`, `--no-skills`, and the
   /// files they read, all on disk; a restart refreshes the extensions but keeps what was already activated.
   #[test]
   fn pi_starts_with_the_prompt_extension() {
@@ -573,7 +628,9 @@ mod tests {
       .filter(|(_, a)| **a == "--extension")
       .map(|(i, _)| Path::new(args[i + 1]))
       .collect();
-    let [prompt, plugins] = extensions[..] else { panic!("two --extension flags expected") };
+    let [prompt, plugins, mcp] = extensions[..] else { panic!("three --extension flags expected") };
+    assert_eq!(std::fs::read_to_string(mcp).unwrap(), AION_MCP_EXTENSION);
+    assert!(args.iter().any(|a| *a == "--no-mcp"), "pi's own MCP startup stays off");
     assert_eq!(std::fs::read_to_string(prompt).unwrap(), AION_PROMPT_EXTENSION);
     assert_eq!(std::fs::read_to_string(plugins).unwrap(), AION_PLUGINS_EXTENSION);
     assert!(args.iter().any(|a| *a == "--no-skills"), "pi's own skill discovery stays off");
@@ -600,6 +657,16 @@ mod tests {
   /// Minimal OpenAI-compatible server for the test below: answers "ok" to every request and sends the
   /// request bodies to `seen`, so the test can look at what the model would receive.
   fn fake_model_server(seen: mpsc::Sender<String>) -> u16 {
+    scripted_model_server(seen, Arc::new(Mutex::new(std::collections::VecDeque::new())))
+  }
+
+  /// Like [`fake_model_server`], but while `script` has entries the model answers with a call to the
+  /// `codemode` tool whose script is the next entry (pi then sends the tool result back and the
+  /// model answers "ok").
+  fn scripted_model_server(
+    seen: mpsc::Sender<String>,
+    script: Arc<Mutex<std::collections::VecDeque<String>>>,
+  ) -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     thread::spawn(move || {
@@ -625,11 +692,20 @@ mod tests {
             "data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{{\"index\":0,\"delta\":{delta},\"finish_reason\":{finish}}}]}}\n\n"
           )
         };
+        let code = script.lock().unwrap().pop_front();
+        let (first, last) = match code {
+          Some(code) => {
+            let call = serde_json::json!({ "role": "assistant", "tool_calls": [{
+              "index": 0, "id": "call_1", "type": "function",
+              "function": { "name": "codemode", "arguments": serde_json::json!({ "code": code }).to_string() },
+            }]});
+            (chunk(&call.to_string(), "null"), chunk("{}", "\"tool_calls\""))
+          }
+          None => (chunk("{\"role\":\"assistant\",\"content\":\"ok\"}", "null"), chunk("{}", "\"stop\"")),
+        };
         let _ = write!(
           stream,
-          "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}{}data: [DONE]\n\n",
-          chunk("{\"role\":\"assistant\",\"content\":\"ok\"}", "null"),
-          chunk("{}", "\"stop\"")
+          "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{first}{last}data: [DONE]\n\n",
         );
       }
     });
@@ -794,6 +870,346 @@ mod tests {
     for body in [&first, &second, &third] {
       assert!(!body.contains("LEAK-MARKER") && !body.contains("leaky-skill"));
     }
+  }
+
+  /// A real pi process wired to a real [`Bridge`] and the fake model, as the app wires them, but with
+  /// in-memory keychains and no WebView. Records that the bridge does not take reach `records`, which
+  /// is what the WebView would receive: tests look there for leaks.
+  struct McpPi {
+    child: Child,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    bridge: Arc<Bridge>,
+    records: mpsc::Receiver<Value>,
+    seen: mpsc::Receiver<String>,
+    /// `codemode` scripts the model will run, one per request (see [`scripted_model_server`]).
+    script: Arc<Mutex<std::collections::VecDeque<String>>>,
+    /// Everything that reached `records`, as text, for leak checks.
+    forwarded: Arc<Mutex<String>>,
+    data_dir: PathBuf,
+  }
+
+  impl McpPi {
+    /// Starts pi for `data_dir` (which already holds the plugins and agents of the test).
+    fn start(root: &Path, provider_env: &[(String, String)]) -> McpPi {
+      let data_dir = root.join("data");
+      let bin = resolve_binary().unwrap();
+      let (seen_tx, seen) = mpsc::channel();
+      let script = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+      let port = scripted_model_server(seen_tx, script.clone());
+      let nonce = mcp_bridge::new_nonce();
+      let mut cmd = rpc_command(&bin, &data_dir, provider_env).unwrap();
+      cmd.env(mcp_bridge::NONCE_ENV, &nonce);
+      let models = serde_json::json!({ "providers": { "fake": {
+        "baseUrl": format!("http://127.0.0.1:{port}/v1"),
+        "api": "openai-completions", "apiKey": "x", "models": [{ "id": "m" }],
+      }}});
+      std::fs::write(layout::pi_dir(&data_dir).join("models.json"), models.to_string()).unwrap();
+      let mut child = cmd.spawn().unwrap();
+      let stdin = Arc::new(Mutex::new(child.stdin.take()));
+      let stdout = child.stdout.take().unwrap();
+      let writer = stdin.clone();
+      let stores = || -> mcp_bridge::SharedStore { Arc::new(mcp_bridge::tests::SyncFake::default()) };
+      let bridge = Arc::new(Bridge::new(
+        nonce,
+        data_dir.clone(),
+        mcp_bridge::blank_env(provider_env),
+        Arc::new(move |record| write_record(&writer, record)),
+        stores(),
+        stores(),
+      ));
+      let (tx, records) = mpsc::channel::<Value>();
+      let forwarded = Arc::new(Mutex::new(String::new()));
+      let (reader_bridge, reader_log) = (bridge.clone(), forwarded.clone());
+      // The same loop as `forward_record`, minus the Tauri event.
+      thread::spawn(move || {
+        for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
+          let Ok(Some(text)) = decode_record(&line) else { continue };
+          let record: Value = serde_json::from_str(text).unwrap();
+          if reader_bridge.intercept(&record) {
+            continue;
+          }
+          reader_log.lock().unwrap().push_str(text);
+          let _ = tx.send(record);
+        }
+      });
+      let pi = McpPi { child, stdin, bridge, records, seen, script, forwarded, data_dir };
+      pi.send(r#"{"id":"m","type":"set_model","provider":"fake","modelId":"m"}"#);
+      pi.wait_for("set_model response", &|r| r["id"] == "m" && r["success"] == true);
+      pi
+    }
+
+    fn send(&self, line: &str) {
+      write_record(&self.stdin, &serde_json::from_str(line).unwrap()).unwrap();
+    }
+
+    fn wait_for(&self, what: &str, matches: &dyn Fn(&Value) -> bool) {
+      let deadline = Instant::now() + Duration::from_secs(30);
+      loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let record = self.records.recv_timeout(left).unwrap_or_else(|_| panic!("no {what} from pi"));
+        if matches(&record) {
+          return;
+        }
+      }
+    }
+
+    /// Activates `agent` as the shell does before a prompt, sends "hi" and returns the request the
+    /// model received.
+    fn ask(&self, agent: &str) -> String {
+      crate::profiles::activate(&self.data_dir, agent).unwrap();
+      self.send(r#"{"id":"p","type":"prompt","message":"hi"}"#);
+      self.wait_for("agent_settled", &|r| r["type"] == "agent_settled");
+      self.seen.recv_timeout(Duration::from_secs(1)).expect("the model was called")
+    }
+
+    /// Makes the model run `code` in `codemode` as the answer to the next message of `agent`, and
+    /// answers every confirmation with `choose(title)` (None cancels it, as closing the card would).
+    /// Returns what the model received afterwards (the last request holds the script's result) and
+    /// the titles of the confirmations that were asked.
+    fn run_code(
+      &self,
+      agent: &str,
+      code: &str,
+      choose: &dyn Fn(&str) -> Option<String>,
+    ) -> (String, Vec<String>) {
+      self.script.lock().unwrap().push_back(code.to_string());
+      crate::profiles::activate(&self.data_dir, agent).unwrap();
+      self.send(r#"{"id":"p","type":"prompt","message":"do it"}"#);
+      let asked = std::cell::RefCell::new(Vec::new());
+      self.wait_for("agent_settled", &|r| {
+        if r["type"] == "extension_ui_request" && r["method"] == "select" {
+          let title = r["title"].as_str().unwrap_or_default().to_string();
+          let answer = match choose(&title) {
+            Some(v) => serde_json::json!({ "type": "extension_ui_response", "id": r["id"], "value": v }),
+            None => serde_json::json!({ "type": "extension_ui_response", "id": r["id"], "cancelled": true }),
+          };
+          write_record(&self.stdin, &answer).unwrap();
+          asked.borrow_mut().push(title);
+        }
+        r["type"] == "agent_settled"
+      });
+      let mut bodies = Vec::new();
+      while let Ok(b) = self.seen.recv_timeout(Duration::from_millis(500)) {
+        bodies.push(b);
+      }
+      (bodies.pop().expect("the model was called"), asked.into_inner())
+    }
+
+    /// Runs `/aion-mcp <action>` for `name`, as `mcp_action` does, and returns the extension's report.
+    fn action(&self, action: &str, name: &str) -> Value {
+      let (rid, rx) = self.bridge.begin();
+      self.send(&format!(
+        r#"{{"type":"prompt","message":"/aion-mcp {action} {rid} {name}"}}"#
+      ));
+      let result = rx.recv_timeout(Duration::from_secs(60)).expect("the action reported back");
+      self.bridge.end(&rid);
+      result
+    }
+  }
+
+  impl Drop for McpPi {
+    fn drop(&mut self) {
+      let _ = self.child.kill();
+      let _ = self.child.wait();
+    }
+  }
+
+  /// Installs plugin `acme` with one local server (`fake`, the script of `tests/fake-mcp.mjs`) that
+  /// needs one secret value, `TOKEN`, and creates two agents: one that uses the plugin and one that
+  /// does not. Returns the data folder's root, the agents' slugs and the file the server reports to.
+  fn mcp_fixture(root: &Path) -> (String, String, PathBuf) {
+    let data = root.join("data");
+    let script = root.join("fake-mcp.mjs");
+    let report = root.join("report.json");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(&script, include_str!("../tests/fake-mcp.mjs")).unwrap();
+    let plugin = data.join("plugins/acme");
+    std::fs::create_dir_all(&plugin).unwrap();
+    let mcp = serde_json::json!({ "mcpServers": { "fake": {
+      "command": "node",
+      "args": [script, report],
+      "env": { "TOKEN": "${TOKEN}" },
+    }}});
+    std::fs::write(plugin.join(".mcp.json"), mcp.to_string()).unwrap();
+    let make = |name: &str, on: bool| {
+      let plugins = on.then(|| {
+        crate::profiles::PluginSelection::from([("acme".to_string(), crate::profiles::PluginChoice::new(true))])
+      });
+      let input = crate::profiles::ProfileInput {
+        name: name.into(),
+        description: String::new(),
+        instructions: String::new(),
+        plugins: Some(plugins.unwrap_or_default()),
+      };
+      crate::profiles::create(&data, input, "2026-01-01T00:00:00Z").unwrap().slug
+    };
+    let (with, without) = (make("With", true), make("Without", false));
+    (with, without, report)
+  }
+
+  /// All files under `dir`, as text (lossy), for leak checks.
+  fn all_files_text(dir: &Path) -> String {
+    let mut out = String::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+      for entry in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+          stack.push(path);
+        } else if let Ok(bytes) = std::fs::read(&path) {
+          out.push_str(&String::from_utf8_lossy(&bytes));
+        }
+      }
+    }
+    out
+  }
+
+  /// End-to-end with the real pi binary, the real bridge and a local MCP server (needs `node`):
+  /// the servers of the agent about to answer are registered right before its prompt and gone for
+  /// an agent without the plugin; the server gets the secret the user typed but never the provider
+  /// keys pi holds; neither the secret nor the channel's records reach what the WebView receives
+  /// or any file in the data folder; `/aion-mcp check` reports the server's tools and which of
+  /// them are read-only. Skipped when pi or node is missing.
+  #[test]
+  fn mcp_servers_follow_the_agent() {
+    let (Ok(_), true) = (
+      resolve_binary(),
+      Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success()),
+    ) else {
+      eprintln!("skipped: pi binary or node not found");
+      return;
+    };
+    let root = std::env::temp_dir().join(format!("aion-pi-mcp-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (with, without, report) = mcp_fixture(&root);
+    let provider_env = vec![("ANTHROPIC_API_KEY".to_string(), "LEAK-PROVIDER-KEY".to_string())];
+    let pi = McpPi::start(&root, &provider_env);
+
+    // The user typed the plugin's secret in the app: it lives in the (fake) keychain only.
+    let fields = crate::plugins::manifest::load(&layout::plugin_dir(&pi.data_dir, "acme").unwrap())
+      .unwrap()
+      .config_fields;
+    let secret = "SECRET-TOKEN-VALUE";
+    crate::plugins::config::set(
+      &pi.data_dir,
+      &*pi.bridge.secrets_for_tests(),
+      "acme",
+      &fields,
+      &std::collections::BTreeMap::from([("TOKEN".to_string(), Some(secret.to_string()))]),
+    )
+    .unwrap();
+
+    // An agent that uses the plugin: the model is told about the server (the extension registered
+    // it inside this very turn), and the local server received the secret but not the provider key.
+    let first = pi.ask(&with);
+    assert!(first.contains("plugin_acme_fake"), "the server is declared to the model");
+    let started = Instant::now();
+    let env: Value = loop {
+      if let Some(env) = std::fs::read_to_string(&report).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+        break env;
+      }
+      assert!(started.elapsed() < Duration::from_secs(30), "the MCP server never started");
+      thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(env["token"], secret);
+    assert_eq!(env["anthropic"], "", "the provider key pi holds is blanked for the server");
+
+    // The page's "Check" action: the tools and which ones may run without asking.
+    let checked = pi.action("check", "plugin_acme_fake");
+    assert_eq!(checked["ok"], true, "{checked}");
+    assert_eq!(checked["status"], "connected", "{checked}");
+    let tools: Vec<(String, bool)> = checked["tools"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|t| (t["name"].as_str().unwrap().to_string(), t["readOnly"] == true))
+      .collect();
+    assert!(tools.contains(&("echo".to_string(), true)) && tools.contains(&("wipe".to_string(), false)), "{tools:?}");
+
+    // An agent without the plugin: the server is unregistered and the model hears nothing of it.
+    let second = pi.ask(&without);
+    assert!(!second.contains("plugin_acme_fake"), "{second}");
+
+    let forwarded = pi.forwarded.lock().unwrap().clone();
+    let files = all_files_text(&pi.data_dir);
+    for (what, text) in [("records for the WebView", &forwarded), ("files in the data folder", &files)] {
+      assert!(!text.contains(secret), "the secret leaked into the {what}");
+      assert!(!text.contains("LEAK-PROVIDER-KEY"), "a provider key leaked into the {what}");
+    }
+    assert!(!forwarded.contains(mcp_bridge::CHANNEL_PREFIX), "channel requests must not reach the WebView");
+    drop(pi);
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  /// End-to-end with the real pi binary: the model reaches an MCP tool through `codemode`; a tool
+  /// that declares itself read-only runs without a question; any other asks first, and "deny" stops
+  /// the call before it reaches the server, "once" lets that call through, "always" is remembered
+  /// for the agent (stored in its card) so the next call does not ask. Needs `node`.
+  #[test]
+  fn mcp_tools_ask_before_running() {
+    let (Ok(_), true) = (
+      resolve_binary(),
+      Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success()),
+    ) else {
+      eprintln!("skipped: pi binary or node not found");
+      return;
+    };
+    let root = std::env::temp_dir().join(format!("aion-pi-mcp-ask-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (with, _without, report) = mcp_fixture(&root);
+    let pi = McpPi::start(&root, &[]);
+    let fields = crate::plugins::manifest::load(&layout::plugin_dir(&pi.data_dir, "acme").unwrap())
+      .unwrap()
+      .config_fields;
+    crate::plugins::config::set(
+      &pi.data_dir,
+      &*pi.bridge.secrets_for_tests(),
+      "acme",
+      &fields,
+      &std::collections::BTreeMap::from([("TOKEN".to_string(), Some("t".to_string()))]),
+    )
+    .unwrap();
+    let wiped = || report.with_extension("json.wipe-called").exists();
+    let call = |tool: &str| format!("return await tools.mcp__plugin_acme_fake__{tool}({{}});");
+    let never = |_: &str| -> Option<String> { panic!("no question expected") };
+
+    // Read-only tool: no question, and the server's answer reaches the model.
+    let (body, asked) = pi.run_code(&with, &call("echo"), &never);
+    assert!(asked.is_empty() && body.contains("ECHO-RESULT-MARKER"), "{asked:?} {body}");
+
+    // Not read-only, "deny": asked once, the tool never ran, the script sees a refusal.
+    let (body, asked) = pi.run_code(&with, &call("wipe"), &|_| Some("Deny".to_string()));
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains("wipe") && asked[0].contains("plugin_acme_fake"), "{}", asked[0]);
+    assert!(!wiped() && !body.contains("WIPE-RESULT-MARKER"), "a denied call must not run");
+    assert!(body.contains("did not allow wipe"), "the script is told why the call failed");
+
+    // Closing the question (cancel) counts as a refusal too.
+    let (_, asked) = pi.run_code(&with, &call("wipe"), &|_| None);
+    assert_eq!(asked.len(), 1);
+    assert!(!wiped());
+
+    // "Once": runs even if the user takes a while to answer (the script must not time out while a
+    // question is open), and the next call asks again.
+    let slowly = |_: &str| {
+      thread::sleep(Duration::from_secs(8));
+      Some("Allow once".to_string())
+    };
+    let (body, asked) = pi.run_code(&with, &call("wipe"), &slowly);
+    assert_eq!(asked.len(), 1);
+    assert!(wiped() && body.contains("WIPE-RESULT-MARKER"), "{body}");
+    std::fs::remove_file(report.with_extension("json.wipe-called")).unwrap();
+    let (_, asked) = pi.run_code(&with, &call("wipe"), &|_| Some("Always allow for this agent".to_string()));
+    assert_eq!(asked.len(), 1, "once is not remembered");
+    assert!(wiped());
+
+    // "Always" was saved in the agent's card, and the next call goes through without asking.
+    assert_eq!(crate::profiles::plugin_choices(&pi.data_dir, &with)["acme"].allowed_tools, ["fake/wipe"]);
+    std::fs::remove_file(report.with_extension("json.wipe-called")).unwrap();
+    let (body, asked) = pi.run_code(&with, &call("wipe"), &never);
+    assert!(asked.is_empty() && wiped() && body.contains("WIPE-RESULT-MARKER"), "{asked:?}");
+    drop(pi);
+    let _ = std::fs::remove_dir_all(&root);
   }
 
   /// Scenario: the asset protocol scope exposes only `uploads/` and `workspace/` of the chat

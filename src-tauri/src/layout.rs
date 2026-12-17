@@ -167,6 +167,27 @@ pub fn plugins_staging_dir(data: &Path, id: &str) -> Result<PathBuf> {
   if is_safe_id(id) { Ok(plugins_staging_root(data).join(id)) } else { Err(invalid_id("staging")) }
 }
 
+/// `<data>/plugins/.data/<id>`: folder a plugin's MCP servers may keep files in
+/// (`${CLAUDE_PLUGIN_DATA}`). Separate from the plugin folder so an update does not wipe it. The
+/// dot-named parent can never be a plugin id.
+pub fn plugin_data_dir(data: &Path, id: &str) -> Result<PathBuf> {
+  if is_safe_id(id) {
+    Ok(plugins_root(data).join(".data").join(id))
+  } else {
+    Err(invalid_id("plugin"))
+  }
+}
+
+/// `<data>/plugins/.config/<id>.json`: the values the user entered for a plugin's MCP servers
+/// (the non-secret ones) and the names of the secrets kept in the keychain. See `plugins/config.rs`.
+pub fn plugin_config_file(data: &Path, id: &str) -> Result<PathBuf> {
+  if is_safe_id(id) {
+    Ok(plugins_root(data).join(".config").join(format!("{id}.json")))
+  } else {
+    Err(invalid_id("plugin"))
+  }
+}
+
 /// `<data>/plugins/personal/skills`: skills the user wrote, the `skills/` of the `personal` plugin.
 pub fn personal_skills_dir(data: &Path) -> PathBuf {
   plugins_root(data).join("personal").join("skills")

@@ -3,8 +3,8 @@
  *
  * Role: the first step (`plugins.importInspect`, with the native file dialog) already copied the plugin to
  * a staging area; nothing is installed until the user confirms here. The dialog says what the plugin can do
- * on the computer (skills can run scripts through `bash`), lists MCP servers as "not started yet" and the
- * components AION ignores, and lets the user pick the agents that will use it. Closing or cancelling asks
+ * on the computer (skills can run scripts through `bash`), lists MCP servers with the exact command or URL (a local
+ * one runs code on the computer) and the components AION ignores, and lets the user pick the agents that will use it. Closing or cancelling asks
  * the shell to discard the staged copy.
  * Used by: `PluginsPage`, which owns the staging id and reloads after `onInstalled`.
  */
@@ -16,7 +16,7 @@ import { useData } from '@/data/data-context'
 import type { AgentProfile, ImportPreview } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { AgentChoice } from './AgentChoice'
-import { pluginErrorText } from './plugin-form'
+import { importWarningText, pluginErrorText, unsupportedReasonKey } from './plugin-form'
 
 export function ImportPluginDialog({
   preview,
@@ -33,7 +33,8 @@ export function ImportPluginDialog({
 }) {
   const t = useT()
   const { plugins } = useData()
-  const { plugin, warnings } = preview
+  const { plugin } = preview
+  const warnings = preview.warnings.map((w) => importWarningText(w, t)).filter((w) => w !== null)
   // Only the built-in agent is preselected: third-party code is never switched on for agents the user did not name.
   const [chosen, setChosen] = useState<string[]>(() => agents.filter((a) => a.builtin).map((a) => a.slug))
   const [busy, setBusy] = useState(false)
@@ -116,15 +117,30 @@ export function ImportPluginDialog({
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : plugin.mcpServers.length > 0 ? null : (
             <p className="text-xs text-muted-foreground">{t('desktop.plugins.noSkills')}</p>
           )}
         </section>
 
         {plugin.mcpServers.length > 0 ? (
-          <section className="space-y-1">
+          <section className="space-y-2">
             <h3 className="text-xs font-semibold">{t('desktop.plugins.mcpServers')}</h3>
-            <p className="text-xs text-muted-foreground">{t('desktop.plugins.mcpNotYet', { names: plugin.mcpServers.join(', ') })}</p>
+            <p className="text-xs text-muted-foreground">{t('desktop.plugins.importMcpHint')}</p>
+            <ul className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-card">
+              {plugin.mcpServers.map((s) => (
+                <li key={s.name} className="space-y-1 px-4 py-2.5">
+                  <p className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-mono text-[13px] font-medium">{s.name}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {s.transport === 'stdio' ? t('desktop.plugins.mcpLocal') : s.transport === 'http' ? t('desktop.plugins.mcpRemote') : t('desktop.plugins.mcpOther')}
+                    </span>
+                  </p>
+                  {/* The exact command line or URL: this is what the user agrees to by installing. */}
+                  <code className="block max-w-full overflow-x-auto whitespace-pre rounded-lg bg-muted/60 px-2.5 py-1.5 font-mono text-[12px]">{s.target}</code>
+                  {s.unsupported ? <p className="text-xs text-amber-800 dark:text-amber-200">{t('desktop.plugins.mcpUnsupported', { reason: t(unsupportedReasonKey(s.unsupported)) })}</p> : null}
+                </li>
+              ))}
+            </ul>
           </section>
         ) : null}
         {plugin.unsupported.length > 0 ? (

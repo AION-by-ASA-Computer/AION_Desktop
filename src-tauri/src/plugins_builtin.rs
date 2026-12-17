@@ -5,8 +5,7 @@
 //! `<data>/plugins/aion/`, where the plugin store reads them like any other plugin. The folder is
 //! rewritten at every start, so an app update refreshes the skills and a local edit never survives.
 //!
-//! Not wired yet: the merge of the plugins work must add `mod plugins_builtin;` to `lib.rs` and call
-//! [`write_builtin`] at startup with `<data>/plugins` (before the plugin store lists plugins).
+//! Called at startup by `plugins::prepare_at_startup`, before the plugin store lists plugins.
 //! This module depends only on `std`, so it does not need the store types.
 
 use std::io;
