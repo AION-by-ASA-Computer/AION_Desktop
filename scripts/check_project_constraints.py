@@ -19,6 +19,9 @@ Checks (each maps to a rule in CLAUDE.md):
   6. The PDF extractor stays on its pinned pymupdf4llm/pymupdf versions (the
      same in extract.rs and extract_pdf.py), never references pymupdf_layout,
      and build/uv-version.json pins uv with a sha256 for all six platforms.
+  7. Workflows are hardened: every third-party action is pinned by a full
+     40-character commit SHA, and the release workflow grants no write
+     permission at workflow level (only its publishing job may write).
 
 Usage: python3 scripts/check_project_constraints.py   (run from anywhere in the repo)
 Exit code 0 = all checks passed, 1 = at least one violation (printed on stderr).
@@ -210,6 +213,34 @@ def check_pdf_extractor_pins(files: list[str]) -> None:
             fail(f"build/uv-version.json: platform '{platform}' needs a valid sha256 and size")
 
 
+# `uses: owner/repo@ref` (or owner/repo/path@ref); local actions (`./...`) and docker refs are not matched.
+USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*([\w.-]+/[\w./-]+)@(\S+)", re.MULTILINE)
+
+
+def check_workflow_hardening(files: list[str]) -> None:
+    """Supply-chain rules for GitHub Actions (public repository, release secrets).
+
+    * Every `uses:` must reference a full commit SHA: a tag such as `@v4` can be moved by the
+      action's owner, which in the release workflow would run attacker code next to the signing
+      secrets. Dependabot keeps the SHAs current.
+    * release.yml may only gain write access inside its publishing job: the workflow-level
+      `permissions:` block (the one at column 0) must not contain any `: write`.
+    """
+    for rel in files:
+        if not re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", rel):
+            continue
+        text = (REPO / rel).read_text(encoding="utf-8")
+        for match in USES_RE.finditer(text):
+            if not re.fullmatch(r"[0-9a-f]{40}", match.group(2)):
+                fail(f"{rel}: action {match.group(1)}@{match.group(2)} must be pinned to a full commit SHA")
+        if rel == ".github/workflows/release.yml":
+            top = re.search(r"^permissions:\s*\n((?:[ \t]+.*\n|[ \t]*\n)+)", text, re.MULTILINE)
+            if top is None:
+                fail(f"{rel}: must declare a workflow-level 'permissions:' block (contents: read)")
+            elif re.search(r":\s*write\b", top.group(1)):
+                fail(f"{rel}: workflow-level permissions must be read-only; grant write only inside the publishing job")
+
+
 def main() -> int:
     files = tracked_files()
     check_vendor_readonly(files)
@@ -218,6 +249,7 @@ def main() -> int:
     check_no_secrets(files)
     check_forbidden_dependencies(files)
     check_pdf_extractor_pins(files)
+    check_workflow_hardening(files)
 
     if errors:
         print("Project constraint violations (see CLAUDE.md):", file=sys.stderr)

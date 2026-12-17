@@ -138,6 +138,38 @@ jobs:
       - name: Test the permission rules
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked permissions
 
+  rust-macos:
+    # macOS is the other desktop target with OS-specific shell code (keychain through
+    # keyring/apple-native, process handling, signing-related paths); compile and test it on every PR
+    # like Windows, so a Mac-only break is caught before a release build.
+    name: Rust Shell (macOS)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Create placeholder frontendDist
+        run: mkdir -p ui/dist && echo '<!doctype html>' > ui/dist/index.html
+
+      - name: Check compilation
+        run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets --locked
+
+      # Same suite as the Linux job: the code is OS-conditional in places (paths, keychain, process
+      # groups), so passing on Linux alone does not prove it on macOS.
+      - name: Unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
   project-guards:
     name: Project Constraints
     runs-on: ubuntu-latest
