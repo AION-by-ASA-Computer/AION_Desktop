@@ -10,6 +10,9 @@
  *     user messages of the stored transcript. "Regenerate" and message deletion remove an exchange
  *     from the transcript; pi still holds it, so pi is rewound with `fork(entryId)` of the first
  *     surplus user message. Without this the discarded exchange would stay in the model's context.
+ *  3. activates the chat's agent: the shell writes its instructions where pi's `aion-prompt` extension
+ *     reads them at the start of the run (`src-tauri/src/profiles.rs`). Done before every prompt
+ *     because pi is shared by all chats and the agent may have been edited since the last turn.
  * After the turn settles, {@link SessionTurn.recordEntry} stores the entry id pi gave the prompt
  * (`msg_set_pi_entry`) so the next turn can tell which pi messages the transcript still has.
  *
@@ -40,17 +43,19 @@ import * as ipc from '../shell/ipc'
 import type { SessionInfo } from '../shell/ipc'
 import type { PiTransport } from './transport'
 
-/** Shell side of the sessions: the three commands of `session.rs` (a fake in tests). */
+/** Shell side of the sessions: the three commands of `session.rs` plus `profile_activate` (a fake in tests). */
 export interface SessionStore {
   session(conversationId: string, forceNew?: boolean): Promise<SessionInfo>
   /** Binds the file pi created; resolves to the FINAL path (the shell may have moved the file). */
   setSession(conversationId: string, path: string): Promise<string>
   setPiEntry(conversationId: string, messageId: string, entryId: string): Promise<void>
+  /** Makes the agent of the chat the one whose instructions pi adds to the next prompt. */
+  activateProfile(conversationId: string): Promise<void>
 }
 
 /** The store backed by the Tauri commands. */
 export function createShellSessionStore(): SessionStore {
-  return { session: ipc.convSession, setSession: ipc.convSetSession, setPiEntry: ipc.msgSetPiEntry }
+  return { session: ipc.convSession, setSession: ipc.convSetSession, setPiEntry: ipc.msgSetPiEntry, activateProfile: ipc.profileActivate }
 }
 
 /** Handle of the turn being started; used after pi settles. */
@@ -80,11 +85,13 @@ export function parentDir(cwd: string): string {
 /** Session synchronisation used by the chat adapter. */
 export interface SessionSync {
   /**
-   * Make pi's active session the one of `conversationId`, realigned with the stored transcript.
+   * Make pi's active session the one of `conversationId`, realigned with the stored transcript, and
+   * its agent the active one.
    * `currentUserMessageId` is the prompt about to be sent: it is in the transcript already but not
    * in pi yet, so it is left out of the comparison.
    *
-   * @throws when pi refuses to switch or fork (the turn is then reported as a send failure)
+   * @throws when pi refuses to switch or fork, or the agent cannot be activated (the turn is then
+   * reported as a send failure: an error is better than an answer from the wrong agent)
    */
   ensureSession(conversationId: string, currentUserMessageId: string): Promise<SessionTurn>
 }
@@ -202,6 +209,8 @@ export function createSessionSync(deps: { client: PiTransport; store: SessionSto
       } else {
         await createBranchSession(conversationId, info, others)
       }
+
+      await store.activateProfile(conversationId)
 
       // Entry ids pi has now: whatever shows up after the prompt belongs to this turn.
       const before = new Set((await piUserMessages()).map((m) => m.entryId))

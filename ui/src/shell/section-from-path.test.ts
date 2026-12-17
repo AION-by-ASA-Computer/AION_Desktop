@@ -17,7 +17,7 @@ describe('sectionFromPath', () => {
   it('maps paths to sections', () => {
     expect(sectionFromPath('/models')).toBe('models')
     expect(sectionFromPath('/settings/providers')).toBe('settings')
-    expect(sectionFromPath('/debug')).toBe('debug')
+    expect(sectionFromPath('/plugins')).toBe('plugins')
     expect(sectionFromPath('/projects/x')).toBe('projects')
     expect(sectionFromPath('/c/abc')).toBe('chat')
     expect(sectionFromPath('/whatever')).toBe('chat')

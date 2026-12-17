@@ -1,6 +1,8 @@
 /**
  * Ported from AION_Agents chat-ui (`components/chat/ElicitationCard.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
+ * Desktop addition: questions of the app's own permissions (`seg.permission`) have their own title and body
+ * (`PermissionDetails`); buttons, states and the final notice are the same.
  */
 /**
  * Approval request of a remote MCP server (form elicitation), e.g. Gmail asking
@@ -12,7 +14,10 @@
  *   hardcode them). A click posts the answer; the waiting tool call resumes
  *   (`src/runtime/elicitation_wait_registry.py`).
  * - resolved: a one-line notice ("Permission granted / denied / no answer")
- *   that stays in the conversation. The backend timeline persists it without
+ *   that follows the tools view mode like any other step: hidden = not shown,
+ *   partial = the line, full = the line plus its details, compact = folded into
+ *   the activity trail by `TurnTimeline` (see `ElicitationNotice`). A pending
+ *   card is shown in every mode: the agent is blocked until it is answered. The backend timeline persists it without
  *   the message (`TimelineBuilder._apply_elicitation_event`), so it survives a
  *   reload; a persisted card still "pending" (stream cut) reads as unanswered.
  */
@@ -25,32 +30,17 @@ import { Clock, Loader2, ShieldCheck, ShieldQuestion, ShieldX } from "lucide-rea
 import { cn } from "@/lib/cn";
 import { useT } from "@/i18n/use-t";
 import { useData } from "@/data/data-context";
+import { PermissionDetails } from "@/chat/components/PermissionDetails";
+import { permissionSubject, permissionTitleKey } from "@/chat/lib/permission-text";
 import type { ElicitationSegment } from "@/domain/sse/types";
-
-/** Server values that mean "don't allow" (Google: DENY_ONCE). */
-function isDenyValue(value: string | null | undefined): boolean {
-  return String(value || "").toUpperCase().startsWith("DENY");
-}
+import { isElicitationResolved } from "@/domain/sse/splitCompactTurn";
+import { isDenyValue, outcomeOf, type Outcome } from "@/chat/lib/elicitation-outcome";
+import type { ToolsViewMode } from "@/chat/components/WebResearchViews";
 
 /** "gmail" -> "Gmail": registry slugs are lowercase, the UI shows a name. */
 function serverName(slug: string): string {
   const s = slug.replace(/[_-]+/g, " ").trim();
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : slug;
-}
-
-type Outcome = "granted" | "denied" | "unanswered";
-
-/** Final outcome of a card, or null while the user can still answer it. */
-function outcomeOf(seg: ElicitationSegment, sentChoice: string | null): Outcome | null {
-  const choice = seg.choice ?? sentChoice;
-  if (seg.status === "pending") {
-    if (sentChoice !== null) return isDenyValue(sentChoice) ? "denied" : "granted";
-    // Restored from history with no live stream behind it: it can no longer be answered.
-    return seg.options.length === 0 ? "unanswered" : null;
-  }
-  if (seg.status === "expired") return "unanswered";
-  if (seg.status === "declined") return "denied";
-  return isDenyValue(choice) ? "denied" : "granted";
 }
 
 const OUTCOME_STYLE: Record<Outcome, { icon: typeof ShieldCheck; tone: string; iconTone: string }> = {
@@ -71,12 +61,88 @@ const OUTCOME_STYLE: Record<Outcome, { icon: typeof ShieldCheck; tone: string; i
   },
 };
 
+/**
+ * The quiet one-line record of a resolved approval: icon, outcome, what was asked and the chosen label.
+ * Used by the card (partial / full views) and by `CompactTurnActivity` (compact view).
+ *
+ * @param sentChoice choice just sent from this card, before the backend's "resolved" event arrives.
+ * @param detailed full view: also shows the body of the request (arguments / server message) under the line.
+ */
+export function ElicitationNotice({
+  seg,
+  sentChoice = null,
+  detailed = false,
+}: {
+  seg: ElicitationSegment;
+  sentChoice?: string | null;
+  detailed?: boolean;
+}) {
+  const t = useT();
+  const outcome = outcomeOf(seg, sentChoice);
+  if (!outcome) return null;
+  const permission = seg.permission;
+  const name = serverName(seg.server);
+  const style = OUTCOME_STYLE[outcome];
+  const Icon = style.icon;
+  const choice = seg.choice ?? sentChoice;
+  const choiceLabel =
+    seg.choiceLabel || seg.options.find((o) => o.value === choice)?.label || null;
+  return (
+    <div className="max-w-2xl">
+      <div
+        className={cn(
+          "inline-flex max-w-2xl flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border px-2.5 py-1.5 text-[0.857em] leading-snug",
+          style.tone,
+        )}
+        role="status"
+      >
+        <Icon className={cn("size-3.5 shrink-0", style.iconTone)} strokeWidth={2.2} aria-hidden />
+        <span className="font-medium text-foreground">{t(`chat.elicitation.${outcome}`)}</span>
+        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+          <span aria-hidden className="text-muted-foreground/50">·</span>
+          {permission ? (
+            <code className="max-w-[24rem] truncate font-mono text-[0.92em]" title={permissionSubject(permission)}>
+              {permissionSubject(permission)}
+            </code>
+          ) : (
+            <span>{name}</span>
+          )}
+          {seg.toolName && !permission ? (
+            <>
+              <span aria-hidden className="text-muted-foreground/50">·</span>
+              <code className="truncate font-mono text-[0.92em]">{seg.toolName}</code>
+            </>
+          ) : null}
+          {outcome === "granted" && choiceLabel ? (
+            <>
+              <span aria-hidden className="text-muted-foreground/50">·</span>
+              <span>{choiceLabel}</span>
+            </>
+          ) : null}
+        </span>
+      </div>
+      {detailed && permission ? (
+        <div className="mt-1 text-[0.857em]">
+          <PermissionDetails request={permission} />
+        </div>
+      ) : null}
+      {detailed && !permission && seg.message ? (
+        <div className="prose-chat mt-1 max-h-56 overflow-y-auto rounded-lg bg-background/70 px-3 py-2 text-[0.857em] ring-1 ring-border/50">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{seg.message}</ReactMarkdown>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 type Props = {
   seg: ElicitationSegment;
   conversationId?: string;
+  /** Tools view mode: decides how a RESOLVED card is shown (a pending one is always shown). */
+  toolsView?: ToolsViewMode;
 };
 
-export function ElicitationCard({ seg, conversationId }: Props) {
+export function ElicitationCard({ seg, conversationId, toolsView = "partial" }: Props) {
   const t = useT();
   // The approval is answered through the chat port (pi extension UI response), not over HTTP.
   const { chat } = useData();
@@ -84,7 +150,12 @@ export function ElicitationCard({ seg, conversationId }: Props) {
   const [sentChoice, setSentChoice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const permission = seg.permission;
   const name = serverName(seg.server);
+  const heading = permission
+    ? // The exact name, not the prettified one: it is what gets approved.
+      t(permissionTitleKey(permission))
+    : t("chat.elicitation.heading", { server: name });
   const outcome = outcomeOf(seg, sentChoice);
 
   async function choose(value: string) {
@@ -110,40 +181,16 @@ export function ElicitationCard({ seg, conversationId }: Props) {
     }
   }
 
-  // Resolved: a single quiet line that keeps the decision visible in the chat.
+  // Resolved: follows the tools view mode (a pending card never reaches this branch's hidden case,
+  // and the instant after a click `isElicitationResolved` is still false, so the card stays visible).
   if (outcome) {
-    const style = OUTCOME_STYLE[outcome];
-    const Icon = style.icon;
-    const choice = seg.choice ?? sentChoice;
-    const choiceLabel =
-      seg.choiceLabel || seg.options.find((o) => o.value === choice)?.label || null;
+    if (toolsView === "hidden" && isElicitationResolved(seg)) return null;
     return (
-      <div
-        className={cn(
-          "inline-flex max-w-2xl flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border px-2.5 py-1.5 text-[0.857em] leading-snug",
-          style.tone,
-        )}
-        role="status"
-      >
-        <Icon className={cn("size-3.5 shrink-0", style.iconTone)} strokeWidth={2.2} aria-hidden />
-        <span className="font-medium text-foreground">{t(`chat.elicitation.${outcome}`)}</span>
-        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-          <span aria-hidden className="text-muted-foreground/50">·</span>
-          <span>{name}</span>
-          {seg.toolName ? (
-            <>
-              <span aria-hidden className="text-muted-foreground/50">·</span>
-              <code className="truncate font-mono text-[0.92em]">{seg.toolName}</code>
-            </>
-          ) : null}
-          {outcome === "granted" && choiceLabel ? (
-            <>
-              <span aria-hidden className="text-muted-foreground/50">·</span>
-              <span>{choiceLabel}</span>
-            </>
-          ) : null}
-        </span>
-      </div>
+      <ElicitationNotice
+        seg={seg}
+        sentChoice={sentChoice}
+        detailed={toolsView === "full" && isElicitationResolved(seg)}
+      />
     );
   }
 
@@ -154,7 +201,7 @@ export function ElicitationCard({ seg, conversationId }: Props) {
     <div
       className="max-w-2xl rounded-xl border border-amber-500/35 bg-amber-500/[0.04] text-[0.857em] shadow-[0_1px_2px_hsl(var(--foreground)/0.04),0_4px_14px_-6px_hsl(38_92%_50%/0.18)]"
       role="group"
-      aria-label={t("chat.elicitation.heading", { server: name })}
+      aria-label={heading}
     >
       <div className="flex items-center gap-3 px-3 pt-2.5">
         <span
@@ -165,14 +212,19 @@ export function ElicitationCard({ seg, conversationId }: Props) {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block font-semibold leading-snug text-foreground">
-            {t("chat.elicitation.heading", { server: name })}
+            {heading}
           </span>
-          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 leading-snug text-muted-foreground">
-            <span className="shrink-0">{t("chat.elicitation.wants")}</span>
-            <code className="truncate font-mono text-[0.92em] text-foreground/80">{seg.toolName}</code>
-          </span>
+          {/* For files and commands the body says it all: the name of pi's own tool would only be jargon. */}
+          {permission?.kind === "path" || permission?.kind === "command" ? null : (
+            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 leading-snug text-muted-foreground">
+              <span className="shrink-0">{t(permission ? "desktop.permissions.card.toolLabel" : "chat.elicitation.wants")}</span>
+              <code className="truncate font-mono text-[0.92em] text-foreground/80">{seg.toolName}</code>
+            </span>
+          )}
         </span>
       </div>
+
+      {permission ? <PermissionDetails request={permission} /> : null}
 
       {seg.message ? (
         <div className="prose-chat mx-3 mt-2.5 max-h-56 overflow-y-auto rounded-lg bg-background/70 px-3 py-2 ring-1 ring-border/50">
@@ -188,14 +240,14 @@ export function ElicitationCard({ seg, conversationId }: Props) {
             disabled={Boolean(sending) || !conversationId}
             onClick={() => void choose(opt.value)}
             className={cn(
-              "focus-ring inline-flex h-8 items-center gap-1.5 rounded-lg px-3 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+              "focus-ring inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg px-3 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
               i === 0
                 ? "bg-primary text-primary-foreground hover:bg-primary/90"
                 : "border border-border bg-background text-foreground hover:bg-muted",
             )}
           >
             {sending === opt.value ? <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden /> : null}
-            {opt.label}
+            <span className="truncate">{opt.label}</span>
           </button>
         ))}
         {denyOptions.map((opt) => (
@@ -207,7 +259,7 @@ export function ElicitationCard({ seg, conversationId }: Props) {
             className="focus-ring ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg px-3 font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-60"
           >
             {sending === opt.value ? <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden /> : null}
-            {opt.label}
+            <span className="truncate">{opt.label}</span>
           </button>
         ))}
       </div>
@@ -218,7 +270,7 @@ export function ElicitationCard({ seg, conversationId }: Props) {
             {error}
           </span>
         ) : (
-          t("chat.elicitation.batch_hint")
+          t(permission ? "desktop.permissions.card.hint" : "chat.elicitation.batch_hint")
         )}
       </p>
     </div>

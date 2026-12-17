@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AION · Capacità dell'agente — tre proposte</title>
+<!--
+  Design proposals for the "Capacità" step of the agent editor dialog.
+  Role: throw-away interactive mockup (not shipped, not imported by the app) used to review three directions
+  before touching `SkillPicker.tsx`. Tokens and dialog geometry mirror `styles/theme-tokens.css` and
+  `screens/agents/agents.css`; every plugin, skill and service below is illustrative data.
+-->
+<style>
+:root {
+  --font-sans: 'Inter Variable', Inter, system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+html[data-theme='dark'] {
+  --background: 240 6% 9%; --foreground: 0 0% 98%; --card: 240 5% 12.5%; --muted-foreground: 240 5% 65%;
+  --border: 240 4% 20%; --ring: 0 72% 50%; --success: 160 60% 45%; --warning: 30 80% 55%;
+  --fld: 240 6% 8%; --ctl: 240 4% 42%; --dt: 0 85% 72%; --tint: .2;
+}
+html[data-theme='light'] {
+  --background: 0 0% 100%; --foreground: 0 0% 9%; --card: 0 0% 99%; --muted-foreground: 0 0% 38%;
+  --border: 0 0% 88%; --ring: 0 72% 46%; --success: 160 75% 27%; --warning: 30 90% 36%;
+  --fld: 0 0% 100%; --ctl: 0 0% 56%; --dt: 0 70% 42%; --tint: .09;
+}
+* { box-sizing: border-box; margin: 0; }
+body { font-family: var(--font-sans); background: hsl(var(--background)); color: hsl(var(--foreground)); font-size: 14px; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+ul, ol { list-style: none; padding: 0; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+
+/* ---------- review page chrome (not part of the proposal) ---------- */
+.pg { max-width: 1040px; margin: 0 auto; padding: 28px 24px 64px; }
+.pg > header { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.pg h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.028em; }
+.pg header p { color: hsl(var(--muted-foreground)); margin-top: 4px; max-width: 70ch; }
+.pg header .sp { flex: 1; }
+.chip { height: 34px; padding: 0 13px; border-radius: 99px; border: 1px solid hsl(var(--border)); font-weight: 560; font-size: 13px; display: inline-flex; align-items: center; color: hsl(var(--muted-foreground)); }
+.chip:hover { color: hsl(var(--foreground)); }
+.tabs { display: flex; gap: 8px; margin: 26px 0 16px; flex-wrap: wrap; }
+.tabs button { height: 40px; padding: 0 16px; border-radius: 12px; border: 1px solid hsl(var(--border)); font-weight: 600; color: hsl(var(--muted-foreground)); }
+.tabs button[aria-selected='true'] { background: hsl(var(--foreground) / .1); color: hsl(var(--foreground)); border-color: hsl(var(--foreground) / .4); }
+.why { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 28px; margin-bottom: 20px; font-size: 13.5px; line-height: 1.5; }
+.why h2 { font-size: 13px; font-weight: 650; margin-bottom: 4px; }
+.why p, .why li { color: hsl(var(--muted-foreground)); }
+.why li { padding-left: 14px; position: relative; } .why li::before { content: '–'; position: absolute; left: 0; }
+.why b { color: hsl(var(--foreground)); font-weight: 600; }
+@media (max-width: 860px) { .why { grid-template-columns: 1fr; gap: 14px; } }
+.stage { overflow-x: auto; padding-bottom: 6px; }
+
+/* ---------- dialog replica (same geometry as .ag-edit) ---------- */
+.dlg { width: 960px; height: 670px; border: 1px solid hsl(var(--border)); border-radius: 20px; overflow: hidden; background: hsl(var(--card)); display: grid; grid-template-columns: 304px minmax(0, 1fr); margin: 0 auto; --f: 258 46% 50%; }
+.ps { position: relative; overflow: hidden; background: hsl(var(--f)); color: #fff; padding: 26px; display: flex; flex-direction: column; justify-content: flex-end; isolation: isolate; }
+.ps > svg.big { position: absolute; z-index: -1; right: -64px; top: -40px; width: 300px; height: 300px; stroke-width: 1; color: color-mix(in oklab, hsl(var(--f)) 62%, white); fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.ps h2 { font-size: 27px; font-weight: 680; letter-spacing: -0.025em; line-height: 1.2; }
+.ps p { font-size: 14.5px; line-height: 1.45; margin-top: 5px; color: #fffffff0; }
+.ps p.kn { font-size: 13.5px; margin-top: 18px; display: flex; gap: 9px; align-items: center; }
+.rt { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.steps { display: flex; align-items: center; gap: 4px; padding: 16px 16px 0 22px; }
+.steps ol { display: flex; gap: 4px; flex: 1; }
+.steps li span { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 13px; border-radius: 99px; font-size: 13.5px; font-weight: 560; color: hsl(var(--muted-foreground)); }
+.steps li span[aria-current] { background: hsl(var(--foreground) / .1); color: hsl(var(--foreground)); }
+.steps li svg { width: 14px; height: 14px; }
+.pn { flex: 1; overflow: auto; padding: 22px 28px 24px; min-height: 0; display: flex; flex-direction: column; }
+.pn > h2 { font-size: 22px; font-weight: 680; letter-spacing: -0.02em; line-height: 1.25; }
+.pn > h2 + p { color: hsl(var(--muted-foreground)); font-size: 14.5px; margin: 4px 0 16px; max-width: 58ch; }
+.df { display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-top: 1px solid hsl(var(--border)); min-height: 65px; }
+.df .sp { flex: 1; }
+.btn { height: 36px; padding: 0 14px; border-radius: 12px; border: 1px solid hsl(var(--border)); font-weight: 560; font-size: 13.5px; display: inline-flex; align-items: center; gap: 8px; }
+.btn.q { border-color: transparent; color: hsl(var(--muted-foreground)); }
+.btn.pri { background: hsl(var(--foreground)); color: hsl(var(--background)); border-color: transparent; }
+
+/* ---------- shared controls ---------- */
+.find { display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 12px; border-radius: 12px; border: 1px solid hsl(var(--ctl) / .75); background: hsl(var(--fld)); flex: 1; min-width: 0; }
+.find:focus-within { border-color: hsl(var(--ring)); box-shadow: 0 0 0 1px hsl(var(--ring)); }
+.find input { flex: 1; min-width: 0; border: 0; background: none; outline: 0; font: inherit; font-size: 13.5px; color: hsl(var(--foreground)); }
+.find input::placeholder { color: hsl(var(--muted-foreground)); }
+.bar { display: flex; gap: 10px; margin-bottom: 14px; }
+.tg { height: 36px; padding: 0 13px; border-radius: 12px; border: 1px solid hsl(var(--border)); font-size: 13px; font-weight: 550; color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.tg:hover { color: hsl(var(--foreground)); }
+.tg[aria-pressed='true'] { background: hsl(var(--foreground) / .12); color: hsl(var(--foreground)); border-color: hsl(var(--foreground) / .4); }
+.lnk { font-size: 13px; font-weight: 550; color: hsl(var(--muted-foreground)); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: hsl(var(--foreground) / .3); }
+.lnk:hover { color: hsl(var(--foreground)); }
+.muted { color: hsl(var(--muted-foreground)); }
+/* switch: off / on / mixed (some of a bundle's contents are on) */
+.sw { position: relative; width: 40px; height: 24px; border-radius: 99px; border: 1.5px solid hsl(var(--ctl)); flex: none; transition: background .15s, border-color .15s; }
+.sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 15px; height: 15px; border-radius: 50%; background: hsl(var(--ctl)); transition: transform .2s cubic-bezier(.16,1,.3,1), background .15s; }
+[aria-checked='true'] > .sw, .sw.on { background: hsl(var(--f)); border-color: transparent; }
+[aria-checked='true'] > .sw::after, .sw.on::after { transform: translateX(16px); background: #fff; }
+[aria-checked='mixed'] > .sw { background: hsl(var(--f) / .35); border-color: hsl(var(--f)); }
+[aria-checked='mixed'] > .sw::after { transform: translateX(8px); background: #fff; }
+/* check marker for items inside a bundle */
+.mk { width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid hsl(var(--ctl)); display: grid; place-items: center; flex: none; color: #fff; }
+.mk svg { width: 13px; height: 13px; stroke-width: 3; opacity: 0; }
+[aria-checked='true'] > .mk { background: hsl(var(--f)); border-color: transparent; }
+[aria-checked='true'] > .mk svg { opacity: 1; }
+.tag { font-size: 12px; font-weight: 560; padding: 1px 8px; border-radius: 99px; background: hsl(var(--foreground) / .08); color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.tag.warn { color: hsl(var(--warning)); background: hsl(var(--warning) / .12); }
+.tag.ok { color: hsl(var(--success)); background: hsl(var(--success) / .12); }
+.mono { font-family: var(--font-mono); font-size: 12.5px; }
+.mg { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-weight: 700; font-size: 15px; background: hsl(var(--f) / calc(var(--tint) + .1)); color: hsl(var(--foreground)); flex: none; }
+.ok-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; font-size: 12.5px; color: hsl(var(--muted-foreground)); align-items: center; }
+.ok-tools li { display: flex; align-items: center; gap: 2px; padding: 2px 3px 2px 9px; border-radius: 9px; background: hsl(var(--foreground) / .08); color: hsl(var(--foreground)); }
+.ok-tools li button { padding: 3px; border-radius: 6px; display: flex; } .ok-tools li button:hover { background: hsl(var(--foreground) / .14); }
+.ok-tools svg { width: 12px; height: 12px; }
+.none { padding: 40px 16px; text-align: center; color: hsl(var(--muted-foreground)); }
+.brk { display: flex; gap: 9px; margin-top: 16px; font-size: 13px; color: hsl(var(--muted-foreground)); } .brk svg { margin-top: 2px; width: 15px; height: 15px; }
+
+/* ===== A · Plugin a pacchetti ===== */
+.A .list { border-top: 1px solid hsl(var(--border)); }
+.A .pl { border-bottom: 1px solid hsl(var(--border)); }
+.A .ph { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 14px; }
+.A .ph > .hd { display: flex; align-items: center; gap: 13px; padding: 13px 0 13px 2px; min-width: 0; border-radius: 12px; }
+.A .ph .tx { min-width: 0; flex: 1; }
+.A .ph .nm { display: flex; align-items: center; gap: 8px; font-weight: 620; font-size: 14.5px; }
+.A .ph .ds { font-size: 13px; color: hsl(var(--muted-foreground)); line-height: 1.4; margin-top: 1px; }
+.A .ph .sm { font-size: 12.5px; margin-top: 4px; display: flex; gap: 10px; align-items: center; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+.A .ph .sm b { font-weight: 560; color: hsl(var(--foreground)); }
+.A .ph .chev { transition: transform .25s cubic-bezier(.16,1,.3,1); color: hsl(var(--muted-foreground)); }
+.A .pl[data-open='true'] .chev { transform: rotate(180deg); }
+.A .ph .ctl { display: flex; align-items: center; gap: 12px; }
+.A .body { display: none; padding: 2px 0 16px 53px; }
+.A .pl[data-open='true'] .body { display: block; animation: rise .25s cubic-bezier(.16,1,.3,1); }
+@keyframes rise { from { opacity: 0; transform: translateY(-4px); } }
+.A .grp { margin-top: 10px; }
+.A .grp h4 { font-size: 12.5px; font-weight: 620; color: hsl(var(--muted-foreground)); display: flex; align-items: center; gap: 7px; margin-bottom: 2px; }
+.A .grp h4 span { flex: 1; }
+.A .it { display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 9px 8px; margin: 0 -8px; border-radius: 10px; width: calc(100% + 16px); }
+.A .it:hover { background: hsl(var(--foreground) / .05); }
+.A .it .mk { margin-top: 1px; }
+.A .it b { font-size: 14px; font-weight: 560; display: block; }
+.A .it small { font-size: 13px; color: hsl(var(--muted-foreground)); display: block; line-height: 1.4; }
+.A .it .meta { margin-left: auto; padding-left: 8px; }
+
+/* ===== B · Per tipo ===== */
+.B .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 14px; background: hsl(var(--foreground) / .07); margin-bottom: 14px; }
+.B .seg button { height: 52px; border-radius: 11px; padding: 0 14px; display: flex; flex-direction: column; justify-content: center; gap: 1px; color: hsl(var(--muted-foreground)); }
+.B .seg b { font-size: 14px; font-weight: 620; display: flex; align-items: center; gap: 8px; }
+.B .seg small { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.B .seg [aria-selected='true'] { background: hsl(var(--card)); color: hsl(var(--foreground)); box-shadow: 0 1px 2px #0004, 0 0 0 1px hsl(var(--border)); }
+.B .lead { font-size: 13px; color: hsl(var(--muted-foreground)); margin: -2px 0 8px; max-width: 62ch; line-height: 1.45; }
+.B .rows { border-top: 1px solid hsl(var(--border)); }
+.B .r { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; width: 100%; padding: 12px 2px; border-bottom: 1px solid hsl(var(--border)); }
+.B .r:hover { background: hsl(var(--foreground) / .035); }
+.B .r .l { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.B .r b { font-size: 14px; font-weight: 580; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.B .r small { display: block; font-size: 13px; color: hsl(var(--muted-foreground)); line-height: 1.4; margin-top: 1px; }
+.B .r .from { font-size: 12px; color: hsl(var(--muted-foreground)); font-weight: 500; }
+.B .wrap { border-bottom: 1px solid hsl(var(--border)); }
+.B .wrap .r { border-bottom: 0; padding-bottom: 4px; } .B .wrap .ok-tools { padding: 0 2px 12px 2px; margin-top: 0; }
+.B .links { display: flex; gap: 8px; margin: 12px 0 0; font-size: 13px; color: hsl(var(--muted-foreground)); align-items: center; }
+
+/* ===== C · Esplora e componi ===== */
+.C .pn { padding: 0; }
+.C .wk { display: grid; grid-template-columns: 218px minmax(0, 1fr); flex: 1; min-height: 0; }
+.C .rail { border-right: 1px solid hsl(var(--border)); display: flex; flex-direction: column; min-height: 0; }
+.C .rail .find { margin: 16px 14px 8px 16px; flex: none; }
+.C .rail ul { overflow: auto; padding: 0 10px 12px 12px; flex: 1; }
+.C .rail .cap { font-size: 12px; font-weight: 620; color: hsl(var(--muted-foreground)); padding: 12px 8px 4px; }
+.C .rl { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 8px; border-radius: 11px; }
+.C .rl:hover { background: hsl(var(--foreground) / .05); }
+.C .rl[aria-current='true'] { background: hsl(var(--foreground) / .1); }
+.C .rl .dot { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid hsl(var(--ctl)); flex: none; display: grid; place-items: center; color: #fff; }
+.C .rl .dot svg { width: 11px; height: 11px; stroke-width: 3.2; display: none; }
+.C .rl .dot.on { background: hsl(var(--f)); border-color: transparent; } .C .rl .dot.on .ck { display: block; }
+.C .rl .dot.mix { border-color: hsl(var(--f)); background: hsl(var(--f) / .3); } .C .rl .dot.mix .mn { display: block; }
+.C .rl span.n { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.C .rl small { font-size: 12.5px; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+.C .det { overflow: auto; padding: 20px 26px 22px; min-width: 0; }
+.C .det .top { display: flex; gap: 14px; align-items: flex-start; }
+.C .det h2 { font-size: 20px; font-weight: 680; letter-spacing: -0.02em; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.C .det .top p { color: hsl(var(--muted-foreground)); font-size: 13.5px; margin-top: 3px; line-height: 1.45; }
+.C .all { display: flex; align-items: center; gap: 12px; margin: 16px 0 4px; padding: 11px 14px; border-radius: 12px; background: hsl(var(--foreground) / .06); width: 100%; }
+.C .all > span:first-child { flex: 1; font-weight: 600; font-size: 14px; } .C .all small { font-weight: 450; color: hsl(var(--muted-foreground)); display: block; font-size: 12.5px; }
+.C .sec { margin-top: 16px; }
+.C .sec h3 { font-size: 12.5px; font-weight: 620; color: hsl(var(--muted-foreground)); display: flex; gap: 7px; align-items: center; padding-bottom: 4px; border-bottom: 1px solid hsl(var(--border)); }
+.C .sec h3 span { flex: 1; }
+.C .it { display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 10px 2px; border-bottom: 1px solid hsl(var(--border) / .6); }
+.C .it:hover { background: hsl(var(--foreground) / .035); }
+.C .it b { font-size: 14px; font-weight: 560; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .C .it small { font-size: 13px; color: hsl(var(--muted-foreground)); display: block; line-height: 1.4; }
+.C .it .mk { margin-top: 1px; }
+.C .sum { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-top: 1px solid hsl(var(--border)); font-size: 13px; color: hsl(var(--muted-foreground)); }
+.C .sum b { color: hsl(var(--foreground)); font-weight: 600; }
+.C .df { border-top: 1px solid hsl(var(--border)); }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="pg">
+  <header>
+    <div>
+      <h1>Capacità dell'agente — tre proposte</h1>
+      <p>Stesso modal, stessi dati, tre modelli mentali diversi. Tutto è cliccabile: accendi plugin, skill e servizi e guarda il poster a sinistra aggiornarsi. I dati sono di esempio.</p>
+    </div>
+    <span class="sp"></span>
+    <button class="chip" id="theme" type="button">Tema: scuro</button>
+    <button class="chip" id="reset" type="button">Ripristina</button>
+  </header>
+  <div class="tabs" role="tablist" id="vtabs">
+    <button role="tab" data-v="A" aria-selected="true">A · Plugin a pacchetti</button>
+    <button role="tab" data-v="B" aria-selected="false">B · Per tipo</button>
+    <button role="tab" data-v="C" aria-selected="false">C · Esplora e componi</button>
+  </div>
+  <div class="why" id="why"></div>
+  <div class="stage"><div id="root"></div></div>
+</div>
+
+<script>
+/* ------------------------------------------------------------------ icons (lucide paths, 24px grid) */
+const P = {
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  chev: '<path d="m6 9 6 6 6-6"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  minus: '<path d="M5 12h14"/>',
+  plug: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  pkg: '<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  warn: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  spark: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+}
+const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`
+
+/* ------------------------------------------------------------------ illustrative data (shape follows PluginInfo) */
+const PLUGINS = [
+  { id: 'aion', name: 'AION Base', origin: 'Incluso', desc: 'Le capacità di partenza di ogni agente.',
+    skills: [['ricerca-web', 'Cerca sul web e cita le fonti'], ['riassunti', 'Riassume documenti lunghi'], ['analisi-dati', 'Legge tabelle e CSV e ne ricava i numeri'], ['scrittura', 'Redige email e testi nel tuo tono']], servers: [] },
+  { id: 'personal', name: 'Le mie skill', origin: 'Tuo', desc: 'Le istruzioni che hai scritto tu.',
+    skills: [['verbale-riunione', 'Trasforma gli appunti in un verbale'], ['tono-aziendale', 'Scrive come la tua azienda']], servers: [] },
+  { id: 'gws', name: 'Google Workspace', origin: 'Importato', desc: 'Posta, calendario e documenti di Google.',
+    skills: [['gmail-triage', 'Smista la posta in arrivo'], ['calendario', 'Trova e propone appuntamenti'], ['drive-ricerca', 'Cerca nei documenti di Drive']],
+    servers: [['gmail', 'Online', 'login'], ['calendar', 'Online', 'ok'], ['drive', 'Online', 'ok']] },
+  { id: 'github', name: 'GitHub', origin: 'Importato', desc: 'Repository, issue e pull request.',
+    skills: [['pr-review', 'Rivede una pull request'], ['issue-triage', 'Smista le issue aperte']],
+    servers: [['github', 'Sul tuo computer', 'ok']] },
+  { id: 'notion', name: 'Notion', origin: 'Importato', desc: 'Pagine e database di Notion.',
+    skills: [['note-di-progetto', 'Aggiorna le note di progetto']],
+    servers: [['notion', 'Online', 'config']] },
+]
+const DAMAGED = 'Vecchio pacchetto'
+const ALLOWED = { 'github|github': ['search_issues', 'get_pull_request'] } // tools allowed for good, per server
+const STATUS = { ok: ['Connesso', 'ok'], login: ['Serve l\'accesso', 'warn'], config: ['Serve configurazione', 'warn'] }
+const SERVICE_HINT = 'Servizio collegato'
+
+/* ------------------------------------------------------------------ state (mirrors AgentPluginSelection, flattened) */
+const key = (p, k, n) => `${p}|${k}|${n}`
+const itemsOf = (p) => [...p.skills.map(([n]) => key(p.id, 's', n)), ...p.servers.map(([n]) => key(p.id, 'v', n))]
+const initial = () => new Set([...itemsOf(PLUGINS[0]), key('gws', 's', 'gmail-triage'), key('gws', 's', 'calendario'), key('gws', 'v', 'calendar'), key('personal', 's', 'tono-aziendale')])
+let on = initial()
+let allowed = JSON.parse(JSON.stringify(ALLOWED))
+let view = 'A', q = '', onlyOn = false
+const open = new Set(['gws']) // A: expanded plugins
+let tab = 'plugin' // B
+let sel = 'gws' // C: plugin shown in the detail
+
+const cnt = (p) => { const it = itemsOf(p); return { on: it.filter((k) => on.has(k)).length, total: it.length } }
+const state = (p) => { const c = cnt(p); return c.on === 0 ? 'false' : c.on === c.total ? 'true' : 'mixed' }
+const total = () => on.size
+const setPlugin = (p, v) => itemsOf(p).forEach((k) => (v ? on.add(k) : on.delete(k)))
+const toggle = (k) => (on.has(k) ? on.delete(k) : on.add(k))
+const has = (t, s) => (t || '').toLowerCase().includes(s)
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
+
+/* ------------------------------------------------------------------ pieces shared by the three variants */
+const search = (ph) => `<div class="bar"><label class="find">${ic('search')}<input id="q" type="search" value="${q.replace(/"/g, '&quot;')}" placeholder="${ph}" aria-label="${ph}"></label><button class="tg" type="button" data-act="only" aria-pressed="${onlyOn}">Solo attive</button></div>`
+const tools = (p, srv) => {
+  const list = allowed[`${p.id}|${srv}`] || []
+  if (!list.length || !on.has(key(p.id, 'v', srv))) return ''
+  return `<ul class="ok-tools"><span>Può farlo senza chiederti conferma:</span>${list.map((t) => `<li>${t}<button type="button" data-act="revoke" data-k="${p.id}|${srv}" data-t="${t}" aria-label="Chiedi di nuovo per ${t}">${ic('x')}</button></li>`).join('')}</ul>`
+}
+const sw = (st, act, id, label) => `<button type="button" role="checkbox" aria-checked="${st}" aria-label="${label}" data-act="${act}" data-id="${id}"><span class="sw"></span></button>`
+const stat = (s) => `<span class="tag ${STATUS[s][1]}">${STATUS[s][0]}</span>`
+const damaged = () => (q || onlyOn ? '' : `<p class="brk">${ic('warn')}<span>«${DAMAGED}» è danneggiato e non può essere usato. Puoi rimuoverlo dalla pagina Plugin.</span></p>`)
+const head = (title, text) => `<h2>${title}</h2><p>${text}</p>`
+
+/* ------------------------------------------------------------------ A · Plugin a pacchetti
+   The plugin is the unit: one switch turns the whole bundle on or off (mixed when partial); "Personalizza"
+   opens the skills and services inside it for fine tuning. */
+function viewA() {
+  const rows = PLUGINS.map((p) => {
+    const pm = !q || has(p.name, q.toLowerCase())
+    const sk = p.skills.filter(([n, d]) => (pm || has(n, q.toLowerCase()) || has(d, q.toLowerCase())) && (!onlyOn || on.has(key(p.id, 's', n))))
+    const sv = p.servers.filter(([n]) => (pm || has(n, q.toLowerCase())) && (!onlyOn || on.has(key(p.id, 'v', n))))
+    if (!sk.length && !sv.length) return ''
+    const c = cnt(p), st = state(p)
+    const isOpen = open.has(p.id) || (q && (!pm))
+    return `<li class="pl" data-open="${isOpen}">
+      <div class="ph">
+        <button class="hd" type="button" data-act="open" data-id="${p.id}" aria-expanded="${isOpen}" aria-label="${p.name}: mostra o nascondi il contenuto">
+          <span class="mg">${p.name[0]}</span>
+          <span class="tx">
+            <span class="nm">${p.name}<span class="tag">${p.origin}</span></span>
+            <span class="ds">${p.desc}</span>
+            <span class="sm"><b>${c.on} di ${c.total} attive</b><span>${plural(p.skills.length, 'skill', 'skill')}${p.servers.length ? ' · ' + plural(p.servers.length, 'servizio', 'servizi') : ''}</span></span>
+          </span>
+        </button>
+        <span class="ctl">
+          <button class="lnk" type="button" data-act="open" data-id="${p.id}" aria-hidden="true" tabindex="-1">${isOpen ? 'Chiudi' : 'Personalizza'}</button>
+          ${sw(st, 'plug', p.id, `${p.name}: ${st === 'true' ? 'spegni tutto' : 'accendi tutto'}`)}
+        </span>
+      </div>
+      <div class="body">
+        ${sk.length ? `<div class="grp"><h4>${ic('file')}<span>Skill</span></h4>${sk.map(([n, d]) => item(p, 's', n, d)).join('')}</div>` : ''}
+        ${sv.length ? `<div class="grp"><h4>${ic('plug')}<span>Servizi collegati</span></h4>${sv.map(([n, tr, s]) => item(p, 'v', n, SERVICE_HINT + ' · ' + tr, s)).join('')}</div>` : ''}
+      </div></li>`
+  }).join('')
+  return `${head('Cosa può usare?', 'Accendi un pacchetto intero, oppure aprilo e scegli solo quello che serve.')}
+    ${search('Cerca un plugin, una skill o un servizio')}
+    ${rows ? `<ul class="list">${rows}</ul>` : '<p class="none">Niente corrisponde a questa ricerca.</p>'}${damaged()}`
+  function item(p, k, n, d, s) {
+    const id = key(p.id, k, n), isOn = on.has(id)
+    return `<button class="it" type="button" role="switch" aria-checked="${isOn}" data-act="item" data-id="${id}"><span class="mk">${ic('check')}</span>
+      <span><b>${n}</b><small>${d}</small>${k === 'v' ? tools(p, n) : ''}</span>${s ? `<span class="meta">${stat(s)}</span>` : ''}</button>`
+  }
+}
+
+/* ------------------------------------------------------------------ B · Per tipo
+   Three tabs that speak the user's own words: Plugin (bundles), Skill (every single skill, from any plugin),
+   Servizi (every single MCP service). The counters keep the whole picture visible from any tab. */
+function viewB() {
+  const ql = q.toLowerCase()
+  const pc = PLUGINS.filter((p) => state(p) !== 'false').length
+  const allSkills = PLUGINS.flatMap((p) => p.skills.map(([n, d]) => ({ p, n, d, id: key(p.id, 's', n) })))
+  const allSrv = PLUGINS.flatMap((p) => p.servers.map(([n, tr, s]) => ({ p, n, tr, s, id: key(p.id, 'v', n) })))
+  const sc = allSkills.filter((x) => on.has(x.id)).length, vc = allSrv.filter((x) => on.has(x.id)).length
+  const seg = `<div class="seg" role="tablist">
+    <button role="tab" data-act="tab" data-id="plugin" aria-selected="${tab === 'plugin'}"><b>${ic('pkg')}Plugin</b><small>${pc} di ${PLUGINS.length} in uso</small></button>
+    <button role="tab" data-act="tab" data-id="skill" aria-selected="${tab === 'skill'}"><b>${ic('file')}Skill</b><small>${sc} di ${allSkills.length} attive</small></button>
+    <button role="tab" data-act="tab" data-id="server" aria-selected="${tab === 'server'}"><b>${ic('plug')}Servizi</b><small>${vc} di ${allSrv.length} attivi</small></button></div>`
+  let body = ''
+  if (tab === 'plugin') {
+    const list = PLUGINS.filter((p) => (!q || has(p.name, ql) || has(p.desc, ql)) && (!onlyOn || state(p) !== 'false'))
+    body = `<p class="lead">Un plugin è un pacchetto di skill e servizi. Accendilo per avere tutto il suo contenuto; per escludere qualcosa vai alle schede Skill e Servizi.</p>
+      <ul class="rows">${list.map((p) => { const c = cnt(p), st = state(p); return `<li><button class="r" type="button" role="checkbox" aria-checked="${st}" data-act="plug" data-id="${p.id}">
+        <span class="l"><span class="mg">${p.name[0]}</span><span><b>${p.name}<span class="tag">${p.origin}</span></b><small>${p.desc}</small>
+        <small>${plural(p.skills.length, 'skill', 'skill')}${p.servers.length ? ' · ' + plural(p.servers.length, 'servizio', 'servizi') : ''} — <span style="color:hsl(var(--foreground))">${st === 'mixed' ? `solo ${c.on} di ${c.total} attive` : st === 'true' ? 'tutto attivo' : 'spento'}</span></small></span></span>
+        <span class="sw"></span></button></li>` }).join('')}</ul>`
+  } else if (tab === 'skill') {
+    const list = allSkills.filter((x) => (!q || has(x.n, ql) || has(x.d, ql) || has(x.p.name, ql)) && (!onlyOn || on.has(x.id)))
+    body = `<p class="lead">Ogni singola skill, da qualsiasi plugin. Spegnere una skill di un plugin acceso lo lascia «parziale».</p>
+      <ul class="rows">${list.map((x) => `<li><button class="r" type="button" role="switch" aria-checked="${on.has(x.id)}" data-act="item" data-id="${x.id}">
+        <span class="l"><span class="mk" style="visibility:hidden;width:0;border:0;margin-left:-12px"></span><span><b>${x.n}<span class="from">da ${x.p.name}</span></b><small>${x.d}</small></span></span><span class="sw"></span></button></li>`).join('')}</ul>`
+  } else {
+    const list = allSrv.filter((x) => (!q || has(x.n, ql) || has(x.p.name, ql)) && (!onlyOn || on.has(x.id)))
+    body = `<p class="lead">I servizi collegano l'agente a programmi e siti esterni. Alcuni chiedono un accesso o una configurazione prima di funzionare.</p>
+      <ul class="rows">${list.map((x) => `<li class="wrap"><button class="r" type="button" role="switch" aria-checked="${on.has(x.id)}" data-act="item" data-id="${x.id}">
+        <span class="l"><span><b>${x.n}${stat(x.s)}<span class="from">${x.tr} · da ${x.p.name}</span></b><small>${SERVICE_HINT}</small></span></span><span class="sw"></span></button>${tools(x.p, x.n)}</li>`).join('')}</ul>`
+  }
+  const empty = !body.includes('<li') ? '<p class="none">Niente corrisponde a questa ricerca.</p>' : ''
+  return `${head('Cosa può usare?', 'Scegli per pacchetto, per skill o per servizio: le tre schede restano sincronizzate.')}${seg}${search('Cerca in questa scheda')}${empty || body}${tab === 'plugin' ? damaged() : ''}`
+}
+
+/* ------------------------------------------------------------------ C · Esplora e componi
+   Master-detail: the rail lists the plugins with a state dot; the detail shows what the selected one contains
+   and lets you take all or pick. A summary line under the work area always says what the agent ends up with. */
+function viewC() {
+  const ql = q.toLowerCase()
+  const match = (p) => !q || has(p.name, ql) || p.skills.some(([n, d]) => has(n, ql) || has(d, ql)) || p.servers.some(([n]) => has(n, ql))
+  const rail = PLUGINS.filter((p) => match(p) && (!onlyOn || cnt(p).on > 0))
+  if (!rail.find((p) => p.id === sel) && rail[0]) sel = rail[0].id
+  const p = PLUGINS.find((x) => x.id === sel)
+  const mk = (pl) => { const st = state(pl); return `<span class="dot ${st === 'true' ? 'on' : st === 'mixed' ? 'mix' : ''}">${ic('check', 'ck')}${ic('minus', 'mn')}</span>` }
+  const railHtml = `<div class="rail"><label class="find">${ic('search')}<input id="q" type="search" value="${q.replace(/"/g, '&quot;')}" placeholder="Cerca" aria-label="Cerca un plugin, una skill o un servizio"></label>
+    <ul><li class="cap">Plugin</li>${rail.map((pl) => `<li><button class="rl" type="button" data-act="sel" data-id="${pl.id}" aria-current="${pl.id === sel}">${mk(pl)}<span class="n">${pl.name}</span><small>${cnt(pl).on}/${cnt(pl).total}</small></button></li>`).join('')}</ul></div>`
+  let det = '<div class="det"><p class="none">Niente corrisponde a questa ricerca.</p></div>'
+  if (p) {
+    const pm = !q || has(p.name, ql)
+    const sk = p.skills.filter(([n, d]) => (pm || has(n, ql) || has(d, ql)) && (!onlyOn || on.has(key(p.id, 's', n))))
+    const sv = p.servers.filter(([n]) => (pm || has(n, ql)) && (!onlyOn || on.has(key(p.id, 'v', n))))
+    const st = state(p), c = cnt(p)
+    det = `<div class="det"><div class="top"><span class="mg">${p.name[0]}</span><div><h2>${p.name}<span class="tag">${p.origin}</span></h2><p>${p.desc}</p></div></div>
+      <button class="all" type="button" role="checkbox" aria-checked="${st}" data-act="plug" data-id="${p.id}"><span><span>Usa tutto il plugin</span><small>${st === 'mixed' ? `Ora ne usa ${c.on} su ${c.total}` : st === 'true' ? 'Skill e servizi sono tutti attivi' : 'Spento: l\'agente non lo vede'}</small></span><span class="sw"></span></button>
+      ${sk.length ? `<div class="sec"><h3>${ic('file')}<span>Skill · ${sk.filter(([n]) => on.has(key(p.id, 's', n))).length}/${p.skills.length}</span></h3>${sk.map(([n, d]) => row(p, 's', n, d)).join('')}</div>` : ''}
+      ${sv.length ? `<div class="sec"><h3>${ic('plug')}<span>Servizi collegati · ${sv.filter(([n]) => on.has(key(p.id, 'v', n))).length}/${p.servers.length}</span></h3>${sv.map(([n, tr, s]) => row(p, 'v', n, SERVICE_HINT + ' · ' + tr, s)).join('')}</div>` : ''}
+      ${!sk.length && !sv.length ? '<p class="none">Niente di attivo in questo plugin.</p>' : ''}</div>`
+  }
+  const act = PLUGINS.filter((pl) => cnt(pl).on > 0)
+  const summary = `<div class="sum">${ic('spark')}<span><b>${plural(total(), 'capacità attiva', 'capacità attive')}</b> da ${plural(act.length, 'plugin', 'plugin')}: ${act.map((pl) => `${pl.name} (${cnt(pl).on})`).join(', ') || 'nessuno'}</span></div>`
+  return `<div class="wk">${railHtml}${det}</div>${summary}`
+  function row(p, k, n, d, s) {
+    const id = key(p.id, k, n)
+    return `<button class="it" type="button" role="switch" aria-checked="${on.has(id)}" data-act="item" data-id="${id}"><span class="mk">${ic('check')}</span>
+      <span><b>${n}${s ? stat(s) : ''}</b><small>${d}</small>${k === 'v' ? tools(p, n) : ''}</span></button>`
+  }
+}
+
+/* ------------------------------------------------------------------ shell: poster, steps, footer */
+const COPY = {
+  A: { idea: '<b>Il plugin è l\'unità.</b> Una riga per pacchetto, con un solo interruttore: acceso, spento o parziale. Chi vuole il controllo fine apre «Personalizza» e trova skill e servizi separati, con stato e permessi.',
+       pro: ['Il caso comune (voglio questo pacchetto) è un solo tocco', 'Si capisce subito cosa c\'è dentro e cosa manca', 'Lo stato parziale è visibile senza aprire nulla'], con: ['Per trovare una skill sola bisogna aprire i plugin (la ricerca li apre da sola)', 'Con molti plugin la lista diventa lunga'] },
+  B: { idea: '<b>Tre schede, tre parole dell\'utente.</b> Plugin, Skill, Servizi: ognuna è una lista piatta, ordinata e cercabile. Il segmento in alto mostra sempre quante cose sono attive in ciascun gruppo.',
+       pro: ['Mappa 1:1 la richiesta: plugin, singole skill, singoli servizi', 'Scalabile: 50 skill restano una lista piatta e cercabile', 'Ogni scheda può mostrare l\'informazione che le serve (stato di accesso, permessi)'], con: ['Lo stesso oggetto vive in due schede: serve la sincronia visibile', 'Per capire «cosa fa il plugin X» si cambia scheda'] },
+  C: { idea: '<b>Sfoglia a sinistra, componi a destra.</b> Un indice dei plugin con un pallino di stato e, per quello selezionato, il suo contenuto diviso in Skill e Servizi. Sotto, una riga riassume cosa avrà l\'agente.',
+       pro: ['Il plugin si legge come una scheda: descrizione, contenuto, stato', 'Scorre bene anche con tanti elementi per plugin', 'Il riepilogo fisso dà la visione d\'insieme'], con: ['Due colonne in 656 px lasciano poco respiro: la riga di intestazione del passo va sacrificata', 'Più passaggi di click per girare tra plugin'] },
+}
+function frame() {
+  const body = view === 'A' ? viewA() : view === 'B' ? viewB() : viewC()
+  const n = total()
+  const caps = n === 0 ? 'Nessuna capacità attiva' : n === 1 ? '1 capacità attiva' : `${n} capacità attive`
+  const stepsBar = ['Inizio', 'Aspetto', 'Comportamento', 'Capacità'].map((s, i) => `<li><span ${i === 3 ? 'aria-current="step"' : ''}>${i < 3 ? ic('check') : ''}${s}</span></li>`).join('')
+  const inner = view === 'C' ? `<div class="pn">${body}</div>` : `<div class="pn">${body}</div>`
+  return `<div class="dlg ${view}"><div class="ps"><svg class="big" viewBox="0 0 24 24" aria-hidden="true">${P.spark}</svg><h2>Assistente Ufficio</h2><p>Smista la posta, prepara i verbali e tiene in ordine le pratiche.</p><p class="kn">${ic('spark')}${caps}</p></div>
+    <div class="rt"><div class="steps"><ol>${stepsBar}</ol></div>${inner}
+    <div class="df"><button class="btn q" type="button">← Indietro</button><span class="sp"></span><button class="btn pri" type="button">Crea agente</button></div></div></div>`
+}
+function render() {
+  const a = document.activeElement
+  const fk = a && a.dataset ? { act: a.dataset.act, id: a.dataset.id, q: a.id === 'q' } : null
+  const selStart = a && a.id === 'q' ? a.selectionStart : 0
+  const scroll = document.querySelector('.pn, .det')
+  const top = scroll ? scroll.scrollTop : 0
+  const c = COPY[view]
+  document.getElementById('why').innerHTML = `<div><h2>L'idea</h2><p>${c.idea}</p></div><div><h2>Funziona perché</h2><ul>${c.pro.map((x) => `<li>${x}</li>`).join('')}</ul></div><div><h2>Costo</h2><ul>${c.con.map((x) => `<li>${x}</li>`).join('')}</ul></div>`
+  document.getElementById('root').innerHTML = frame()
+  const sc2 = document.querySelector(view === 'C' ? '.det' : '.pn'); if (sc2) sc2.scrollTop = top
+  // Put the focus back where it was: the whole panel is redrawn on each change.
+  let t = null
+  if (fk && fk.q) { t = document.getElementById('q'); if (t) { t.focus(); t.setSelectionRange(selStart, selStart) } }
+  else if (fk && fk.act) { t = [...document.querySelectorAll('[data-act]')].find((e) => e.dataset.act === fk.act && e.dataset.id === fk.id && !e.hasAttribute('tabindex')); t && t.focus() }
+}
+
+/* ------------------------------------------------------------------ events */
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]'); if (!b) return
+  const { act, id } = b.dataset
+  if (act === 'plug') { const p = PLUGINS.find((x) => x.id === id); setPlugin(p, state(p) !== 'true') }
+  else if (act === 'item') toggle(id)
+  else if (act === 'open') open.has(id) ? open.delete(id) : open.add(id)
+  else if (act === 'only') onlyOn = !onlyOn
+  else if (act === 'tab') tab = id
+  else if (act === 'sel') sel = id
+  else if (act === 'revoke') allowed[b.dataset.k] = allowed[b.dataset.k].filter((x) => x !== b.dataset.t)
+  render()
+})
+document.addEventListener('input', (e) => { if (e.target.id === 'q') { q = e.target.value.trim(); render() } })
+document.getElementById('vtabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-v]'); if (!b) return
+  view = b.dataset.v; q = ''; onlyOn = false
+  document.querySelectorAll('#vtabs button').forEach((x) => x.setAttribute('aria-selected', x === b))
+  render()
+})
+document.getElementById('reset').onclick = () => { on = initial(); allowed = JSON.parse(JSON.stringify(ALLOWED)); q = ''; onlyOn = false; render() }
+document.getElementById('theme').onclick = (e) => { const d = document.documentElement; const l = d.dataset.theme === 'dark'; d.dataset.theme = l ? 'light' : 'dark'; e.target.textContent = 'Tema: ' + (l ? 'chiaro' : 'scuro') }
+render()
+</script>
+</body>
+</html>

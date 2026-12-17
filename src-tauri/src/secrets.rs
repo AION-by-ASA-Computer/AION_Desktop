@@ -9,6 +9,12 @@
 //! The UI can only learn *whether* a key is configured, set it, or delete it: no command in
 //! this module ever returns a key. Used by `ui/src/screens/ProviderKeys.tsx` through the Tauri
 //! commands `provider_keys_status`, `provider_key_set` and `provider_key_delete`.
+//!
+//! The same keychain also holds two other kinds of secrets, under their own service names so they
+//! never mix with provider keys: the values a user enters for a plugin's MCP servers
+//! ([`PLUGIN_SECRETS_SERVICE`]) and the OAuth tokens those servers hand out
+//! ([`MCP_OAUTH_SERVICE`]). They can be longer than one keychain entry allows (Windows stores at
+//! most 2560 bytes per entry), so they go through [`Chunked`].
 
 use serde::Serialize;
 use tauri::State;
@@ -17,6 +23,10 @@ use crate::pi::PiState;
 
 /// Keychain service name under which every provider key is stored (one entry per provider id).
 const SERVICE: &str = "com.aion-asa.desktop.provider-keys";
+/// Service of the values a user entered for a plugin's MCP servers (`<plugin>/<field>` entries).
+pub const PLUGIN_SECRETS_SERVICE: &str = "com.aion-asa.desktop.plugin-secrets";
+/// Service of the OAuth tokens of MCP servers (one entry per pi server name).
+pub const MCP_OAUTH_SERVICE: &str = "com.aion-asa.desktop.mcp-oauth";
 
 /// Providers the UI can configure: `(provider id, environment variable pi reads the key from)`.
 ///
@@ -45,36 +55,144 @@ pub trait KeyStore {
   fn delete(&self, provider: &str) -> Result<(), String>;
 }
 
-/// [`KeyStore`] backed by the OS keychain through the `keyring` crate.
+/// A reference to a store is a store: lets [`Chunked`] wrap a borrowed one.
+impl<T: KeyStore + ?Sized> KeyStore for &T {
+  fn get(&self, key: &str) -> Result<Option<String>, String> {
+    (**self).get(key)
+  }
+  fn set(&self, key: &str, value: &str) -> Result<(), String> {
+    (**self).set(key, value)
+  }
+  fn delete(&self, key: &str) -> Result<(), String> {
+    (**self).delete(key)
+  }
+}
+
+/// [`KeyStore`] backed by the OS keychain through the `keyring` crate, for provider keys.
 pub struct Keychain;
 
-impl Keychain {
-  fn entry(provider: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, provider).map_err(|e| format!("keychain unavailable: {e}"))
+/// [`KeyStore`] backed by the OS keychain under another service name (see the `*_SERVICE`
+/// constants). Used for plugin secrets and OAuth tokens, wrapped in [`Chunked`].
+pub struct ServiceKeychain(pub &'static str);
+
+/// Reads one keychain entry. "No entry" is the normal state of something never stored.
+fn keychain_get(service: &str, account: &str) -> Result<Option<String>, String> {
+  let entry =
+    keyring::Entry::new(service, account).map_err(|e| format!("keychain unavailable: {e}"))?;
+  match entry.get_password() {
+    Ok(key) => Ok(Some(key)),
+    Err(keyring::Error::NoEntry) => Ok(None),
+    Err(e) => Err(format!("cannot read the secret from the keychain: {e}")),
+  }
+}
+
+fn keychain_set(service: &str, account: &str, value: &str) -> Result<(), String> {
+  keyring::Entry::new(service, account)
+    .map_err(|e| format!("keychain unavailable: {e}"))?
+    .set_password(value)
+    .map_err(|e| format!("cannot save the secret in the keychain: {e}"))
+}
+
+fn keychain_delete(service: &str, account: &str) -> Result<(), String> {
+  let entry =
+    keyring::Entry::new(service, account).map_err(|e| format!("keychain unavailable: {e}"))?;
+  match entry.delete_credential() {
+    Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+    Err(e) => Err(format!("cannot delete the secret from the keychain: {e}")),
   }
 }
 
 impl KeyStore for Keychain {
   fn get(&self, provider: &str) -> Result<Option<String>, String> {
-    match Self::entry(provider)?.get_password() {
-      Ok(key) => Ok(Some(key)),
-      // "No entry" is the normal state of a provider that was never configured.
-      Err(keyring::Error::NoEntry) => Ok(None),
-      Err(e) => Err(format!("cannot read the key from the keychain: {e}")),
-    }
+    keychain_get(SERVICE, provider)
   }
 
   fn set(&self, provider: &str, key: &str) -> Result<(), String> {
-    Self::entry(provider)?
-      .set_password(key)
-      .map_err(|e| format!("cannot save the key in the keychain: {e}"))
+    keychain_set(SERVICE, provider, key)
   }
 
   fn delete(&self, provider: &str) -> Result<(), String> {
-    match Self::entry(provider)?.delete_credential() {
-      Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-      Err(e) => Err(format!("cannot delete the key from the keychain: {e}")),
+    keychain_delete(SERVICE, provider)
+  }
+}
+
+impl KeyStore for ServiceKeychain {
+  fn get(&self, key: &str) -> Result<Option<String>, String> {
+    keychain_get(self.0, key)
+  }
+
+  fn set(&self, key: &str, value: &str) -> Result<(), String> {
+    keychain_set(self.0, key, value)
+  }
+
+  fn delete(&self, key: &str) -> Result<(), String> {
+    keychain_delete(self.0, key)
+  }
+}
+
+/// Characters per keychain entry. Windows keeps each entry as UTF-16 and refuses more than 2560
+/// bytes (1280 characters); 1000 leaves room, and the other platforms do not mind.
+const CHUNK_CHARS: usize = 1000;
+
+/// Wraps a [`KeyStore`] so values of any length fit: the value is cut in pieces stored under
+/// `<key>#0`, `<key>#1`… and `<key>` itself holds only the piece count. OAuth tokens (a JWT plus a
+/// refresh token and client registration) routinely exceed one Windows entry.
+///
+/// Write order keeps the store consistent after a crash: pieces first, header last, so a header
+/// never points at a piece that was not written; pieces left over from a longer old value are removed
+/// afterwards.
+pub struct Chunked<S>(pub S);
+
+impl<S: KeyStore> Chunked<S> {
+  fn pieces_of(&self, key: &str) -> Result<usize, String> {
+    match self.0.get(key)? {
+      Some(header) => header
+        .strip_prefix("chunks:")
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| "the stored secret is damaged".to_string()),
+      None => Ok(0),
     }
+  }
+}
+
+impl<S: KeyStore> KeyStore for Chunked<S> {
+  fn get(&self, key: &str) -> Result<Option<String>, String> {
+    if self.0.get(key)?.is_none() {
+      return Ok(None);
+    }
+    let mut out = String::new();
+    for i in 0..self.pieces_of(key)? {
+      let piece = self
+        .0
+        .get(&format!("{key}#{i}"))?
+        .ok_or_else(|| "the stored secret is incomplete".to_string())?;
+      out.push_str(&piece);
+    }
+    Ok(Some(out))
+  }
+
+  fn set(&self, key: &str, value: &str) -> Result<(), String> {
+    let old = self.pieces_of(key).unwrap_or(0);
+    let chars: Vec<char> = value.chars().collect();
+    let pieces: Vec<String> = chars.chunks(CHUNK_CHARS).map(|c| c.iter().collect()).collect();
+    for (i, piece) in pieces.iter().enumerate() {
+      self.0.set(&format!("{key}#{i}"), piece)?;
+    }
+    self.0.set(key, &format!("chunks:{}", pieces.len()))?;
+    for i in pieces.len()..old {
+      self.0.delete(&format!("{key}#{i}"))?;
+    }
+    Ok(())
+  }
+
+  fn delete(&self, key: &str) -> Result<(), String> {
+    // Header first: a half-deleted secret then reads as "not set" instead of "damaged".
+    let pieces = self.pieces_of(key).unwrap_or(0);
+    self.0.delete(key)?;
+    for i in 0..pieces {
+      self.0.delete(&format!("{key}#{i}"))?;
+    }
+    Ok(())
   }
 }
 
@@ -234,6 +352,27 @@ mod tests {
     assert!(save(&store, "openai", "   ").is_err());
     assert!(save(&store, "openai", "a\nb").is_err());
     assert!(store.0.borrow().is_empty());
+  }
+
+  /// Long secrets (an OAuth token set) are split over several entries and read back whole; a shorter
+  /// value replacing a longer one leaves no stale pieces; deleting removes every piece.
+  #[test]
+  fn chunked_store_handles_long_values() {
+    let inner = FakeStore::default();
+    let store = Chunked(&inner);
+    let long: String = "é".repeat(2600);
+    store.set("k", &long).unwrap();
+    assert_eq!(store.get("k").unwrap().as_deref(), Some(long.as_str()));
+    // Three pieces of at most 1000 characters, plus the header.
+    assert_eq!(inner.0.borrow().len(), 4);
+    store.set("k", "short").unwrap();
+    assert_eq!(store.get("k").unwrap().as_deref(), Some("short"));
+    assert_eq!(inner.0.borrow().len(), 2);
+    store.set("k", "").unwrap();
+    assert_eq!(store.get("k").unwrap().as_deref(), Some(""));
+    store.delete("k").unwrap();
+    assert_eq!(store.get("k").unwrap(), None);
+    assert!(inner.0.borrow().is_empty());
   }
 
   /// Every provider id maps to a distinct environment variable (a copy-paste slip in the

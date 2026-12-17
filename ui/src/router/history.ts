@@ -58,7 +58,7 @@ export function getSearch(): string {
 /**
  * Navigate to a same-app URL without reloading the page.
  *
- * @param href path (optionally with query/hash), e.g. `/debug` or `/?thread=abc`
+ * @param href path (optionally with query/hash), e.g. `/models` or `/?thread=abc`
  * @param replace when true the current history entry is replaced instead of pushing a new one
  */
 export function navigate(href: string, replace = false): void {

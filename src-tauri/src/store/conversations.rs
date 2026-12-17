@@ -129,9 +129,20 @@ pub fn rename(conn: &Connection, id: &str, title: &str) -> Result<()> {
   Ok(())
 }
 
-/// Shallow-merges `patch` into the chat's metadata (favorite flag, model, reasoning level, ...),
-/// creating the chat when needed because the composer may save settings before the first message.
+/// Settings sent by the WebView (favorite flag, model, reasoning level, ...): see [`merge_metadata`].
+///
+/// Refuses the permissions of the agent: only their own commands may change them, after validating
+/// every value (`permissions/commands.rs`).
 pub fn update_metadata(conn: &Connection, id: &str, patch: &Value) -> Result<()> {
+  if patch.get(crate::permissions::store::KEY).is_some() {
+    return Err(StoreError::new("invalid_input", "permissions have their own commands"));
+  }
+  merge_metadata(conn, id, patch)
+}
+
+/// Shallow-merges `patch` into the chat's metadata, creating the chat when needed because the
+/// composer may save settings before the first message.
+pub fn merge_metadata(conn: &Connection, id: &str, patch: &Value) -> Result<()> {
   ensure(conn, id)?;
   let Some(patch) = patch.as_object() else {
     return Err(StoreError::new("invalid_input", "metadata patch must be an object"));

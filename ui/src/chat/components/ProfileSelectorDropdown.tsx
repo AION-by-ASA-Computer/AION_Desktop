@@ -1,194 +1,197 @@
 /**
- * Ported from AION_Agents chat-ui (`components/chat/ProfileSelectorDropdown.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
- * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
+ * Agent menu of the composer: shows the agent of the chat and lets the user pick another one at any time.
+ *
+ * Ported from AION_Agents chat-ui (agent menu of `components/chat/ChatWorkspace.tsx`, commit c860fcd,
+ * Apache-2.0); see docs/ui-port-manifest.md. Same look and behaviour: search, two-column cards, a star for
+ * the default agent, a link to manage the agents. Differences: all texts go through i18n, the link opens the
+ * desktop Agents page, Escape closes the menu and its size is limited to the chat pane (the window can be
+ * small and the right dock narrows the pane, which clips what overflows it).
+ * Used by: `Composer`.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Search } from "lucide-react";
-import { cn } from "@/lib/cn";
-import { useT } from "@/i18n/use-t";
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, Search, Settings, Star, User } from 'lucide-react'
 
-export type ProfileItem = {
-  name: string;
-  slug: string;
-  description?: string;
-  /** The user's own private profile ("I miei profili"): shown with a badge. */
-  private?: boolean;
-};
+import { placeMenu, type MenuPlacement } from '@/chat/lib/place-menu'
+import type { AgentProfile } from '@/domain/entities'
+import { useT } from '@/i18n/use-t'
+import { cn } from '@/lib/cn'
+import { Link } from '@/router'
 
-export function ProfileSelectorDropdown({
-  profiles,
-  value,
-  onChange,
-  label = "Agente AI",
-  className,
-}: {
-  profiles: ProfileItem[];
-  value: string;
-  onChange: (slug: string) => void;
-  label?: string;
-  className?: string;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const dropdownRef = useRef<HTMLDivElement>(null);
+/** Full size of the menu in px (header, search, list, footer), before it is limited to the free space. */
+const MENU_WIDTH = 512
+const MENU_HEIGHT = 448
+type Props = {
+  agents: AgentProfile[]
+  /** The agent in use in this chat. */
+  value: string
+  /** The agent new chats start with (filled star). */
+  defaultSlug: string
+  onChange: (slug: string) => void
+  onSetDefault: (slug: string) => void
+}
 
-  const selectedProfile = useMemo(
-    () => profiles.find((p) => p.slug === value || p.name === value),
-    [profiles, value],
-  );
+/** The agent pill and its menu. */
+export function ProfileSelectorDropdown({ agents, value, defaultSlug, onChange, onSetDefault }: Props) {
+  const t = useT()
+  /** Placement of the open menu; null when closed. */
+  const [menu, setMenu] = useState<MenuPlacement | null>(null)
+  const [search, setSearch] = useState('')
+  const rootRef = useRef<HTMLDivElement>(null)
+  const open = menu !== null
 
+  /** Close and forget the search, so the next opening shows every agent. */
+  const close = () => {
+    setMenu(null)
+    setSearch('')
+  }
+
+  // Close on a click elsewhere or with Escape.
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) close()
     }
-    if (open) {
-      document.addEventListener("mousedown", handleClickOutside);
-      return () => document.removeEventListener("mousedown", handleClickOutside);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close()
     }
-  }, [open]);
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return profiles;
-    return profiles.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        (p.description && p.description.toLowerCase().includes(q)) ||
-        p.slug.toLowerCase().includes(q),
-    );
-  }, [profiles, search]);
+    const q = search.trim().toLowerCase()
+    return q ? agents.filter((a) => a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q)) : agents
+  }, [agents, search])
+
+  const name = agents.find((a) => a.slug === value)?.name ?? t('chat.profile.label')
 
   return (
-    <div ref={dropdownRef} className={cn("relative", open && "z-40", className)}>
-      {label ? (
-        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted-foreground select-none">
-          {label}
-        </label>
-      ) : null}
+    <div ref={rootRef} className="relative shrink-0">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => (open ? close() : rootRef.current && setMenu(placeMenu(rootRef.current, MENU_WIDTH, MENU_HEIGHT)))}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${t('chat.profile.label')}: ${name}`}
+        title={name}
         className={cn(
-          "flex w-full items-center justify-between gap-3 rounded-2xl border border-border/80 dark:border-white/15 bg-background dark:bg-black/50 px-3.5 py-2.5 text-left transition hover:border-border dark:hover:border-white/25 focus:border-zinc-400 dark:focus:border-zinc-500 focus:ring-2 focus:ring-zinc-400/20 outline-none cursor-pointer",
-          open && "border-zinc-400 dark:border-zinc-500 ring-2 ring-zinc-400/20",
+          'focus-ring inline-flex h-9 max-w-[9.5rem] cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[0.825rem] font-medium shadow-2xs backdrop-blur-md transition-all duration-200 sm:h-9.5 sm:max-w-[13.5rem]',
+          open
+            ? 'border-primary/40 bg-primary/10 text-primary shadow-xs'
+            : 'border-black/[0.08] bg-card/70 text-muted-foreground hover:bg-card/95 hover:text-foreground dark:border-white/[0.12] dark:bg-card/80 dark:hover:bg-card/95',
         )}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-muted/80 dark:bg-zinc-800 text-foreground border border-border/60 dark:border-white/10 font-bold text-xs">
-            {selectedProfile ? selectedProfile.name.charAt(0).toUpperCase() : "A"}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-sm font-semibold text-foreground truncate">
-              {selectedProfile?.name || value || "Seleziona profilo…"}
-            </div>
-            {selectedProfile?.description ? (
-              <div className="text-xs text-muted-foreground truncate">
-                {selectedProfile.description}
-              </div>
-            ) : null}
-          </div>
-        </div>
-        <ChevronDown
-          className={cn(
-            "h-4 w-4 text-muted-foreground transition-transform duration-200 shrink-0",
-            open && "rotate-180",
-          )}
-        />
+        <User size={12} className="shrink-0" aria-hidden />
+        <span className="truncate">{name}</span>
+        <ChevronDown size={10} className="shrink-0 opacity-60" aria-hidden />
       </button>
 
-      {open && (
-        <div className="absolute top-full left-0 z-[60] mt-1.5 w-full rounded-2xl border border-border/80 dark:border-white/15 bg-popover dark:bg-zinc-900 text-popover-foreground p-2.5 shadow-2xl ring-1 ring-border/50 animate-in fade-in-0 zoom-in-95 duration-150">
-          <div className="flex items-center justify-between border-b border-border/40 pb-2 px-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              Seleziona Profilo
-            </span>
-            <span className="text-[11px] text-muted-foreground font-medium">
-              {filtered.length} {filtered.length === 1 ? "agente" : "agenti"}
-            </span>
+      {menu ? (
+        <div
+          role="dialog"
+          aria-label={t('chat.profile.select')}
+          style={menu.style}
+          className={cn(
+            'absolute z-50 flex flex-col rounded-2xl border border-border bg-popover p-2.5 text-popover-foreground shadow-2xl ring-1 ring-border/50 animate-in fade-in-0 zoom-in-95 duration-200',
+            menu.below ? 'top-full mt-2 slide-in-from-top-2' : 'bottom-full mb-2 slide-in-from-bottom-2',
+          )}
+        >
+          <div className="flex items-center justify-between border-b border-border/40 px-1 pb-2">
+            <div className="text-[0.714em] font-bold uppercase tracking-wider text-muted-foreground">{t('chat.profile.select')}</div>
+            <span className="text-[0.68em] font-medium text-muted-foreground/70">{filtered.length}</span>
           </div>
 
           <div className="relative my-2">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+            <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cerca agente o abilità…"
-              className="w-full rounded-xl border border-border/80 dark:border-white/15 bg-muted/40 dark:bg-black/50 pl-8 pr-7 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-zinc-400 dark:focus:border-zinc-500 focus:bg-background focus:outline-none focus:ring-2 focus:ring-zinc-400/20 transition-all"
+              placeholder={t('desktop.chat.agentSearch')}
+              aria-label={t('desktop.chat.agentSearch')}
               autoFocus
+              className="w-full rounded-xl border border-black/[0.08] bg-muted/40 py-1.5 pl-8 pr-3 text-xs text-foreground transition-all placeholder:text-muted-foreground/60 focus:border-primary/40 focus:bg-background/80 focus:outline-none focus:ring-2 focus:ring-primary/20 dark:border-white/[0.08]"
             />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs p-0.5 rounded-full"
-              >
-                ✕
-              </button>
-            )}
           </div>
 
-          <div className="max-h-56 overflow-y-auto space-y-1 custom-scrollbar p-0.5">
-            {filtered.map((p) => {
-              const isSelected = p.slug === value || p.name === value;
+          <div className="custom-scrollbar grid min-h-0 flex-1 grid-cols-1 gap-1.5 overflow-y-auto overflow-x-hidden p-0.5 sm:grid-cols-2">
+            {filtered.map((agent) => {
+              const selected = agent.slug === value
+              const isDefault = agent.slug === defaultSlug
+              const starLabel = t(isDefault ? 'chat.profile.favorite_active' : 'chat.profile.favorite_set')
               return (
-                <button
-                  key={p.slug}
-                  type="button"
-                  onClick={() => {
-                    onChange(p.slug);
-                    setOpen(false);
-                    setSearch("");
-                  }}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-2.5 rounded-xl border p-2 text-left transition cursor-pointer",
-                    isSelected
-                      ? "border-border/80 dark:border-white/15 bg-muted dark:bg-zinc-800 text-foreground shadow-xs font-semibold"
-                      : "border-transparent hover:bg-muted/60 text-foreground",
-                  )}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={cn(
-                        "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold transition-colors",
-                        isSelected
-                          ? "bg-foreground text-background"
-                          : "bg-muted text-muted-foreground",
-                      )}
-                    >
-                      {p.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                        <span className="truncate">{p.name}</span>
-                        {p.private ? (
-                          <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-semibold text-primary">
-                            {t("myProfilesPage.badge_private")}
-                          </span>
-                        ) : null}
-                      </div>
-                      {p.description ? (
-                        <div className="text-[11px] text-muted-foreground truncate max-w-sm">
-                          {p.description}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                  {isSelected && <Check className="h-4 w-4 shrink-0 text-foreground ml-2" />}
-                </button>
-              );
+                // Two sibling buttons (pick, star): a button cannot contain another one.
+                <div key={agent.slug} className="group relative">
+                  <button
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      onChange(agent.slug)
+                      close()
+                    }}
+                    className={cn(
+                      'focus-ring flex h-full w-full cursor-pointer flex-col rounded-xl border p-2 text-left transition-all duration-200',
+                      selected
+                        ? 'border-primary/50 bg-primary/10 shadow-xs ring-1 ring-primary/20'
+                        : 'border-border/60 bg-muted/30 hover:border-border hover:bg-muted/70 hover:shadow-xs dark:bg-card dark:hover:bg-muted/30',
+                    )}
+                  >
+                    <span className="mb-1 flex w-full min-w-0 items-center gap-1.5 pr-6">
+                      <span
+                        aria-hidden
+                        className={cn(
+                          'flex h-5 w-5 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold transition-colors',
+                          selected
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-muted text-muted-foreground group-hover:bg-primary/20 group-hover:text-primary',
+                        )}
+                      >
+                        {agent.name.charAt(0).toUpperCase()}
+                      </span>
+                      <span className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary">{agent.name}</span>
+                    </span>
+                    {agent.description ? (
+                      <span className="line-clamp-2 text-[0.68em] leading-snug text-muted-foreground">{agent.description}</span>
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSetDefault(agent.slug)}
+                    aria-pressed={isDefault}
+                    aria-label={`${starLabel}: ${agent.name}`}
+                    title={starLabel}
+                    className={cn(
+                      'focus-ring absolute right-2 top-2 cursor-pointer rounded p-1 transition-colors',
+                      isDefault
+                        ? 'text-amber-500 hover:text-amber-600'
+                        : 'text-muted-foreground/50 opacity-0 hover:text-amber-500 focus-visible:opacity-100 group-hover:opacity-100',
+                    )}
+                  >
+                    <Star size={12} className={cn(isDefault && 'fill-current')} aria-hidden />
+                  </button>
+                </div>
+              )
             })}
-            {filtered.length === 0 && (
-              <div className="py-4 text-center text-xs text-muted-foreground">
-                Nessun profilo trovato
-              </div>
-            )}
+            {filtered.length === 0 ? (
+              <div className="col-span-full py-6 text-center text-xs text-muted-foreground">{t('desktop.chat.agentNoMatch')}</div>
+            ) : null}
+          </div>
+
+          <div className="mt-1.5 border-t border-border/40 pt-1.5">
+            <Link
+              href="/profiles"
+              className="focus-ring flex w-full items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-all duration-200 hover:bg-muted/50 hover:text-foreground"
+            >
+              <Settings size={12} className="shrink-0" aria-hidden />
+              <span>{t('desktop.chat.agentManage')}</span>
+            </Link>
           </div>
         </div>
-      )}
+      ) : null}
     </div>
-  );
+  )
 }

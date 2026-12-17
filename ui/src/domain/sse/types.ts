@@ -2,6 +2,7 @@
  * Ported from AION_Agents chat-ui (`lib/sse/types.ts`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied as is apart from this header.
  */
+import type { PermissionRequest } from "@/domain/permissions";
 import type { PlanCapturePhase } from "./planDisplay";
 
 export type ChatChunk =
@@ -280,6 +281,8 @@ export type ElicitationSegment = {
   choiceLabel?: string | null;
   /** Unix seconds after which the backend cancels the request. */
   expiresAt?: number;
+  /** Desktop only: the question comes from the app's own permissions (`desktop.permissions`). */
+  permission?: PermissionRequest;
 };
 
 /** Transient indicator while plan or document artifact streams (not persisted). */

@@ -134,6 +134,10 @@ jobs:
       - name: Check compilation
         run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets --locked
 
+      # What the agent may touch depends on Windows paths (drives, UNC, case), which no other job covers.
+      - name: Test the permission rules
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked permissions
+
   project-guards:
     name: Project Constraints
     runs-on: ubuntu-latest

@@ -59,8 +59,8 @@ export function parseToolsView(value: unknown): ToolsViewMode {
   return TOOLS_VIEWS.includes(value as ToolsViewMode) ? (value as ToolsViewMode) : 'compact'
 }
 
-/** Read a localStorage value, `null` when unavailable. */
-function readStored(key: string): string | null {
+/** Read a localStorage value, `null` when unavailable. Also used by `default-agent.ts`. */
+export function readStored(key: string): string | null {
   try {
     return localStorage.getItem(key)
   } catch {
@@ -68,8 +68,8 @@ function readStored(key: string): string | null {
   }
 }
 
-/** Write a localStorage value, ignoring storage failures. */
-function writeStored(key: string, value: string): void {
+/** Write a localStorage value, ignoring storage failures. Also used by `default-agent.ts`. */
+export function writeStored(key: string, value: string): void {
   try {
     localStorage.setItem(key, value)
   } catch {

@@ -26,7 +26,7 @@ describe('router history store', () => {
   it('also notices raw pushState and replaceState calls', () => {
     const onChange = vi.fn()
     const off = subscribeLocation(onChange)
-    history.pushState(null, '', '/debug')
+    history.pushState(null, '', '/models')
     history.replaceState(null, '', '/?thread=abc')
     expect(onChange).toHaveBeenCalledTimes(2)
     expect(getSearch()).toBe('?thread=abc')
@@ -37,7 +37,7 @@ describe('router history store', () => {
   it('stops notifying after unsubscribe', () => {
     const onChange = vi.fn()
     subscribeLocation(onChange)()
-    navigate('/debug')
+    navigate('/models')
     expect(onChange).not.toHaveBeenCalled()
   })
 

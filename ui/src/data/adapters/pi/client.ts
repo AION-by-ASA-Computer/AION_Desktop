@@ -3,9 +3,9 @@
  *
  * Role: the only module that touches `invoke('pi_send')` and the `pi://record` / `pi://exit`
  * events. It correlates command responses by `id` (so callers can `await request(...)`), and fans
- * every record out to subscribers (the chat turn hook, the debug page, ...).
+ * every record out to subscribers (e.g. the running chat turn).
  * When pi runs one session per conversation, this is the one file to change to route records per conversation.
- * Used by: data/adapters/pi/{chat,models}.ts (through `PiTransport`), screens/PiDebug, screens/ProviderKeys. Protocol: pi/bin/pi/docs/rpc.md.
+ * Used by: data/adapters/pi/{chat,models}.ts (through `PiTransport`), screens/ProviderKeys. Protocol: pi/bin/pi/docs/rpc.md.
  */
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'

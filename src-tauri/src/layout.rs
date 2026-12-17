@@ -1,4 +1,4 @@
-//! On-disk layout of the chats: the single place that knows where things live under `<app data>`.
+//! On-disk layout of chats and agents: the single place that knows where things live under `<app data>`.
 //!
 //! Role: like `session_workspace.py` in AION Agents, every other module (chat files, pi sessions,
 //! cascade delete, pi launch) asks this one for a path instead of joining strings itself, so the
@@ -10,12 +10,20 @@
 //!     uploads/<uuid>/<name>     files attached by the user
 //!     workspace/                files written by the agent (the cwd of pi's tools)
 //!     .pi/<chat id>.jsonl       pi's model context: one file per chat (root and branches)
-//!   _pi/                        staging: where pi writes the files it creates itself (`fork`)
-//!   _debug/                     working folder of the debug page
+//!   _pi/                        staging: where pi writes the files it creates itself (`fork`),
+//!                               and pi's cwd until a chat is opened
+//! <data>/agents/<slug>/         one folder per agent (see `profiles.rs`)
+//! <data>/plugins/               plugins in Claude format (see `plugins/`)
+//!   installed.json              registry: version, origin, hash
+//!   <id>/                       one folder per plugin (`aion` built in, others imported)
+//!   personal/skills/<name>/     the user's own skills
+//!   .staging/<uuid>/            imports waiting for confirmation
+//! <data>/pi/                    pi's own config folder
+//!   aion/                       what the shell hands to pi's AION extensions
 //! ```
 //!
 //! Users: `files.rs` (uploads, listings, cleanup), `session.rs` (pi session files), `pi.rs` (pi's
-//! environment and the debug folder) and `store/commands.rs` (cascade delete). They adopt these
+//! environment and startup folder), `profiles.rs` (agents) and `store/commands.rs` (cascade delete). They adopt these
 //! helpers in later steps; until then the functions are only exercised by the tests below, which
 //! is why the module opts out of the dead-code lint.
 //!
@@ -39,19 +47,21 @@ pub const WORKSPACE_DIR: &str = "workspace";
 /// Sub-folder of a chat with pi's JSONL contexts. Hidden (dot-folder) and outside the workspace,
 /// so the agent's `ls`/`edit`/`bash` and the UI file listings never see it.
 pub const CONTEXT_DIR: &str = ".pi";
-/// Reserved folder where pi writes the session files it creates itself (the `fork` command).
+/// Reserved folder where pi writes the session files it creates itself (the `fork` command); also
+/// the cwd pi starts in, before `switch_session` moves it to a chat's workspace.
 pub const STAGING_DIR: &str = "_pi";
-/// Reserved folder with the working directory of the debug page.
-pub const DEBUG_DIR: &str = "_debug";
+
+/// Folder under the app data with one sub-folder per agent.
+pub const AGENTS_DIR: &str = "agents";
 
 /// Folder names under `sessions/` that never belong to a chat.
-const RESERVED: &[&str] = &[STAGING_DIR, DEBUG_DIR];
+const RESERVED: &[&str] = &[STAGING_DIR];
 
-/// True when `name` is a reserved folder of `sessions/` (`_pi`, `_debug`).
+/// True when `name` is a reserved folder of `sessions/` (`_pi`).
 ///
 /// The comparison ignores ASCII case because macOS and Windows file systems are case-insensitive
 /// by default: a chat called `_PI` would otherwise land in the staging folder. Cleanup and
-/// cascade delete use this to leave those folders alone.
+/// cascade delete use this to leave that folder alone.
 pub fn is_reserved(name: &str) -> bool {
   RESERVED.iter().any(|r| name.eq_ignore_ascii_case(r))
 }
@@ -63,8 +73,8 @@ fn invalid_id(what: &str) -> StoreError {
 
 /// Validates the folder id of a chat: a safe id that is not a reserved folder name.
 ///
-/// `is_safe_id` alone would accept `_pi` and `_debug` (underscores are allowed in ids), which
-/// would make a chat share the staging or debug folder.
+/// `is_safe_id` alone would accept `_pi` (underscores are allowed in ids), which would make a chat share
+/// the staging folder.
 fn check_dir_id(dir: &str) -> Result<()> {
   if is_safe_id(dir) && !is_reserved(dir) { Ok(()) } else { Err(invalid_id("conversation folder")) }
 }
@@ -77,11 +87,6 @@ pub fn sessions_root(data: &Path) -> PathBuf {
 /// `<data>/sessions/_pi`: where pi writes the session files it creates (not a chat folder).
 pub fn staging_dir(data: &Path) -> PathBuf {
   sessions_root(data).join(STAGING_DIR)
-}
-
-/// `<data>/sessions/_debug`: working folder of the debug page (not a chat folder).
-pub fn debug_dir(data: &Path) -> PathBuf {
-  sessions_root(data).join(DEBUG_DIR)
 }
 
 /// `<data>/sessions/<dir>`: folder of a root chat; `dir` is `conversations.session_dir` of the index.
@@ -117,6 +122,104 @@ pub fn context_file(data: &Path, dir: &str, chat_id: &str) -> Result<PathBuf> {
     return Err(invalid_id("conversation id"));
   }
   Ok(context_dir(data, dir)?.join(format!("{chat_id}.jsonl")))
+}
+
+/// `<data>/agents`: parent of every agent folder.
+pub fn agents_root(data: &Path) -> PathBuf {
+  data.join(AGENTS_DIR)
+}
+
+/// `<data>/agents/<slug>`: folder of one agent. Fails with `invalid_id` for a malformed slug.
+pub fn agent_dir(data: &Path, slug: &str) -> Result<PathBuf> {
+  if is_safe_id(slug) { Ok(agents_root(data).join(slug)) } else { Err(invalid_id("agent")) }
+}
+
+/// Folder under the app data with one sub-folder per installed plugin (see `plugins/`).
+pub const PLUGINS_DIR: &str = "plugins";
+/// Sub-folder of `plugins/` where imports wait for the user's confirmation. Dot-named so it can
+/// never be a plugin id (ids are `[a-z0-9-]`).
+pub const PLUGINS_STAGING_DIR: &str = ".staging";
+
+/// `<data>/plugins`: parent of every plugin folder.
+pub fn plugins_root(data: &Path) -> PathBuf {
+  data.join(PLUGINS_DIR)
+}
+
+/// `<data>/plugins/<id>`: root of one plugin (Claude plugin layout). Fails with `invalid_id` for
+/// a malformed id; the staging folder name is not a valid id, so it can never be addressed here.
+pub fn plugin_dir(data: &Path, id: &str) -> Result<PathBuf> {
+  if is_safe_id(id) { Ok(plugins_root(data).join(id)) } else { Err(invalid_id("plugin")) }
+}
+
+/// `<data>/plugins/installed.json`: registry of what is installed (version, origin, hash).
+pub fn plugins_installed_file(data: &Path) -> PathBuf {
+  plugins_root(data).join("installed.json")
+}
+
+/// `<data>/plugins/.staging`: imports waiting to be confirmed or discarded.
+pub fn plugins_staging_root(data: &Path) -> PathBuf {
+  plugins_root(data).join(PLUGINS_STAGING_DIR)
+}
+
+/// `<data>/plugins/.staging/<id>`: one pending import. Fails with `invalid_id` unless `id` is a
+/// plain safe name (the id comes from the WebView).
+pub fn plugins_staging_dir(data: &Path, id: &str) -> Result<PathBuf> {
+  if is_safe_id(id) { Ok(plugins_staging_root(data).join(id)) } else { Err(invalid_id("staging")) }
+}
+
+/// `<data>/plugins/.data/<id>`: folder a plugin's MCP servers may keep files in
+/// (`${CLAUDE_PLUGIN_DATA}`). Separate from the plugin folder so an update does not wipe it. The
+/// dot-named parent can never be a plugin id.
+pub fn plugin_data_dir(data: &Path, id: &str) -> Result<PathBuf> {
+  if is_safe_id(id) {
+    Ok(plugins_root(data).join(".data").join(id))
+  } else {
+    Err(invalid_id("plugin"))
+  }
+}
+
+/// `<data>/plugins/.config/<id>.json`: the values the user entered for a plugin's MCP servers
+/// (the non-secret ones) and the names of the secrets kept in the keychain. See `plugins/config.rs`.
+pub fn plugin_config_file(data: &Path, id: &str) -> Result<PathBuf> {
+  if is_safe_id(id) {
+    Ok(plugins_root(data).join(".config").join(format!("{id}.json")))
+  } else {
+    Err(invalid_id("plugin"))
+  }
+}
+
+/// `<data>/plugins/personal/skills`: skills the user wrote, the `skills/` of the `personal` plugin.
+pub fn personal_skills_dir(data: &Path) -> PathBuf {
+  plugins_root(data).join("personal").join("skills")
+}
+
+/// `<data>/pi`: pi's configuration folder (`PI_CODING_AGENT_DIR`).
+pub fn pi_dir(data: &Path) -> PathBuf {
+  data.join("pi")
+}
+
+/// `<data>/pi/aion`: files the shell writes for pi's AION extensions. A folder name of our own, so pi
+/// does not auto-load it (it only scans `extensions/`) and it never clashes with pi's files.
+pub fn pi_aion_dir(data: &Path) -> PathBuf {
+  pi_dir(data).join("aion")
+}
+
+/// `<data>/pi/aion/active-instructions.md`: instructions of the agent answering the current turn,
+/// written by `profiles.rs` and read by the `aion-prompt` extension.
+pub fn active_instructions_file(data: &Path) -> PathBuf {
+  pi_aion_dir(data).join("active-instructions.md")
+}
+
+/// `<data>/pi/aion/attached-folders.json`: JSON list of the folders the user attached to the chat
+/// answering the current turn, written by `profiles.rs` and read by the `aion-prompt` extension.
+pub fn attached_folders_file(data: &Path) -> PathBuf {
+  pi_aion_dir(data).join("attached-folders.json")
+}
+
+/// `<data>/pi/aion/active-plugins.json`: skills enabled for the agent answering the current turn,
+/// written by `profiles.rs` and read by the `aion-plugins` extension.
+pub fn active_plugins_file(data: &Path) -> PathBuf {
+  pi_aion_dir(data).join("active-plugins.json")
 }
 
 /// Lexical containment: `path` starts with `root` and has no `..` component.
@@ -162,7 +265,6 @@ mod tests {
     let d = Path::new("/data");
     assert_eq!(sessions_root(d), Path::new("/data/sessions"));
     assert_eq!(staging_dir(d), Path::new("/data/sessions/_pi"));
-    assert_eq!(debug_dir(d), Path::new("/data/sessions/_debug"));
     assert_eq!(session_root(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1"));
     assert_eq!(uploads_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/uploads"));
     assert_eq!(workspace_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/workspace"));
@@ -199,16 +301,30 @@ mod tests {
   }
 
   /// Scenario: reserved folder names (any case) are recognised and refused as chat ids, since
-  /// `is_safe_id` alone would accept them and the chat would share the staging/debug folder.
+  /// `is_safe_id` alone would accept them and the chat would share the staging folder.
   #[test]
   fn reserved_names_are_not_chat_folders() {
-    for name in ["_pi", "_debug", "_PI", "_Debug"] {
+    for name in ["_pi", "_PI", "_Pi"] {
       assert!(is_reserved(name), "{name}");
       assert_eq!(session_root(Path::new("/d"), name).unwrap_err().code, "invalid_id");
       assert_eq!(context_file(Path::new("/d"), "ok", name).unwrap_err().code, "invalid_id");
     }
-    for name in ["pi", "debug", "_pi2", "root", ""] {
+    for name in ["pi", "_pi2", "root", ""] {
       assert!(!is_reserved(name), "{name}");
+    }
+  }
+
+  /// Scenario: agent folders and the files handed to pi follow the documented tree, and slugs that
+  /// could leave the agents folder never produce a path.
+  #[test]
+  fn builds_agent_paths_and_rejects_unsafe_slugs() {
+    let d = Path::new("/data");
+    assert_eq!(agent_dir(d, "sales-1a2b").unwrap(), Path::new("/data/agents/sales-1a2b"));
+    assert_eq!(active_instructions_file(d), Path::new("/data/pi/aion/active-instructions.md"));
+    assert_eq!(active_plugins_file(d), Path::new("/data/pi/aion/active-plugins.json"));
+    assert_eq!(attached_folders_file(d), Path::new("/data/pi/aion/attached-folders.json"));
+    for bad in ["", "..", "a/b", "a\\b", "../sessions"] {
+      assert_eq!(agent_dir(d, bad).unwrap_err().code, "invalid_id", "{bad:?}");
     }
   }
 

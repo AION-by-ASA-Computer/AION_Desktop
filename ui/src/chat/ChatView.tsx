@@ -24,7 +24,9 @@ import type { ChatMessage } from '@/chat/lib/chat-message'
 import { thinkingLevelFor } from '@/chat/lib/composer-settings'
 import { useChatTurn } from '@/chat/useChatTurn'
 import { useComposerAttachments, type ComposerAttachments } from '@/chat/useComposerAttachments'
+import { useChatAgent } from '@/chat/useChatAgent'
 import { useChatModels } from '@/chat/useChatModels'
+import { useChatPermissions } from '@/chat/useChatPermissions'
 import { useComposerSettings } from '@/chat/useComposerSettings'
 import { useConversation } from '@/chat/useConversation'
 import { buildFeed } from '@/chat/lib/build-feed'
@@ -33,7 +35,6 @@ import { useData } from '@/data/data-context'
 import { DockShell } from '@/dock/DockShell'
 import { dockArtifactItems } from '@/dock/dock-artifacts'
 import { useDockState } from '@/dock/useDockState'
-import type { ProfileRow } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { toggleMessageRating, type MessageRating } from '@/lib/message-feedback'
 import { cn } from '@/lib/cn'
@@ -47,7 +48,7 @@ const SIDEBAR_REFRESH_DELAY_MS = 400
 export function ChatView({ conversationId }: { conversationId: string }) {
   const t = useT()
   const router = useRouter()
-  const { conversations, models: modelsPort, profiles: profilesPort, identity, files } = useData()
+  const { conversations, models: modelsPort, identity, files } = useData()
   const { refreshThreads, setDock, setDockCloseHandler, setDockToggleHandler, clearChrome } = useShellActions()
 
   const convo = useConversation(conversationId)
@@ -55,22 +56,11 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const attachments = useComposerAttachments(conversationId, files)
   // Cloud + local models; picking a stopped local model starts it first (see useChatModels).
   const chatModels = useChatModels(modelsPort)
-  const [profiles, setProfiles] = useState<ProfileRow[]>([])
+  const agent = useChatAgent(conversationId, convo.conversation, !convo.loading && !convo.error)
+  const permissions = useChatPermissions(conversationId)
   const [editingId, setEditingId] = useState<string | null>(null)
   // Bumped on every send / chat open to force the list to jump to the newest message.
   const [scrollKey, setScrollKey] = useState(0)
-
-  // Agents are loaded once per mounted chat; they degrade to "nothing to choose".
-  useEffect(() => {
-    let cancelled = false
-    void profilesPort
-      .list()
-      .then((list) => !cancelled && setProfiles(list))
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [profilesPort])
 
   // Once a turn settles, re-read the stored transcript (the adapter persisted both messages).
   const turnApi = useChatTurn(conversationId, async (turn) => {
@@ -213,12 +203,6 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     [convo],
   )
 
-  const profileSlug = convo.conversation?.profile_slug ?? profiles[0]?.slug ?? 'aion_std'
-  const handleProfileChange = useCallback(
-    (slug: string) => void conversations.setProfile(conversationId, slug).catch(() => {}),
-    [conversations, conversationId],
-  )
-
   const showEmptyState = !convo.loading && !convo.error && feed.messages.length === 0 && !feed.live
   const composer = (
     <Composer
@@ -230,16 +214,14 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       startingModelSlug={chatModels.startingSlug}
       modelError={chatModels.error ?? chatModels.piError}
       onChooseModel={chatModels.choose}
-      profiles={profiles}
-      profileSlug={profileSlug}
-      onProfileChange={handleProfileChange}
+      agent={agent}
+      permissions={permissions}
       contextBudget={turn?.state.contextBudget ?? null}
       attachments={attachments}
       onSend={handleSend}
       onStop={() => void stop()}
     />
   )
-  const activeProfile = profiles.find((p) => (p.slug ?? p.name) === profileSlug)
 
   return (
     <ChatDragDrop onFilesDropped={attachments.add}>
@@ -255,7 +237,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
           <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 animate-in flex-col items-center justify-center px-4 py-8 duration-300 fade-in-0 sm:py-12">
             <div className="flex w-full -translate-y-4 flex-col items-center gap-6 sm:-translate-y-8 sm:gap-8">
               <ChatEmptyState
-                profileName={activeProfile?.name}
+                profileName={agent.active?.name}
                 userDisplayName={identity.currentUser().display_name}
               />
               <div className="w-full">{composer}</div>

@@ -6,6 +6,7 @@
  * Final assertions run the chunks through chat-ui's real `reduceChunk` to prove the end result
  * (segments) is what the timeline renders.
  */
+import { t } from '@/i18n/i18n-store'
 import { describe, expect, it } from 'vitest'
 import fixture from './__fixtures__/write-edit-run.json'
 import { newTurn, reduceChunk } from '@/domain/sse/reducer'
@@ -146,6 +147,55 @@ describe('extension approvals', () => {
     const { state } = run([{ type: 'extension_ui_request', id: 'u2', method: 'select', title: 'Run?', options: ['Allow', 'Block'] }])
     const card = state.segments.find((s) => s.kind === 'elicitation')
     expect(card && card.kind === 'elicitation' && card.options.map((o) => o.value)).toEqual(['ALLOW:select:Allow', 'DENY:select:Block'])
+  })
+
+  /** A question of the aion-permissions extension about `details`, offering `options` (by default, its own). */
+  const ask = (details: Record<string, unknown>, options = details.options) => ({
+    type: 'extension_ui_request',
+    id: 'p1',
+    method: 'select',
+    title: `aion-permission:${JSON.stringify({ warnings: [], ...details })}`,
+    options,
+  })
+
+  /** Scenario: a command asks for approval; the card holds it whole, with translated labels, and the values stay the codes the shell compares. */
+  it('turns a permission question into a card with the whole command', () => {
+    const command = `curl https://example.com/${'a'.repeat(5000)}`
+    const { state, replies } = run([ask({ kind: 'command', tool: 'bash', command, warnings: ['network'], options: ['once', 'chat_command', 'deny'] })])
+    const card = state.segments.find((s) => s.kind === 'elicitation')
+    if (!card || card.kind !== 'elicitation') throw new Error('no card')
+    expect(replies).toEqual([])
+    expect(card.permission).toMatchObject({ kind: 'command', command, warnings: ['network'] })
+    expect(card.options.map((o) => o.value)).toEqual(['ALLOW:select:once', 'ALLOW:select:chat_command', 'DENY:select:deny'])
+    expect(card.options.map((o) => o.label)).toEqual(['once', 'chat_command', 'deny'].map((o) => t(`desktop.permissions.choices.${o}`)))
+  })
+
+  /** Scenario: the button that enables a folder names it, for paths of every system. */
+  it.each(['/Users/me/Progetti', 'C:\\Users\\me\\Progetti'])('names the folder %s in its button', (folder) => {
+    const { state } = run([ask({ kind: 'path', tool: 'read', access: 'read', path: `${folder}/a.txt`, folder, options: ['once', 'chat_file', 'chat_folder', 'deny'] })])
+    const card = state.segments.find((s) => s.kind === 'elicitation')
+    expect(card && card.kind === 'elicitation' && card.options[2].label).toBe(t('desktop.permissions.choices.chat_folder', { folder: 'Progetti' }))
+  })
+
+  /** Scenario: a question that cannot be shown faithfully is refused, never shown in part. */
+  it.each([
+    ['broken JSON', { ...ask({ kind: 'command', options: ['once'] }), title: 'aion-permission:{oops' }],
+    ['unknown kind', ask({ kind: 'other', tool: 'x', options: ['once', 'deny'] })],
+    ['missing command', ask({ kind: 'command', tool: 'bash', options: ['once', 'deny'] })],
+    ['unknown choice', ask({ kind: 'command', tool: 'bash', command: 'ls', options: ['forever', 'deny'] })],
+    ['options that differ from the described ones', ask({ kind: 'command', tool: 'bash', command: 'ls', options: ['once', 'deny'] }, ['chat_command', 'deny'])],
+  ])('refuses a permission question with %s', (_case, request) => {
+    const { chunks, replies } = run([request as Parameters<typeof run>[0][number]])
+    expect(chunks).toEqual([])
+    expect(replies).toEqual([{ type: 'extension_ui_response', id: 'p1', cancelled: true }])
+  })
+
+  /** Scenario: a question of another extension stays a plain card. */
+  it('leaves other select questions alone', () => {
+    const { state } = run([{ type: 'extension_ui_request', id: 'm2', method: 'select', title: 'Run wipe on srv?\n{}', options: ['Yes', 'No'] }])
+    const card = state.segments.find((s) => s.kind === 'elicitation')
+    expect(card).toMatchObject({ server: 'pi', toolName: '' })
+    expect(card).not.toHaveProperty('permission')
   })
 
   it('cancels unsupported dialogs (input) instead of leaving pi waiting', () => {

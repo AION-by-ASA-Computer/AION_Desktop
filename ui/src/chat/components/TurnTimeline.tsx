@@ -144,7 +144,7 @@ export function TurnTimeline({
           }
           if (seg.kind === "elicitation") {
             return (
-              <ElicitationCard key={seg.id} seg={seg} conversationId={conversationId} />
+              <ElicitationCard key={seg.id} seg={seg} conversationId={conversationId} toolsView={toolsView} />
             );
           }
           if (seg.kind === "text" && Boolean(seg.content)) {
@@ -226,7 +226,7 @@ export function TurnTimeline({
           return seg.chart ? <ChartSegmentBlock key={seg.id} chart={seg.chart} /> : null;
         }
         if (seg.kind === "elicitation") {
-          return <ElicitationCard key={seg.id} seg={seg} conversationId={conversationId} />;
+          return <ElicitationCard key={seg.id} seg={seg} conversationId={conversationId} toolsView={toolsView} />;
         }
         if (seg.kind === "status") {
           const warn = seg.tone === "warning";
