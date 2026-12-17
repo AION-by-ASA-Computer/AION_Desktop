@@ -68,7 +68,8 @@ function parsePermission(title: string, options: string[]): PermissionRequest | 
     // What is being approved must be there to be read.
     if (r.kind === 'command') return typeof r.command === 'string' ? r : null
     if (r.kind === 'path') return typeof r.path === 'string' ? r : null
-    return (r.kind === 'mcp' || r.kind === 'tool') && typeof r.tool === 'string' ? r : null
+    // `tool` is the only remaining kind (MCP tools of an unknown server arrive as `tool` too).
+    return r.kind === 'tool' && typeof r.tool === 'string' ? r : null
   } catch {
     return null
   }

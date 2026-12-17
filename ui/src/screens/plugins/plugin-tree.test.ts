@@ -14,6 +14,7 @@ function plugin(id: string, origin: PluginInfo['origin'], skills: string[], name
     version: '',
     description: '',
     origin,
+    kind: origin === 'personal' ? 'skills' : 'plugin',
     skills: skills.map((s) => ({ name: s, title: s.toUpperCase(), description: `does ${s}` })),
     mcpServers: [], configFields: [],
     unsupported: [],
