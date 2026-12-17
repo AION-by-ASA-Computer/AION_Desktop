@@ -5,6 +5,7 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, Globe, Search } from "lucide-react";
 import { formatToolInput, toolInputPreview } from "@/domain/sse/formatToolInput";
+import { skillNameFromToolCall } from "@/domain/sse/skillRead";
 import {
   parseWebFetchOutput,
   parseWebSearchOutput,
@@ -376,14 +377,17 @@ export function AssistantToolStepBlock({
   const isWeb = name === "web_search" || name === "web_fetch_page";
   const running = status === "running";
   const preview = toolInputPreview(input);
+  // Skills are loaded with a plain `read` of SKILL.md; show it as "Skill read: X".
+  const skill = skillNameFromToolCall(name, input);
+  const skillName = skill || "SKILL.md";
 
   const header = (
     <div className="flex items-center gap-2 font-mono text-[0.714em] font-semibold text-muted-foreground">
       <StatusDot running={running} isError={isError} />
-      <span>{name}</span>
+      <span>{skill !== null ? t("chat.tool.skill_read", { name: skillName }) : name}</span>
       {running ? (
         <ShimmerText className="text-[0.714em] font-medium">
-          {t("chat.tool.running", { name })}
+          {skill !== null ? t("chat.tool.skill_reading", { name: skillName }) : t("chat.tool.running", { name })}
         </ShimmerText>
       ) : tokens_in !== undefined && tokens_out !== undefined ? (
         <span className="ml-auto rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[0.643em] font-medium">

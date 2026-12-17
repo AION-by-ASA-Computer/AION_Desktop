@@ -16,6 +16,7 @@ import {
   FileText,
   Code2,
   Pencil,
+  BookOpen,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -30,12 +31,14 @@ import {
   webFetchUrlFromInput,
 } from "@/domain/sse/webToolParse";
 import { formatToolInput, toolInputPreview } from "@/domain/sse/formatToolInput";
+import { skillNameFromToolCall } from "@/domain/sse/skillRead";
 import { markdownCodeComponents } from "@/chat/markdown/markdownCodeComponents";
 import { artifactLanguage } from "@/lib/artifacts";
 import { sessionDownloadUrl } from "@/chat/api-shim";
 import { SafeErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { CodeGenerationLoader } from "@/chat/components/CodeGenerationLoader";
 import { isScriptLikeTitle } from "@/domain/sse/filePreviewTools";
+import { ElicitationNotice, outcomeOf } from "@/chat/components/ElicitationCard";
 import { AgentStepLabel, agentStepLabelPositions } from "@/chat/components/AgentStepLabel";
 
 function webHostLabel(url?: string | null): string {
@@ -81,7 +84,7 @@ function FaviconImage({ url, className }: { url?: string | null; className?: str
   );
 }
 
-type CompactActivityIconKind = "thinking" | "search" | "read_web" | "run" | "write";
+type CompactActivityIconKind = "thinking" | "search" | "read_web" | "run" | "write" | "skill";
 
 type ActiveRunningStep = { label: string; icon: CompactActivityIconKind };
 
@@ -91,6 +94,7 @@ const ACTIVITY_ICON: Record<CompactActivityIconKind, LucideIcon> = {
   read_web: Globe,
   run: Code2,
   write: Pencil,
+  skill: BookOpen,
 };
 
 function iconKindForToolName(name: string): CompactActivityIconKind {
@@ -98,6 +102,22 @@ function iconKindForToolName(name: string): CompactActivityIconKind {
   if (n === "web_search" || n.includes("search")) return "search";
   if (n === "web_fetch_page" || n.includes("fetch")) return "read_web";
   return "run";
+}
+
+/**
+ * Label + icon for a generic tool that is running. A `read` of a skill's SKILL.md is
+ * shown as "Reading skill X" (skills are loaded on demand with `read`, so the raw tool
+ * name would hide what actually happened).
+ */
+function runningToolStep(t: ReturnType<typeof useT>, name: string, input: unknown): ActiveRunningStep {
+  const skill = skillNameFromToolCall(name, input);
+  if (skill !== null) {
+    return { label: t("chat.compact_activity.skill_reading", { name: skill || "SKILL.md" }), icon: "skill" };
+  }
+  return {
+    label: t("chat.compact_activity.running_tool_streaming", { name }),
+    icon: iconKindForToolName(name),
+  };
 }
 
 function CompactActivityIcon({ kind }: { kind: CompactActivityIconKind }) {
@@ -174,7 +194,7 @@ function CompactTurnActivityInner({
   const { visibleSegments, activeRunningStep, webSearches, otherTools, reasoningSegments } = useMemo(() => {
     const visible: TurnSegment[] = [];
     const webSearches: Array<{ query: string }> = [];
-    const otherTools: Array<{ name: string }> = [];
+    const otherTools: Array<{ name: string; skill: string | null }> = [];
     const reasoningSegments: TurnSegment[] = [];
     let activeRunningStep: ActiveRunningStep | null = null;
 
@@ -218,6 +238,11 @@ function CompactTurnActivityInner({
         }
         continue;
       }
+      if (seg.kind === "elicitation") {
+        // A resolved permission is a step of the trail (pending ones never reach it, see splitCompactTurn).
+        visible.push(seg);
+        continue;
+      }
       if (seg.kind === "tool") {
         if (seg.name === "thinking") {
           if (seg.status === "running") {
@@ -253,12 +278,9 @@ function CompactTurnActivityInner({
             };
           }
         } else {
-          otherTools.push({ name: seg.name });
+          otherTools.push({ name: seg.name, skill: skillNameFromToolCall(seg.name, seg.input) });
           if (seg.status === "running") {
-            activeRunningStep = {
-              label: t("chat.compact_activity.running_tool_streaming", { name: seg.name }),
-              icon: iconKindForToolName(seg.name),
-            };
+            activeRunningStep = runningToolStep(t, seg.name, seg.input);
           }
         }
         continue;
@@ -313,10 +335,7 @@ function CompactTurnActivityInner({
             icon: "read_web",
           };
         } else if (last.name !== "thinking") {
-          activeRunningStep = {
-            label: t("chat.compact_activity.running_tool_streaming", { name: last.name }),
-            icon: iconKindForToolName(last.name),
-          };
+          activeRunningStep = runningToolStep(t, last.name, last.input);
         } else {
           activeRunningStep = {
             label: t("chat.compact_activity.thinking_streaming"),
@@ -435,13 +454,25 @@ function CompactTurnActivityInner({
 
     if (otherTools.length === 1 && totalStepsCount === 1) {
       return {
-        prefix: t("chat.compact_activity.tool_executed", { name: otherTools[0].name }),
+        prefix:
+          otherTools[0].skill !== null
+            ? t("chat.compact_activity.skill_read", { name: otherTools[0].skill || "SKILL.md" })
+            : t("chat.compact_activity.tool_executed", { name: otherTools[0].name }),
         query: "",
         isStreaming: false,
       };
     }
 
     const onlyStep = visibleSegments[0];
+    // A turn whose only step was a permission: name the outcome instead of "1 passaggi".
+    if (visibleSegments.length === 1 && onlyStep?.kind === "elicitation") {
+      const outcome = outcomeOf(onlyStep, null);
+      return {
+        prefix: outcome ? t(`chat.elicitation.${outcome}`) : t("chat.compact_activity.steps_count", { count: 1 }),
+        query: "",
+        isStreaming: false,
+      };
+    }
     if (visibleSegments.length === 1 && onlyStep?.kind === "artifact") {
       return {
         prefix: t("chat.compact_activity.wrote_file", { title: onlyStep.title || onlyStep.id }),
@@ -517,6 +548,9 @@ function CompactTurnActivityInner({
           onToggle={() => toggleDetail(seg.id)}
         />
       );
+    }
+    if (seg.kind === "elicitation") {
+      return <ElicitationNotice key={seg.id} seg={seg} />;
     }
     if (seg.kind === "tool") {
       if (seg.name === "web_search") {
@@ -894,6 +928,9 @@ function CompactToolItem({
   const preview = toolInputPreview(tool.input);
   const formattedInput = formatToolInput(tool.input);
   const running = tool.status === "running";
+  // A `read` of SKILL.md is a skill being loaded: say so instead of "Ran read path=…".
+  const skill = skillNameFromToolCall(tool.name, tool.input);
+  const runningStep = runningToolStep(t, tool.name, tool.input);
 
   return (
     <div className="min-w-0">
@@ -907,18 +944,20 @@ function CompactToolItem({
         aria-expanded={open}
       >
         {running ? (
-          <CompactActivityIcon kind={iconKindForToolName(tool.name)} />
+          <CompactActivityIcon kind={runningStep.icon} />
         ) : (
           <StepIcon>
-            <Terminal size={14} aria-hidden />
+            {skill !== null ? <BookOpen size={14} aria-hidden /> : <Terminal size={14} aria-hidden />}
           </StepIcon>
         )}
         <span className="min-w-0 truncate">
           {running ? (
             <AgentWorkingShimmer
               className="min-h-0 py-0"
-              label={t("chat.compact_activity.running_tool_streaming", { name: tool.name })}
+              label={runningStep.label}
             />
+          ) : skill !== null ? (
+            t("chat.compact_activity.skill_read", { name: skill || "SKILL.md" })
           ) : (
             <>
               {t("chat.compact_activity.tool_executed", { name: tool.name })}

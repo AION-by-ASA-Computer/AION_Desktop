@@ -7,8 +7,8 @@
  * because of what pi offers: attachments are images only (base64 in the prompt), the model is
  * picked with the ported `ModelSelectChip` (the web "+" menu submenu is replaced by the chip because
  * on the desktop the model is the main per-turn choice) and there is no agent-mode / web-restrict /
- * PII / voice control. The agent menu is always there, as in the web chat; next to it, the desktop's own
- * permission menu (`PermissionModeMenu`): here the agent works on the user's computer. Attaching a folder
+ * PII / voice control. The agent menu is always there, as in the web chat. The desktop's own permission
+ * choice (`PermissionModeChoices`, because here the agent works on the user's computer) is an entry of the "+" menu. Attaching a folder
  * from the "+" menu points the agent at the original (no copy) and is what enables it: it shows as a chip
  * that stays for the whole chat until the user detaches it. Attaching a file still copies it into the chat.
  * The component owns the draft text; everything else is controlled by `ChatView`.
@@ -21,7 +21,7 @@ import { CircularUploadProgress } from '@/chat/components/CircularUploadProgress
 import { ContextBudgetBar, ContextBudgetGauge } from '@/chat/components/ContextBudgetBar'
 import { groupByWhere } from '@/chat/lib/model-groups'
 import { visibleText } from '@/chat/lib/visible-text'
-import { PermissionModeMenu } from '@/chat/components/PermissionModeMenu'
+import { PERMISSION_MODE_ICON, PermissionModeChoices } from '@/chat/components/PermissionModeMenu'
 import { ProfileSelectorDropdown } from '@/chat/components/ProfileSelectorDropdown'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 import type { ComposerAttachments } from '@/chat/useComposerAttachments'
@@ -64,12 +64,21 @@ function MenuEntry({
   label,
   open,
   onToggle,
+  wide = false,
+  lowered = false,
   children,
 }: {
   icon: ReactNode
   label: string
   open: boolean
   onToggle: () => void
+  /** Wider submenu, for rows with a long description (fewer wrapped lines, so a shorter panel). */
+  wide?: boolean
+  /**
+   * Submenu that hangs lower than its entry (its bottom edge goes below the entry's), for a tall panel:
+   * submenus open upwards, so a tall one near the middle of the menu would run into the window's top edge.
+   */
+  lowered?: boolean
   children: ReactNode
 }) {
   return (
@@ -91,7 +100,13 @@ function MenuEntry({
         <ChevronRight size={13} className="shrink-0 opacity-60" aria-hidden />
       </button>
       {open ? (
-        <div className="absolute bottom-full left-0 z-50 pb-1.5 w-56 sm:bottom-0 sm:left-full sm:pb-0 sm:pl-1.5">
+        <div
+          className={cn(
+            'absolute bottom-full left-0 z-50 pb-1.5 sm:left-full sm:pb-0 sm:pl-1.5',
+            wide ? 'w-72' : 'w-56',
+            lowered ? 'sm:-bottom-[6.5rem]' : 'sm:bottom-0',
+          )}
+        >
           <div className="w-full rounded-2xl border border-border bg-card p-1.5 shadow-2xl animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-2 duration-200 sm:slide-in-from-left-2">
             {children}
           </div>
@@ -195,7 +210,7 @@ export function Composer({
   const [input, setInput] = useState('')
   const [isMultiLine, setIsMultiLine] = useState(false)
   const [plusOpen, setPlusOpen] = useState(false)
-  const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | null>(null)
+  const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | 'permissions' | null>(null)
   const [budgetOpen, setBudgetOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -268,6 +283,8 @@ export function Composer({
         }}
       />
     ))
+  /** Icon of the chat's current permission mode (the default one until the permissions are read). */
+  const PermissionIcon = PERMISSION_MODE_ICON[permissions.permissions?.mode ?? 'ask']
   const plusMenu = (
     <div ref={plusRef} className="relative shrink-0">
       <button
@@ -278,7 +295,10 @@ export function Composer({
         }}
         className={cn(
           'focus-ring inline-flex size-9 sm:size-9.5 items-center justify-center rounded-full border shadow-2xs backdrop-blur-md transition-all duration-200 active:scale-95',
-          plusOpen || settings.thinkingEnabled
+          // Full access is the one mode that must stay visible while the menu is closed.
+          permissions.permissions?.mode === 'full'
+            ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:text-amber-300'
+            : plusOpen || settings.thinkingEnabled
             ? 'border-primary/40 bg-primary/10 text-primary shadow-xs'
             : 'border-black/[0.08] bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground dark:border-white/[0.12] dark:bg-card/80 dark:hover:bg-card/95',
         )}
@@ -339,6 +359,23 @@ export function Composer({
                 ) : null}
                 {modelError ? <p role="alert" className="px-2.5 py-1 text-[0.68rem] text-destructive">{modelError}</p> : null}
               </div>
+            </MenuEntry>
+          ) : null}
+          {/* Hidden until the shell has reported the chat's permissions. */}
+          {permissions.permissions ? (
+            <MenuEntry
+              icon={<PermissionIcon size={14} className="shrink-0 opacity-80" aria-hidden />}
+              label={`${t('desktop.permissions.label')}: ${t(`desktop.permissions.modes.${permissions.permissions.mode}.short`)}`}
+              wide
+              lowered
+              open={subMenu === 'permissions'}
+              onToggle={() => {
+                // Read again on open: the mode may have changed elsewhere (a branch, another window).
+                if (subMenu !== 'permissions') permissions.refresh()
+                setSubMenu((s) => (s === 'permissions' ? null : 'permissions'))
+              }}
+            >
+              <PermissionModeChoices state={permissions} onDone={closeMenus} />
             </MenuEntry>
           ) : null}
           <MenuEntry
@@ -468,7 +505,6 @@ export function Composer({
     <div className="flex items-center gap-1.5">
       {plusMenu}
       {profileSelector}
-      <PermissionModeMenu state={permissions} />
     </div>
   )
 

@@ -1000,6 +1000,8 @@
     },
     "tool": {
       "running": "Esecuzione {{name}}…",
+      "skill_read": "Skill letta: {{name}}",
+      "skill_reading": "Lettura della skill {{name}}…",
       "web_search_running": "Ricerca web in corso",
       "web_search_done": "Ricerca web completata",
       "web_fetch_running": "Lettura pagina in corso",
@@ -1014,6 +1016,8 @@
       "reading_page": "Letto",
       "thought_process": "Ragionamento",
       "thought_done": "Ragionamento",
+      "skill_read": "Skill letta: {{name}}",
+      "skill_reading": "Lettura della skill {{name}}…",
       "tool_executed": "Eseguito {{name}}",
       "wrote_file": "Scritto {{title}}",
       "writing_file": "Scrittura di {{title}}…",

@@ -7,6 +7,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 import { ElicitationCard } from '@/chat/components/ElicitationCard'
 import { createAppData } from '@/data'
 import { DataProvider } from '@/data/DataProvider'
@@ -66,5 +67,43 @@ describe('ElicitationCard for permissions', () => {
     expect(host.textContent).toContain(t('desktop.permissions.card.tool'))
     expect(host.querySelector('pre')!.textContent).toContain('"path": "/tmp/x"')
     expect(host.textContent).toContain('wipe')
+  })
+})
+
+/** Renders a card of the given segment in a tools view mode. */
+const showSeg = (seg: Partial<ElicitationSegment>, toolsView: ToolsViewMode) =>
+  act(async () => {
+    root.render(
+      <DataProvider value={createAppData()}>
+        <ElicitationCard
+          toolsView={toolsView}
+          seg={{ kind: 'elicitation', id: 'e1', server: 'pi', toolName: 'bash', options: [], status: 'answered', choice: 'once', ...seg } as ElicitationSegment}
+        />
+      </DataProvider>,
+    )
+  })
+
+describe('ElicitationCard follows the tools view mode once resolved', () => {
+  const permission = { kind: 'command', tool: 'bash', command: 'ls -la', warnings: [], options: ['once', 'deny'] } as PermissionRequest
+
+  /** Scenario: "hide" removes the resolved notice entirely. */
+  it('shows nothing in hidden mode', async () => {
+    await showSeg({ permission }, 'hidden')
+    expect(host.textContent).toBe('')
+  })
+
+  /** Scenario: partial shows the one-line notice only; full adds the command body. */
+  it('shows the line in partial and the details in full', async () => {
+    await showSeg({ permission }, 'partial')
+    expect(host.textContent).toContain(t('chat.elicitation.granted'))
+    expect(host.querySelector('pre')).toBeNull()
+    await showSeg({ permission }, 'full')
+    expect(host.querySelector('pre')!.textContent).toContain('ls -la')
+  })
+
+  /** Scenario: a card still waiting for an answer is shown in every mode, buttons included. */
+  it.each(['compact', 'partial', 'full', 'hidden'] as ToolsViewMode[])('keeps a pending card visible in %s', async (mode) => {
+    await showSeg({ permission, status: 'pending', choice: null, options: [{ value: 'once', label: 'Once' }] }, mode)
+    expect(host.querySelector('button')).not.toBeNull()
   })
 })
