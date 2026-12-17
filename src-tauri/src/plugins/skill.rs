@@ -165,12 +165,10 @@ pub fn title_of(body: &str, fallback: &str) -> String {
     let t = line.trim_start();
     if t.starts_with("```") || t.starts_with("~~~") {
       in_fence = !in_fence;
-    } else if !in_fence {
-      if let Some(h) = line.strip_prefix("# ") {
-        let h = h.trim().trim_end_matches('#').trim();
-        if !h.is_empty() {
-          return h.to_string();
-        }
+    } else if !in_fence && let Some(h) = line.strip_prefix("# ") {
+      let h = h.trim().trim_end_matches('#').trim();
+      if !h.is_empty() {
+        return h.to_string();
       }
     }
   }
