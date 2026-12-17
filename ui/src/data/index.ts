@@ -14,6 +14,7 @@ import type { FilesPort } from './files'
 import type { FoldersPort } from './folders'
 import type { IdentityPort } from './identity'
 import type { ModelsPort } from './models'
+import type { PermissionsPort } from './permissions'
 import type { PluginsPort } from './plugins'
 import type { ProfilesPort } from './profiles'
 import { isTauri } from '@tauri-apps/api/core'
@@ -21,6 +22,7 @@ import { createMemoryStore } from './adapters/store/memory'
 import { createMemoryFiles } from './adapters/store/files'
 import { createMemoryProfiles } from './adapters/store/profiles'
 import { createMemoryPlugins } from './adapters/store/plugins'
+import { createMemoryPermissions } from './adapters/store/permissions'
 import { createUnavailableAgentWriter } from './adapters/store/agent-writer'
 import { createLocalIdentity } from './adapters/store/identity'
 import { createShellConversations } from './adapters/shell/conversations'
@@ -28,6 +30,7 @@ import { createShellFolders } from './adapters/shell/folders'
 import { createShellFiles } from './adapters/shell/files'
 import { createShellProfiles } from './adapters/shell/profiles'
 import { createShellPlugins } from './adapters/shell/plugins'
+import { createShellPermissions } from './adapters/shell/permissions'
 import { createShellAgentWriter } from './adapters/shell/agent-writer'
 import { createWriteQueue } from './adapters/shell/write-queue'
 import { piClient } from './adapters/pi/client'
@@ -44,6 +47,8 @@ export interface AppData {
   agentWriter: AgentWriterPort
   /** Installed plugins and the user's own skills. */
   plugins: PluginsPort
+  /** What the agent may do in each chat without asking. */
+  permissions: PermissionsPort
   identity: IdentityPort
   /** Models offered by the agent runtime (pi). */
   models: ModelsPort
@@ -73,6 +78,7 @@ export function createAppData(): AppData {
       profiles: createShellProfiles(),
       agentWriter: createShellAgentWriter(),
       plugins: createShellPlugins(),
+      permissions: createShellPermissions(),
       identity: createLocalIdentity(),
       models,
       files: createShellFiles({ conversations }),
@@ -89,6 +95,7 @@ export function createAppData(): AppData {
     profiles: createMemoryProfiles(),
     agentWriter: createUnavailableAgentWriter(),
     plugins: createMemoryPlugins(),
+    permissions: createMemoryPermissions(),
     identity: createLocalIdentity(),
     models,
     files,

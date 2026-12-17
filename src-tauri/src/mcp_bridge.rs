@@ -2,9 +2,9 @@
 //! Tauri commands that drive MCP actions (check, sign in, sign out) from the plugins page.
 //!
 //! Why it exists: pi runs the MCP servers, but everything that must stay out of pi's reach lives in
-//! the shell: the values the user entered for a plugin (some are secrets), the OAuth tokens (OS
-//! keychain, never `mcp-auth.json`) and the "always allow" list of each agent. The extension
-//! therefore asks the shell for what it needs, one JSON request at a time:
+//! the shell: the values the user entered for a plugin (some are secrets) and the OAuth tokens (OS
+//! keychain, never `mcp-auth.json`). The extension therefore asks the shell for what it needs, one
+//! JSON request at a time:
 //!
 //! * The request travels as an RPC `extension_ui_request` of kind `input` whose title is
 //!   `aion-mcp:<nonce>` and whose placeholder is the JSON request. [`Bridge::intercept`] recognises
@@ -15,8 +15,8 @@
 //!   with a wrong nonce is not served: it is forwarded like any other `input` request, which the
 //!   WebView cancels.
 //!
-//! Requests (`op`): `active`, `server`, `oauth_save`, `oauth_remove`, `allow_tool` (see [`handle`])
-//! and `result` (the outcome of an action started by [`mcp_action`], matched by its request id).
+//! Requests (`op`): `active`, `server`, `oauth_save`, `oauth_remove` (see [`handle`]) and
+//! `result` (the outcome of an action started by [`mcp_action`], matched by its request id).
 //! Responses are `{"ok":true,...}` or `{"ok":false,"error":"..."}`; secrets are only ever sent
 //! inside the `config` of a server (to pi, over its stdin) and never reach the WebView.
 //!
@@ -36,7 +36,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::pi::PiState;
 use crate::plugins::store::{self, ActiveServer};
-use crate::profiles::{self, ServerRef};
+use crate::profiles::ServerRef;
 use crate::secrets::{self, KeyStore};
 use crate::store::{Result, StoreError};
 
@@ -86,9 +86,6 @@ pub fn blank_env(provider_env: &[(String, String)]) -> Vec<String> {
 /// Content of `active-plugins.json` that matters here (written by `profiles::activate_with`).
 #[derive(Debug, Default, Deserialize)]
 struct ActiveFile {
-  /// Slug of the agent that is about to answer.
-  #[serde(default)]
-  agent: String,
   /// Servers that agent may use, by reference.
   #[serde(default)]
   servers: Vec<ServerRef>,
@@ -153,32 +150,20 @@ fn have_of(req: &Value) -> Vec<&str> {
 /// Serves one request of the channel (every `op` except `result`).
 ///
 /// * `active {cwd, have}`: the servers the active agent may use, resolved (values and secrets
-///   filled in), the saved OAuth state of those not in `have`, and the tools that agent allowed
-///   for ever as `<server name in pi>/<tool>`.
+///   filled in) and the saved OAuth state of those not in `have`.
 /// * `server {name, cwd, have}`: one installed server whether or not the agent uses it, so an
 ///   action started from the plugins page can run (`servers`, `oauth`).
 /// * `oauth_save {name, value}` / `oauth_remove {name}`: the extension persists or forgets pi's
 ///   OAuth state for an installed server; the shell derives the keychain entry from the name.
-/// * `allow_tool {name, tool}`: "always for this agent"; only a server the active agent uses.
 ///
-/// Side effects: keychain reads/writes, `agent.json` edits (`allow_tool`).
+/// Side effects: keychain reads/writes.
 pub fn handle(env: &Env, req: &Value) -> Value {
   match req["op"].as_str().unwrap_or_default() {
     "active" => {
       let active = read_active(env.data);
       let resolved = store::resolve_refs(env.data, &active.servers, project_dir(req), env.blank_env, env.secrets);
       let (servers, oauth) = describe(env, &resolved, &have_of(req));
-      // The agent's "always allow" choices, named the way the extension sees a tool call.
-      let choices = profiles::plugin_choices(env.data, &active.agent);
-      let mut allowed = Vec::new();
-      for s in &resolved {
-        let Some(choice) = choices.get(&s.plugin) else { continue };
-        let prefix = format!("{}/", s.server);
-        for tool in choice.allowed_tools.iter().filter_map(|t| t.strip_prefix(&prefix)) {
-          allowed.push(format!("{}/{tool}", s.pi_name));
-        }
-      }
-      json!({ "ok": true, "servers": servers, "oauth": oauth, "allowed": allowed })
+      json!({ "ok": true, "servers": servers, "oauth": oauth })
     }
     "server" => {
       let Some(name) = req["name"].as_str() else { return fail("name is required") };
@@ -213,25 +198,6 @@ pub fn handle(env: &Env, req: &Value) -> Value {
       match env.oauth.delete(name) {
         Ok(()) => json!({ "ok": true }),
         Err(e) => fail(e),
-      }
-    }
-    "allow_tool" => {
-      let (Some(name), Some(tool)) = (req["name"].as_str(), req["tool"].as_str()) else {
-        return fail("name and tool are required");
-      };
-      if tool.is_empty() || tool.len() > 200 || tool.chars().any(|c| c.is_control() || c == '/') {
-        return fail("invalid tool name");
-      }
-      // Only a server the active agent really has can be allowed, and only for that agent.
-      let active = read_active(env.data);
-      let Some(r) = active.servers.iter().find(|r| crate::plugins::mcp::pi_name(&r.plugin, &r.server) == name)
-      else {
-        return fail("server_not_active");
-      };
-      match profiles::allow_tool(env.data, &active.agent, &r.plugin, &format!("{}/{tool}", r.server)) {
-        Ok(true) => json!({ "ok": true }),
-        Ok(false) => fail("agent_does_not_use_plugin"),
-        Err(e) => fail(e.message),
       }
     }
     other => fail(format!("unknown op {other:?}")),
@@ -273,33 +239,11 @@ impl Bridge {
   /// Takes the record if it is a valid request of the channel and serves it on its own thread.
   /// Returns true when the record must **not** be forwarded to the WebView.
   pub fn intercept(self: &Arc<Self>, record: &Value) -> bool {
-    if record["type"] != "extension_ui_request" || record["method"] != "input" {
-      return false;
-    }
-    let Some(sent) = record["title"].as_str().and_then(|t| t.strip_prefix(CHANNEL_PREFIX)) else {
+    let Some((id, text)) = channel_request(record, CHANNEL_PREFIX, &self.nonce) else {
       return false;
     };
-    if !same_secret(sent, &self.nonce) {
-      log::warn!("a request on the MCP channel carried the wrong nonce and was ignored");
-      return false;
-    }
-    let (Some(id), Some(text)) = (record["id"].as_str(), record["placeholder"].as_str()) else {
-      return false;
-    };
-    let (this, id, text) = (self.clone(), id.to_string(), text.to_string());
-    // A separate thread: the keychain can wait for the user, and the stdout reader must keep draining.
-    thread::spawn(move || {
-      let reply = match serde_json::from_str::<Value>(&text) {
-        Ok(req) => this.dispatch(&req),
-        Err(e) => fail(format!("invalid request: {e}")),
-      };
-      // Always answer: pi's `input` waits for it.
-      let response =
-        json!({ "type": "extension_ui_response", "id": id, "value": reply.to_string() });
-      if let Err(e) = (this.write)(&response) {
-        log::warn!("cannot answer the MCP channel: {e}");
-      }
-    });
+    let this = self.clone();
+    serve(self.write.clone(), id, text, move |req| this.dispatch(req));
     true
   }
 
@@ -348,6 +292,43 @@ impl Bridge {
   fn send(&self, command: &Value) -> std::result::Result<(), String> {
     (self.write)(command)
   }
+}
+
+/// Recognises a request on the private channel `prefix` of the pi process that was given `nonce`.
+///
+/// Returns pi's id of the request and its JSON text. `None` means the record is not for the shell
+/// (or carries a wrong nonce) and follows the normal road to the WebView, which cancels it. Shared
+/// with the permission gate (`permissions/gate.rs`), whose channel works the same way.
+pub(crate) fn channel_request(record: &Value, prefix: &str, nonce: &str) -> Option<(String, String)> {
+  if record["type"] != "extension_ui_request" || record["method"] != "input" {
+    return None;
+  }
+  let sent = record["title"].as_str()?.strip_prefix(prefix)?;
+  if !same_secret(sent, nonce) {
+    log::warn!("a request on channel {prefix} carried the wrong nonce and was ignored");
+    return None;
+  }
+  Some((record["id"].as_str()?.to_string(), record["placeholder"].as_str()?.to_string()))
+}
+
+/// Answers a channel request on its own thread: serving it may wait for the keychain or walk a
+/// folder, and the stdout reader must keep draining. Always answers, because pi waits for it.
+pub(crate) fn serve(
+  write: Writer,
+  id: String,
+  text: String,
+  handle: impl FnOnce(&Value) -> Value + Send + 'static,
+) {
+  thread::spawn(move || {
+    let reply = match serde_json::from_str::<Value>(&text) {
+      Ok(req) => handle(&req),
+      Err(e) => fail(format!("invalid request: {e}")),
+    };
+    let response = json!({ "type": "extension_ui_response", "id": id, "value": reply.to_string() });
+    if let Err(e) = write(&response) {
+      log::warn!("cannot answer pi on a private channel: {e}");
+    }
+  });
 }
 
 /// Constant-time comparison, so the time taken does not reveal how much of a guess was right.
@@ -422,7 +403,6 @@ pub(crate) mod tests {
   use super::*;
   use crate::plugins::config::tests::Fake;
   use crate::plugins::manifest::tests::{Tmp, write};
-  use crate::profiles::{PluginChoice, PluginSelection};
 
   /// Writes plugin `acme`: a remote server and a local one, both without any required value.
   fn plugin(d: &Tmp) {
@@ -452,20 +432,12 @@ pub(crate) mod tests {
   }
 
   /// Scenario: `active` returns only the servers of the active agent, with the keys of the providers
-  /// blanked, the saved sign-in of remote servers, and the tools the agent allowed for ever.
+  /// blanked and the saved sign-in of remote servers; an unknown op is refused.
   #[test]
-  fn active_lists_the_agents_servers_and_allowed_tools() {
+  fn active_lists_the_agents_servers() {
     let d = Tmp::new("bridge-active");
     plugin(&d);
-    let sel = PluginSelection::from([("acme".to_string(), PluginChoice::new(true))]);
-    let a = profiles::create(
-      &d.0,
-      profiles::ProfileInput { name: "A".into(), description: String::new(), instructions: String::new(), plugins: Some(sel), ..Default::default() },
-      "t",
-    )
-    .unwrap();
-    assert!(profiles::allow_tool(&d.0, &a.slug, "acme", "web/search").unwrap());
-    activate(&d, &a.slug, &["web", "local"]);
+    activate(&d, "any", &["web", "local"]);
     let (secrets, oauth) = (Fake::default(), Fake::default());
     oauth.set("plugin_acme_web", "saved").unwrap();
     let blank = vec!["OPENAI_API_KEY".to_string()];
@@ -475,10 +447,10 @@ pub(crate) mod tests {
     assert_eq!(names, ["plugin_acme_web", "plugin_acme_local"]);
     assert_eq!(out["servers"][1]["config"]["env"]["OPENAI_API_KEY"], "");
     assert_eq!(out["oauth"]["plugin_acme_web"], "saved");
-    assert_eq!(out["allowed"], json!(["plugin_acme_web/search"]));
     // What the extension already holds is not read again.
     let again = handle(&env(&d, &blank, &secrets, &oauth), &json!({"op":"active","have":["plugin_acme_web"]}));
     assert!(again["oauth"].as_object().unwrap().is_empty());
+    assert_eq!(handle(&env(&d, &blank, &secrets, &oauth), &json!({"op":"nope"}))["ok"], false);
   }
 
   /// Scenario: with no active file (or a damaged one) there is simply nothing to start.
@@ -511,30 +483,6 @@ pub(crate) mod tests {
     assert!(o.get("plugin_acme_web").unwrap().is_none());
     let huge = "x".repeat(MAX_OAUTH_VALUE + 1);
     assert_eq!(run(json!({"op":"oauth_save","name":"plugin_acme_web","value":huge}))["ok"], false);
-  }
-
-  /// Scenario: "always allow" is saved for the active agent and a server it uses, nothing else.
-  #[test]
-  fn allow_tool_needs_an_active_server() {
-    let d = Tmp::new("bridge-allow");
-    plugin(&d);
-    let sel = PluginSelection::from([("acme".to_string(), PluginChoice::new(true))]);
-    let a = profiles::create(
-      &d.0,
-      profiles::ProfileInput { name: "A".into(), description: String::new(), instructions: String::new(), plugins: Some(sel), ..Default::default() },
-      "t",
-    )
-    .unwrap();
-    activate(&d, &a.slug, &["web"]);
-    let (s, o) = (Fake::default(), Fake::default());
-    let run = |req: Value| handle(&env(&d, &[], &s, &o), &req);
-    assert_eq!(run(json!({"op":"allow_tool","name":"plugin_acme_web","tool":"search"}))["ok"], true);
-    assert_eq!(profiles::plugin_choices(&d.0, &a.slug)["acme"].allowed_tools, ["web/search"]);
-    // The local server is installed but this agent does not use it; odd tool names are refused.
-    assert_eq!(run(json!({"op":"allow_tool","name":"plugin_acme_local","tool":"x"}))["ok"], false);
-    assert_eq!(run(json!({"op":"allow_tool","name":"plugin_acme_web","tool":"a/b"}))["ok"], false);
-    assert_eq!(run(json!({"op":"allow_tool","name":"plugin_acme_web","tool":""}))["ok"], false);
-    assert_eq!(run(json!({"op":"nope"}))["ok"], false);
   }
 
   /// Scenario: the `server` op resolves an installed server even when no agent uses it.

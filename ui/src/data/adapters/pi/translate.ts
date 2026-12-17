@@ -9,6 +9,8 @@
  * with recorded fixtures. Used by `chat.ts` (the `chat` port on pi).
  */
 import { t } from '@/i18n/i18n-store'
+import { visibleText } from '@/chat/lib/visible-text'
+import { PERMISSION_CHOICES, type PermissionRequest } from '@/domain/permissions'
 import type { ChatChunk } from '@/domain/sse/types'
 import type { PiCommand, PiRecord } from './client'
 
@@ -47,17 +49,33 @@ const CHOICE_SEPARATOR = ':'
 const DENY_LABEL = /^(deny|block|no|reject|refuse|cancel|don't|do not|nega|blocca|rifiuta)/i
 
 /**
- * Question the `aion-mcp` extension asks before an MCP tool that is not declared read-only runs
- * (`pi/extensions/aion-mcp.ts`): title `Run <tool> on <server>?` then the arguments as JSON, with exactly
- * these three options. The option strings are also the values pi gets back, so they never change here: only
- * the labels the user reads are translated.
+ * Title prefix of the question the `aion-permissions` extension asks before a tool runs; the rest of the
+ * title is the JSON description built by the shell (`Details` in `src-tauri/src/permissions/mod.rs`).
  */
-const MCP_ASK_TITLE = /^Run (\S+) on (\S+)\?\n([\s\S]*)$/
-const MCP_ASK_OPTIONS: Record<string, string> = {
-  'Allow once': 'desktop.mcp.allowOnce',
-  'Always allow for this agent': 'desktop.mcp.allowAlways',
-  Deny: 'desktop.mcp.deny',
+const PERMISSION_TITLE = 'aion-permission:'
+
+/**
+ * Reads the description of a permission question.
+ *
+ * @param options the answers pi accepts: they must be the ones described, or a button would lie
+ * @returns null when it cannot be trusted; the caller then refuses the request instead of showing half of it
+ */
+function parsePermission(title: string, options: string[]): PermissionRequest | null {
+  try {
+    const r = JSON.parse(title.slice(PERMISSION_TITLE.length)) as PermissionRequest
+    const known = options.length > 0 && options.every((o, i) => o === r.options[i] && (PERMISSION_CHOICES as readonly string[]).includes(o))
+    if (!known || options.length !== r.options.length || !Array.isArray(r.warnings)) return null
+    // What is being approved must be there to be read.
+    if (r.kind === 'command') return typeof r.command === 'string' ? r : null
+    if (r.kind === 'path') return typeof r.path === 'string' ? r : null
+    return (r.kind === 'mcp' || r.kind === 'tool') && typeof r.tool === 'string' ? r : null
+  } catch {
+    return null
+  }
 }
+
+/** Last part of a path of any system, for the label of the "this folder" button. */
+const folderName = (path = '') => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 
 /** Content block of a pi message (only the parts we read). */
 type Block = { type?: string; text?: string; thinking?: string }
@@ -313,24 +331,28 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
   const method = String(record.method ?? '')
   const title = typeof record.title === 'string' ? record.title : undefined
 
-  // The MCP tool question becomes a card naming the server and the tool, with the arguments shown as code.
-  const mcp = method === 'select' && title ? MCP_ASK_TITLE.exec(title) : null
   const rawOptions = Array.isArray(record.options) ? (record.options as unknown[]).map(String) : []
-  const isMcpAsk = mcp !== null && rawOptions.length === 3 && rawOptions.every((o) => o in MCP_ASK_OPTIONS)
 
-  if (isMcpAsk && mcp) {
+  if (method === 'select' && title?.startsWith(PERMISSION_TITLE)) {
+    const permission = parsePermission(title, rawOptions)
+    if (!permission) {
+      // Cancelling means "no": the extension blocks the tool.
+      out.replies.push({ type: 'extension_ui_response', id, cancelled: true })
+      return
+    }
     openCards.add(id)
-    const args = mcp[3].trim()
     out.chunks.push({
       type: 'tool_event',
       event: {
         type: 'mcp_elicitation',
         id,
-        // Pi's name for the server is `plugin_<plugin>_<server>`: the prefix says nothing to the user.
-        server: mcp[2].replace(/^plugin_/, ''),
-        tool_name: mcp[1],
-        message: args && args !== '{}' ? '````json\n' + args + '\n````' : undefined,
-        options: rawOptions.map((opt) => ({ value: encodeChoice('select', !DENY_LABEL.test(opt), opt), label: t(MCP_ASK_OPTIONS[opt]) })),
+        server: PI_ELICITATION_SERVER,
+        tool_name: permission.tool,
+        permission,
+        options: permission.options.map((opt) => ({
+          value: encodeChoice('select', opt !== 'deny', opt),
+          label: t(`desktop.permissions.choices.${opt}`, { folder: visibleText(folderName(permission.folder)) }),
+        })),
       },
     })
     return
@@ -343,7 +365,7 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
             { value: encodeChoice('confirm', true), label: 'Allow' },
             { value: encodeChoice('confirm', false), label: 'Deny' },
           ]
-        : (Array.isArray(record.options) ? (record.options as unknown[]).map(String) : []).map((opt) => ({
+        : rawOptions.map((opt) => ({
             value: encodeChoice('select', !DENY_LABEL.test(opt), opt),
             label: opt,
           }))

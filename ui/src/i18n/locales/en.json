@@ -2351,7 +2351,7 @@
       "searchTab": "Search this tab",
       "leadPlugin": "A plugin is a bundle of skills and services. Turn it on to get all of it; to leave something out, use the Skills and Services tabs.",
       "leadSkill": "Every single skill, from any plugin. Turning off one skill of a plugin that is on leaves it “partial”.",
-      "leadServer": "Services connect the agent to outside programs and sites. Tools that change data ask for your permission.",
+      "leadServer": "Services connect the agent to outside programs and sites. If an agent uses a service, it can use all its tools without asking.",
       "skillsOne": "1 skill",
       "skillsMany": "{{count}} skills",
       "serversOne": "1 service",
@@ -2360,7 +2360,7 @@
       "pluginSomeOn": "only {{on}} of {{total}} on",
       "pluginOff": "off",
       "fromPlugin": "from {{name}}",
-      "allowedHere": "It can do this without asking you:",
+      "allowedHere": "Enabled in the past, they apply to every chat of this agent. New ones are enabled from the single chat:",
       "askAgain": "Ask for confirmation again: {{tool}}",
       "askAgainShort": "Ask for confirmation again",
       "noMatch": "No ability contains “{{q}}”.",
@@ -2577,7 +2577,7 @@
       "mcpToolsCount": "{{count}} tools",
       "mcpToolReadOnly": "read-only",
       "mcpToolAsks": "asks first",
-      "mcpToolsHint": "Tools not declared read-only ask your permission before they run.",
+      "mcpToolsHint": "An agent that uses this server can run any of its tools without asking.",
       "mcpErrorBusy": "An answer is being written: the servers are in use. Try again when it ends.",
       "mcpErrorTimeout": "The server did not answer in time.",
       "mcpErrorUnavailable": "The agent engine is not running. Open a chat first.",
@@ -2599,13 +2599,78 @@
       "errorKeychain": "The system keychain could not be used.",
       "warnMcpLocal": "A server runs a program on this computer, with your permissions.",
       "warnMcpSecretsReset": "The servers of the installed version are different: its saved settings and “always allow” choices will be deleted.",
-      "importMcpHint": "This is exactly what will run or be called. Tools that are not read-only ask your permission each time.",
+      "importMcpHint": "This is exactly what will run or be called. Any agent that uses this server can run all its tools without asking.",
       "agentServers": "MCP servers"
     },
-    "mcp": {
-      "allowOnce": "Allow once",
-      "allowAlways": "Always allow for this agent",
-      "deny": "Deny"
+    "permissions": {
+      "label": "Permissions",
+      "title": "What the agent can do in this chat",
+      "modes": {
+        "ask": {
+          "name": "Ask for approval",
+          "short": "Ask",
+          "description": "Asks before changing files, running commands or leaving the chat's folder."
+        },
+        "auto": {
+          "name": "Auto",
+          "short": "Auto",
+          "description": "Works on its own in the chat's folder. Asks for the rest: other files, commands, network."
+        },
+        "full": {
+          "name": "Full access",
+          "short": "Full access",
+          "description": "Never asks. It can read, change and run anything on the computer."
+        }
+      },
+      "confirmFull": "In this chat the agent will be able to run any command, use the network and change or delete any file you have access to, without asking you.",
+      "cancel": "Cancel",
+      "enableFull": "Turn on full access",
+      "grants": "Enabled in this chat",
+      "noGrants": "Nothing yet. You can enable something below or from the agent's requests.",
+      "grant": {
+        "command": "Identical command"
+      },
+      "access": {
+        "read": "Read only",
+        "write": "Read and write"
+      },
+      "accessLabel": "Access to give",
+      "revoke": "Revoke {{name}}",
+      "revokeShort": "Revoke",
+      "addPath": "Enable a folder or a file",
+      "chooseFolder": "Choose folder",
+      "chooseFile": "Choose file",
+      "limits": "A command you approve, or a server you give to an agent, can do anything you can do on this computer.",
+      "choices": {
+        "once": "Allow once",
+        "chat_file": "This file, in this chat",
+        "chat_folder": "Folder “{{folder}}”, in this chat",
+        "chat_command": "This command, in this chat",
+        "deny": "Deny"
+      },
+      "card": {
+        "command": "The agent wants to run a command",
+        "read": "The agent wants to read",
+        "write": "The agent wants to write",
+        "tool": "The agent wants to use a tool AION does not know",
+        "toolLabel": "Tool",
+        "content": "Details of the request",
+        "long": "Long text: scroll to read all of it.",
+        "hint": "The agent is waiting for your answer. You can review permissions from the menu next to the agent."
+      },
+      "warnings": {
+        "network": "It uses the network.",
+        "app_data": "This is AION Desktop's internal data.",
+        "secrets": "It holds credentials, such as keys or passwords.",
+        "env_file": "It may hold passwords and keys (.env file).",
+        "git_internals": "It changes Git's internal files, which can make other commands run.",
+        "unverifiable": "The file that would be opened could not be verified."
+      },
+      "errors": {
+        "protected_path": "This place is protected: the agent will always have to ask.",
+        "permissions_unavailable": "the permission check did not start. Restart the app and try again.",
+        "generic": "The permissions could not be updated: {{error}}"
+      }
     }
   }
 }

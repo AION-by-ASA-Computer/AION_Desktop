@@ -22,11 +22,9 @@
  * process, comes in the environment and is removed from it as soon as it is read: a plugin's
  * server or a script written by the model never sees it, so it cannot forge a request.
  *
- * Also here:
- *  - tool confirmation: every MCP tool that does not declare `readOnlyHint` asks the user first
- *    (once / always for this agent / deny), unless that agent already allowed it for ever;
- *  - the `/aion-mcp` command, which the plugins page uses to check a server, sign in or out and
- *    list its tools. It reuses pi's `/mcp` handler and reports the outcome over the channel.
+ * Also here: the `/aion-mcp` command, which the plugins page uses to check a server, sign in or out
+ * and list its tools. It reuses pi's `/mcp` handler and reports the outcome over the channel.
+ * Whether a tool may run is decided by `aion-permissions`, like for every other tool.
  *
  * Failure policy: nothing in here may stop a chat. Every handler catches its errors; a server that
  * cannot start is reported as a status line and simply missing from the tools.
@@ -43,16 +41,9 @@ const CHANNEL_PREFIX = "aion-mcp:";
 /** Environment variable the shell passes the nonce in. */
 const NONCE_ENV = "AION_MCP_NONCE";
 
-/** Options of the confirmation question. The WebView treats the one starting with "Deny" as a refusal. */
-const ALLOW_ONCE = "Allow once";
-const ALLOW_ALWAYS = "Always allow for this agent";
-const DENY = "Deny";
-
 /** How long `/aion-mcp` waits for a server that is still starting: 40 × 500 ms. */
 const STATUS_POLLS = 40;
 const STATUS_POLL_MS = 500;
-/** Longest argument text shown in a confirmation. */
-const ARGS_PREVIEW_CHARS = 600;
 
 /** A saved OAuth state and the server URL it belongs to (a token must never be sent to another URL). */
 interface OauthEntry {
@@ -100,7 +91,6 @@ interface Reply {
   error?: string;
   servers?: ServerReply[];
   oauth?: Record<string, string>;
-  allowed?: string[];
 }
 
 /** Server action reported to the shell, see `mcp_action` in `mcp_bridge.rs`. */
@@ -121,10 +111,6 @@ export default function aionMcp(pi: ExtensionAPI) {
   let lastCtx: any;
   /** Servers this load registered, by name, with the config text they were registered with. */
   const registered = new Map<string, string>();
-  /** Tools the active agent allowed for ever, as `<server>/<tool>`. */
-  let allowed = new Set<string>();
-  /** Names of every server the shell told us about (to split `mcp__<server>__<tool>`). */
-  const known = new Set<string>();
   /** Problems already shown, so a broken server is reported once and not at every message. */
   const reported = new Set<string>();
 
@@ -227,10 +213,8 @@ export default function aionMcp(pi: ExtensionAPI) {
     const reply = await ask(ctx, { op: "active", cwd: ctx.cwd, have: [...sh.oauth.keys()] });
     if (!reply.ok) return;
     takeOauth(reply);
-    allowed = new Set(reply.allowed ?? []);
     const wanted = new Set<string>();
     for (const server of reply.servers ?? []) {
-      known.add(server.name);
       if (server.problem) {
         const key = `${server.name}:${server.problem.code}`;
         if (!reported.has(key)) {
@@ -264,59 +248,6 @@ export default function aionMcp(pi: ExtensionAPI) {
     }
     // Never alters the message: only the set of servers changes.
     return undefined;
-  });
-
-  // --- tool confirmation ------------------------------------------------------------------------
-
-  /** Splits `mcp__<server>__<tool>`: server names may contain `_`, so the known names are tried longest first. */
-  function split(toolName: string): { server: string; tool: string } | undefined {
-    if (!toolName.startsWith("mcp__")) return undefined;
-    const rest = toolName.slice("mcp__".length);
-    const names = [...known, ...registered.keys()].sort((a, b) => b.length - a.length);
-    for (const name of names) {
-      if (rest.startsWith(`${name}__`)) return { server: name, tool: rest.slice(name.length + 2) };
-    }
-    const at = rest.indexOf("__");
-    return at > 0 ? { server: rest.slice(0, at), tool: rest.slice(at + 2) } : undefined;
-  }
-
-  /** Questions are asked one at a time: parallel calls of one message must not stack up dialogs. */
-  let queue: Promise<unknown> = Promise.resolve();
-
-  pi.on("tool_call", async (event: any, ctx: any) => {
-    const parts = split(String(event.toolName));
-    if (!parts) return undefined;
-    lastCtx = ctx;
-    const hint = (pi.getAllTools() as any[]).find((t) => t.name === event.toolName)?.annotations;
-    if (hint?.readOnlyHint === true) return undefined;
-    const key = `${parts.server}/${parts.tool}`;
-    const run = queue.then(async () => {
-      // Re-checked after waiting: an earlier answer may have been "always".
-      if (allowed.has(key)) return undefined;
-      let args = "";
-      try {
-        args = JSON.stringify(event.input ?? {});
-      } catch {
-        args = "";
-      }
-      if (args.length > ARGS_PREVIEW_CHARS) args = `${args.slice(0, ARGS_PREVIEW_CHARS)}…`;
-      let choice: string | undefined;
-      try {
-        choice = await ctx.ui.select(`Run ${parts.tool} on ${parts.server}?\n${args}`, [ALLOW_ONCE, ALLOW_ALWAYS, DENY]);
-      } catch {
-        choice = undefined;
-      }
-      if (choice === ALLOW_ALWAYS) {
-        allowed.add(key);
-        const saved = await ask(ctx, { op: "allow_tool", name: parts.server, tool: parts.tool });
-        if (!saved.ok) ctx.ui.notify(`Could not remember the choice for ${parts.tool}: ${saved.error}`, "warning");
-        return undefined;
-      }
-      if (choice === ALLOW_ONCE) return undefined;
-      return { block: true, reason: `The user did not allow ${parts.tool} on ${parts.server}.` };
-    });
-    queue = run.catch(() => undefined);
-    return run;
   });
 
   // --- /aion-mcp: actions started from the plugins page ------------------------------------------
@@ -399,7 +330,6 @@ export default function aionMcp(pi: ExtensionAPI) {
     if (server.problem || !server.config) {
       return { ok: false, message: server.problem?.code ?? "unsupported", status: "failed", tools: [] };
     }
-    known.add(server.name);
     register(server);
     let now = await settled(ctx, name);
     if (action === "login" && now.status !== "connected") {

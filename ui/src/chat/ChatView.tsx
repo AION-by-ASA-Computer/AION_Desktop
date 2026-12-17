@@ -26,6 +26,7 @@ import { useChatTurn } from '@/chat/useChatTurn'
 import { useComposerAttachments, type ComposerAttachments } from '@/chat/useComposerAttachments'
 import { useChatAgent } from '@/chat/useChatAgent'
 import { useChatModels } from '@/chat/useChatModels'
+import { useChatPermissions } from '@/chat/useChatPermissions'
 import { useComposerSettings } from '@/chat/useComposerSettings'
 import { useConversation } from '@/chat/useConversation'
 import { buildFeed } from '@/chat/lib/build-feed'
@@ -56,6 +57,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   // Cloud + local models; picking a stopped local model starts it first (see useChatModels).
   const chatModels = useChatModels(modelsPort)
   const agent = useChatAgent(conversationId, convo.conversation, !convo.loading && !convo.error)
+  const permissions = useChatPermissions(conversationId)
   const [editingId, setEditingId] = useState<string | null>(null)
   // Bumped on every send / chat open to force the list to jump to the newest message.
   const [scrollKey, setScrollKey] = useState(0)
@@ -213,6 +215,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       modelError={chatModels.error ?? chatModels.piError}
       onChooseModel={chatModels.choose}
       agent={agent}
+      permissions={permissions}
       contextBudget={turn?.state.contextBudget ?? null}
       attachments={attachments}
       onSend={handleSend}

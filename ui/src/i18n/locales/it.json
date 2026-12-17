@@ -2351,7 +2351,7 @@
       "searchTab": "Cerca in questa scheda",
       "leadPlugin": "Un plugin è un pacchetto di skill e servizi. Accendilo per avere tutto il suo contenuto; per escludere qualcosa vai alle schede Skill e Servizi.",
       "leadSkill": "Ogni singola skill, da qualsiasi plugin. Spegnere una skill di un plugin acceso lo lascia «parziale».",
-      "leadServer": "I servizi collegano l’agente a programmi e siti esterni. Gli strumenti che modificano dati chiedono il tuo permesso.",
+      "leadServer": "I servizi collegano l’agente a programmi e siti esterni. Se un agente usa un servizio, può usarne tutti gli strumenti senza chiedere.",
       "skillsOne": "1 skill",
       "skillsMany": "{{count}} skill",
       "serversOne": "1 servizio",
@@ -2360,7 +2360,7 @@
       "pluginSomeOn": "solo {{on}} di {{total}} attive",
       "pluginOff": "spento",
       "fromPlugin": "da {{name}}",
-      "allowedHere": "Può farlo senza chiederti conferma:",
+      "allowedHere": "Abilitati in passato, valgono in tutte le chat di questo agente. Quelli nuovi si abilitano dalla singola chat:",
       "askAgain": "Torna a chiedere conferma per: {{tool}}",
       "askAgainShort": "Torna a chiedere conferma",
       "noMatch": "Nessuna capacità contiene «{{q}}».",
@@ -2577,7 +2577,7 @@
       "mcpToolsCount": "{{count}} strumenti",
       "mcpToolReadOnly": "sola lettura",
       "mcpToolAsks": "chiede prima",
-      "mcpToolsHint": "Gli strumenti non dichiarati di sola lettura chiedono il tuo permesso prima di partire.",
+      "mcpToolsHint": "Un agente che usa questo server può eseguirne qualsiasi strumento senza chiedere.",
       "mcpErrorBusy": "Una risposta è in corso: i server sono in uso. Riprova quando finisce.",
       "mcpErrorTimeout": "Il server non ha risposto in tempo.",
       "mcpErrorUnavailable": "Il motore dell’agente non è avviato. Apri prima una chat.",
@@ -2599,13 +2599,78 @@
       "errorKeychain": "Non è stato possibile usare il portachiavi del sistema.",
       "warnMcpLocal": "Un server esegue un programma su questo computer, con i tuoi permessi.",
       "warnMcpSecretsReset": "I server della versione installata sono diversi: le sue impostazioni salvate e le scelte «consenti sempre» verranno cancellate.",
-      "importMcpHint": "È esattamente ciò che verrà eseguito o contattato. Gli strumenti non di sola lettura chiedono il tuo permesso ogni volta.",
+      "importMcpHint": "È esattamente ciò che verrà eseguito o contattato. Qualsiasi agente che usa questo server può eseguirne tutti gli strumenti senza chiedere.",
       "agentServers": "Server MCP"
     },
-    "mcp": {
-      "allowOnce": "Consenti una volta",
-      "allowAlways": "Consenti sempre per questo agente",
-      "deny": "Nega"
+    "permissions": {
+      "label": "Permessi",
+      "title": "Cosa può fare l'agente in questa chat",
+      "modes": {
+        "ask": {
+          "name": "Chiedi approvazione",
+          "short": "Chiedi",
+          "description": "Ti chiede prima di modificare file, eseguire comandi o uscire dalla cartella della chat."
+        },
+        "auto": {
+          "name": "Auto",
+          "short": "Auto",
+          "description": "Lavora da solo nella cartella della chat. Ti chiede per il resto: altri file, comandi, rete."
+        },
+        "full": {
+          "name": "Accesso completo",
+          "short": "Accesso completo",
+          "description": "Non chiede mai. Può leggere, modificare ed eseguire qualsiasi cosa sul computer."
+        }
+      },
+      "confirmFull": "In questa chat l'agente potrà eseguire qualsiasi comando, usare la rete e modificare o eliminare qualsiasi file a cui hai accesso, senza chiederti nulla.",
+      "cancel": "Annulla",
+      "enableFull": "Attiva accesso completo",
+      "grants": "Abilitati in questa chat",
+      "noGrants": "Niente, per ora. Puoi abilitare qualcosa qui sotto o dalle richieste dell'agente.",
+      "grant": {
+        "command": "Comando identico"
+      },
+      "access": {
+        "read": "Sola lettura",
+        "write": "Lettura e scrittura"
+      },
+      "accessLabel": "Accesso da dare",
+      "revoke": "Revoca {{name}}",
+      "revokeShort": "Revoca",
+      "addPath": "Abilita una cartella o un file",
+      "chooseFolder": "Scegli cartella",
+      "chooseFile": "Scegli file",
+      "limits": "Un comando che approvi, o un server che dai a un agente, può fare tutto ciò che puoi fare tu su questo computer.",
+      "choices": {
+        "once": "Consenti una volta",
+        "chat_file": "Questo file, in questa chat",
+        "chat_folder": "Cartella «{{folder}}», in questa chat",
+        "chat_command": "Questo comando, in questa chat",
+        "deny": "Nega"
+      },
+      "card": {
+        "command": "L'agente vuole eseguire un comando",
+        "read": "L'agente vuole leggere",
+        "write": "L'agente vuole scrivere",
+        "tool": "L'agente vuole usare uno strumento che AION non conosce",
+        "toolLabel": "Strumento",
+        "content": "Dettagli della richiesta",
+        "long": "Testo lungo: scorri per leggerlo tutto.",
+        "hint": "L'agente aspetta la tua risposta. Puoi rivedere i permessi dal menu accanto all'agente."
+      },
+      "warnings": {
+        "network": "Usa la rete.",
+        "app_data": "Sono dati interni di AION Desktop.",
+        "secrets": "Contiene credenziali, come chiavi o password.",
+        "env_file": "Può contenere password e chiavi (file .env).",
+        "git_internals": "Modifica i file interni di Git, che possono far eseguire altri comandi.",
+        "unverifiable": "Non è stato possibile verificare quale file verrebbe aperto."
+      },
+      "errors": {
+        "protected_path": "Questa posizione è protetta: l'agente dovrà sempre chiedere.",
+        "permissions_unavailable": "il controllo dei permessi non si è avviato. Riavvia l'app e riprova.",
+        "generic": "Impossibile aggiornare i permessi: {{error}}"
+      }
     }
   }
 }

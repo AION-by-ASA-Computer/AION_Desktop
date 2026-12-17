@@ -7,7 +7,8 @@
  * because of what pi offers: attachments are images only (base64 in the prompt), the model is
  * picked with the ported `ModelSelectChip` (the web "+" menu submenu is replaced by the chip because
  * on the desktop the model is the main per-turn choice) and there is no agent-mode / web-restrict /
- * PII / voice control. The agent menu is always there, as in the web chat.
+ * PII / voice control. The agent menu is always there, as in the web chat; next to it, the desktop's own
+ * permission menu (`PermissionModeMenu`): here the agent works on the user's computer.
  * The component owns the draft text; everything else is controlled by `ChatView`.
  * Used by: `ChatView`.
  */
@@ -17,11 +18,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { CircularUploadProgress } from '@/chat/components/CircularUploadProgress'
 import { ContextBudgetBar, ContextBudgetGauge } from '@/chat/components/ContextBudgetBar'
 import { groupByWhere } from '@/chat/lib/model-groups'
+import { PermissionModeMenu } from '@/chat/components/PermissionModeMenu'
 import { ProfileSelectorDropdown } from '@/chat/components/ProfileSelectorDropdown'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 import type { ComposerAttachments } from '@/chat/useComposerAttachments'
 import type { ComposerSettings, ReasoningEffort } from '@/chat/lib/composer-settings'
 import type { ChatAgent } from '@/chat/useChatAgent'
+import type { ChatPermissionsState } from '@/chat/useChatPermissions'
 import type { ModelOption } from '@/domain/entities'
 import type { ContextBudgetState } from '@/domain/sse/types'
 import { useT } from '@/i18n/use-t'
@@ -42,6 +45,8 @@ type Props = {
   onChooseModel: (option: ModelOption) => Promise<string | null>
   /** Agents, the one of this chat and the actions to change it (see `useChatAgent`). */
   agent: ChatAgent
+  /** What the agent may do in this chat without asking (see `useChatPermissions`). */
+  permissions: ChatPermissionsState
   /** Context usage of the last turn (null before the first one). */
   contextBudget: ContextBudgetState | null
   attachments: ComposerAttachments
@@ -171,6 +176,7 @@ export function Composer({
   modelError,
   onChooseModel,
   agent,
+  permissions,
   contextBudget,
   attachments,
   onSend,
@@ -441,6 +447,7 @@ export function Composer({
     <div className="flex items-center gap-1.5">
       {plusMenu}
       {profileSelector}
+      <PermissionModeMenu state={permissions} />
     </div>
   )
 
@@ -458,6 +465,11 @@ export function Composer({
       {agent.error ? (
         <p role="alert" className="mb-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-xs text-destructive">
           {agent.error}
+        </p>
+      ) : null}
+      {permissions.error ? (
+        <p role="alert" className="mb-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-xs text-destructive">
+          {permissions.error}
         </p>
       ) : null}
       {attachments.items.length > 0 ? (

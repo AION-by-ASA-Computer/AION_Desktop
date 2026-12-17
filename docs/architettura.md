@@ -123,7 +123,7 @@ La UI parla solo con la shell, tramite l'IPC di Tauri. La shell controlla pi in 
 1. **Avvio**: la shell apre la WebView e controlla lo stato dell'ambiente Python. La chat è usabile subito, anche mentre l'ambiente si prepara.
 2. **Chat**: la UI invia il prompt alla shell. La shell avvia `pi --mode rpc` con la sessione e il profilo della conversazione, oppure riusa il processo già attivo, e gli scrive il comando `prompt`. Gli eventi di pi (testo, tool, fine del turno) tornano alla UI come eventi Tauri.
 3. **Chiavi dei provider**: la shell le legge dal portachiavi e le passa a pi come variabili d'ambiente (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`…). Non finiscono mai in `auth.json` né su disco.
-4. **Tool che chiedono conferma**: un'estensione di pi blocca il tool e chiede conferma. La richiesta arriva alla UI, che mostra una card di approvazione e rimanda la risposta.
+4. **Tool che chiedono conferma**: l'estensione `aion-permissions` ferma il tool e chiede alla shell, che decide secondo i permessi della chat. Se serve una conferma, la richiesta arriva alla UI, che mostra una card di approvazione e rimanda la risposta (vedi Permessi dell'agente).
 5. **Memoria e skill**: prima di ogni turno l'estensione `aion-memory` aggiunge al contesto i ricordi pertinenti. Dopo il turno estrae le note nuove, e `aion-learning` valuta se trarne una skill.
 6. **Automazioni**: all'ora prevista la shell avvia pi senza finestra con il profilo e il prompt dell'automazione, salva la chat e manda una notifica.
 7. **Spazio Azienda (dopo il login)**: la UI usa il client originale di chat-ui verso l'istanza AION. Le chiamate passano dalla shell, che aggiunge il token (vedi Login con un'istanza AION).
@@ -238,7 +238,7 @@ Vantaggi:
 
 | Pezzo | Tipo | Ruolo |
 | --- | --- | --- |
-| `aion-permissions` | Estensione | Intercetta l'evento `tool_call`. Blocca i percorsi fuori dalla cartella della chat e chiede conferma per le azioni che scrivono o eseguono (`ctx.ui.confirm`, che in RPC diventa una card nella UI) |
+| `aion-permissions` | Estensione | Intercetta l'evento `tool_call` e applica la decisione della shell: prosegue, chiede con una card (`ctx.ui.select`) o blocca. Sostituisce `bash` con lo stesso tool di pi senza le chiavi nell'ambiente (vedi Permessi dell'agente) |
 | `aion-prompt` | Estensione | Aggiunge al prompt di sistema le istruzioni dell'agente della chat (evento `before_agent_start`). Previsti anche la lingua e la data |
 | `aion-files` | Estensione | Tool per i file della chat: elenco, lettura e anteprima. Pubblica i file generati verso la UI |
 | `aion-plugins` | Estensione | Mette nel prompt le skill dei plugin attivi per l'agente della chat (evento `before_agent_start`), al posto di quelle che pi scoprirebbe da solo |
@@ -254,15 +254,49 @@ Vantaggi:
 pi per default dà al modello `read`, `bash`, `edit` e `write`, con i permessi dell'utente e senza conferme. Per ora, per scelta di prodotto, sono attivi tutti i tool nativi (`PI_TOOLS` in `src-tauri/src/pi.rs`); in futuro si restringeranno per profilo, perché AION Desktop è per tutti, non solo per sviluppatori:
 
 - `--tools read,bash,edit,write,grep,find,ls,codemode`, più i tool delle estensioni di AION.
-- La cartella di lavoro di ogni chat è `sessions/<radice>/workspace/`. L'estensione dei permessi rifiuta letture e scritture fuori da lì, salvo i file che l'utente ha trascinato nella chat (`sessions/<radice>/uploads/`, citati a pi con il percorso assoluto).
-- I tool MCP sono visibili secondo la loro `exposure`. Le azioni con effetti esterni chiedono conferma.
+- La cartella di lavoro di ogni chat è `sessions/<radice>/workspace/`. Fuori da lì si passa dai permessi della chat, salvo la lettura dei file che l'utente ha trascinato nella chat (`sessions/<radice>/uploads/`, citati a pi con il percorso assoluto).
+- I tool MCP sono visibili secondo la loro `exposure`. Quelli dei server dell'agente passano senza chiedere (vedi Permessi dell'agente).
 - `codemode` (esecuzione di JavaScript in QuickJS, senza file system né rete) è attivo insieme agli altri.
+
+### Permessi dell'agente
+
+pi non ha permessi: ogni tool gira con quelli dell'utente. Decide AION, prima di ogni chiamata e per singola chat, con una di tre modalità. Ogni nuova chat parte da «Chiedi approvazione» e senza nulla di abilitato; un ramo creato modificando un messaggio eredita modalità e abilitazioni della chat, di cui condivide la cartella.
+
+| Azione | Chiedi approvazione | Auto | Accesso completo |
+| --- | --- | --- | --- |
+| Leggere nella cartella della chat, nei file allegati, nelle skill attive e nelle cartelle abilitate | passa | passa | passa |
+| Scrivere nella cartella della chat | chiede | passa | passa |
+| Scrivere in una cartella o in un file abilitati in scrittura | passa | passa | passa |
+| Leggere o scrivere altrove | chiede | chiede | passa |
+| `bash`: comando noto di sola lettura, su percorsi leggibili | chiede | passa | passa |
+| `bash`: comando identico a uno già consentito nella chat | passa | passa | passa |
+| `bash`: tutto il resto, rete compresa | chiede | chiede | passa |
+| MCP: qualsiasi strumento di un server del profilo dell'agente | passa | passa | passa |
+| MCP: strumento di un server che l'agente non ha, ma con `readOnlyHint` | passa | passa | passa |
+| Tool sconosciuto | chiede | chiede | passa |
+
+- **Server MCP**: niente da abilitare. Un server presente nel profilo dell'agente è già una scelta dell'utente, quindi l'agente ne usa tutti gli strumenti senza chiedere, in ogni modalità. Per togliere un server basta toglierlo dal profilo. Le abilitazioni MCP salvate da versioni precedenti nelle chat si ignorano.
+- **`codemode`** passa sempre: i tool che chiama al suo interno attraversano lo stesso controllo.
+- **Posizioni protette**: chiedono anche in Auto e dentro una cartella abilitata, con un avviso e il solo «Consenti una volta». Sono i dati dell'app (esclusi cartella, allegati e skill attive della chat), le cartelle di credenziali (`~/.ssh`, `~/.aws`, `~/.gnupg`, portachiavi…), i file `.env` e le **scritture in `.git/`**, dove configurazione e hook possono far eseguire codice a un semplice `git status`.
+- **Cosa si abilita per la chat**: un file o una cartella (sola lettura, oppure lettura e scrittura), un comando `bash` identico. Si fa dalla card o dal menu nel composer, dove si revoca. Le cartelle scelte dal menu passano dalla finestra di sistema aperta da Rust: la WebView non manda mai un percorso.
+- **Chi decide**: solo `src-tauri/src/permissions/` (`decide`). L'estensione `aion-permissions` descrive la chiamata alla shell, mostra la domanda e riporta la risposta sul canale privato `aion-permissions:<nonce>`; l'abilitazione nasce dalla richiesta che la shell ha conservato, non da ciò che manda l'estensione. La modalità si rilegge a ogni chiamata, quindi un cambio a metà risposta vale subito.
+- **Dove si salva**: chiave `permissions` dei metadati della chat. Se manca o è danneggiata vale «Chiedi approvazione». La UI non può scriverla con `conv_update_metadata`.
+- **In caso di errore si blocca**: canale muto, risposta illeggibile o card chiusa fermano il tool. Se l'estensione non si è avviata, `profile_activate` fallisce e il messaggio non parte.
+- **Ambiente di `bash`**: in ogni modalità si tolgono le chiavi dei provider e le variabili interne dell'app.
+
+**È consenso, non isolamento.** Un comando approvato, o un server MCP dato a un agente, può fare tutto ciò che può fare l'utente. La rete si riconosce dal testo del comando: serve all'avviso nella card, il sistema non la blocca. Non c'è una sandbox per scelta di prodotto: l'agente deve lavorare sul computer reale, mentre le soluzioni valutate (la sandbox di AION Agents, OpenShell di NVIDIA) lo chiudono in un container o in una micro-VM.
+
+Rischi residui noti:
+
+- un comando approvato può leggere l'ambiente del processo di pi (su Linux `/proc/<pid>/environ`), dove stanno le chiavi dei provider: toglierle a `bash` evita la fuga accidentale, non un attacco mirato;
+- `git show`, `git diff` e `git log -p` passano in Auto e possono mostrare un `.env` finito nella storia del repository;
+- gli strumenti dei server dell'agente non chiedono mai: la fiducia nel plugin è tutto ciò che c'è, perciò l'anteprima dell'import mostra il comando o l'URL esatti.
 
 ### Rischi da gestire
 
 - **pi cambia spesso**: si fissa una versione esatta e la si aggiorna con una PR nel repository privato. I test di contratto sugli eventi RPC girano a ogni aggiornamento.
 - **Nessuna modifica a monte**: il progetto chiude in automatico issue e PR dei nuovi contributori. Tutto ciò che serve va fatto con estensioni e configurazione.
-- **Nessun sistema di permessi integrato**: la sicurezza dipende dall'estensione `aion-permissions` e dall'elenco dei tool. Va coperta da test.
+- **Nessun sistema di permessi integrato**: il controllo dipende dall'estensione `aion-permissions`, da `src-tauri/src/permissions/` e dall'elenco dei tool. I test in `pi.rs` lo provano con il pi vero: vanno rilanciati a ogni aggiornamento.
 - **Chiamate di rete**: senza `PI_OFFLINE=1` pi contatta `pi.dev` all'avvio. La variabile è sempre impostata.
 - **Concorrenza**: Earendil sta costruendo una propria app desktop per pi (`apps/p4`, sperimentale). È un possibile concorrente e potrebbe orientare le API di pi verso le proprie esigenze.
 - **RAM per processo**: un processo pi per conversazione attiva costa memoria. Va misurato nel prototipo per fissare N e K.
@@ -277,7 +311,7 @@ Sono gli stessi dei profili privati di AION Agent (tabella `user_profiles`):
 
 - nome, descrizione e istruzioni (`SOUL.md`): **disponibili**;
 - plugin e skill scelti: **disponibili** (campo `plugins`, vedi Plugin e skill);
-- server MCP scelti: **disponibili** (per ogni plugin, un interruttore per server e l'elenco degli strumenti consentiti «sempre»; vedi Server MCP dei plugin);
+- server MCP scelti: **disponibili** (per ogni plugin, un interruttore per server; vedi Server MCP dei plugin);
 - colore e simbolo: **disponibili**, solo grafica (campi `color` e `symbol`). Sono id brevi presi da due elenchi chiusi (9 colori, 25 simboli; la shell li controlla, `profile_invalid_look` se sconosciuti, la UI li disegna). Se mancano, o sono sconosciuti, la UI usa un colore ricavato dallo slug e il robot; AION è rosso con le scintille. Come `plugins`, omettere il campo in un aggiornamento lascia quello salvato. Non arrivano mai al modello né a pi;
 - gruppi di tool: da fare;
 - modello e livello di ragionamento predefiniti: da fare.
@@ -310,7 +344,7 @@ Le skill seguono la stessa strada, quindi non servono riavvii. Gli altri campi n
 | Campo del profilo | Opzione di pi |
 | --- | --- |
 | Server MCP | Estensione `aion-mcp`, che registra e toglie i server dell'agente a ogni messaggio (vedi Server MCP dei plugin) |
-| Gruppi di tool | `--tools` con i tool del gruppo, sempre filtrati dall'estensione `aion-permissions` |
+| Gruppi di tool | `--tools` con i tool del gruppo, sempre controllati dall'estensione `aion-permissions` |
 | Modello e ragionamento | `--model <provider>/<id>` e `--thinking <livello>` |
 
 Per i server MCP pi offre due strade: il file di progetto `.pi/mcp.json`, che pi legge solo dopo la fiducia concessa al progetto, oppure un'estensione che registra solo i server scelti. Si usa l'estensione `aion-mcp`: la registrazione vale per sessione e non si salva, quindi si rifà a ogni messaggio. pi parte con `--no-mcp`, così il suo gestore predefinito (che legge `mcp.json` e scrive i token in `mcp-auth.json`) non gira.
@@ -346,11 +380,11 @@ I server si dichiarano nel plugin e basta: nessuna aggiunta a mano. Per comodit�
 
 - **Avvio**: pi parte con `--no-mcp` e con l'estensione `pi/extensions/aion-mcp.ts`, che avvia lo stesso codice con due opzioni: `loadConfig` vuoto (i server arrivano solo dai plugin) e un archivio `credentials` proprio. A ogni messaggio (evento `input`) l'estensione chiede alla shell i server attivi dell'agente e li registra o li toglie. I server partono quindi al primo messaggio dopo un cambio di chat o di agente, non all'apertura.
 - **Cosa scrive la shell**: `profile_activate` mette in `active-plugins.json` solo **riferimenti** (`{plugin, server}`), mai valori. La risoluzione (`${CLAUDE_PLUGIN_ROOT}`, `${user_config.X}`, `${VAR}`) la fa solo Rust, quando l'estensione la chiede.
-- **Canale privato estensione ↔ shell**: l'estensione chiama `ctx.ui.input("aion-mcp:<nonce>", <JSON>)`; la shell lo intercetta in `forward_record` (`mcp_bridge.rs`), non lo inoltra alla WebView e risponde con `extension_ui_response`, da un thread a parte (il portachiavi può bloccare). Operazioni: `active`, `server`, `oauth_save`, `oauth_remove`, `allow_tool`, `result`. Il **nonce** è casuale a ogni avvio di pi, passato nell'ambiente (`AION_MCP_NONCE`), cancellato da `process.env` dall'estensione e tenuto in `globalThis`; una richiesta con nonce sbagliato non si intercetta. Rischio residuo: su Linux un `bash` lanciato dal modello con lo stesso utente potrebbe leggere `/proc/<pid>/environ` e scoprire il nonce; da lì potrebbe solo chiedere a un canale che risolve segreti dei plugin che l'utente ha già scelto per l'agente.
+- **Canale privato estensione ↔ shell**: l'estensione chiama `ctx.ui.input("aion-mcp:<nonce>", <JSON>)`; la shell lo intercetta in `forward_record` (`mcp_bridge.rs`), non lo inoltra alla WebView e risponde con `extension_ui_response`, da un thread a parte (il portachiavi può bloccare). Operazioni: `active`, `server`, `oauth_save`, `oauth_remove`, `result`. Il **nonce** è casuale a ogni avvio di pi, passato nell'ambiente (`AION_MCP_NONCE`), cancellato da `process.env` dall'estensione e tenuto in `globalThis`; una richiesta con nonce sbagliato non si intercetta. Rischio residuo: su Linux un `bash` lanciato dal modello con lo stesso utente potrebbe leggere `/proc/<pid>/environ` e scoprire il nonce; da lì potrebbe solo chiedere a un canale che risolve segreti dei plugin che l'utente ha già scelto per l'agente.
 - **Segreti**: i valori sensibili (`sensitive` o `${VAR}` non dichiarata) stanno nel portachiavi (servizio `…plugin-secrets`), gli altri in `plugins/config/<plugin>.json`; la WebView riceve solo `set: true/false` per un segreto. I **token OAuth** stanno nel portachiavi (servizio `…mcp-oauth`, `{url,state}` per server), mai in `mcp-auth.json`: l'estensione li tiene in memoria e li riscrive tramite `oauth_save`. Valori lunghi sono divisi in più voci (Windows limita ogni voce a 2560 byte).
 - **Chiavi dei provider**: pi passa l'ambiente intero ai server locali. Per ogni server `stdio` le variabili di `secrets::PROVIDERS` e di `runtime.pi_env()` sono impostate a stringa vuota. I valori che iniziano con `!` (pi li eseguirebbe) sono rifiutati; `$` e `!` sono protetti con `$$` e `$!`.
 - **Non supportati** (il server resta in elenco con il motivo): `auth` (manderebbe una chiave provider al server), `headersHelper`, `oauth.clientSecret`, `cimd`, trasporti `sse` e `ws`. Fuori da questa fase: catalogo AION, `.mcpb`/`.dxt`. Node e uv non sono inclusi: se manca `npx` o `uvx` l'azione di prova mostra l'errore (`exec_path.rs` cerca anche in nvm, Volta, Bun, Cargo).
-- **Conferma degli strumenti**: `pi.on("tool_call")` nell'estensione. Passa senza chiedere lo strumento con `readOnlyHint: true` o presente in `allowedTools` dell'agente; per gli altri `ctx.ui.select` con «Consenti una volta / sempre per questo agente / Nega», una domanda alla volta. «Sempre» salva `<server>/<strumento>` in `agent.json` (`allowedTools`), revocabile dalla scheda Skill dell'agente. La UI (`translate.ts`) la mostra come scheda con server, strumento e argomenti. La dichiarazione «sola lettura» la fa il server: vale quanto la fiducia nel plugin.
+- **Conferma degli strumenti**: nessuna. Gli strumenti dei server attivi dell'agente girano senza chiedere (vedi Permessi dell'agente). Gli `allowedTools` salvati in `agent.json` da versioni precedenti non servono più e non si leggono.
 - **Disinstallazione o sostituzione**: se cambiano comando, argomenti o URL di un server si cancellano segreti e «sempre» salvati; la disinstallazione toglie anche configurazione, segreti, token e cartella dati.
 - **Prova e accesso dalla pagina Plugin**: `mcp_action(check|login|logout|reconnect)` e `mcp_cancel` inviano a pi `/aion-mcp <azione> <id> <server>`, che riusa il gestore di `/mcp` di pi e riporta stato e strumenti sul canale. Con una risposta in corso restituiscono `mcp_busy`.
 - **Limiti**: pi ricarica le estensioni a ogni cambio di chat; `credentials` e `loadConfig` non sono documentati da pi, quindi a ogni aggiornamento di pi si rilanciano i test `mcp_*` in `pi.rs` (pi vero, server MCP finto in `src-tauri/tests/fake-mcp.mjs`).

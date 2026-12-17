@@ -4,20 +4,23 @@
  * Role: the only place of the `shell` adapters that calls `invoke` (same role as `pi/shell.ts` for
  * the pi lifecycle), so command names and payload shapes are spelled once. Commands live in
  * `src-tauri/src/store/commands.rs` (conversations/folders), `src-tauri/src/profiles.rs` (agents),
- * `src-tauri/src/agent_writer.rs` (improving an agent's instructions) and `src-tauri/src/files.rs` (files).
+ * `src-tauri/src/agent_writer.rs` (improving an agent's instructions), `src-tauri/src/permissions/commands.rs`
+ * (what the agent may do in a chat) and `src-tauri/src/files.rs` (files).
  * Argument names are camelCase here; Tauri maps them to the snake_case Rust parameters.
  *
  * Errors: the shell rejects with `{ code, message }` (`StoreError`). Folder codes become a
- * {@link FolderError}, profile codes a {@link ProfileError} and writer codes an {@link AgentWriterError}, so
- * the UI can show a translated message; any other failure is rethrown
+ * {@link FolderError}, profile codes a {@link ProfileError}, writer codes an {@link AgentWriterError} and permission
+ * codes a {@link PermissionError}, so the UI can show a translated message; any other failure is rethrown
  * as a {@link ShellCommandError} carrying the code and the shell message.
  */
 import { invoke, type Channel } from '@tauri-apps/api/core'
 import type { McpActionResult, PluginConfigValue, AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, PluginInfo, SkillContent, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
+import type { ChatPermissions, PathAccess, PermissionMode } from '@/domain/permissions'
 import type { TurnSegment } from '@/domain/sse/types'
 import { AgentWriterError, type AgentWriterErrorCode, type AgentWriterInput } from '@/data/agent-writer'
 import type { ForkResult } from '@/data/conversations'
 import { FolderError, type FolderErrorCode } from '@/data/folders'
+import { PermissionError, type PermissionErrorCode } from '@/data/permissions'
 import { PluginError, type PluginErrorCode } from '@/data/plugins'
 import { ProfileError, type ProfileErrorCode } from '@/data/profiles'
 
@@ -57,6 +60,9 @@ const PLUGIN_CODES: readonly string[] = [
   'mcp_failed',
 ]
 
+/** Codes the shell uses for permission failures (mirror of {@link PermissionErrorCode}). */
+const PERMISSION_CODES: readonly string[] = ['protected_path', 'permissions_unavailable']
+
 /** Shape of a command failure as serialized by the shell. */
 interface ShellError {
   code?: string
@@ -80,6 +86,7 @@ function mapError(err: unknown): Error {
   if (e.code && PROFILE_CODES.includes(e.code)) return new ProfileError(e.code as ProfileErrorCode)
   if (e.code && WRITER_CODES.includes(e.code)) return new AgentWriterError(e.code as AgentWriterErrorCode, e.message)
   if (e.code && PLUGIN_CODES.includes(e.code)) return new PluginError(e.code as PluginErrorCode, e.message)
+  if (e.code && PERMISSION_CODES.includes(e.code)) return new PermissionError(e.code as PermissionErrorCode)
   if (err instanceof Error) return err
   return new ShellCommandError(e.code ?? 'unknown', e.message ?? (typeof err === 'string' ? err : 'shell command failed'))
 }
@@ -131,6 +138,16 @@ export type WriterEvent = { type: 'delta'; text: string } | { type: 'reset' }
 export const agentImproveInstructions = (requestId: string, input: AgentWriterInput, onEvent: Channel<WriterEvent>) =>
   call<string>('agent_improve_instructions', { requestId, input, onEvent })
 export const agentImproveCancel = (requestId: string) => call<void>('agent_improve_cancel', { requestId })
+
+// --- permissions of a chat -----------------------------------------------------------------------
+
+export const permissionsGet = (conversationId: string) => call<ChatPermissions>('permissions_get', { conversationId })
+export const permissionsSetMode = (conversationId: string, mode: PermissionMode) =>
+  call<ChatPermissions>('permissions_set_mode', { conversationId, mode })
+export const permissionsAddPath = (conversationId: string, directory: boolean, access: PathAccess) =>
+  call<ChatPermissions | null>('permissions_add_path', { conversationId, directory, access })
+export const permissionsRevoke = (conversationId: string, grantId: string) =>
+  call<ChatPermissions>('permissions_revoke', { conversationId, grantId })
 
 // --- plugins and skills ---------------------------------------------------------------------------
 

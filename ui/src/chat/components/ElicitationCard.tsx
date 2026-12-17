@@ -1,6 +1,8 @@
 /**
  * Ported from AION_Agents chat-ui (`components/chat/ElicitationCard.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
+ * Desktop addition: questions of the app's own permissions (`seg.permission`) have their own title and body
+ * (`PermissionDetails`); buttons, states and the final notice are the same.
  */
 /**
  * Approval request of a remote MCP server (form elicitation), e.g. Gmail asking
@@ -25,6 +27,8 @@ import { Clock, Loader2, ShieldCheck, ShieldQuestion, ShieldX } from "lucide-rea
 import { cn } from "@/lib/cn";
 import { useT } from "@/i18n/use-t";
 import { useData } from "@/data/data-context";
+import { PermissionDetails } from "@/chat/components/PermissionDetails";
+import { permissionSubject, permissionTitleKey } from "@/chat/lib/permission-text";
 import type { ElicitationSegment } from "@/domain/sse/types";
 
 /** Server values that mean "don't allow" (Google: DENY_ONCE). */
@@ -84,7 +88,12 @@ export function ElicitationCard({ seg, conversationId }: Props) {
   const [sentChoice, setSentChoice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const permission = seg.permission;
   const name = serverName(seg.server);
+  const heading = permission
+    ? // The exact name, not the prettified one: it is what gets approved.
+      t(permissionTitleKey(permission))
+    : t("chat.elicitation.heading", { server: name });
   const outcome = outcomeOf(seg, sentChoice);
 
   async function choose(value: string) {
@@ -129,8 +138,14 @@ export function ElicitationCard({ seg, conversationId }: Props) {
         <span className="font-medium text-foreground">{t(`chat.elicitation.${outcome}`)}</span>
         <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
           <span aria-hidden className="text-muted-foreground/50">·</span>
-          <span>{name}</span>
-          {seg.toolName ? (
+          {permission ? (
+            <code className="max-w-[24rem] truncate font-mono text-[0.92em]" title={permissionSubject(permission)}>
+              {permissionSubject(permission)}
+            </code>
+          ) : (
+            <span>{name}</span>
+          )}
+          {seg.toolName && !permission ? (
             <>
               <span aria-hidden className="text-muted-foreground/50">·</span>
               <code className="truncate font-mono text-[0.92em]">{seg.toolName}</code>
@@ -154,7 +169,7 @@ export function ElicitationCard({ seg, conversationId }: Props) {
     <div
       className="max-w-2xl rounded-xl border border-amber-500/35 bg-amber-500/[0.04] text-[0.857em] shadow-[0_1px_2px_hsl(var(--foreground)/0.04),0_4px_14px_-6px_hsl(38_92%_50%/0.18)]"
       role="group"
-      aria-label={t("chat.elicitation.heading", { server: name })}
+      aria-label={heading}
     >
       <div className="flex items-center gap-3 px-3 pt-2.5">
         <span
@@ -165,14 +180,19 @@ export function ElicitationCard({ seg, conversationId }: Props) {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block font-semibold leading-snug text-foreground">
-            {t("chat.elicitation.heading", { server: name })}
+            {heading}
           </span>
-          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 leading-snug text-muted-foreground">
-            <span className="shrink-0">{t("chat.elicitation.wants")}</span>
-            <code className="truncate font-mono text-[0.92em] text-foreground/80">{seg.toolName}</code>
-          </span>
+          {/* For files and commands the body says it all: the name of pi's own tool would only be jargon. */}
+          {permission?.kind === "path" || permission?.kind === "command" ? null : (
+            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 leading-snug text-muted-foreground">
+              <span className="shrink-0">{t(permission ? "desktop.permissions.card.toolLabel" : "chat.elicitation.wants")}</span>
+              <code className="truncate font-mono text-[0.92em] text-foreground/80">{seg.toolName}</code>
+            </span>
+          )}
         </span>
       </div>
+
+      {permission ? <PermissionDetails request={permission} /> : null}
 
       {seg.message ? (
         <div className="prose-chat mx-3 mt-2.5 max-h-56 overflow-y-auto rounded-lg bg-background/70 px-3 py-2 ring-1 ring-border/50">
@@ -188,14 +208,14 @@ export function ElicitationCard({ seg, conversationId }: Props) {
             disabled={Boolean(sending) || !conversationId}
             onClick={() => void choose(opt.value)}
             className={cn(
-              "focus-ring inline-flex h-8 items-center gap-1.5 rounded-lg px-3 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+              "focus-ring inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg px-3 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
               i === 0
                 ? "bg-primary text-primary-foreground hover:bg-primary/90"
                 : "border border-border bg-background text-foreground hover:bg-muted",
             )}
           >
             {sending === opt.value ? <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden /> : null}
-            {opt.label}
+            <span className="truncate">{opt.label}</span>
           </button>
         ))}
         {denyOptions.map((opt) => (
@@ -207,7 +227,7 @@ export function ElicitationCard({ seg, conversationId }: Props) {
             className="focus-ring ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg px-3 font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-60"
           >
             {sending === opt.value ? <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden /> : null}
-            {opt.label}
+            <span className="truncate">{opt.label}</span>
           </button>
         ))}
       </div>
@@ -218,7 +238,7 @@ export function ElicitationCard({ seg, conversationId }: Props) {
             {error}
           </span>
         ) : (
-          t("chat.elicitation.batch_hint")
+          t(permission ? "desktop.permissions.card.hint" : "chat.elicitation.batch_hint")
         )}
       </p>
     </div>

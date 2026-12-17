@@ -29,7 +29,8 @@ use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State};
 
 use crate::layout;
-use crate::store::{DEFAULT_PROFILE, IndexState, Result, StoreError, conversations};
+use crate::pi::PiState;
+use crate::store::{DEFAULT_PROFILE, IndexState, Result, StoreError, conversations, sessions};
 
 /// File with the agent's card. Its presence is what makes a folder an agent.
 const META_FILE: &str = "agent.json";
@@ -579,29 +580,11 @@ pub fn revoke_allowed_tools(data: &Path, plugin_id: &str) -> Result<()> {
   })
 }
 
-/// Adds `tool` (`<server>/<tool>`) to the "always allow" list of agent `slug` for plugin `plugin_id`.
-///
-/// Called when the user answers "always for this agent" on a tool confirmation. The plugin must
-/// already be in the agent's choices (it was used to get here); otherwise nothing is stored and
-/// `false` is returned. An unknown agent is also `false`.
-pub fn allow_tool(data: &Path, slug: &str, plugin_id: &str, tool: &str) -> Result<bool> {
-  let Ok(dir) = layout::agent_dir(data, slug) else { return Ok(false) };
-  if !dir.join(META_FILE).is_file() {
-    return Ok(false);
-  }
-  let mut meta = read_meta(data, slug)?;
-  let Some(choice) = meta.plugins.as_mut().and_then(|p| p.get_mut(plugin_id)) else {
-    return Ok(false);
-  };
-  if !choice.allowed_tools.iter().any(|t| t == tool) {
-    choice.allowed_tools.push(tool.to_string());
-    write_atomic(&dir.join(META_FILE), &serde_json::to_string_pretty(&meta)?)?;
-  }
-  Ok(true)
-}
-
 /// The plugin choices of agent `slug`, resolved like [`activate_with`] does (an unknown agent or an
 /// agent that never chose gets the built-in default).
+///
+/// Only the tests read it now: permissions no longer look at the agent's saved choices.
+#[cfg(test)]
 pub fn plugin_choices(data: &Path, slug: &str) -> PluginSelection {
   read_meta(data, slug).ok().and_then(|m| m.plugins).unwrap_or_else(default_plugins)
 }
@@ -656,6 +639,9 @@ pub async fn profile_delete(app: AppHandle, slug: String) -> Result<()> {
 /// Makes the agent of a chat the active one for pi. Called by the chat adapter before EVERY prompt
 /// (`ui/src/data/adapters/pi/session-sync.ts`): pi is one process shared by all chats, and only one
 /// turn runs at a time, so a single "active" file is enough.
+///
+/// It also makes the chat the one whose permissions apply, and fails with `permissions_unavailable`
+/// when pi runs without the extension that asks for them: no prompt may be sent then.
 #[tauri::command]
 pub async fn profile_activate(
   app: AppHandle,
@@ -665,7 +651,19 @@ pub async fn profile_activate(
   let chat = state.with(|c| conversations::get(c, &conversation_id))?;
   // A chat not stored yet has no agent of its own: it starts with the built-in one.
   let slug = chat.as_ref().and_then(|c| c["profile_slug"].as_str()).unwrap_or(DEFAULT_PROFILE);
-  activate(&data_dir(&app)?, slug)
+  activate(&data_dir(&app)?, slug)?;
+
+  // With no pi process there is nothing to guard: sending the prompt reports that by itself.
+  let Some(gate) = app.state::<PiState>().running_gate() else { return Ok(()) };
+  let row = state.with(|c| sessions::get_row(c, &conversation_id))?;
+  let session_dir = row.map_or_else(|| conversation_id.clone(), |r| r.session_dir);
+  // Off the async runtime: right after a start it waits for pi to load its extensions.
+  tauri::async_runtime::spawn_blocking(move || {
+    gate.activate(&conversation_id, &session_dir)?;
+    gate.wait_ready()
+  })
+  .await
+  .map_err(|e| StoreError::new("internal", e.to_string()))?
 }
 
 #[cfg(test)]
@@ -1076,24 +1074,23 @@ mod tests {
     assert!(serde_json::to_string(&c).unwrap().contains("\"allowedTools\":[\"web/search\"]"));
   }
 
-  /// Scenario: "always allow" is stored per agent and plugin, once, only for plugins the agent
-  /// uses, and a plugin update can revoke it everywhere without touching other choices.
+  /// Scenario: tools allowed for ever by an earlier version stay valid, and a plugin update revokes
+  /// them for every agent without touching other choices.
   #[test]
-  fn allowed_tools_are_stored_per_agent_and_can_be_revoked() {
+  fn allowed_tools_can_be_revoked_everywhere() {
     let d = Data::new();
     let sel = PluginSelection::from([
-      ("acme".to_string(), choice(true, &["x"])),
-      ("other".to_string(), PluginChoice::new(true)),
+      (
+        "acme".to_string(),
+        PluginChoice { allowed_tools: vec!["web/search".into()], ..choice(true, &["x"]) },
+      ),
+      (
+        "other".to_string(),
+        PluginChoice { allowed_tools: vec!["s/t".into()], ..PluginChoice::new(true) },
+      ),
     ]);
     let a = create(&d.0, ProfileInput { plugins: Some(sel.clone()), ..input("A", "") }, "t").unwrap();
     let b = create(&d.0, ProfileInput { plugins: Some(sel), ..input("B", "") }, "t").unwrap();
-    assert!(allow_tool(&d.0, &a.slug, "acme", "web/search").unwrap());
-    assert!(allow_tool(&d.0, &a.slug, "acme", "web/search").unwrap());
-    assert!(allow_tool(&d.0, &a.slug, "other", "s/t").unwrap());
-    assert!(allow_tool(&d.0, &b.slug, "acme", "web/fetch").unwrap());
-    // A plugin the agent does not use, or an unknown agent, stores nothing.
-    assert!(!allow_tool(&d.0, &a.slug, "ghost", "s/t").unwrap());
-    assert!(!allow_tool(&d.0, "gone-1", "acme", "s/t").unwrap());
     assert_eq!(plugin_choices(&d.0, &a.slug)["acme"].allowed_tools, ["web/search"]);
 
     revoke_allowed_tools(&d.0, "acme").unwrap();

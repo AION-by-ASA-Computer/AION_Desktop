@@ -2,7 +2,8 @@
 //!
 //! Owns the window, the pi process (`pi --mode rpc`, see [`pi`]) and the provider keys in the OS
 //! keychain (see [`secrets`]), the user's agents (see [`profiles`], and [`agent_writer`] for the AI that
-//! improves their instructions) and local models (see [`models`]); as the project grows also the chat index, automations, login and Python environment.
+//! improves their instructions), what the agent may do in each chat (see [`permissions`]) and local
+//! models (see [`models`]); as the project grows also the chat index, automations, login and Python environment.
 //! See `docs/architettura.md`, section "Shell Tauri".
 
 mod agent_writer;
@@ -12,6 +13,7 @@ mod files;
 mod layout;
 mod mcp_bridge;
 mod models;
+mod permissions;
 mod pi;
 mod plugins;
 mod plugins_builtin;
@@ -136,6 +138,10 @@ pub fn run() {
       profiles::profile_update,
       profiles::profile_delete,
       profiles::profile_activate,
+      permissions::commands::permissions_get,
+      permissions::commands::permissions_set_mode,
+      permissions::commands::permissions_add_path,
+      permissions::commands::permissions_revoke,
       agent_writer::agent_improve_instructions,
       agent_writer::agent_improve_cancel,
       plugins::plugin_list,

@@ -8,9 +8,10 @@
  * small and the right dock narrows the pane, which clips what overflows it).
  * Used by: `Composer`.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Search, Settings, Star, User } from 'lucide-react'
 
+import { placeMenu, type MenuPlacement } from '@/chat/lib/place-menu'
 import type { AgentProfile } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
@@ -19,9 +20,6 @@ import { Link } from '@/router'
 /** Full size of the menu in px (header, search, list, footer), before it is limited to the free space. */
 const MENU_WIDTH = 512
 const MENU_HEIGHT = 448
-/** Space in px kept between the menu and the edges of the chat pane. */
-const MENU_MARGIN = 12
-
 type Props = {
   agents: AgentProfile[]
   /** The agent in use in this chat. */
@@ -32,30 +30,11 @@ type Props = {
   onSetDefault: (slug: string) => void
 }
 
-/**
- * Where the menu opens and how big it can be, measured when it opens: above the trigger, or below it when
- * there is more room there (empty chat, where the composer sits in the middle of the pane).
- */
-function placeMenu(trigger: HTMLElement): { below: boolean; style: CSSProperties } {
-  const rect = trigger.getBoundingClientRect()
-  const pane = (trigger.closest('#chat-pane') ?? document.documentElement).getBoundingClientRect()
-  const above = rect.top - pane.top
-  const under = pane.bottom - rect.bottom
-  const below = above < MENU_HEIGHT && under > above
-  return {
-    below,
-    style: {
-      width: Math.min(MENU_WIDTH, pane.right - rect.left - MENU_MARGIN),
-      maxHeight: Math.min(MENU_HEIGHT, (below ? under : above) - MENU_MARGIN * 2),
-    },
-  }
-}
-
 /** The agent pill and its menu. */
 export function ProfileSelectorDropdown({ agents, value, defaultSlug, onChange, onSetDefault }: Props) {
   const t = useT()
   /** Placement of the open menu; null when closed. */
-  const [menu, setMenu] = useState<ReturnType<typeof placeMenu> | null>(null)
+  const [menu, setMenu] = useState<MenuPlacement | null>(null)
   const [search, setSearch] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
   const open = menu !== null
@@ -94,7 +73,7 @@ export function ProfileSelectorDropdown({ agents, value, defaultSlug, onChange, 
     <div ref={rootRef} className="relative shrink-0">
       <button
         type="button"
-        onClick={() => (open ? close() : rootRef.current && setMenu(placeMenu(rootRef.current)))}
+        onClick={() => (open ? close() : rootRef.current && setMenu(placeMenu(rootRef.current, MENU_WIDTH, MENU_HEIGHT)))}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`${t('chat.profile.label')}: ${name}`}
@@ -117,7 +96,7 @@ export function ProfileSelectorDropdown({ agents, value, defaultSlug, onChange, 
           aria-label={t('chat.profile.select')}
           style={menu.style}
           className={cn(
-            'absolute left-0 z-50 flex flex-col rounded-2xl border border-border bg-popover p-2.5 text-popover-foreground shadow-2xl ring-1 ring-border/50 animate-in fade-in-0 zoom-in-95 duration-200',
+            'absolute z-50 flex flex-col rounded-2xl border border-border bg-popover p-2.5 text-popover-foreground shadow-2xl ring-1 ring-border/50 animate-in fade-in-0 zoom-in-95 duration-200',
             menu.below ? 'top-full mt-2 slide-in-from-top-2' : 'bottom-full mb-2 slide-in-from-bottom-2',
           )}
         >
