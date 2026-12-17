@@ -8,7 +8,7 @@ Architettura completa: [docs/architettura.md](docs/architettura.md).
 ## Struttura
 
 ```
-vendor/aion-agent/   AION_Agents come submodule, fissato al commit c860fcd di main (solo lettura)
+vendor/aion-agent/   AION_Agents come submodule, fissato al commit 9edec8a di main, tag v2.0.0 (solo lettura)
 ui/                  app React + Vite (shims, backend, screens)
 pi/                  version.json, mcp.json, estensioni e skill di AION
 python/              server MCP aion_extract e ambiente di fine-tuning

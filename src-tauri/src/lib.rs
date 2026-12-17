@@ -1,10 +1,13 @@
 //! AION Desktop shell (Tauri 2).
 //!
 //! Owns the window, the pi process (`pi --mode rpc`, see [`pi`]) and the provider keys in the OS
-//! keychain (see [`secrets`]) and local models (see [`models`]); as the project grows also the
-//! chat index, automations, login and Python environment.
+//! keychain (see [`secrets`]), the user's agents (see [`profiles`], and [`agent_writer`] for the AI that
+//! improves their instructions), what the agent may do in each chat (see [`permissions`]) and local
+//! models (see [`models`]); as the project grows also the chat index, automations, login and Python environment.
 //! See `docs/architettura.md`, section "Shell Tauri".
 
+mod agent_writer;
+mod exec_path;
 mod extract;
 // Agent browser (docs/piano-browser-integrato.md). First slice of phase 1: launcher, CDP client,
 // snapshot and click. Only a temporary test command uses it (pi is not wired yet), hence the
@@ -13,8 +16,13 @@ mod extract;
 mod browser;
 mod files;
 mod layout;
+mod mcp_bridge;
 mod models;
+mod permissions;
 mod pi;
+mod plugins;
+mod plugins_builtin;
+mod profiles;
 mod secrets;
 mod session;
 mod store;
@@ -55,6 +63,8 @@ pub fn run() {
       // Start pi at launch so the UI can talk to it right away (phase 0: one process for
       // the whole app). A start failure is kept in the state and reported by `pi_send`.
       app.manage(pi::PiState::start(app.handle()));
+      // Slot of the short-lived pi that improves an agent's instructions; nothing starts until asked.
+      app.manage(agent_writer::WriterState::default());
 
       // Open the conversation index (`index.db`) in the app data folder; like pi, an open failure
       // is kept in the state and reported by every store command instead of aborting the app.
@@ -66,6 +76,10 @@ pub fn run() {
       if app.state::<store::IndexState>().legacy_layout_reset() {
         files::remove_legacy_layout(&data_dir);
       }
+
+      // Imports the user never confirmed last time (app closed on the preview) are dropped, and the
+      // bundled `aion` plugin is refreshed to this version of the app.
+      plugins::prepare_at_startup(&data_dir);
 
       // Drop chat folders whose chat was never created (uploads in an unsent chat) after 24 h.
       files::cleanup_at_startup(&data_dir, &app.state::<store::IndexState>());
@@ -137,6 +151,34 @@ pub fn run() {
       session::conv_session,
       session::conv_set_session,
       session::msg_set_pi_entry,
+      profiles::profile_list,
+      profiles::profile_get,
+      profiles::profile_create,
+      profiles::profile_update,
+      profiles::profile_delete,
+      profiles::profile_activate,
+      permissions::commands::permissions_get,
+      permissions::commands::permissions_set_mode,
+      permissions::commands::permissions_attach_folder,
+      permissions::commands::permissions_detach_folder,
+      agent_writer::agent_improve_instructions,
+      agent_writer::agent_improve_cancel,
+      plugins::plugin_list,
+      plugins::plugin_get,
+      plugins::plugin_import_inspect,
+      plugins::plugin_import_mcp,
+      plugins::plugin_import_install,
+      plugins::plugin_import_discard,
+      plugins::plugin_uninstall,
+      plugins::plugin_config_get,
+      plugins::plugin_config_set,
+      mcp_bridge::mcp_action,
+      mcp_bridge::mcp_cancel,
+      plugins::skill_get,
+      plugins::plugin_skill_get,
+      plugins::skill_create,
+      plugins::skill_update,
+      plugins::skill_delete,
       files::files_upload,
       files::files_list,
       files::files_read,
@@ -165,6 +207,10 @@ pub fn run() {
         // Close the agent browser cleanly so cookies and logins are flushed to its profile.
         if let Some(browser) = app.try_state::<browser::commands::BrowserState>() {
           browser.shutdown();
+        }
+        // Same for a text being improved in the agent editor.
+        if let Some(writer) = app.try_state::<agent_writer::WriterState>() {
+          writer.shutdown();
         }
         // Same for the local inference engine.
         if let Some(models) = app.try_state::<models::ModelsState>() {

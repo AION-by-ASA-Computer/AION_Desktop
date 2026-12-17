@@ -84,6 +84,9 @@ function fakeStore(
       const m = rows[id]!.userMessages?.find((x) => x.id === messageId)
       if (m) m.piEntryId = entryId
     },
+    async activateProfile(id) {
+      calls.push(`activate:${id}`)
+    },
   }
   return { store, calls, rows }
 }
@@ -102,6 +105,27 @@ describe('ensureSession', () => {
     pi.prompt('hello')
     await turn.recordEntry()
     expect(calls).toContain('entry:a:u1:e1-hello')
+  })
+
+  /** Scenario: the agent of the chat is activated on every turn, also when pi stays on the same session (the agent may have been edited). */
+  it('activates the agent of the chat before every prompt', async () => {
+    const pi = fakePi({ '/sessions/a.jsonl': [], '/sessions/b.jsonl': [] })
+    const { store, calls } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl' }, b: { sessionPath: '/sessions/b.jsonl' } })
+    const sync = createSessionSync({ client: pi.client, store })
+    await sync.ensureSession('a', 'u1')
+    await sync.ensureSession('a', 'u2')
+    await sync.ensureSession('b', 'u3')
+    expect(calls.filter((c) => c.startsWith('activate'))).toEqual(['activate:a', 'activate:a', 'activate:b'])
+  })
+
+  /** Scenario: the instructions cannot be prepared: the turn fails instead of answering as another agent. */
+  it('fails the turn when the agent cannot be activated', async () => {
+    const pi = fakePi({ '/sessions/a.jsonl': [] })
+    const { store } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl' } })
+    store.activateProfile = async () => {
+      throw new Error('disk error')
+    }
+    await expect(createSessionSync({ client: pi.client, store }).ensureSession('a', 'u1')).rejects.toThrow('disk error')
   })
 
   /** Scenario: after an app restart pi has no session open; reopening the chat switches to its file and keeps the context (no fork). */

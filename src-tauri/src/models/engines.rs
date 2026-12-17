@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::exec_path::{find_executable, search_dirs};
+
 /// Architectures the pinned llama.cpp build can load, generated from its source.
 const LLAMA_ARCHS: &str = include_str!("llama_archs.json");
 
@@ -180,35 +182,6 @@ pub fn route(sig: &RepoSignals) -> Route {
 }
 
 // --- detection of engines AION does not install -------------------------------------------------------
-
-/// Directories searched for engine executables besides `PATH`: a GUI app on macOS does not inherit
-/// the shell's `PATH`, so Homebrew and the per-user bin folders must be listed explicitly.
-fn search_dirs() -> Vec<PathBuf> {
-  let mut dirs: Vec<PathBuf> =
-    ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from).to_vec();
-  if let Some(home) =
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
-  {
-    dirs.push(home.join(".local").join("bin"));
-    dirs.push(home.join(".omlx").join("bin"));
-  }
-  if let Some(path) = std::env::var_os("PATH") {
-    dirs.extend(std::env::split_paths(&path));
-  }
-  dirs
-}
-
-/// First existing executable called `name` (or `name.exe`) in `dirs`, preceded by `env_override`
-/// when that variable points to a file (lets tests and power users pin an exact binary).
-fn find_executable(env_override: &str, name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
-  if let Some(p) = std::env::var_os(env_override).map(PathBuf::from)
-    && p.is_file()
-  {
-    return Some(p);
-  }
-  let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_owned() };
-  dirs.iter().map(|d| d.join(&file)).find(|p| p.is_file())
-}
 
 /// The `strata` command line (installed by Strata's own installer, usually `~/.local/bin/strata`).
 pub fn find_strata() -> Option<PathBuf> {

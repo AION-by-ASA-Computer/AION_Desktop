@@ -22,6 +22,7 @@ import type { ModelsPort } from '@/data/models'
 import { t as defaultTranslate } from '@/i18n/i18n-store'
 import { createChannel } from './channel'
 import type { PiRecord } from './client'
+import { PermissionError } from '@/data/permissions'
 import { buildUiResponse, createTranslator, parseChoice, type Translator } from './translate'
 import type { SessionSync, SessionTurn } from './session-sync'
 import type { PiTransport } from './transport'
@@ -331,9 +332,11 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
           }
         } catch (err) {
           // Rejected before the run started (no model, pi gone): show it as a provider-style error.
+          // Without the permission check the shell lets no prompt through: say it in words.
+          const reason = err instanceof PermissionError ? translate(`desktop.permissions.errors.${err.code}`) : String(err instanceof Error ? err.message : err)
           emit({
             type: 'llm_error',
-            message: translate('desktop.chat.sendFailed', { error: String(err instanceof Error ? err.message : err) }),
+            message: translate('desktop.chat.sendFailed', { error: reason }),
           })
           emit({ type: 'final' })
           void finish()

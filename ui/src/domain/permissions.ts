@@ -1,0 +1,57 @@
+/**
+ * What the agent may do in a chat, and the questions it raises: plain types shared by the permission menu,
+ * the approval cards and the adapters.
+ *
+ * Role: mirror of `src-tauri/src/permissions/mod.rs`, which takes every decision. Nothing here (or anywhere
+ * in the UI) decides whether a tool may run.
+ */
+
+/** How much the agent may do without asking. Chosen per chat; a new chat starts from `ask`. */
+export type PermissionMode = 'ask' | 'auto' | 'full'
+
+export const PERMISSION_MODES: readonly PermissionMode[] = ['ask', 'auto', 'full']
+
+export type PathAccess = 'read' | 'write'
+
+/**
+ * Something enabled in one chat. `id` is what takes it back, and only for `folder`: the others come from
+ * answers on cards and are not listed anywhere.
+ */
+export type PermissionGrant = { id: string } & (
+  /** A folder the user attached to the chat ("pointed at", not copied): shown as a chip in the composer. */
+  | { kind: 'folder'; path: string }
+  | { kind: 'path'; path: string; directory: boolean; access: PathAccess }
+  | { kind: 'command'; command: string }
+)
+
+/** Mode and grants of one chat, as the permission menu and the folder chips show them. */
+export interface ChatPermissions {
+  mode: PermissionMode
+  grants: PermissionGrant[]
+}
+
+/** Answers a question can offer. The strings travel to the shell as they are. */
+export const PERMISSION_CHOICES = ['once', 'chat_file', 'chat_folder', 'chat_command', 'deny'] as const
+export type PermissionChoice = (typeof PERMISSION_CHOICES)[number]
+
+/** Why a question deserves attention. */
+export const PERMISSION_WARNINGS = ['network', 'app_data', 'secrets', 'env_file', 'git_internals', 'unverifiable'] as const
+export type PermissionWarning = (typeof PERMISSION_WARNINGS)[number]
+
+/** A question about one tool call, as the shell describes it (`Details` in Rust). */
+export interface PermissionRequest {
+  /** `tool` is one this version of the app does not know, such as an MCP tool of a server the agent does not have. */
+  kind: 'path' | 'command' | 'tool'
+  tool: string
+  access?: PathAccess
+  /** The real file, after following links. */
+  path?: string
+  /** The folder `chat_folder` would enable. */
+  folder?: string
+  /** The whole command, never shortened. */
+  command?: string
+  /** Arguments of an unknown tool. */
+  input?: unknown
+  warnings: PermissionWarning[]
+  options: PermissionChoice[]
+}

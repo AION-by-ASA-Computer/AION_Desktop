@@ -1,7 +1,8 @@
 /**
  * Ported from AION_Agents chat-ui (`lib/sse/reducer.ts`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
- * Copied as is apart from this header.
+ * Copied as is apart from this header and the `permission` field of the approval cards (desktop only).
  */
+import type { PermissionRequest } from "@/domain/permissions";
 import type {
   ChartPayload,
   ChatChunk,
@@ -229,6 +230,8 @@ function applyElicitationEvent(
       options,
       status: "pending",
       expiresAt: typeof ev.expires_at === "number" ? ev.expires_at : undefined,
+      // Built by the desktop translator (`data/adapters/pi/translate.ts`), already checked there.
+      ...(ev.permission ? { permission: ev.permission as PermissionRequest } : {}),
     };
     if (idx >= 0) {
       const copy = [...segments];

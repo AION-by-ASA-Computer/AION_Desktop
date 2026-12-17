@@ -8,6 +8,9 @@
  * gets chunks, side-effect replies and a "turn settled" flag back, which keeps it unit-testable
  * with recorded fixtures. Used by `chat.ts` (the `chat` port on pi).
  */
+import { t } from '@/i18n/i18n-store'
+import { visibleText } from '@/chat/lib/visible-text'
+import { PERMISSION_CHOICES, type PermissionRequest } from '@/domain/permissions'
 import type { ChatChunk } from '@/domain/sse/types'
 import type { PiCommand, PiRecord } from './client'
 
@@ -44,6 +47,36 @@ const CHOICE_SEPARATOR = ':'
 
 /** Option labels that mean "refuse"; chat-ui decides granted/denied from a `DENY` value prefix. */
 const DENY_LABEL = /^(deny|block|no|reject|refuse|cancel|don't|do not|nega|blocca|rifiuta)/i
+
+/**
+ * Title prefix of the question the `aion-permissions` extension asks before a tool runs; the rest of the
+ * title is the JSON description built by the shell (`Details` in `src-tauri/src/permissions/mod.rs`).
+ */
+const PERMISSION_TITLE = 'aion-permission:'
+
+/**
+ * Reads the description of a permission question.
+ *
+ * @param options the answers pi accepts: they must be the ones described, or a button would lie
+ * @returns null when it cannot be trusted; the caller then refuses the request instead of showing half of it
+ */
+function parsePermission(title: string, options: string[]): PermissionRequest | null {
+  try {
+    const r = JSON.parse(title.slice(PERMISSION_TITLE.length)) as PermissionRequest
+    const known = options.length > 0 && options.every((o, i) => o === r.options[i] && (PERMISSION_CHOICES as readonly string[]).includes(o))
+    if (!known || options.length !== r.options.length || !Array.isArray(r.warnings)) return null
+    // What is being approved must be there to be read.
+    if (r.kind === 'command') return typeof r.command === 'string' ? r : null
+    if (r.kind === 'path') return typeof r.path === 'string' ? r : null
+    // `tool` is the only remaining kind (MCP tools of an unknown server arrive as `tool` too).
+    return r.kind === 'tool' && typeof r.tool === 'string' ? r : null
+  } catch {
+    return null
+  }
+}
+
+/** Last part of a path of any system, for the label of the "this folder" button. */
+const folderName = (path = '') => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 
 /** Content block of a pi message (only the parts we read). */
 type Block = { type?: string; text?: string; thinking?: string }
@@ -299,6 +332,33 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
   const method = String(record.method ?? '')
   const title = typeof record.title === 'string' ? record.title : undefined
 
+  const rawOptions = Array.isArray(record.options) ? (record.options as unknown[]).map(String) : []
+
+  if (method === 'select' && title?.startsWith(PERMISSION_TITLE)) {
+    const permission = parsePermission(title, rawOptions)
+    if (!permission) {
+      // Cancelling means "no": the extension blocks the tool.
+      out.replies.push({ type: 'extension_ui_response', id, cancelled: true })
+      return
+    }
+    openCards.add(id)
+    out.chunks.push({
+      type: 'tool_event',
+      event: {
+        type: 'mcp_elicitation',
+        id,
+        server: PI_ELICITATION_SERVER,
+        tool_name: permission.tool,
+        permission,
+        options: permission.options.map((opt) => ({
+          value: encodeChoice('select', opt !== 'deny', opt),
+          label: t(`desktop.permissions.choices.${opt}`, { folder: visibleText(folderName(permission.folder)) }),
+        })),
+      },
+    })
+    return
+  }
+
   if (method === 'confirm' || method === 'select') {
     const options =
       method === 'confirm'
@@ -306,7 +366,7 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
             { value: encodeChoice('confirm', true), label: 'Allow' },
             { value: encodeChoice('confirm', false), label: 'Deny' },
           ]
-        : (Array.isArray(record.options) ? (record.options as unknown[]).map(String) : []).map((opt) => ({
+        : rawOptions.map((opt) => ({
             value: encodeChoice('select', !DENY_LABEL.test(opt), opt),
             label: opt,
           }))

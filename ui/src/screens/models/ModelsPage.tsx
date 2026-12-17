@@ -8,8 +8,7 @@
  * conversation sidebar stays visible. All data comes from `useModels`.
  */
 import { useState } from 'react'
-import { ArrowLeft, Cpu } from 'lucide-react'
-import { Link } from '@/router'
+import { Cpu } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { useT } from '@/i18n/use-t'
 import { ApiTab } from './ApiTab'
@@ -41,17 +40,12 @@ export default function ModelsPage() {
     // The shell does not scroll its content: the page owns its scroll area.
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-7xl px-4 py-6 text-foreground sm:px-6">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary"><Cpu className="h-5 w-5" aria-hidden /></span>
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight">{t('desktop.models.title')}</h1>
-              <p className="text-sm text-muted-foreground">{t('desktop.models.subtitle')}</p>
-            </div>
+        <header className="mb-6 flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary"><Cpu className="h-5 w-5" aria-hidden /></span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">{t('desktop.models.title')}</h1>
+            <p className="text-sm text-muted-foreground">{t('desktop.models.subtitle')}</p>
           </div>
-          <Link href="/" className="focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-            <ArrowLeft className="h-4 w-4" aria-hidden />{t('desktop.models.back')}
-          </Link>
         </header>
 
         {data.error ? <p role="alert" className="mb-4 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{t('desktop.models.error', { error: data.error })}</p> : null}

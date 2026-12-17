@@ -27,7 +27,7 @@ ui/src/
   data/                      PORTI tipizzati (interfacce): conversations, chat, models, profiles, files, sideThreads
   data/adapters/pi/          client.ts, translate.ts, shell.ts (spostati da backend/pi, già testati)
   data/adapters/store/       indice conversazioni (in memoria → Tauri/SQLite)
-  screens/                   Models, ProviderKeys, PiDebug (esistenti, ricollegati)
+  screens/                   Models, ProviderKeys (esistenti, ricollegati)
   i18n/ styles/ lib/         locales it/en, theme tokens + globals.css, cn/uuid/format…
 ```
 
@@ -112,7 +112,7 @@ Ordine di porting, ogni passo con la chat funzionante:
 ## File critici
 
 - Da leggere/copiare (sorgente, sola lettura): `vendor/aion-agent/chat-ui/components/chat/ChatWorkspace.tsx`, `components/layout/{ThreadSidebar,AppShell,ChatHeader,SidebarProfileMenu,MainShell}.tsx`, `components/dock/*`, `lib/sse/*`, `lib/shell/*`, `app/globals.css`, `styles/theme-tokens.css`.
-- Da riusare (nostri): `ui/src/backend/pi/{client,shell,translate}.ts` (+ test), logica di `ui/src/backend/local/chatStream.ts` e `store.ts`, `ui/src/router/history.ts`, `ui/src/screens/{Models,ProviderKeys,PiDebug}.tsx`, `ui/src/i18n/desktop.ts`, `src-tauri/src/{pi,secrets}.rs`.
+- Da riusare (nostri): `ui/src/backend/pi/{client,shell,translate}.ts` (+ test), logica di `ui/src/backend/local/chatStream.ts` e `store.ts`, `ui/src/router/history.ts`, `ui/src/screens/{Models,ProviderKeys}.tsx`, `ui/src/i18n/desktop.ts`, `src-tauri/src/{pi,secrets}.rs`.
 - Da modificare: `ui/vite.config.ts`, `ui/tsconfig.app.json`, `ui/package.json`, `ui/src/main.tsx`, `ui/src/App.tsx`.
 
 ## Rischi e punti da verificare

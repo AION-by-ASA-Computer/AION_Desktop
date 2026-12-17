@@ -322,7 +322,7 @@ fn guess_mime(name: &str) -> String {
 
 /// Removes folders under `sessions_root` that have no conversation and are older than `grace`.
 ///
-/// Why: uploads can land in a chat that is never sent. Reserved folders (`_pi`, `_debug`) and non-id
+/// Why: uploads can land in a chat that is never sent. The reserved folder `_pi` and non-id
 /// names are never touched.
 /// Returns the removed folder names. `has_conversation` answers from the index.
 fn cleanup_orphans(
@@ -378,7 +378,7 @@ pub fn cleanup_at_startup(data_dir: &Path, index: &IndexState) {
 ///
 /// - `<data>/files/`: the old uploads/agent files (a symlink there is unlinked, never followed);
 /// - flat `<data>/sessions/<id>.jsonl`: the old pi contexts. Only REGULAR `.jsonl` files directly
-///   in `sessions/` go: the chat folders, `_pi` and `_debug` and any symlink are never touched.
+///   in `sessions/` go: the chat folders, `_pi` and any symlink are never touched.
 ///
 /// Nothing outside `data_dir` is ever deleted. Failures are only logged (the files are harmless
 /// leftovers). Known small window: a crash between the migration and this cleanup leaves the old
@@ -649,26 +649,21 @@ mod tests {
     let _ = fs::remove_dir_all(&outside);
   }
 
-  /// Scenario: cleanup removes only old folders with no conversation, keeping the reserved `_debug` and `_pi`, recent
+  /// Scenario: cleanup removes only old folders with no conversation, keeping the reserved `_pi`, recent
   /// folders and folders that still have a conversation.
   #[test]
   fn cleanup_removes_only_old_orphans() {
     let r = root("cleanup");
-    for d in ["orphan_old", "orphan_new", "kept_old", "_debug", "_pi"] {
+    for d in ["orphan_old", "orphan_new", "kept_old", "_pi"] {
       fs::create_dir_all(r.join(d)).unwrap();
     }
     let two_days_ago = SystemTime::now() - Duration::from_secs(48 * 3600);
-    for d in ["orphan_old", "kept_old", "_debug", "_pi"] {
+    for d in ["orphan_old", "kept_old", "_pi"] {
       fs::File::open(r.join(d)).unwrap().set_modified(two_days_ago).unwrap();
     }
     let removed = cleanup_orphans(&r, ORPHAN_GRACE, |dir| dir == "kept_old");
     assert_eq!(removed, ["orphan_old"]);
-    assert!(
-      r.join("orphan_new").exists()
-        && r.join("kept_old").exists()
-        && r.join("_debug").exists()
-        && r.join("_pi").exists()
-    );
+    assert!(r.join("orphan_new").exists() && r.join("kept_old").exists() && r.join("_pi").exists());
     let _ = fs::remove_dir_all(&r);
   }
 
@@ -685,7 +680,7 @@ mod tests {
     assert!(read_file(&r, "chat1", "stray.txt").is_err());
     // Reserved folder names are not chats, so their contents are unreachable too.
     assert!(read_file(&r, "_pi", "workspace/a").is_err());
-    assert!(store_upload(&r, "_debug", "u1", "a", "", b"").is_err());
+    assert!(store_upload(&r, "_pi", "u1", "a", "", b"").is_err());
     let _ = fs::remove_dir_all(&r);
   }
 
@@ -714,14 +709,14 @@ mod tests {
   }
 
   /// Scenario: the legacy cleanup removes the old `files/` folder and flat `sessions/*.jsonl`, but
-  /// leaves chat folders, `_pi`, `_debug`, non-jsonl files and symlinks (and their targets) alone.
+  /// leaves chat folders, `_pi`, non-jsonl files and symlinks (and their targets) alone.
   #[test]
   fn remove_legacy_layout_only_touches_old_artifacts() {
     let data = root("legacy");
     fs::create_dir_all(data.join("files/old/uploads")).unwrap();
     fs::write(data.join("files/old/uploads/a.txt"), "x").unwrap();
     let sessions = data.join("sessions");
-    for d in ["chat1/.pi", "_pi", "_debug"] {
+    for d in ["chat1/.pi", "_pi"] {
       fs::create_dir_all(sessions.join(d)).unwrap();
     }
     fs::write(sessions.join("chat1/.pi/chat1.jsonl"), "keep").unwrap();

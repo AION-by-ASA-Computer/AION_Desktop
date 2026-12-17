@@ -135,6 +135,166 @@ export interface ProfileRow {
   reasoning_level?: string | null
 }
 
+/** Fields of an agent the user edits. */
+export interface AgentProfileInput {
+  name: string
+  description: string
+  /** The agent's prompt; empty means the model gets no extra instructions. */
+  instructions: string
+  /**
+   * Plugins and skills this agent uses. Omitted = "keep what is stored" on save, and the default
+   * (only the built-in `aion` plugin on) for an agent that never chose.
+   */
+  plugins?: AgentPluginSelection
+  /**
+   * Colour id from `AGENT_COLORS`. Omitted = "keep what is stored" on save; an agent that never chose has
+   * none and the UI shows a stable default. Presentation only: it never reaches the model.
+   */
+  color?: string
+  /** Symbol id from `AGENT_SYMBOLS`; same rules as `color`. */
+  symbol?: string
+}
+
+/** What one agent decided about one plugin. */
+export interface AgentPluginChoice {
+  enabled: boolean
+  /** Skills of the plugin switched off; a skill added by a later update is therefore on by default. */
+  disabledSkills: string[]
+  /** MCP servers of the plugin switched off; a server added by a later update is therefore on by default. */
+  disabledServers?: string[]
+  /** Tools the user allowed for good on this agent, as `<server>/<tool>`; the app stops asking about them. */
+  allowedTools?: string[]
+}
+
+/** Per-agent plugin selection, keyed by plugin id (mirror of `agent.json` `plugins` in the shell). */
+export type AgentPluginSelection = Record<string, AgentPluginChoice>
+
+/** Where a plugin came from. `builtin` ships with the app, `personal` holds the user's own skills. */
+export type PluginOrigin = 'builtin' | 'personal' | 'import'
+
+/** One skill of a plugin, as listed (the body is read apart with `plugins.getSkill`). */
+export interface SkillSummary {
+  name: string
+  /** Label for the tree: the first `# heading` of the instructions, or the name when there is none. */
+  title: string
+  description: string
+}
+
+/** One skill in full, read-only, for the reader of the plugins page (`plugins.readSkill`). */
+export interface SkillContent {
+  name: string
+  title: string
+  description: string
+  /** The instructions, Markdown, without the frontmatter. Untrusted for imported plugins. */
+  body: string
+  /** The whole `SKILL.md` as stored, for the "source" view. */
+  source: string
+}
+
+/** One MCP server a plugin declares (mirror of `ServerInfo` in `src-tauri/src/plugins/mcp.rs`). */
+export interface McpServerInfo {
+  name: string
+  /** `stdio` runs a program on this computer, `http` calls a URL, `other` is not supported. */
+  transport: 'stdio' | 'http' | 'other'
+  /** The command line or URL exactly as declared, so the user sees what will run or be called. */
+  target: string
+  /** Stable code of why this app cannot run it (`unsupported_transport:sse`, `auth`…); absent when it can. */
+  unsupported?: string
+}
+
+/** One value a plugin asks the user for (mirror of `ConfigField` in `src-tauri/src/plugins/mcp.rs`). */
+export interface PluginConfigField {
+  key: string
+  /** `string`, `number`, `boolean`, `directory` or `file`: how the input is shown. */
+  kind: string
+  title: string
+  description: string
+  required: boolean
+  default: string | null
+  /** Stored in the OS keychain; the UI never receives the value back, only whether it is set. */
+  sensitive: boolean
+}
+
+/** What is stored for one field: the value for a normal field, only the `set` flag for a sensitive one. */
+export interface PluginConfigValue {
+  value: string | null
+  set: boolean
+}
+
+/** State of an MCP server after an action (`mcpAction`). */
+export type McpStatus = 'connected' | 'needs_login' | 'pending' | 'failed' | 'unknown'
+
+/** A tool a server offers; `readOnly` is the server's own declaration, which the app trusts only to skip a question. */
+export interface McpToolInfo {
+  name: string
+  description: string
+  readOnly: boolean
+}
+
+/** Outcome of an MCP action on one server. */
+export interface McpActionResult {
+  ok: boolean
+  /** Text produced by pi for the user (sign-in link, error…). May be empty. */
+  message: string
+  status: McpStatus
+  tools: McpToolInfo[]
+}
+
+/** An installed plugin, as the `plugins` port lists it. */
+/**
+ * What a folder under `plugins/` really is, derived by the shell on every listing (never stored):
+ * a real `plugin` (manifest, bundle), the `skills` of the user's personal pseudo-plugin, or a lone MCP `server`
+ * imported without a plugin around it. The picker uses it to put each thing in the right tab.
+ */
+export type PluginKind = 'plugin' | 'skills' | 'server'
+
+export interface PluginInfo {
+  id: string
+  name: string
+  version: string
+  description: string
+  origin: PluginOrigin
+  kind: PluginKind
+  skills: SkillSummary[]
+  /** MCP servers the plugin declares, with what each one runs or calls and whether this app supports it. */
+  mcpServers: McpServerInfo[]
+  /** Values the user has to fill in for those servers (API keys, folders…). */
+  configFields: PluginConfigField[]
+  /** Components of the Claude plugin format that AION ignores (commands, agents, hooks…). */
+  unsupported: string[]
+  /** The plugin folder holds files that look like scripts the model could run. */
+  hasScripts: boolean
+  /** Set when the plugin is damaged: it is listed but none of its skills is used. */
+  error?: string
+}
+
+/** Result of the first import step: a plugin copied to a staging area, waiting for the user's OK. */
+export interface ImportPreview {
+  stagingId: string
+  plugin: PluginInfo
+  /** Things the user should know before installing (scripts that can run, ignored components…). */
+  warnings: string[]
+}
+
+/** Editable fields of a personal skill (`SKILL.md`: frontmatter name and description, then the body). */
+export interface SkillInput {
+  name: string
+  description: string
+  body: string
+}
+
+/** A full agent, as the `profiles` port returns it. Assignable to {@link ProfileRow}. */
+export interface AgentProfile extends AgentProfileInput {
+  /** Stable id, stored on the conversations (`profile_slug`); it does not change on rename. */
+  slug: string
+  /** The AION agent: always present, editable, not deletable. */
+  builtin: boolean
+  /** ISO timestamp; empty for the built-in agent until its first edit. */
+  updated_at: string
+  /** Always resolved by the port: an agent that never chose has only the built-in `aion` plugin on. */
+  plugins: AgentPluginSelection
+}
+
 /** Text-quote anchor of a side thread inside its source assistant message. */
 export interface SideThreadAnchor {
   quote: string

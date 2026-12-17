@@ -34,8 +34,20 @@ export function isSubagentToolSegment(seg: TurnSegment): boolean {
   return seg.kind === "tool" && (Boolean(seg.subagent) || seg.name === "delegate_to_agent");
 }
 
+/**
+ * True once an approval card can no longer be answered (answered, declined, expired, or restored
+ * from history with no live stream). Uses only the segment's data, never the card's local state,
+ * so the card does not jump between views in the instant between the click and the "resolved" event.
+ * A still-pending card is never process work: the agent is blocked until the user answers it.
+ */
+export function isElicitationResolved(seg: Extract<TurnSegment, { kind: "elicitation" }>): boolean {
+  return seg.status !== "pending" || seg.options.length === 0;
+}
+
 export function isProcessWorkSegment(seg: TurnSegment): boolean {
   if (isSubagentToolSegment(seg)) return false;
+  // A resolved permission notice is a step of the trail like a tool call (compact mode folds it in).
+  if (seg.kind === "elicitation") return isElicitationResolved(seg);
   return (
     seg.kind === "reasoning" ||
     seg.kind === "tool" ||

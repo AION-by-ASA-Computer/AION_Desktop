@@ -40,7 +40,7 @@ Note:
 
 **Da fare su un PC Windows** prima di chiudere la fase: stesso `pnpm tauri build`, avvio di pi,
 salvataggio di una chiave nel Credential Manager (feature `windows-native` di `keyring`), un turno
-in streaming, rotta `/debug` ricaricata.
+in streaming, rotta `/models` ricaricata.
 
 ## Verifiche automatiche (2026-12-14)
 

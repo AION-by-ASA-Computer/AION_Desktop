@@ -27,7 +27,7 @@ La prima release porta in locale anche le funzioni che AION ha sul server: memor
 | 5 | Estrazione dei documenti con pacchetti il più possibile open source | MarkItDown, pdfminer.six e pypdfium2 (MIT, BSD, Apache); nessuna dipendenza AGPL o commerciale |
 | 6 | Admin UI, WhatsApp e Telegram esclusi per sempre | Nessuna schermata di amministrazione né canale di messaggistica. La gestione resta nel pannello web dell'istanza AION |
 | 7 | Login facoltativo con un'istanza AION remota fin dalla prima versione: SSO, nome utente e password, 2FA | Tutti i metodi passano dalla pagina di login web dell'istanza, aperta nel browser di sistema, con PKCE e ritorno su loopback (`/auth/desktop/*`). Il server lo supporta con la PR #135, da unire (vedi Login) |
-| 8 | Profili come su AION Agent: ognuno si crea i propri agenti | Editor dei profili di chat-ui riusato; ogni profilo diventa le opzioni di avvio di pi |
+| 8 | Profili come su AION Agent: ognuno si crea i propri agenti | Editor dei profili di chat-ui portato nel desktop; le istruzioni arrivano a pi con l'estensione `aion-prompt` |
 | 9 | Tutti i vecchi non-obiettivi entrano nella prima release: memoria, Hermes, progetti, automazioni, motore dei modelli locali, SSO Google, telemetria, fine-tuning | Perimetro molto più ampio e roadmap più lunga (vedi Roadmap). Componenti pesanti scaricati solo su richiesta |
 
 ### Obiettivi
@@ -125,7 +125,7 @@ La UI parla solo con la shell, tramite l'IPC di Tauri. La shell controlla pi in 
 1. **Avvio**: la shell apre la WebView e controlla lo stato dell'ambiente Python. La chat è usabile subito, anche mentre l'ambiente si prepara.
 2. **Chat**: la UI invia il prompt alla shell. La shell avvia `pi --mode rpc` con la sessione e il profilo della conversazione, oppure riusa il processo già attivo, e gli scrive il comando `prompt`. Gli eventi di pi (testo, tool, fine del turno) tornano alla UI come eventi Tauri.
 3. **Chiavi dei provider**: la shell le legge dal portachiavi e le passa a pi come variabili d'ambiente (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`…). Non finiscono mai in `auth.json` né su disco.
-4. **Tool che chiedono conferma**: un'estensione di pi blocca il tool e chiede conferma. La richiesta arriva alla UI, che mostra una card di approvazione e rimanda la risposta.
+4. **Tool che chiedono conferma**: l'estensione `aion-permissions` ferma il tool e chiede alla shell, che decide secondo i permessi della chat. Se serve una conferma, la richiesta arriva alla UI, che mostra una card di approvazione e rimanda la risposta (vedi Permessi dell'agente).
 5. **Memoria e skill**: prima di ogni turno l'estensione `aion-memory` aggiunge al contesto i ricordi pertinenti. Dopo il turno estrae le note nuove, e `aion-learning` valuta se trarne una skill.
 6. **Automazioni**: all'ora prevista la shell avvia pi senza finestra con il profilo e il prompt dell'automazione, salva la chat e manda una notifica.
 7. **Spazio Azienda (dopo il login)**: la UI usa il client originale di chat-ui verso l'istanza AION. Le chiamate passano dalla shell, che aggiunge il token (vedi Login con un'istanza AION).
@@ -138,12 +138,13 @@ Tutto sta nella cartella dati dell'utente, che Tauri nomina con il bundle identi
 | --- | --- | --- |
 | Contesto del modello | `sessions/<radice>/.pi/<conversazione>.jsonl` | File JSONL di pi, uno per conversazione. La radice e ogni suo ramo stanno nella stessa cartella `sessions/<radice>/`; il file di un ramo nasce dal `fork` di pi, che lo scrive in `sessions/_pi/` (`PI_CODING_AGENT_SESSION_DIR`), e la shell lo sposta in `.pi/` (`conv_set_session`). Il file nasce alla prima chat, non all'avvio. La WebView non può raggiungere `.pi/` |
 | Indice delle chat | `index.db` | SQLite (WAL, migrazioni numerate con `PRAGMA user_version`), gestito dalla shell: tabelle `conversations`, `messages` (timeline della UI), `folders`. Nessun FTS5 per ora: la ricerca resta sui titoli lato client; FTS5 arriverà con una migrazione |
-| Configurazione di pi | `pi/` (`PI_CODING_AGENT_DIR`) | Impostazioni, `mcp.json`, skill installate, estensioni di AION |
-| Profili (agenti) | `agents/<slug>/` | `agent.json` (nome, descrizione, skill, server MCP, tool, modello) e `SOUL.md` (istruzioni) |
+| Configurazione di pi | `pi/` (`PI_CODING_AGENT_DIR`) | Impostazioni, estensioni di AION (`mcp.json` non si usa: i server arrivano dai plugin). In `pi/aion/` stanno i file che la shell scrive prima di ogni turno: `active-instructions.md` e `active-plugins.json` |
+| Plugin e skill | `plugins/` | `installed.json` (id, versione, origine, SHA-256), `aion/` (plugin incluso nell'app, riscritto a ogni avvio), `personal/skills/<nome>/` (skill create dall'utente), `<id>/` (plugin importati, formato Claude), `.staging/` (import in attesa di conferma, svuotata all'avvio) |
+| Profili (agenti) | `agents/<slug>/` | `agent.json` (nome, descrizione, `plugins`, `color`, `symbol`; in seguito server MCP, tool, modello) e `SOUL.md` (istruzioni). `agent.json` conserva i campi che non conosce |
 | File caricati e generati | `sessions/<radice>/uploads/<uuid>/<nome>` e `sessions/<radice>/workspace/` | `workspace/` è la cartella di lavoro di pi (`cwd` scritta nell'intestazione della sessione) e contiene i file scritti dall'agente; `uploads/` quelli caricati dall'utente. I rami condividono la cartella della conversazione radice. Anteprima e download via asset protocol con scope `$APPDATA/sessions/*/uploads/**` e `$APPDATA/sessions/*/workspace/**` |
-| Cartelle riservate | `sessions/_pi/`, `sessions/_debug/` | `_pi/` è l'area di transito dei file creati dal `fork` di pi; `_debug/` la `cwd` della pagina di debug. Nessuna chat può usare questi nomi come cartella |
+| Cartella riservata | `sessions/_pi/` | Area di transito dei file creati dal `fork` di pi e `cwd` di avvio di pi, finché non si apre una chat. Nessuna chat può usare questo nome come cartella |
 | Memoria | `memory.db` | SQLite con FTS5 ed embedding: note e riassunti, per ambito personale o di progetto |
-| Skill imparate | `pi/skills/generated/` | Cartelle `SKILL.md` scritte da `aion-learning` |
+| Skill imparate | `plugins/learned/skills/` (previsto) | Cartelle `SKILL.md` scritte da `aion-learning`, come plugin `learned` con le stesse regole degli altri |
 | Progetti | `projects/<slug>/` | `SOUL.md`, `docs/`, `derived/`; chat e automazioni del progetto nell'indice |
 | Automazioni | `index.db` | Pianificazioni ed esecuzioni, con gli stessi campi di `scheduled_jobs` di AION |
 | Ambiente Python | `python/` | Ambiente creato da uv |
@@ -151,7 +152,7 @@ Tutto sta nella cartella dati dell'utente, che Tauri nomina con il bundle identi
 | Ambiente di fine-tuning | `python-train/` | Ambiente separato, scaricato solo se l'utente attiva il fine-tuning |
 | Chiavi API e token dell'istanza AION | Portachiavi di sistema | Windows Credential Manager, Keychain di macOS, Secret Service su Linux |
 
-**Chi possiede cosa.** Le regole dei dati stanno in Rust, dove stanno i dati: titolo dal primo messaggio, limiti sulle cartelle, informazioni sui rami, cancellazione a cascata (eliminare un ramo toglie la riga e il suo `.jsonl` in `.pi/`; eliminare l'ultima chat che usa `sessions/<radice>/` toglie l'intera cartella: upload, file generati e contesto), validazione dei percorsi (`canonicalize` sotto la cartella della chat, nomi riservati rifiutati). L'adapter TypeScript (`ui/src/data/adapters/shell/`) è un involucro sottile di `invoke`. La timeline della UI (card di approvazione, artifact, stati) sta in SQLite e non si ricostruisce dal JSONL di pi, che tiene solo il contesto del modello. Lo store in memoria (`adapters/store/`) resta come ripiego quando l'app gira fuori da Tauri (anteprima nel browser, test). All'avvio la shell rimuove le cartelle in `sessions/` senza conversazione e più vecchie di 24 ore (upload in chat mai inviate), salvo `_pi/` e `_debug/`. Lo schema dell'indice è alla v2: la migrazione ha azzerato le chat del vecchio layout (`files/<radice>/` e `sessions/<id>.jsonl`, senza migrazione dei dati, per scelta di prodotto) e ha rinominato `conversations.files_dir` in `session_dir`; una sola volta la shell ha poi tolto dal disco il vecchio `files/` e i `.jsonl` piatti.
+**Chi possiede cosa.** Le regole dei dati stanno in Rust, dove stanno i dati: titolo dal primo messaggio, limiti sulle cartelle, informazioni sui rami, cancellazione a cascata (eliminare un ramo toglie la riga e il suo `.jsonl` in `.pi/`; eliminare l'ultima chat che usa `sessions/<radice>/` toglie l'intera cartella: upload, file generati e contesto), validazione dei percorsi (`canonicalize` sotto la cartella della chat, nomi riservati rifiutati). L'adapter TypeScript (`ui/src/data/adapters/shell/`) è un involucro sottile di `invoke`. La timeline della UI (card di approvazione, artifact, stati) sta in SQLite e non si ricostruisce dal JSONL di pi, che tiene solo il contesto del modello. Lo store in memoria (`adapters/store/`) resta come ripiego quando l'app gira fuori da Tauri (anteprima nel browser, test). All'avvio la shell rimuove le cartelle in `sessions/` senza conversazione e più vecchie di 24 ore (upload in chat mai inviate), salvo `_pi/`. Lo schema dell'indice è alla v2: la migrazione ha azzerato le chat del vecchio layout (`files/<radice>/` e `sessions/<id>.jsonl`, senza migrazione dei dati, per scelta di prodotto) e ha rinominato `conversations.files_dir` in `session_dir`; una sola volta la shell ha poi tolto dal disco il vecchio `files/` e i `.jsonl` piatti.
 
 **Da verificare a mano (layout `sessions/<radice>/`).** Due comportamenti di pi non sono stati provati, perché lo spike T0 sul `fork` non è stato completato. Servono un `pnpm tauri dev` e una chiave provider; se uno dei due fallisce, rami o allegati non funzionano.
 
@@ -182,6 +183,7 @@ Chiudendo la finestra l'app resta nell'area di notifica, pronta a riaprirsi o a 
 ### Ciclo di vita di pi
 
 - **Oggi (Fase 6)**: un solo processo `pi --mode rpc` (senza `--no-session`), con `PI_CODING_AGENT_SESSION_DIR`. Prima di ogni prompt l'adapter chat porta pi sulla sessione della conversazione (`switch_session` sul file in `sessions/<radice>/.pi/`; la `cwd` dei tool, `sessions/<radice>/workspace/`, segue l'intestazione, verificato con pi 1.10.0). Dopo un `fork` la shell sposta il nuovo file da `sessions/_pi/` a `.pi/` e l'adapter fa `switch_session` sul percorso finale. Un ramo parte da un `fork` di pi sulla sessione del genitore; rigenera e modifica riallineano pi con `fork` sul messaggio utente in eccesso, così il modello non vede lo scambio scartato. Resta il lock single-turn: niente chat in parallelo finché non c'è il modello multi-processo qui sotto.
+- **Processi temporanei**: «Migliora con l'AI» (vedi Profili) non usa il processo delle chat, che gestisce un turno alla volta e scriverebbe nella sessione di una chat. Avvia `pi --mode json --print --no-session` senza tool, estensioni, skill e MCP, con lo stesso ambiente e le stesse chiavi. La bozza passa da stdin, mai dagli argomenti, visibili agli altri programmi. Il processo finisce con la risposta, oppure viene terminato se l'utente ferma la scrittura o chiude l'app.
 - **Obiettivo (ciclo di vita multi-processo)**: la shell è l'unica proprietaria dei processi pi. Ogni conversazione con un turno in corso o aperta di recente ha il suo processo `pi --mode rpc --session <file>`. Un processo inattivo da N minuti viene chiuso, e al massimo K processi restano vivi insieme (valori da fissare dopo la misura della RAM).
 - Il protocollo RPC è JSONL su stdin e stdout. La shell divide i record solo su LF e correla le risposte con il campo `id`, come richiede la documentazione di pi.
 - Variabili d'ambiente passate a ogni processo: `PI_OFFLINE=1` (nessuna chiamata a `pi.dev`), `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, le chiavi dei provider e il percorso dell'ambiente Python.
@@ -238,11 +240,12 @@ Vantaggi:
 
 | Pezzo | Tipo | Ruolo |
 | --- | --- | --- |
-| `aion-permissions` | Estensione | Intercetta l'evento `tool_call`. Blocca i percorsi fuori dalla cartella della chat e chiede conferma per le azioni che scrivono o eseguono (`ctx.ui.confirm`, che in RPC diventa una card nella UI) |
-| `aion-prompt` | Estensione | Aggiunge al prompt di sistema le istruzioni di AION, la lingua e la data (eventi `before_agent_start` e `context`) |
+| `aion-permissions` | Estensione | Intercetta l'evento `tool_call` e applica la decisione della shell: prosegue, chiede con una card (`ctx.ui.select`) o blocca. Sostituisce `bash` con lo stesso tool di pi senza le chiavi nell'ambiente (vedi Permessi dell'agente) |
+| `aion-prompt` | Estensione | Aggiunge al prompt di sistema le istruzioni dell'agente della chat (evento `before_agent_start`). Previsti anche la lingua e la data |
 | `aion-files` | Estensione | Tool per i file della chat: elenco, lettura e anteprima. Pubblica i file generati verso la UI |
-| `run_skill_script` | Estensione | Esegue solo gli script delle skill installate, con l'ambiente Python dell'app e un limite di tempo, al posto di un `bash` generico |
-| Skill di AION | Skill | Istruzioni per i compiti tipici (documenti, analisi di file, grafici), scritte da zero |
+| `aion-plugins` | Estensione | Mette nel prompt le skill dei plugin attivi per l'agente della chat (evento `before_agent_start`), al posto di quelle che pi scoprirebbe da solo |
+| `run_skill_script` | Estensione | Previsto: esegue solo gli script delle skill installate, con l'ambiente Python dell'app e un limite di tempo, al posto di un `bash` generico. Per ora `bash` è già attivo e gli script delle skill girano con quello |
+| Plugin `aion` | Plugin (skill) | Incluso nell'app (`pi/plugins/aion/`): istruzioni per i compiti tipici (documenti lunghi, grafici, ricerca nei file), scritte da zero |
 | `aion-memory` | Estensione | Memoria a lungo termine: richiamo prima del turno, estrazione dopo, tool `memory_search`, `memory_save` e `memory_forget` |
 | `aion-learning` | Estensione | Hermes: trae skill dai turni riusciti, le unisce ai duplicati, le corregge e propone suggerimenti |
 | `aion-browser` | Estensione | Tool del browser dell'agente: lettura (`browser_navigate`, `browser_read`, `browser_snapshot`, `browser_tabs`) e azioni per riferimento (`browser_click`, `browser_type`, `browser_select`, `browser_press`, `browser_scroll`, `browser_wait`), inoltrati alla shell sulla named pipe del bridge. Le regole (siti in sola lettura, conferme, password) le applica la shell; l'estensione mostra la card di conferma con `ctx.ui.confirm`. Con `browser_handoff` l'agente passa il browser all'utente (login, CAPTCHA) e aspetta; l'utente può anche prendere il controllo dal pannello (`control.rs`). Il testo delle pagine arriva al modello marcato come non fidato. Vedi `docs/piano-browser-integrato.md` |
@@ -254,15 +257,52 @@ Vantaggi:
 pi per default dà al modello `read`, `bash`, `edit` e `write`, con i permessi dell'utente e senza conferme. Per ora, per scelta di prodotto, sono attivi tutti i tool nativi (`PI_TOOLS` in `src-tauri/src/pi.rs`); in futuro si restringeranno per profilo, perché AION Desktop è per tutti, non solo per sviluppatori:
 
 - `--tools read,bash,edit,write,grep,find,ls,codemode`, più i tool delle estensioni di AION.
-- La cartella di lavoro di ogni chat è `sessions/<radice>/workspace/`. L'estensione dei permessi rifiuta letture e scritture fuori da lì, salvo i file che l'utente ha trascinato nella chat (`sessions/<radice>/uploads/`, citati a pi con il percorso assoluto).
-- I tool MCP sono visibili secondo la loro `exposure`. Le azioni con effetti esterni chiedono conferma.
+- La cartella di lavoro di ogni chat è `sessions/<radice>/workspace/`. Fuori da lì si passa dai permessi della chat, salvo la lettura dei file che l'utente ha trascinato nella chat (`sessions/<radice>/uploads/`, citati a pi con il percorso assoluto).
+- I tool MCP sono visibili secondo la loro `exposure`. Quelli dei server dell'agente passano senza chiedere (vedi Permessi dell'agente).
 - `codemode` (esecuzione di JavaScript in QuickJS, senza file system né rete) è attivo insieme agli altri.
+
+### Permessi dell'agente
+
+pi non ha permessi: ogni tool gira con quelli dell'utente. Decide AION, prima di ogni chiamata e per singola chat, con una di tre modalità. Ogni nuova chat parte da «Chiedi approvazione» e senza nulla di abilitato; un ramo creato modificando un messaggio eredita modalità, cartelle allegate e risposte date sulle card, e della chat condivide la cartella.
+
+| Azione | Chiedi approvazione | Auto | Accesso completo |
+| --- | --- | --- | --- |
+| Leggere nella cartella della chat, nei file allegati, nelle skill attive e nelle cartelle allegate | passa | passa | passa |
+| Scrivere nella cartella della chat | chiede | passa | passa |
+| Scrivere in una cartella allegata | chiede | passa | passa |
+| Scrivere in un file o in una cartella consentiti sulla card «in questa chat» (in scrittura) | passa | passa | passa |
+| Leggere o scrivere altrove | chiede | chiede | passa |
+| `bash`: comando noto di sola lettura, su percorsi leggibili | chiede | passa | passa |
+| `bash`: comando identico a uno già consentito nella chat | passa | passa | passa |
+| `bash`: tutto il resto, rete compresa | chiede | chiede | passa |
+| MCP: qualsiasi strumento di un server del profilo dell'agente | passa | passa | passa |
+| MCP: strumento di un server che l'agente non ha, ma con `readOnlyHint` | passa | passa | passa |
+| Tool sconosciuto | chiede | chiede | passa |
+
+- **Server MCP**: niente da abilitare. Un server presente nel profilo dell'agente è già una scelta dell'utente, quindi l'agente ne usa tutti gli strumenti senza chiedere, in ogni modalità. Per togliere un server basta toglierlo dal profilo. Le abilitazioni MCP salvate da versioni precedenti nelle chat si ignorano.
+- **`codemode`** passa sempre: i tool che chiama al suo interno attraversano lo stesso controllo.
+- **Posizioni protette**: chiedono anche in Auto e dentro una cartella abilitata, con un avviso e il solo «Consenti una volta». Sono i dati dell'app (esclusi cartella, allegati e skill attive della chat), le cartelle di credenziali (`~/.ssh`, `~/.aws`, `~/.gnupg`, portachiavi…), i file `.env` e le **scritture in `.git/`**, dove configurazione e hook possono far eseguire codice a un semplice `git status`.
+- **Cartelle allegate**: allegare una cartella dal menu «+» del composer vuol dire *puntarla*: nessuna copia, l'agente lavora sull'originale. Si comporta come la cartella della chat (si legge sempre, si scrive solo in Auto), senza scelta tra lettura e scrittura. Resta allegata per tutta la chat, come chip nel composer, finché l'utente non la toglie; staccarla cancella anche le risposte «in questa chat» date su file e cartelle al suo interno. Home e radice del disco non si possono allegare (`folder_too_wide`), le posizioni protette nemmeno (`protected_path`). La finestra di sistema la apre Rust: la WebView non manda mai un percorso. Allegare un **file** invece lo copia in `uploads/`, come prima.
+- **Nominare un percorso in chat**: scrivere «modifica X in Y» non dà accesso da solo, perché nel testo si può incollare di tutto. L'agente usa il percorso e, se è fuori dalle cartelle leggibili, compare la card.
+- **Cosa si abilita dalle card**: un file, una cartella o un comando `bash` identico, «in questa chat». Non c'è un elenco da gestire: si riparte da «Consenti una volta», o si stacca la cartella allegata che li contiene.
+- **Chi decide**: solo `src-tauri/src/permissions/` (`decide`). L'estensione `aion-permissions` descrive la chiamata alla shell, mostra la domanda e riporta la risposta sul canale privato `aion-permissions:<nonce>`; l'abilitazione nasce dalla richiesta che la shell ha conservato, non da ciò che manda l'estensione. La modalità si rilegge a ogni chiamata, quindi un cambio a metà risposta vale subito.
+- **Dove si salva**: chiave `permissions` dei metadati della chat. Se manca o è danneggiata vale «Chiedi approvazione». La UI non può scriverla con `conv_update_metadata`.
+- **In caso di errore si blocca**: canale muto, risposta illeggibile o card chiusa fermano il tool. Se l'estensione non si è avviata, `profile_activate` fallisce e il messaggio non parte.
+- **Ambiente di `bash`**: in ogni modalità si tolgono le chiavi dei provider e le variabili interne dell'app.
+
+**È consenso, non isolamento.** Un comando approvato, o un server MCP dato a un agente, può fare tutto ciò che può fare l'utente. La rete si riconosce dal testo del comando: serve all'avviso nella card, il sistema non la blocca. Non c'è una sandbox per scelta di prodotto: l'agente deve lavorare sul computer reale, mentre le soluzioni valutate (la sandbox di AION Agents, OpenShell di NVIDIA) lo chiudono in un container o in una micro-VM.
+
+Rischi residui noti:
+
+- un comando approvato può leggere l'ambiente del processo di pi (su Linux `/proc/<pid>/environ`), dove stanno le chiavi dei provider: toglierle a `bash` evita la fuga accidentale, non un attacco mirato;
+- `git show`, `git diff` e `git log -p` passano in Auto e possono mostrare un `.env` finito nella storia del repository;
+- gli strumenti dei server dell'agente non chiedono mai: la fiducia nel plugin è tutto ciò che c'è, perciò l'anteprima dell'import mostra il comando o l'URL esatti.
 
 ### Rischi da gestire
 
 - **pi cambia spesso**: si fissa una versione esatta e la si aggiorna con una PR nel repository privato. I test di contratto sugli eventi RPC girano a ogni aggiornamento.
 - **Nessuna modifica a monte**: il progetto chiude in automatico issue e PR dei nuovi contributori. Tutto ciò che serve va fatto con estensioni e configurazione.
-- **Nessun sistema di permessi integrato**: la sicurezza dipende dall'estensione `aion-permissions` e dall'elenco dei tool. Va coperta da test.
+- **Nessun sistema di permessi integrato**: il controllo dipende dall'estensione `aion-permissions`, da `src-tauri/src/permissions/` e dall'elenco dei tool. I test in `pi.rs` lo provano con il pi vero: vanno rilanciati a ogni aggiornamento.
 - **Chiamate di rete**: senza `PI_OFFLINE=1` pi contatta `pi.dev` all'avvio. La variabile è sempre impostata.
 - **Concorrenza**: Earendil sta costruendo una propria app desktop per pi (`apps/p4`, sperimentale). È un possibile concorrente e potrebbe orientare le API di pi verso le proprie esigenze.
 - **RAM per processo**: un processo pi per conversazione attiva costa memoria. Va misurato nel prototipo per fissare N e K.
@@ -273,35 +313,87 @@ Come su AION Agent, ognuno si crea i propri agenti. Nell'interfaccia si chiamano
 
 ### Campi
 
-Sono gli stessi dei profili privati di AION Agent (tabella `user_profiles`), così l'editor di chat-ui si riusa senza modifiche:
+Sono gli stessi dei profili privati di AION Agent (tabella `user_profiles`):
 
-- nome, descrizione e istruzioni (`SOUL.md`);
-- skill e server MCP scelti;
-- gruppi di tool;
-- modello e livello di ragionamento predefiniti.
+- nome, descrizione e istruzioni (`SOUL.md`): **disponibili**;
+- plugin e skill scelti: **disponibili** (campo `plugins`, vedi Plugin e skill);
+- server MCP scelti: **disponibili** (per ogni plugin, un interruttore per server; vedi Server MCP dei plugin);
+- colore e simbolo: **disponibili**, solo grafica (campi `color` e `symbol`). Sono id brevi presi da due elenchi chiusi (9 colori, 25 simboli; la shell li controlla, `profile_invalid_look` se sconosciuti, la UI li disegna). Se mancano, o sono sconosciuti, la UI usa un colore ricavato dallo slug e il robot; AION è rosso con le scintille. Come `plugins`, omettere il campo in un aggiornamento lascia quello salvato. Non arrivano mai al modello né a pi;
+- gruppi di tool: da fare;
+- modello e livello di ragionamento predefiniti: da fare.
 
-Componenti riusati da `components/my-profiles/`: `MyProfilesPanel`, `NewMyProfileDialog`, `MyProfileEditorDialog`, `MyProfileLlmSection`, `BlockPicker`, `DeleteMyProfileDialog`. L'adattatore espone le stesse funzioni di `lib/api/my-profiles.ts` (`listMyProfiles`, `createMyProfile`, `updateMyProfile`, `deleteMyProfile`, `duplicateProfile`, `fetchBuildingBlocks`, `fetchLlmProviderOptions`), ma lavora sui file in `agents/`.
+Limiti: nome obbligatorio e fino a 128 caratteri, descrizione fino a 1.000, istruzioni fino a 20.000. Nessun limite al numero di agenti. Lo slug nasce dal nome più un suffisso casuale e non cambia rinominando: così un agente nuovo non eredita le chat di uno eliminato con lo stesso nome.
 
-### Da profilo a processo pi
+La pagina Agenti (`ui/src/screens/agents/`, rotta `/profiles`) è una vetrina di locandine (colore e simbolo dell'agente) con `AgentEditorDialog` (un solo dialogo per creare, in quattro passi Inizio, Aspetto, Comportamento, Capacità, e per modificare, con le schede libere) e `DeleteAgentDialog`; i dialoghi usano `<dialog>` nativo. La scelta delle capacità (`SkillPicker`) mostra le skill e i server dei plugin installati come riquadri. Gli esempi pronti stanno in `agent-examples.ts`. I dati passano dalla porta `profiles` (`ui/src/data/profiles.ts`) e dai comandi `profile_*` della shell (`src-tauri/src/profiles.rs`).
 
-Ogni conversazione ha il suo processo pi, quindi chat parallele possono usare profili diversi. La shell traduce il profilo nelle opzioni di avvio:
+### Migliorare le istruzioni con l'AI
+
+Nel passo Comportamento l'utente scrive una bozza e preme «Migliora con l'AI»: un modello la riscrive come istruzioni complete, sempre modificabili e con «Annulla» per tornare alla bozza. La bozza cambia solo quando il testo è completo: se l'utente ferma la scrittura o il modello fallisce, resta com'era. Il modello è l'ultimo scelto nelle chat, se disponibile, altrimenti quello corrente di pi.
+
+- **Processo**: ogni richiesta avvia un pi temporaneo (`src-tauri/src/agent_writer.rs`, vedi Ciclo di vita di pi). La guida per il modello è `src-tauri/src/agent_writer_prompt.md`.
+- **Comandi**: `agent_improve_instructions` (il testo arriva a pezzi su un `Channel`) e `agent_improve_cancel`. Una richiesta alla volta, al massimo cinque minuti. Errori: `writer_invalid`, `writer_busy`, `writer_cancelled`, `writer_timeout`, `writer_failed`.
+- **UI**: porta `agentWriter` (`ui/src/data/agent-writer.ts`), stato in `useInstructionsWriter.ts`. Chiudere il dialogo ferma il modello.
+
+### Da profilo a pi
+
+Oggi l'app usa un solo processo pi per tutte le chat e un turno alla volta. Le opzioni di avvio obbligherebbero quindi a riavviare pi a ogni cambio di agente, e le istruzioni seguono un'altra strada:
+
+1. prima di ogni turno la UI chiama `profile_activate` con la conversazione;
+2. la shell scrive le istruzioni dell'agente di quella chat in `pi/aion/active-instructions.md` (file vuoto se non ne ha), le sue skill attive in `pi/aion/active-plugins.json` e le cartelle allegate alla chat in `pi/aion/attached-folders.json` (sempre, anche `[]`, così non passano da una chat all'altra);
+3. l'estensione `aion-prompt`, su `before_agent_start`, legge il primo file (variabile `AION_AGENT_PROMPT_FILE`) e aggiunge la sezione al prompt di sistema, o la toglie se è vuoto. Con lo stesso evento legge il terzo (variabile `AION_ATTACHED_FOLDERS_FILE`) e, se ci sono cartelle allegate, aggiunge la sezione `attached_folders` (percorsi come stringhe JSON, perché un nome di cartella non diventi istruzione);
+4. l'estensione `aion-plugins`, sullo stesso evento, legge il secondo (variabile `AION_ACTIVE_PLUGINS_FILE`) e sostituisce `systemPromptOptions.skills` con l'elenco `{name, description, filePath}`. pi parte con `--no-skills`, così le skill dell'utente in `~/.agents/skills` non entrano nell'app. Il modello vede nome e descrizione e apre `SKILL.md` con `read` quando serve.
+
+Se l'attivazione fallisce il turno non parte: meglio un errore visibile che una risposta con le istruzioni dell'agente sbagliato. Se un giorno ci sarà un processo pi per conversazione, ogni processo dovrà avere il proprio file.
+
+Le skill seguono la stessa strada, quindi non servono riavvii. Gli altri campi non sono ancora collegati; con un processo per conversazione diventerebbero opzioni di avvio:
 
 | Campo del profilo | Opzione di pi |
 | --- | --- |
-| Istruzioni | `--append-system-prompt agents/<slug>/SOUL.md` |
-| Skill | `--no-skills` più un `--skill <cartella>` per ogni skill scelta |
-| Server MCP | Configurazione MCP della conversazione con `enabled: false` sui server non scelti |
-| Gruppi di tool | `--tools` con i tool del gruppo, sempre filtrati dall'estensione `aion-permissions` |
+| Server MCP | Estensione `aion-mcp`, che registra e toglie i server dell'agente a ogni messaggio (vedi Server MCP dei plugin) |
+| Gruppi di tool | `--tools` con i tool del gruppo, sempre controllati dall'estensione `aion-permissions` |
 | Modello e ragionamento | `--model <provider>/<id>` e `--thinking <livello>` |
 
-Per i server MCP pi offre due strade: il file di progetto `.pi/mcp.json` nella cartella della chat, che pi legge solo dopo la fiducia concessa al progetto, oppure un'estensione che registra solo i server scelti. La scelta si fa nel prototipo.
+Per i server MCP pi offre due strade: il file di progetto `.pi/mcp.json`, che pi legge solo dopo la fiducia concessa al progetto, oppure un'estensione che registra solo i server scelti. Si usa l'estensione `aion-mcp`: la registrazione vale per sessione e non si salva, quindi si rifà a ogni messaggio. pi parte con `--no-mcp`, così il suo gestore predefinito (che legge `mcp.json` e scrive i token in `mcp-auth.json`) non gira.
 
 ### Regole
 
-- Il profilo si sceglie quando si apre una chat e resta legato a quella chat, salvato nell'indice. Se il profilo cambia, le chat nuove usano la versione nuova.
-- Con l'app arriva un profilo predefinito "AION", che si può modificare ma non cancellare.
-- La creazione guidata (`wizardGenerate` e `wizardRefine` in chat-ui) usa una chiamata a pi senza tool, che restituisce la bozza del profilo in JSON.
+- Il profilo si sceglie dal menu accanto al messaggio, come nella chat di AION Agents: si può cambiare in ogni momento, anche a chat avviata, e vale dal messaggio successivo. Ogni chat ricorda il suo nell'indice (`conversations.profile_slug`).
+- La stella del menu imposta il profilo con cui iniziano le chat nuove. È una preferenza locale della UI (`localStorage`), non un campo del profilo.
+- Le modifiche a un profilo valgono anche per le chat già aperte, dal messaggio successivo: le istruzioni non si copiano nella chat.
+- Le chat di un profilo eliminato restano e passano al profilo integrato.
+- Per eliminare un profilo bisogna scriverne a mano il nome esatto (maiuscole e spazi compresi): il campo rifiuta testo incollato o trascinato. Apostrofi, virgolette e trattini tipografici valgono come quelli della tastiera, altrimenti certi nomi non si potrebbero confermare. È un controllo della sola UI.
+- Con l'app arriva un profilo integrato "AION", che si può modificare ma non cancellare.
+- Da fare: la creazione guidata (`wizardGenerate` e `wizardRefine` in chat-ui) usa una chiamata a pi senza tool, che restituisce la bozza del profilo in JSON.
 - I profili dell'istanza AION restano sul server: dopo il login si vedono e si usano nello spazio Azienda con il client originale, senza copiarli in locale.
+
+## Plugin e skill
+
+L'unità è il **plugin**, nel formato di Claude: una cartella con `.claude-plugin/plugin.json` (facoltativo, solo `name` obbligatorio), `skills/<nome>/SKILL.md` e `.mcp.json` (o `mcpServers` nel manifest). Un `SKILL.md` alla radice conta come una sola skill. Il catalogo si aggiungerà sullo stesso formato, senza migrare dati.
+
+- **Per agente, nessun interruttore globale**: ogni agente sceglie i suoi plugin in `agent.json`, `plugins: {"<id>": {"enabled": true, "disabled_skills": []}}`. Si salvano le skill spente, così una skill aggiunta da un aggiornamento del plugin è subito attiva. Campo assente (agenti esistenti, agente integrato) = solo il plugin `aion` attivo. Disinstallare un plugin toglie i riferimenti da tutti gli agenti, così una reinstallazione non riattiva in silenzio codice di terzi.
+- **Origini**: `aion` (incluso nell'app, riscritto a ogni avvio, non cancellabile), `personal` (skill create dall'utente), importati da cartella, `.zip` o `.skill`, e in futuro il catalogo AION. Gli id `aion` e `personal` sono riservati.
+- **Nomi**: il modello vede `<plugin>:<skill>`, o solo `<skill>` per quelle personali, quindi nessuna collisione.
+- **Import in due passi**: la shell apre la finestra di scelta e copia in `plugins/.staging/`; l'utente vede l'anteprima (skill, script, server MCP con il comando o l'URL esatto, componenti ignorati come commands, agents, hooks, bin) e solo poi installa, scegliendo gli agenti. Difese: nomi di file confinati nella cartella, niente symlink né `..`, limiti a dimensione e numero di file, rifiuto dei valori MCP `!comando`, SHA-256 registrato.
+- **Avviso**: le skill possono contenere script e `bash` è attivo, quindi un plugin importato può eseguire codice. L'anteprima lo dice.
+- Un plugin danneggiato viene saltato e segnalato nella pagina Plugin, senza bloccare la chat.
+- **Pagina Plugin (esploratore)**: albero a sinistra (Incluso / Scritte da te / Importati), lettore a destra, sola lettura; gli agenti sono solo elencati. Il testo di una skill si legge con `plugin_skill_get(pluginId, name)`, per qualsiasi plugin: l'id deve essere un id sicuro e la skill si cerca per nome tra quelle trovate dal caricamento del manifest (che non segue i link), mai costruendo un percorso dai parametri. Il titolo di ogni skill (primo `# titolo`) e il flag `hasScripts` arrivano già in `plugin_list`, quindi l'albero non fa una lettura per skill.
+
+Fase successiva: il **catalogo AION** (`marketplace.json` con voci `archive` e SHA-256, versione fissata, firma, aggiornamenti; nessun marketplace esterno).
+
+### Server MCP dei plugin
+
+I server si dichiarano nel plugin e basta: nessuna aggiunta a mano. Per comodità la pagina Plugin ha «Aggiungi server MCP» (nome + JSON incollato): `plugin_import_mcp` lo impacchetta in un plugin con il solo `.mcp.json` e lo manda nello stesso import in due passi, quindi anteprima, avvisi e scelta degli agenti sono quelli di sempre. Gli stessi file Claude (`.mcp.json`, `mcpServers`, `userConfig`) vengono letti da `src-tauri/src/plugins/mcp.rs` e convertiti nel formato di pi. Non si riscrive il client MCP: connessioni, strumenti e OAuth restano il codice di pi (`createMcpExtension`), cambia solo chi lo avvia.
+
+- **Avvio**: pi parte con `--no-mcp` e con l'estensione `pi/extensions/aion-mcp.ts`, che avvia lo stesso codice con due opzioni: `loadConfig` vuoto (i server arrivano solo dai plugin) e un archivio `credentials` proprio. A ogni messaggio (evento `input`) l'estensione chiede alla shell i server attivi dell'agente e li registra o li toglie. I server partono quindi al primo messaggio dopo un cambio di chat o di agente, non all'apertura.
+- **Cosa scrive la shell**: `profile_activate` mette in `active-plugins.json` solo **riferimenti** (`{plugin, server}`), mai valori. La risoluzione (`${CLAUDE_PLUGIN_ROOT}`, `${user_config.X}`, `${VAR}`) la fa solo Rust, quando l'estensione la chiede.
+- **Canale privato estensione ↔ shell**: l'estensione chiama `ctx.ui.input("aion-mcp:<nonce>", <JSON>)`; la shell lo intercetta in `forward_record` (`mcp_bridge.rs`), non lo inoltra alla WebView e risponde con `extension_ui_response`, da un thread a parte (il portachiavi può bloccare). Operazioni: `active`, `server`, `oauth_save`, `oauth_remove`, `result`. Il **nonce** è casuale a ogni avvio di pi, passato nell'ambiente (`AION_MCP_NONCE`), cancellato da `process.env` dall'estensione e tenuto in `globalThis`; una richiesta con nonce sbagliato non si intercetta. Rischio residuo: su Linux un `bash` lanciato dal modello con lo stesso utente potrebbe leggere `/proc/<pid>/environ` e scoprire il nonce; da lì potrebbe solo chiedere a un canale che risolve segreti dei plugin che l'utente ha già scelto per l'agente.
+- **Segreti**: i valori sensibili (`sensitive` o `${VAR}` non dichiarata) stanno nel portachiavi (servizio `…plugin-secrets`), gli altri in `plugins/config/<plugin>.json`; la WebView riceve solo `set: true/false` per un segreto. I **token OAuth** stanno nel portachiavi (servizio `…mcp-oauth`, `{url,state}` per server), mai in `mcp-auth.json`: l'estensione li tiene in memoria e li riscrive tramite `oauth_save`. Valori lunghi sono divisi in più voci (Windows limita ogni voce a 2560 byte).
+- **Chiavi dei provider**: pi passa l'ambiente intero ai server locali. Per ogni server `stdio` le variabili di `secrets::PROVIDERS` e di `runtime.pi_env()` sono impostate a stringa vuota. I valori che iniziano con `!` (pi li eseguirebbe) sono rifiutati; `$` e `!` sono protetti con `$$` e `$!`.
+- **Non supportati** (il server resta in elenco con il motivo): `auth` (manderebbe una chiave provider al server), `headersHelper`, `oauth.clientSecret`, `cimd`, trasporti `sse` e `ws`. Fuori da questa fase: catalogo AION, `.mcpb`/`.dxt`. Node e uv non sono inclusi: se manca `npx` o `uvx` l'azione di prova mostra l'errore (`exec_path.rs` cerca anche in nvm, Volta, Bun, Cargo).
+- **Conferma degli strumenti**: nessuna. Gli strumenti dei server attivi dell'agente girano senza chiedere (vedi Permessi dell'agente). Gli `allowedTools` salvati in `agent.json` da versioni precedenti non servono più e non si leggono.
+- **Disinstallazione o sostituzione**: se cambiano comando, argomenti o URL di un server si cancellano segreti e «sempre» salvati; la disinstallazione toglie anche configurazione, segreti, token e cartella dati.
+- **Prova e accesso dalla pagina Plugin**: `mcp_action(check|login|logout|reconnect)` e `mcp_cancel` inviano a pi `/aion-mcp <azione> <id> <server>`, che riusa il gestore di `/mcp` di pi e riporta stato e strumenti sul canale. Con una risposta in corso restituiscono `mcp_busy`.
+- **Limiti**: pi ricarica le estensioni a ogni cambio di chat; `credentials` e `loadConfig` non sono documentati da pi, quindi a ogni aggiornamento di pi si rilanciano i test `mcp_*` in `pi.rs` (pi vero, server MCP finto in `src-tauri/tests/fake-mcp.mjs`).
 
 ## Funzioni di AION in locale
 
@@ -496,7 +588,7 @@ La UI desktop è un'app **React + Vite** che riusa i componenti di chat-ui di un
 
 ### Come si riusano i componenti senza modificare il pubblico
 
-AION\_Agents sta in `vendor/aion-agent/` come submodule fissato a un commit di `main` (oggi `c860fcd`, 85 commit dopo `v1.7.1`) e non si modifica mai. Alcuni componenti citati in questo documento (profili, progetti) esistono solo su `main`, non nel tag `v1.7.1`. Si passa al primo tag `v1.8.x` appena esce, con una PR dedicata. Vite compila i componenti direttamente da lì, con alias che sostituiscono le dipendenze del web:
+AION\_Agents sta in `vendor/aion-agent/` come submodule fissato a un commit di `main` (oggi `9edec8a`, che corrisponde al tag `v2.0.0`) e non si modifica mai. Vite compila i componenti direttamente da lì, con alias che sostituiscono le dipendenze del web:
 
 | Import nei componenti | Sostituito con | Perché |
 | --- | --- | --- |
@@ -525,7 +617,7 @@ L'adattatore è coperto da test con registrazioni reali degli eventi di pi. Si r
 - **Esclusi per sempre**: admin UI e canali. `lib/api/whatsapp.ts`, `lib/api/telegram.ts` e i loro componenti non entrano nel bundle.
 - **Esclusi nello spazio personale**: chiavi API e funzioni multiutente (membri e inviti dei progetti), che hanno senso solo su un server. Si nascondono con lo stesso campo `chat_features` usato dal web, che l'adattatore dichiara. Nello spazio Azienda valgono i `chat_features` veri dell'utente, tranne WhatsApp e Telegram, sempre nascosti.
 - **Riusati**: editor dei profili (`components/my-profiles/`), progetti (`components/projects/`), automazioni (`components/schedules/`), memoria (`components/user-memory/`). I componenti di login (`AuthShell`, `TwoFactorStep`, `PasswordChecklist`) servono solo per le istanze senza login desktop: negli altri casi il login si fa nella pagina web dell'istanza.
-- **Nuovi**: Modelli (provider e locali), Fine-tuning, skill imparate, Impostazioni (con l'indirizzo dell'istanza AION e la telemetria), primo avvio guidato (chiave del provider, ambiente Python, consenso alla telemetria), diagnostica.
+- **Nuovi**: Modelli (provider e locali), Fine-tuning, skill imparate, Impostazioni (con l'indirizzo dell'istanza AION e la telemetria), primo avvio guidato (chiave del provider, ambiente Python, consenso alla telemetria).
 - Integrazione col sistema: notifiche native, scorciatoia globale, trascinamento di file sulla finestra, apertura dei file generati con l'app predefinita.
 
 ### Rischio principale
@@ -546,16 +638,16 @@ Tutto sta in un **repository privato**, `aion-desktop`. AION\_Agents si legge co
 ```
 aion-desktop/                      (PRIVATO)
 ├── vendor/
-│   └── aion-agent/                submodule di AION_Agents a un commit di main (c860fcd), mai modificato
+│   └── aion-agent/                submodule di AION_Agents a un commit di main (9edec8a, v2.0.0), mai modificato
 │       └── chat-ui/               unica parte usata: componenti e lib/sse
 ├── ui/                            app React + Vite
 │   ├── src/shims/                 sostituti di next/link, next/navigation, next/dynamic
 │   ├── src/backend/               adattatore: pi (spazio personale) e istanza AION (spazio Azienda)
-│   └── src/screens/               Login, Modelli, Impostazioni, primo avvio, diagnostica
+│   └── src/screens/               Login, Modelli, Impostazioni, primo avvio
 ├── pi/
 │   ├── version.json               versione di pi e SHA-256 degli eseguibili per piattaforma
 │   ├── extensions/                estensioni TypeScript di AION (permessi, prompt, file, script, memoria, Hermes, progetti)
-│   ├── skills/                    skill di AION
+│   ├── plugins/aion/              plugin incluso nell'app, con le skill di AION scritte da zero
 │   └── mcp.json                   server MCP predefiniti
 ├── python/
 │   ├── pyproject.toml, uv.lock    ambiente creato al primo avvio
@@ -734,7 +826,7 @@ Il diagramma incorporato descrive il piano precedente e va aggiornato secondo qu
 | 0. Prototipo | Shell Tauri che avvia `pi --mode rpc`, una chat in streaming disegnata con i componenti di chat-ui, chiave nel portachiavi | Chat completa su Windows; RAM di shell, WebView e pi misurata |
 | 1. Chat completa e profili | Shim e adattatore degli eventi, barra laterale e ricerca, cambio di modello, card di approvazione, estensione dei permessi, editor dei profili e profili tradotti in opzioni di pi | Funzioni incluse equivalenti a chat-ui; due chat parallele con profili diversi; test dell'adattatore verdi |
 | 2. Login e spazio Azienda | PR #135 unita sul server; login nel browser con PKCE e ritorno su loopback, rinnovo del token, token nel portachiavi, spazio Azienda con il client originale | Login riuscito con password e 2FA e con entrambi gli SSO su un'istanza di test; token mai fuori dal portachiavi |
-| 3. Python, skill e MCP | Ambiente al primo avvio con uv, server `aion-extract`, skill di AION, `run_skill_script` | Primo avvio riuscito su rete normale, dietro proxy con ispezione TLS e con pacchetto offline |
+| 3. Python, plugin e MCP | Ambiente al primo avvio con uv, server `aion-extract`, plugin e skill (prima parte **fatta**: plugin `aion`, import, scelta per agente), server MCP dei plugin (**fatto**) e catalogo AION, `run_skill_script` | Primo avvio riuscito su rete normale, dietro proxy con ispezione TLS e con pacchetto offline |
 | 4. Funzioni di AION in locale | `aion-memory`, `aion-learning`, progetti locali, pianificatore delle automazioni | Memoria e skill imparate verificate contro i casi di test di AION; automazione eseguita con app in tray e dopo un riavvio |
 | 5. Modelli locali | Schermate e motore: catalogo firmato, download, llama-server per hardware, modelli di embedding | Chat con tool su un modello locale testato, su PC con sola CPU, con GPU NVIDIA e su Mac |
 | 6. Fine-tuning | Ambiente di addestramento su richiesta, preparazione dei dati, LoRA, esportazione in GGUF | Un modello addestrato ed esportato su GPU NVIDIA e su Mac, usato in chat |
@@ -751,7 +843,8 @@ Rischio di perimetro: con memoria, automazioni, modelli locali e fine-tuning la 
 | Integrazione di pi | Eseguibile ufficiale in modalità RPC, controllato dalla shell; SDK dentro un server TypeScript scritto da noi | RPC: pi resta l'unico backend, nessun server da scrivere né porta da aprire | Inizio fase 0 |
 | Pagina di chat | Riusare `ChatWorkspace.tsx` con gli stub; comporre una pagina propria con i componenti più piccoli | **Chiusa (rivista)**: si monta `ChatWorkspace` intero, con `MainShell` e `app/page.tsx` del vendor, senza modificarli. La pagina propria era stata scelta perché `ChatWorkspace` (6.662 righe) richiede circa 93 export in 9 moduli `@/lib/api`, 6 `fetch` dirette e `pushState`; ma comporla a mano significava copiare composer, bolla e lista messaggi, che non seguono più gli aggiornamenti del vendor. Soluzione: un **backend locale nella WebView** (`ui/src/backend/local/`): `apiBase()` restituisce un'origine sentinella e un wrapper di `window.fetch` risponde a quelle richieste con una tabella di route (pi + indice in memoria). Il client HTTP originale (`lib/api/*`) resta quindi quello del vendor e non servono stub funzione per funzione; una route sconosciuta risponde 404 JSON. Si rivaluta a ogni aggiornamento di chat-ui | Chiusa |
 | Processi pi | Uno per conversazione attiva; uno solo che cambia sessione | Uno per conversazione, con limite K e chiusura dopo N minuti | Fine fase 0, dopo la misura della RAM |
-| Server MCP per profilo | File di progetto di pi con fiducia concessa dalla shell; estensione che registra solo i server scelti | Decidere nel prototipo | Fine fase 0 |
+| Server MCP per profilo | File di progetto di pi con fiducia concessa dalla shell; estensione che registra solo i server scelti | **Chiusa**: estensione `aion-plugins` con `registerMcpServer` per agente, come per le skill | Chiusa |
+| Token OAuth dei server MCP | Lasciare che pi li scriva in `mcp-auth.json` nella cartella di configurazione; portarli nel portachiavi della shell | **Chiusa**: portachiavi. `--no-mcp` più estensione `aion-mcp`, che avvia il codice MCP di pi con un archivio `credentials` proprio, scritto nel portachiavi tramite il canale privato (vedi Server MCP dei plugin) | Chiusa |
 | Cosa offre il login | Spazio Azienda con chat e agenti dell'istanza; solo identità, con gli agenti aziendali eseguiti da pi in locale | Spazio Azienda con il client originale: niente da riscrivere e permessi già applicati dal server. La seconda opzione ha già un supporto nel server, aperto: `/v1/client/bootstrap` (PR #136) e il proxy LLM (PR #135), la strada di AION Cowork | Inizio fase 2 |
 | Login desktop sul server | Unire la PR #135 dopo il riallineamento a `main`; scrivere una modifica nostra | Unire la #135, concordando il contratto con AION Cowork: senza, lo SSO Google non si può fare | Inizio fase 2 |
 | Istanze senza login desktop | Solo password e 2FA dentro l'app; anche SSO Microsoft in una finestra incorporata | Solo password e 2FA: la finestra incorporata ha rischi non verificati con l'accesso condizionale di Entra | Inizio fase 2 |

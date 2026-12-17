@@ -172,7 +172,7 @@ pub async fn folder_move(
 /// The ids and paths come from the index, so they are treated as untrusted: a corrupted row must
 /// never make this delete something else. Session paths must be `.jsonl` files in a chat's `.pi/`
 /// (or the `_pi/` staging folder) AFTER resolving symlinks in their parent folder; folder names go
-/// through `layout::session_root` (safe id, never the reserved `_pi` / `_debug`) and a symlink in
+/// through `layout::session_root` (safe id, never the reserved `_pi`) and a symlink in
 /// place of a folder is unlinked, never followed.
 fn remove_artifacts(data_dir: &Path, outcome: &DeleteOutcome) {
   let sessions_root = layout::sessions_root(data_dir);
@@ -206,7 +206,7 @@ fn remove_artifacts(data_dir: &Path, outcome: &DeleteOutcome) {
   }
 
   for dir in &outcome.orphan_dirs {
-    // Rejects unsafe ids and the reserved folders in one place (the staging and debug folders are never a chat's).
+    // Rejects unsafe ids and the reserved folder in one place (the staging folder is never a chat's).
     let Ok(path) = layout::session_root(data_dir, dir) else {
       log::warn!("refusing to remove chat folder with invalid name {dir:?}");
       continue;
@@ -343,19 +343,16 @@ mod tests {
     let _ = std::fs::remove_dir_all(&data);
   }
 
-  /// Scenario: reserved (`_pi`, `_debug`) and unsafe folder names are refused; the staging and debug folders survive.
+  /// Scenario: reserved (`_pi`) and unsafe folder names are refused; the staging folder survives.
   #[test]
   fn reserved_and_unsafe_folder_names_are_refused() {
     let data = data_dir("reserved");
-    for dir in ["_pi", "_debug"] {
-      std::fs::create_dir_all(data.join("sessions").join(dir)).unwrap();
-      std::fs::write(data.join("sessions").join(dir).join("keep.txt"), "k").unwrap();
-    }
+    std::fs::create_dir_all(data.join("sessions/_pi")).unwrap();
+    std::fs::write(data.join("sessions/_pi/keep.txt"), "k").unwrap();
     let victim = data.join("victim");
     std::fs::create_dir_all(&victim).unwrap();
-    remove_artifacts(&data, &outcome(&[], &["_pi", "_debug", "_PI", "../victim", "a/b", ""]));
+    remove_artifacts(&data, &outcome(&[], &["_pi", "_PI", "../victim", "a/b", ""]));
     assert!(data.join("sessions/_pi/keep.txt").exists());
-    assert!(data.join("sessions/_debug/keep.txt").exists());
     assert!(victim.exists());
     let _ = std::fs::remove_dir_all(&data);
   }

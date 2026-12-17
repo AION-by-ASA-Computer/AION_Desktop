@@ -3,25 +3,35 @@
  *
  * Role: the UI only ever sees the port interfaces in `@/data/*`; which implementation stands behind
  * them is decided here: the Tauri shell adapters (SQLite index + files on disk, Phase 6) when the
- * app runs in the shell, the in-memory ones in a plain browser and in tests. Profiles, identity,
- * the pi `models` adapter and the pi `chat` adapter are the same in both.
+ * app runs in the shell, the in-memory ones in a plain browser and in tests. Identity, the pi
+ * `models` adapter and the pi `chat` adapter are the same in both.
  * Used by `DataProvider` (app) and by tests, which build their own `AppData` from `createAppData()`.
  */
+import type { AgentWriterPort } from './agent-writer'
 import type { ChatPort } from './chat'
 import type { ConversationsPort } from './conversations'
 import type { FilesPort } from './files'
 import type { FoldersPort } from './folders'
 import type { IdentityPort } from './identity'
 import type { ModelsPort } from './models'
+import type { PermissionsPort } from './permissions'
+import type { PluginsPort } from './plugins'
 import type { ProfilesPort } from './profiles'
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemoryStore } from './adapters/store/memory'
 import { createMemoryFiles } from './adapters/store/files'
-import { createStaticProfiles } from './adapters/store/profiles'
+import { createMemoryProfiles } from './adapters/store/profiles'
+import { createMemoryPlugins } from './adapters/store/plugins'
+import { createMemoryPermissions } from './adapters/store/permissions'
+import { createUnavailableAgentWriter } from './adapters/store/agent-writer'
 import { createLocalIdentity } from './adapters/store/identity'
 import { createShellConversations } from './adapters/shell/conversations'
 import { createShellFolders } from './adapters/shell/folders'
 import { createShellFiles } from './adapters/shell/files'
+import { createShellProfiles } from './adapters/shell/profiles'
+import { createShellPlugins } from './adapters/shell/plugins'
+import { createShellPermissions } from './adapters/shell/permissions'
+import { createShellAgentWriter } from './adapters/shell/agent-writer'
 import { createWriteQueue } from './adapters/shell/write-queue'
 import { piClient } from './adapters/pi/client'
 import { createPiModels } from './adapters/pi/models'
@@ -33,6 +43,12 @@ export interface AppData {
   conversations: ConversationsPort
   folders: FoldersPort
   profiles: ProfilesPort
+  /** Rewrites an agent's instructions with a model (agent editor). */
+  agentWriter: AgentWriterPort
+  /** Installed plugins and the user's own skills. */
+  plugins: PluginsPort
+  /** What the agent may do in each chat without asking. */
+  permissions: PermissionsPort
   identity: IdentityPort
   /** Models offered by the agent runtime (pi). */
   models: ModelsPort
@@ -49,8 +65,8 @@ export interface AppData {
 export function createAppData(): AppData {
   const pi = piClient
   const models = createPiModels(pi)
-  // Inside the Tauri shell conversations, folders and files persist through the SQLite index and
-  // the chat folders on disk (Phase 6). Outside it (browser preview with `vite`, vitest) there is
+  // Inside the Tauri shell conversations, folders, agents and files persist through the SQLite index
+  // and the chat and agent folders on disk (Phase 6). Outside it (browser preview with `vite`, vitest) there is
   // no shell to call, so the in-memory adapters stand in: same ports, nothing survives a reload.
   if (isTauri()) {
     // One queue for both adapters: moving a chat must not overtake that chat's pending writes.
@@ -59,7 +75,10 @@ export function createAppData(): AppData {
     return {
       conversations,
       folders: createShellFolders(queue),
-      profiles: createStaticProfiles(),
+      profiles: createShellProfiles(),
+      agentWriter: createShellAgentWriter(),
+      plugins: createShellPlugins(),
+      permissions: createShellPermissions(),
       identity: createLocalIdentity(),
       models,
       files: createShellFiles({ conversations }),
@@ -73,7 +92,10 @@ export function createAppData(): AppData {
   return {
     conversations: store.conversations,
     folders: store.folders,
-    profiles: createStaticProfiles(),
+    profiles: createMemoryProfiles(),
+    agentWriter: createUnavailableAgentWriter(),
+    plugins: createMemoryPlugins(),
+    permissions: createMemoryPermissions(),
     identity: createLocalIdentity(),
     models,
     files,
