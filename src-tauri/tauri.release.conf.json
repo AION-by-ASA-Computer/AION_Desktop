@@ -1,9 +1,23 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "bundle": {
+    "targets": ["nsis", "dmg", "app", "appimage", "deb"],
     "resources": {
       "../build/stage/pi": "pi",
-      "../build/stage/uv": "uv"
+      "../build/stage/uv": "uv",
+      "../THIRD_PARTY_NOTICES": "THIRD_PARTY_NOTICES.txt"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Italian", "English"],
+        "displayLanguageSelector": true
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "signingIdentity": "-"
     }
   }
 }
