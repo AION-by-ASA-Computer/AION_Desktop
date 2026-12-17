@@ -788,6 +788,56 @@
     "oauth_exchange_error": "Errore scambio token OAuth",
     "admin_setup_required": "Alcune integrazioni non sono ancora disponibili. Chiedi all'amministratore di configurare correttamente client ID e client secret in MCP Hub."
   },
+  "browser": {
+    "button": "Browser",
+    "open_panel": "Apri il browser dell'agente",
+    "back": "Indietro",
+    "forward": "Avanti",
+    "reload": "Ricarica",
+    "address_placeholder": "Cerca o scrivi un indirizzo",
+    "open_window": "Apri in una finestra (login, caricamento file)",
+    "back_to_panel": "Riporta in AION",
+    "in_window": "Il browser è aperto in una finestra a parte.",
+    "starting": "Avvio del browser…",
+    "error": "Il browser non è partito: {{error}}",
+    "closed": "Il browser è stato chiuso.",
+    "restart": "Riavvia",
+    "crashed": "Questa pagina ha smesso di funzionare.",
+    "dialog_title": "La pagina dice",
+    "dialog_ok": "OK",
+    "dialog_cancel": "Annulla",
+    "dialog_leave": "Vuoi lasciare questa pagina? Le modifiche potrebbero non essere salvate.",
+    "dialog_leave_button": "Esci",
+    "dialog_stay": "Resta",
+    "agent_navigate": "AION sta aprendo {{detail}}",
+    "agent_read": "AION sta leggendo la pagina",
+    "agent_looking": "AION sta guardando la pagina",
+    "agent_click": "AION sta cliccando nella pagina",
+    "agent_type": "AION sta scrivendo nella pagina",
+    "agent_select": "AION sta scegliendo un'opzione",
+    "agent_press": "AION preme {{detail}}",
+    "agent_scroll": "AION scorre la pagina",
+    "agent_wait": "AION aspetta la pagina",
+    "agent_driving": "AION sta usando il browser",
+    "take_control": "Prendo io il controllo",
+    "user_in_control": "Sei al comando: AION aspetta che tu gli restituisca il browser",
+    "give_back": "Restituisci ad AION",
+    "handoff_title": "AION ti chiede: {{reason}}",
+    "handoff_hint_auto": "Fallo qui sotto: AION se ne accorge e riprende da solo",
+    "handoff_hint_manual": "Fallo qui sotto, poi premi «Ho finito»",
+    "handoff_done": "Ho finito",
+    "handoff_cancel": "Annulla",
+    "highlight_click": "Clic su {{label}}",
+    "highlight_type": "Scrive in {{label}}",
+    "highlight_select": "Sceglie in {{label}}",
+    "wait_title": "AION ti aspetta nel browser",
+    "wait_hint_auto": "Fallo nel pannello Browser: AION se ne accorge e riprende da solo.",
+    "wait_hint_manual": "Fallo nel pannello Browser, poi premi «Ho finito».",
+    "wait_user_title": "Hai il controllo del browser",
+    "wait_user_hint": "AION è in pausa: riprende quando gli restituisci il browser.",
+    "wait_show": "Mostra il browser",
+    "screen_label": "Schermo del browser dell'agente"
+  },
   "chat_export": {
     "button": "Esporta chat",
     "action": "Esporta in PDF",
@@ -1022,7 +1072,8 @@
       "params": "Parametri",
       "result": "Risultato",
       "result_error": "Errore",
-      "waiting": "In attesa dal server…"
+      "waiting": "In attesa dal server…",
+      "waiting_user": "In attesa che tu finisca nel browser…"
     },
     "compact_activity": {
       "searched_web": "Cercato sul web",
@@ -1724,8 +1775,9 @@
     "empty": "Nessun documento selezionato."
   },
   "dock": {
-    "none_hint": "Seleziona una tab (Artifacts, File).",
+    "none_hint": "Seleziona una tab (Artifacts, Browser, File).",
     "tab_artifacts": "Artifacts",
+    "tab_browser": "Browser",
     "tab_file": "File",
     "close": "Chiudi pannello",
     "file_unavailable": "File non ancora salvato su disco: anteprima e download arrivano con lo storage locale.",
@@ -1846,6 +1898,7 @@
       "noModel": "Nessun modello disponibile. Aggiungi la chiave di un provider.",
       "configureKeys": "Configura le chiavi",
       "piStopped": "pi si è fermato.",
+      "stopForced": "Interrotto: pi non ha confermato lo stop in tempo.",
       "restart": "Riavvia",
       "restarting": "Riavvio…",
       "sendFailed": "Impossibile inviare il messaggio: {{error}}",
@@ -1864,7 +1917,8 @@
         "discover": "Scopri",
         "cloud": "Cloud",
         "engines": "Motori",
-        "api": "API"
+        "api": "API",
+        "onprem": "On-Premise"
       },
       "ready": {
         "emptyTitle": "Nessun modello locale scaricato",
@@ -2260,6 +2314,32 @@
           "env": "Ambiente"
         },
         "keychain": "Impossibile leggere il portachiavi: {{error}}"
+      },
+      "onprem": {
+        "title": "Modello On-Premise",
+        "help": "Collega un server di modelli della tua rete (vLLM o un altro servizio compatibile OpenAI) e usa i suoi modelli in chat. La chiave resta nel portachiavi del sistema.",
+        "url": "Indirizzo del server",
+        "key": "Chiave API",
+        "keyPlaceholder": "Qualsiasi valore se il server non la richiede",
+        "keyStored": "Chiave salvata: lascia vuoto per tenerla",
+        "keyHelp": "Richiesta sempre. Se il server non usa chiavi, scrivi un valore qualsiasi.",
+        "test": "Prova connessione",
+        "update": "Aggiorna",
+        "notConnected": "Non collegato",
+        "connectedTo": "Collegato a {{url}}",
+        "found": "Modelli trovati ({{n}})",
+        "none": "Il server non elenca modelli di chat.",
+        "context": "contesto {{n}}",
+        "reasoning": "ragionamento",
+        "vision": "immagini",
+        "err": {
+          "invalid_url": "Indirizzo non valido: usa http:// o https://.",
+          "unreachable": "Server non raggiungibile. Controlla indirizzo, porta e rete. ({{detail}})",
+          "unauthorized": "Il server ha rifiutato la chiave API.",
+          "not_openai": "L'indirizzo risponde ma non è un'API compatibile OpenAI. Controlla il percorso (di solito finisce con /v1). ({{detail}})",
+          "no_models": "Il server non elenca modelli di chat.",
+          "missing_key": "Inserisci una chiave API (un valore qualsiasi se il server non la richiede)."
+        }
       }
     },
     "providers": {

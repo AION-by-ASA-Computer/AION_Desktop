@@ -47,6 +47,26 @@ tokio = { version = "1", features = ["fs", "io-util", "time", "net", "rt"] }
 getrandom = "0.3"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 uuid = { version = "1.29.3", features = ["v4"] }
+# Agent screen: decodes the base64 JPEG frames of the CDP screencast (MIT/Apache-2.0, already in the tree).
+base64 = "0.22"
+
+# Agent browser (src/browser): Win32 calls the standard library does not expose, i.e. passing
+# the CDP pipe handles as fds 3/4 (`STARTUPINFOW.lpReserved2`) and the kill-on-close Job Object.
+# MIT/Apache-2.0, already in the dependency tree through Tauri.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_JobObjects",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
+
+# Agent browser on macOS/Linux: `pipe`/`dup2` to place the CDP pipe on fds 3/4 in the child.
+# MIT/Apache-2.0, already in the dependency tree through Tauri.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 # Local test HTTP server for the download resume tests.

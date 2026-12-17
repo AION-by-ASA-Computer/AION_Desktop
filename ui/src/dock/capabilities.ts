@@ -15,7 +15,7 @@ import type { DockTab } from '@/lib/layout/dock-tab'
 export type DockTabCapability = {
   id: Exclude<DockTab, 'none'>
   labelKey: string
-  icon: 'artifacts' | 'file'
+  icon: 'artifacts' | 'file' | 'browser'
   available: boolean
 }
 
@@ -28,6 +28,8 @@ export const DOCK_TAB_CAPABILITIES: DockTabCapability[] = [
   { id: 'artifacts', labelKey: 'dock.tab_artifacts', icon: 'artifacts', available: true },
   // The file preview tab is capability-gated by an open preview target (useDockState state).
   { id: 'file', labelKey: 'dock.tab_file', icon: 'file', available: false },
+  // Agent screen: the agent browser streamed in the dock (docs/piano-browser-integrato.md, phase 2).
+  { id: 'browser', labelKey: 'dock.tab_browser', icon: 'browser', available: true },
 ]
 
 /** The tab ids currently offered, in tab-bar order. */

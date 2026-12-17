@@ -788,6 +788,56 @@
     "oauth_exchange_error": "OAuth token exchange failed",
     "admin_setup_required": "Some integrations are not available yet. Ask your administrator to configure the client ID and client secret correctly in MCP Hub."
   },
+  "browser": {
+    "button": "Browser",
+    "open_panel": "Open the agent browser",
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload",
+    "address_placeholder": "Search or type an address",
+    "open_window": "Open in a window (sign-ins, file uploads)",
+    "back_to_panel": "Bring back into AION",
+    "in_window": "The browser is open in its own window.",
+    "starting": "Starting the browser…",
+    "error": "The browser could not start: {{error}}",
+    "closed": "The browser was closed.",
+    "restart": "Restart",
+    "crashed": "This page stopped working.",
+    "dialog_title": "The page says",
+    "dialog_ok": "OK",
+    "dialog_cancel": "Cancel",
+    "dialog_leave": "Leave this page? Changes you made may not be saved.",
+    "dialog_leave_button": "Leave",
+    "dialog_stay": "Stay",
+    "agent_navigate": "AION is opening {{detail}}",
+    "agent_read": "AION is reading the page",
+    "agent_looking": "AION is looking at the page",
+    "agent_click": "AION is clicking on the page",
+    "agent_type": "AION is typing on the page",
+    "agent_select": "AION is choosing an option",
+    "agent_press": "AION is pressing {{detail}}",
+    "agent_scroll": "AION is scrolling the page",
+    "agent_wait": "AION is waiting for the page",
+    "agent_driving": "AION is using the browser",
+    "take_control": "Take control",
+    "user_in_control": "You are in control: AION waits until you give the browser back",
+    "give_back": "Give back to AION",
+    "handoff_title": "AION asks you: {{reason}}",
+    "handoff_hint_auto": "Do it below: AION notices and resumes by itself",
+    "handoff_hint_manual": "Do it below, then press “Done”",
+    "handoff_done": "Done",
+    "handoff_cancel": "Cancel",
+    "highlight_click": "Click on {{label}}",
+    "highlight_type": "Typing in {{label}}",
+    "highlight_select": "Choosing in {{label}}",
+    "wait_title": "AION is waiting for you in the browser",
+    "wait_hint_auto": "Do it in the Browser panel: AION notices and resumes by itself.",
+    "wait_hint_manual": "Do it in the Browser panel, then press “Done”.",
+    "wait_user_title": "You are in control of the browser",
+    "wait_user_hint": "AION is paused: it resumes when you give the browser back.",
+    "wait_show": "Show the browser",
+    "screen_label": "Agent browser screen"
+  },
   "chat_export": {
     "button": "Export chat",
     "action": "Export as PDF",
@@ -1022,7 +1072,8 @@
       "params": "Parameters",
       "result": "Result",
       "result_error": "Error",
-      "waiting": "Waiting for server…"
+      "waiting": "Waiting for server…",
+      "waiting_user": "Waiting for you to finish in the browser…"
     },
     "compact_activity": {
       "searched_web": "Searched the web",
@@ -1724,8 +1775,9 @@
     "empty": "No document selected."
   },
   "dock": {
-    "none_hint": "Select a tab (Artifacts, File).",
+    "none_hint": "Select a tab (Artifacts, Browser, File).",
     "tab_artifacts": "Artifacts",
+    "tab_browser": "Browser",
     "tab_file": "File",
     "close": "Close panel",
     "file_unavailable": "File not stored on disk yet: preview and download come with local file storage.",
@@ -1846,6 +1898,7 @@
       "noModel": "No model available. Add a provider key.",
       "configureKeys": "Configure keys",
       "piStopped": "pi has stopped.",
+      "stopForced": "Stopped: pi did not confirm the stop in time.",
       "restart": "Restart",
       "restarting": "Restarting…",
       "sendFailed": "Could not send the message: {{error}}",
@@ -1864,7 +1917,8 @@
         "discover": "Discover",
         "cloud": "Cloud",
         "engines": "Engines",
-        "api": "API"
+        "api": "API",
+        "onprem": "On-Premise"
       },
       "ready": {
         "emptyTitle": "No local model downloaded yet",
@@ -2260,6 +2314,32 @@
           "env": "Environment"
         },
         "keychain": "The keychain could not be read: {{error}}"
+      },
+      "onprem": {
+        "title": "On-Premise model",
+        "help": "Connect a model server on your network (vLLM or another OpenAI-compatible service) and use its models in the chat. The key stays in the system keychain.",
+        "url": "Server address",
+        "key": "API key",
+        "keyPlaceholder": "Any value if the server needs none",
+        "keyStored": "Key saved: leave empty to keep it",
+        "keyHelp": "Always required. If the server uses no keys, type any value.",
+        "test": "Test connection",
+        "update": "Update",
+        "notConnected": "Not connected",
+        "connectedTo": "Connected to {{url}}",
+        "found": "Models found ({{n}})",
+        "none": "The server lists no chat model.",
+        "context": "{{n}} context",
+        "reasoning": "reasoning",
+        "vision": "images",
+        "err": {
+          "invalid_url": "Invalid address: use http:// or https://.",
+          "unreachable": "Server unreachable. Check the address, port and network. ({{detail}})",
+          "unauthorized": "The server refused the API key.",
+          "not_openai": "The address answers but is not an OpenAI-compatible API. Check the path (it usually ends with /v1). ({{detail}})",
+          "no_models": "The server lists no chat model.",
+          "missing_key": "Enter an API key (any value if the server needs none)."
+        }
       }
     },
     "providers": {

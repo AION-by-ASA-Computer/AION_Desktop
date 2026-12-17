@@ -68,10 +68,10 @@ afterEach(async () => {
 
 describe('useDockState', () => {
   /** Scenario: initial state — closed dock, only the capability-registry tabs offered. */
-  it('starts closed with only the artifacts tab', async () => {
+  it('starts closed with the static tabs (artifacts, browser)', async () => {
     await mount(createAppData())
     expect(api().dockTab).toBe('none')
-    expect(api().availableTabs).toEqual(['artifacts'])
+    expect(api().availableTabs).toEqual(['artifacts', 'browser'])
     expect(api().filePreview).toBeNull()
   })
 
@@ -115,7 +115,7 @@ describe('useDockState', () => {
     await act(async () => api().openFilePreview('c1', 'workspace/report.md'))
     expect(chrome().dockTab).toBe('file')
     expect(api().filePreview).toMatchObject({ conversationId: 'c1', relativePath: 'workspace/report.md', name: 'report.md' })
-    expect(api().availableTabs).toEqual(['artifacts', 'file'])
+    expect(api().availableTabs).toEqual(['artifacts', 'browser', 'file'])
   })
 
   /** Scenario: the session file list merges persisted uploads and ledger-derived workspace files. */

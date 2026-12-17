@@ -1,6 +1,6 @@
 /**
  * The Models screen: ready-to-start local models, the discoverable catalog, cloud providers,
- * and a side rail with live resources, engine status and hardware.
+ * on-premise model servers (vLLM on the company network), and a side rail with live resources, engine status and hardware.
  *
  * Role: replaces the first, single-list version of the screen. Layout: a compact header, then a
  * two-column body on wide windows (tabs on the left, resource rail on the right) that stacks
@@ -15,12 +15,13 @@ import { useT } from '@/i18n/use-t'
 import { ApiTab } from './ApiTab'
 import { CloudTab } from './CloudTab'
 import { EnginesTab } from './EnginesTab'
+import { OnPremTab } from './OnPremTab'
 import { DiscoverTab } from './DiscoverTab'
 import { Rail } from './Rail'
 import { ReadyTab } from './ReadyTab'
 import { useModels } from './useModels'
 
-type Tab = 'ready' | 'discover' | 'engines' | 'api' | 'cloud'
+type Tab = 'ready' | 'discover' | 'engines' | 'onprem' | 'api' | 'cloud'
 
 export default function ModelsPage() {
   const t = useT()
@@ -31,6 +32,7 @@ export default function ModelsPage() {
     { id: 'ready', label: t('desktop.models.tab.ready'), count: data.ready?.length },
     { id: 'discover', label: t('desktop.models.tab.discover'), count: data.catalog?.length },
     { id: 'engines', label: t('desktop.models.tab.engines') },
+    { id: 'onprem', label: t('desktop.models.tab.onprem') },
     { id: 'api', label: t('desktop.models.tab.api') },
     { id: 'cloud', label: t('desktop.models.tab.cloud') },
   ]
@@ -74,6 +76,7 @@ export default function ModelsPage() {
             {tab === 'ready' ? <ReadyTab data={data} t={t} goDiscover={() => setTab('discover')} goApi={() => setTab('api')} /> : null}
             {tab === 'discover' ? <DiscoverTab data={data} t={t} /> : null}
             {tab === 'engines' ? <EnginesTab data={data} t={t} /> : null}
+            {tab === 'onprem' ? <OnPremTab t={t} /> : null}
             {tab === 'api' ? <ApiTab runtime={data.runtime} t={t} /> : null}
             {tab === 'cloud' ? <CloudTab t={t} /> : null}
           </main>

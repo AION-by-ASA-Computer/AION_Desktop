@@ -106,7 +106,9 @@ AION Desktop è composto da processi locali coordinati dalla shell Tauri. Solo l
 
 &#91;embedded content: processi di AION Desktop e chi chiama chi\]
 
-La UI parla solo con la shell, tramite l'IPC di Tauri. La shell controlla pi in modalità RPC e gli inoltra prompt e risposte. pi chiama i provider LLM e i server MCP. Non c'è nessun server HTTP locale: nessuna porta aperta, nessun token locale da proteggere. L'unica eccezione è il login: per pochi secondi la shell ascolta su `127.0.0.1` per ricevere il codice monouso (vedi Login). Solo se l'utente ha fatto il login, la shell parla anche con l'istanza AION remota via HTTPS.
+La UI parla solo con la shell, tramite l'IPC di Tauri. La shell controlla pi in modalità RPC e gli inoltra prompt e risposte. pi chiama i provider LLM e i server MCP. Non c'è nessun server HTTP locale: nessuna porta aperta, nessun token locale da proteggere. Le eccezioni sono due:
+- il login: per pochi secondi la shell ascolta su `127.0.0.1` per ricevere il codice monouso (vedi Login);
+- il bridge del browser dell'agente: la shell ascolta su una **named pipe** locale (`\\.\pipe\aion-browser-<casuale>`; su macOS e Linux un socket Unix nella cartella dati, leggibile solo dall'utente), da cui l'estensione `aion-browser` di pi inoltra i tool del browser. Nessuna porta TCP; la pipe rifiuta i client remoti e ogni richiesta porta un token casuale generato a ogni avvio, che pi riceve solo come variabile d'ambiente (`AION_BROWSER_IPC`, `AION_BROWSER_TOKEN`). Dettagli in `docs/piano-browser-integrato.md` e `src-tauri/src/browser/bridge.rs`. Solo se l'utente ha fatto il login, la shell parla anche con l'istanza AION remota via HTTPS.
 
 | Processo | Tecnologia | Quando è attivo | Ruolo |
 | --- | --- | --- | --- |
@@ -243,6 +245,7 @@ Vantaggi:
 | Skill di AION | Skill | Istruzioni per i compiti tipici (documenti, analisi di file, grafici), scritte da zero |
 | `aion-memory` | Estensione | Memoria a lungo termine: richiamo prima del turno, estrazione dopo, tool `memory_search`, `memory_save` e `memory_forget` |
 | `aion-learning` | Estensione | Hermes: trae skill dai turni riusciti, le unisce ai duplicati, le corregge e propone suggerimenti |
+| `aion-browser` | Estensione | Tool del browser dell'agente: lettura (`browser_navigate`, `browser_read`, `browser_snapshot`, `browser_tabs`) e azioni per riferimento (`browser_click`, `browser_type`, `browser_select`, `browser_press`, `browser_scroll`, `browser_wait`), inoltrati alla shell sulla named pipe del bridge. Le regole (siti in sola lettura, conferme, password) le applica la shell; l'estensione mostra la card di conferma con `ctx.ui.confirm`. Con `browser_handoff` l'agente passa il browser all'utente (login, CAPTCHA) e aspetta; l'utente può anche prendere il controllo dal pannello (`control.rs`). Il testo delle pagine arriva al modello marcato come non fidato. Vedi `docs/piano-browser-integrato.md` |
 | `aion-project` | Estensione | Nelle chat di progetto aggiunge istruzioni ed elenco dei documenti, e dà accesso in sola lettura alla cartella del progetto |
 | `aion-extract` | Server MCP Python | Estrazione di testo e tabelle da PDF e Office (vedi Estrazione dei documenti) |
 
@@ -405,6 +408,7 @@ Licenze verificate su PyPI il 2026-12-14. Vanno verificate anche quelle delle di
 - L'utente sceglie il provider e incolla la propria chiave API. La chiave va nel portachiavi di sistema tramite la shell, mai in un file.
 - Una schermata "Modelli" elenca i provider configurati, verifica la chiave con una chiamata di prova e mostra i modelli disponibili (`get_available_models` di pi).
 - Endpoint personalizzato: URL base più chiave facoltativa, per qualsiasi servizio compatibile OpenAI. Si registra in pi come provider personalizzato.
+  Implementato come scheda "On-Premise" della schermata Modelli (`models/onprem.rs`, `screens/models/OnPremTab.tsx`), pensata per i server vLLM della rete aziendale: la shell prova `GET <indirizzo>/models` (aggiunge `/v1` se manca), mostra i modelli con contesto e ragionamento, salva la chiave nel portachiavi (voce `onprem`) e scrive in `models.json` il provider `aion-onprem` con `apiKey: "${AION_ONPREM_API_KEY}"`. La chiave è sempre richiesta perché pi ne vuole una; sui server senza autenticazione va bene un valore qualsiasi. Gli indirizzi di rete locale non passano dal proxy di sistema.
 - Il modello e il livello di ragionamento si cambiano per ogni chat (`set_model`, `set_thinking_level`).
 
 ### Modelli locali: schermate

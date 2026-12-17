@@ -30,6 +30,7 @@ import { useConversation } from '@/chat/useConversation'
 import { buildFeed } from '@/chat/lib/build-feed'
 import { getTurnMeta } from '@/chat/turn-store'
 import { useData } from '@/data/data-context'
+import { BrowserWaitNotice } from '@/dock/browser/BrowserWaitNotice'
 import { DockShell } from '@/dock/DockShell'
 import { dockArtifactItems } from '@/dock/dock-artifacts'
 import { useDockState } from '@/dock/useDockState'
@@ -289,7 +290,11 @@ export function ChatView({ conversationId }: { conversationId: string }) {
               onOpenFile={dockState.openFilePreview}
             />
             <div className="relative z-20 min-w-0 shrink-0 bg-transparent p-3 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4 sm:pb-6">
-              <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col items-center">{composer}</div>
+              <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col items-center">
+                {/* The agent waits for the user in the browser (sign-in, CAPTCHA, user in control). */}
+                <BrowserWaitNotice />
+                {composer}
+              </div>
             </div>
           </div>
         )}

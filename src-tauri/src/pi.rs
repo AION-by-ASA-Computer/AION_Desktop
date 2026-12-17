@@ -36,8 +36,10 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// Tools declared to the model: every built-in tool of pi (file access `read`/`edit`/`write`,
 /// search `grep`/`find`/`ls`, shell `bash`) plus `codemode` (QuickJS sandbox). Enabled wholesale
 /// for now by explicit product decision; the plan is to narrow this per profile later
-/// (architecture doc, "Tool attivi"). Extension and MCP tools are kept by `--tools` regardless.
-const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode";
+/// (architecture doc, "Tool attivi"). `--tools` is an allowlist for extension tools too
+/// (`cli.md`), so the browser tools of the `aion-browser` extension are named here; MCP tools are
+/// kept regardless.
+const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode,browser_navigate,browser_read,browser_snapshot,browser_tabs,browser_click,browser_type,browser_select,browser_press,browser_scroll,browser_wait,browser_handoff";
 
 /// Managed Tauri state: the current pi process, or the reason it could not be started.
 /// Keeping the error lets `pi_send` report it to the UI instead of failing silently.
@@ -173,7 +175,14 @@ impl PiProcess {
     if let Some(models) = app.try_state::<crate::models::ModelsState>() {
       provider_env.extend(models.runtime.pi_env());
     }
-    let mut child = rpc_command(&bin, &data_dir, &provider_env)
+    // Agent browser: the endpoint and token of the shell's tool bridge (`browser/bridge.rs`), read
+    // by the `aion-browser` extension. Like the provider keys, they exist only in pi's environment.
+    let mut extensions = Vec::new();
+    if let Some(bridge) = app.try_state::<crate::browser::bridge::BridgeState>() {
+      provider_env.extend(bridge.pi_env());
+      extensions.extend(crate::browser::bridge::extension_dir());
+    }
+    let mut child = rpc_command(&bin, &data_dir, &provider_env, &extensions)
       .map_err(|e| format!("cannot prepare pi folders in {}: {e}", data_dir.display()))?
       .spawn()
       .map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
@@ -281,11 +290,13 @@ fn resolve_binary() -> Result<PathBuf, String> {
 /// pi's process only needs the staging and debug folders of `layout.rs`. The parent environment is
 /// inherited on purpose, so a provider key exported in the terminal reaches pi during
 /// development. `provider_env` holds the keys read from the OS keychain; they are applied last
-/// so a key saved in the app wins over one exported in the terminal.
+/// so a key saved in the app wins over one exported in the terminal. `extensions` are the AION
+/// extension folders loaded with `--extension` (`pi/extensions/`).
 pub fn rpc_command(
   bin: &Path,
   data_dir: &Path,
   provider_env: &[(String, String)],
+  extensions: &[PathBuf],
 ) -> std::io::Result<Command> {
   let agent_dir = data_dir.join("pi");
   // pi's own session directory is the STAGING folder `sessions/_pi/`, not `sessions/`: the files pi
@@ -306,6 +317,7 @@ pub fn rpc_command(
     // files pi creates itself. It creates no file at startup (spike T0), only once a conversation
     // is switched to or prompted.
     .args(["--mode", "rpc", "--tools", PI_TOOLS])
+    .args(extensions.iter().flat_map(|dir| [std::ffi::OsStr::new("--extension"), dir.as_os_str()]))
     .current_dir(&work_dir)
     // Never contact pi.dev at startup (version checks, model catalog): see CLAUDE.md.
     .env("PI_OFFLINE", "1")
@@ -424,6 +436,11 @@ fn wait_exit_code(child: &Mutex<Child>) -> Option<i32> {
 /// Invoked by the UI; the answer comes back asynchronously as a [`RECORD_EVENT`].
 #[tauri::command]
 pub fn pi_send(state: tauri::State<'_, PiState>, command: Value) -> Result<(), String> {
+  // Stops are logged so a Stop that "did nothing" can be told apart: never reached the shell, or
+  // reached pi without effect.
+  if command["type"] == "abort" {
+    log::info!("pi: abort requested by the UI");
+  }
   state.send(&command)
 }
 
@@ -487,7 +504,7 @@ mod tests {
   fn pi_runs_with_the_staging_session_dir_and_the_debug_cwd() {
     let data_dir = std::env::temp_dir().join(format!("aion-pi-layout-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
-    let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
+    let cmd = rpc_command(Path::new("pi"), &data_dir, &[], &[]).unwrap();
     let session_dir = cmd
       .get_envs()
       .find(|(k, _)| *k == "PI_CODING_AGENT_SESSION_DIR")
@@ -520,7 +537,7 @@ mod tests {
       return;
     };
     let data_dir = std::env::temp_dir().join(format!("aion-pi-test-{}", std::process::id()));
-    let mut child = rpc_command(&bin, &data_dir, &[]).unwrap().spawn().unwrap();
+    let mut child = rpc_command(&bin, &data_dir, &[], &[]).unwrap().spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
 
