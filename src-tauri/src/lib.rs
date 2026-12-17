@@ -10,7 +10,9 @@ mod agent_writer;
 mod exec_path;
 mod extract;
 mod files;
+mod git_bash;
 mod layout;
+mod log_redact;
 mod mcp_bridge;
 mod models;
 mod permissions;
@@ -24,20 +26,57 @@ mod store;
 
 use tauri::Manager;
 
+/// Size at which the log file is rotated (bytes).
+const LOG_FILE_MAX_BYTES: u128 = 5 * 1024 * 1024;
+
+/// How many log files are kept (the live one plus the rotated ones): about 25 MB at most, enough
+/// for several sessions of diagnostics without growing without bound on the user's disk.
+const LOG_FILES_KEPT: usize = 5;
+
+/// The log plugin: the app log goes to a rotating file in the OS log folder in every build (the
+/// only way to diagnose a problem on a user's PC), and also to the terminal in debug builds.
+///
+/// What may be logged is restricted by convention and by `log_redact.rs`: never keys, tokens or the
+/// text of a chat. The level is `Info`: `Debug` lines (for example the gateway's connection
+/// noise) stay out of the user's file.
+fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+  use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
+  let mut targets =
+    vec![Target::new(TargetKind::LogDir { file_name: Some("aion-desktop".to_string()) })];
+  if cfg!(debug_assertions) {
+    targets.push(Target::new(TargetKind::Stdout));
+  }
+  tauri_plugin_log::Builder::new()
+    .level(log::LevelFilter::Info)
+    .clear_targets()
+    .targets(targets)
+    .max_file_size(LOG_FILE_MAX_BYTES)
+    .rotation_strategy(RotationStrategy::KeepSome(LOG_FILES_KEPT))
+    // Local time: the user reads this file next to what they remember doing (default is UTC).
+    .timezone_strategy(TimezoneStrategy::UseLocal)
+    .build()
+}
+
 /// Builds and runs the Tauri application. Called once by `main.rs`; blocks until the app exits.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
-    .plugin(tauri_plugin_dialog::init())
-    .setup(|app| {
-      // Log plugin only in debug builds: release logging will go to the exportable
-      // diagnostics folder instead (see "Ciclo di vita di pi" in the architecture doc).
-      if cfg!(debug_assertions) {
-        app
-          .handle()
-          .plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
+    // Must be the first plugin (its docs require it): a second launch is detected before anything
+    // else starts. Two copies would run two pi processes on the same `index.db`. The second copy
+    // exits right after this callback runs in the first one, which brings its window forward.
+    .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+      if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
       }
-
+    }))
+    // Registered before the rest so that everything that follows, startup included, is logged.
+    .plugin(log_plugin())
+    .plugin(tauri_plugin_dialog::init())
+    // Lets the UI open links in the system browser; the capability restricts it to Git's site.
+    .plugin(tauri_plugin_opener::init())
+    .setup(|app| {
       // Local models: catalog, hardware cache and downloads (see `models/`). Managed BEFORE pi so
       // pi's startup can read the runtime state (see `pi.rs`, `provider_env`).
       app.manage(models::ModelsState::new(app.handle()));
@@ -74,6 +113,7 @@ pub fn run() {
       pi::pi_send,
       pi::pi_status,
       pi::pi_restart,
+      git_bash::git_bash_status,
       secrets::provider_keys_status,
       secrets::provider_key_set,
       secrets::provider_key_delete,

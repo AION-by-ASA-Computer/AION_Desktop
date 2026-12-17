@@ -2664,6 +2664,13 @@
         "permissions_unavailable": "il controllo dei permessi non si è avviato. Riavvia l'app e riprova.",
         "generic": "Impossibile aggiornare i permessi: {{error}}"
       }
+    },
+    "gitBash": {
+      "title": "Git per Windows non è installato",
+      "body": "Lo strumento terminale dell'agente richiede Git Bash. La chat funziona anche senza, ma i comandi che l'agente vuole eseguire in un terminale falliranno finché Git per Windows non è installato.",
+      "download": "Scarica Git per Windows",
+      "recheck": "Controlla di nuovo",
+      "dismiss": "Chiudi"
     }
   }
 }

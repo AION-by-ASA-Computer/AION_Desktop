@@ -201,6 +201,25 @@ export async function filesRead(conversationId: string, relativePath: string): P
 /** App data folder, used to build asset-protocol URLs. */
 export const appPaths = () => call<{ data_dir: string }>('app_paths')
 
+// --- environment checks ------------------------------------------------------------------------
+
+/** Answer of `git_bash_status` (`src-tauri/src/git_bash.rs`): is the bash pi's shell tool needs there? */
+export interface GitBashStatus {
+  /** This OS needs Git Bash (Windows only); when false nothing should be shown. */
+  required: boolean
+  found: boolean
+  path: string | null
+  /** Where to download Git for Windows. */
+  download_url: string
+}
+export const gitBashStatus = () => call<GitBashStatus>('git_bash_status')
+
+/**
+ * Opens `url` in the system browser through the opener plugin. The shell's capability only allows
+ * the Git for Windows download site; anything else is rejected there, not here.
+ */
+export const openExternalUrl = (url: string) => call<void>('plugin:opener|open_url', { url })
+
 // --- pi sessions -------------------------------------------------------------------------------
 // Used only by the pi chat adapter (`pi/session-sync.ts`); not part of any UI port.
 // Commands live in `src-tauri/src/session.rs`.

@@ -1,6 +1,6 @@
 /**
  * Window frame of the desktop app: conversation sidebar, header, content and
- * the (still empty) right dock.
+ * the (still empty) right dock. A one-line notice about Git Bash (Windows only) sits above the content.
  *
  * Role: the desktop counterpart of chat-ui's `MainShell`. It mounts `ShellProvider` and wires the
  * pieces together: `Sidebar` gets its data and actions from the shell context,
@@ -14,6 +14,7 @@
  */
 import { type ReactNode } from 'react'
 import { ChatHeader } from '@/shell/ChatHeader'
+import { GitBashNotice } from '@/shell/GitBashNotice'
 import { AppShell } from '@/shell/AppShell'
 import { ShellProvider } from '@/shell/ShellProvider'
 import { VersionTag } from '@/shell/VersionTag'
@@ -93,6 +94,8 @@ function MainShellInner({ children }: { children: ReactNode }) {
       }}
     >
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Windows only, and only when Git Bash is missing: a dismissable hint, chat keeps working. */}
+        <GitBashNotice />
         {children}
         <VersionTag />
       </div>

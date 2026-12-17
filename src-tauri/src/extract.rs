@@ -104,6 +104,7 @@ struct Attempt {
 /// the app data folder (`work`), not in the user's home, so the app owns what it downloads.
 fn uv_command(uv: &Path, work: &Path, script: &Path, src: &Path, dst: &Path) -> Command {
   let mut cmd = Command::new(uv);
+  exec_path::prepare_child(&mut cmd);
   // --no-project: never pick up a pyproject.toml; --native-tls: corporate proxies (architecture doc).
   cmd.args(["run", "--quiet", "--no-project", "--native-tls"]);
   cmd.args(["--with", PYMUPDF4LLM_SPEC, "--with", PYMUPDF_SPEC, "python"]);
@@ -122,6 +123,7 @@ fn candidates(uvs: &[PathBuf], work: &Path, script: &Path, src: &Path, dst: &Pat
     .map(|uv| Attempt { cmd: uv_command(uv, work, script, src, dst), via_uv: true })
     .collect();
   let mut py = Command::new(if cfg!(windows) { "python" } else { "python3" });
+  exec_path::prepare_child(&mut py);
   py.arg("-I").arg(script).arg(src).arg(dst);
   attempts.push(Attempt { cmd: py, via_uv: false });
   attempts

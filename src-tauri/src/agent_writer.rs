@@ -248,12 +248,7 @@ fn writer_command(
     .args(["--provider", provider, "--model", id])
     // A short reflection is enough for a rewrite; pi ignores the level for models without reasoning.
     .args(["--thinking", "low", "--system-prompt", WRITER_PROMPT]);
-  // pi is a console program: without this, Windows would flash a terminal window at every request.
-  #[cfg(windows)]
-  {
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-  }
+  // No console window on Windows: `pi::pi_environment` already did `exec_path::prepare_child`.
   Ok(cmd)
 }
 
@@ -317,7 +312,9 @@ fn run(
     for line in BufReader::new(stderr).split(b'\n').map_while(std::io::Result::ok) {
       let line = String::from_utf8_lossy(&line).trim().to_string();
       if !line.is_empty() {
-        log::warn!("pi (agent writer) stderr: {line}");
+        // The raw line stays in `last` (it explains a failure to the user); the log gets a masked copy
+        // because this pi works on the user's instructions text and provider errors may echo it.
+        log::warn!("pi (agent writer) stderr: {}", crate::log_redact::redact_line(&line));
         last = line;
       }
     }

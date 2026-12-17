@@ -31,6 +31,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use super::hardware::Backend;
+use crate::exec_path::prepare_child;
 
 /// Event carrying an [`InstallProgress`] to the UI.
 pub const EVENT: &str = "models://engine-install";
@@ -122,7 +123,9 @@ fn parse_version(v: &str) -> Option<(u32, u32)> {
 
 /// Highest CUDA version the installed NVIDIA driver supports (`None` without NVIDIA driver).
 pub fn detect_cuda_version() -> Option<(u32, u32)> {
-  let out = Command::new("nvidia-smi").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+  let mut cmd = Command::new("nvidia-smi");
+  prepare_child(&mut cmd);
+  let out = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
   parse_cuda_version(&String::from_utf8_lossy(&out.stdout))
 }
 
@@ -338,7 +341,9 @@ pub fn find_binary(dir: &Path) -> Option<PathBuf> {
 /// Runs `llama-server --version` and requires success: catches builds that cannot start on this
 /// machine (missing driver, wrong architecture) before the user tries to load a model.
 fn sanity_check(bin: &Path) -> Result<String, String> {
-  let mut child = Command::new(bin)
+  let mut cmd = Command::new(bin);
+  prepare_child(&mut cmd);
+  let mut child = cmd
     .arg("--version")
     .stdin(Stdio::null())
     .stdout(Stdio::piped())

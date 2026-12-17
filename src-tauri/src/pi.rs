@@ -27,7 +27,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::mcp_bridge::{self, Bridge};
 use crate::permissions::gate::{self, Gate, IndexStore};
-use crate::{layout, secrets};
+use crate::{exec_path, layout, secrets};
 
 /// Event carrying one stdout record of pi (response, session event or extension UI request).
 pub const RECORD_EVENT: &str = "pi://record";
@@ -461,6 +461,10 @@ pub(crate) fn pi_environment(
   data_dir: &Path,
   provider_env: &[(String, String)],
 ) -> std::io::Result<()> {
+  // Every pi process (chat and agent writer) is a console program started by a GUI app: no
+  // terminal window on Windows, no AppImage libraries on Linux. Done before the `.env` calls
+  // below so the values set there are never undone.
+  exec_path::prepare_child(cmd);
   let agent_dir = layout::pi_dir(data_dir);
   // pi's own session directory is the STAGING folder `sessions/_pi/`, not `sessions/`: the files pi
   // creates by itself (the `fork` command) land there and `conv_set_session` moves them into the
@@ -612,7 +616,9 @@ fn forward_record(
           log::warn!("cannot forward pi record to the UI: {err}");
         }
       }
-      Err(err) => log::warn!("pi stdout line is not JSON ({err}): {text}"),
+      // Only the size: a stray stdout line may be (part of) a chat message, which must not reach the
+      // log file (see `log_redact.rs`).
+      Err(err) => log::warn!("pi stdout line is not JSON ({err}); {} bytes dropped", text.len()),
     },
     Ok(None) => {}
     Err(err) => log::warn!("pi stdout line is not UTF-8: {err}"),
@@ -625,7 +631,9 @@ fn spawn_stderr_logger(stderr: impl Read + Send + 'static) {
     let mut reader = BufReader::new(stderr);
     let mut buf = Vec::new();
     while matches!(reader.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
-      log::warn!("pi stderr: {}", String::from_utf8_lossy(&buf).trim_end());
+      // stderr is free text and a provider error can echo a key or a piece of the request: mask
+      // credentials and cap the length before it reaches the log file.
+      log::warn!("pi stderr: {}", crate::log_redact::redact_line(&String::from_utf8_lossy(&buf)));
       buf.clear();
     }
   });

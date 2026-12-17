@@ -34,6 +34,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use super::engines::Engine;
+use crate::exec_path::prepare_child;
 
 /// Event carrying a [`RuntimeStatus`] to the UI on every state change.
 pub const EVENT: &str = "models://runtime";
@@ -500,16 +501,14 @@ impl RuntimeManager {
     let port = free_port().map_err(|e| format!("no free local port: {e}"))?;
     let key = random_key();
     let mut cmd = Command::new(spec.launch.exe());
+    // Console-less on Windows and free of AppImage libraries on Linux (llama-server must load the
+    // system's libraries, not the bundle's).
+    prepare_child(&mut cmd);
     cmd
       .args(build_args(&spec, port, &key))
       .stdin(Stdio::null())
       .stdout(Stdio::piped())
       .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-      use std::os::windows::process::CommandExt;
-      cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
     let mut child =
       cmd.spawn().map_err(|e| format!("cannot run {}: {e}", spec.launch.exe().display()))?;
     let pid = child.id();
@@ -679,20 +678,18 @@ impl RuntimeManager {
       let _ = c.wait();
     }
     // Strata's server is not our child: ask its own CLI to stop it (bounded wait).
-    if let Some((exe, args)) = stop_cmd
-      && let Ok(mut c) = Command::new(exe)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-      let t = Instant::now();
-      while t.elapsed() < Duration::from_secs(30) && matches!(c.try_wait(), Ok(None)) {
-        std::thread::sleep(Duration::from_millis(50));
+    if let Some((exe, args)) = stop_cmd {
+      let mut stop = Command::new(exe);
+      prepare_child(&mut stop);
+      stop.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+      if let Ok(mut c) = stop.spawn() {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(30) && matches!(c.try_wait(), Ok(None)) {
+          std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = c.kill();
+        let _ = c.wait();
       }
-      let _ = c.kill();
-      let _ = c.wait();
     }
     // The run's API key must not outlive the run on disk (see `Launch::Omlx::base_path`).
     if let Some(f) = scrub_file {

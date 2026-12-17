@@ -2664,6 +2664,13 @@
         "permissions_unavailable": "the permission check did not start. Restart the app and try again.",
         "generic": "The permissions could not be updated: {{error}}"
       }
+    },
+    "gitBash": {
+      "title": "Git for Windows is not installed",
+      "body": "The agent's shell tool needs Git Bash. Chat works without it, but commands the agent wants to run in a terminal will fail until Git for Windows is installed.",
+      "download": "Download Git for Windows",
+      "recheck": "Check again",
+      "dismiss": "Dismiss"
     }
   }
 }

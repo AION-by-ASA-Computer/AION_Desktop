@@ -202,7 +202,8 @@ fn attach_pdf_text(
   match crate::extract::pdf_to_markdown(&work, bundled_uv, &src, &root.join(&rel_md)) {
     Ok(()) => r.text_path = Some(rel_md),
     Err(e) => {
-      log::warn!("PDF text extraction failed for {}: {e:?}", r.original_name);
+      // No file name: it is user content (and may identify a person or a case); the error kind is enough.
+      log::warn!("PDF text extraction failed: {e:?}");
       r.text_error = Some(
         match e {
           crate::extract::ExtractError::Unreadable => "unreadable",
