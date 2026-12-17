@@ -47,8 +47,11 @@ tokio = { version = "1", features = ["fs", "io-util", "time", "net", "rt"] }
 getrandom = "0.3"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 uuid = { version = "1.29.3", features = ["v4"] }
-# SKILL.md frontmatter (src/plugins/skill.rs). serde_yaml_ng is MIT, as its dependency unsafe-libyaml.
-serde_yaml_ng = "0.10.0"
+# SKILL.md frontmatter (src/plugins/skill.rs). Pure-Rust YAML 1.2, MIT/Apache-2.0. Replaces
+# serde_yaml_ng, whose libyaml port unsafe-libyaml has an unfixed advisory (RUSTSEC-2024-0449).
+# No default features: the `encoding` feature (encoding_rs) only decodes byte input, and the
+# frontmatter is always a &str.
+saphyr = { version = "0.4.1", default-features = false }
 
 [dev-dependencies]
 # Local test HTTP server for the download resume tests.

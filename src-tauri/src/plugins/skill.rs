@@ -7,9 +7,13 @@
 //! Editing keeps every frontmatter field this app does not know (`license`, `allowed-tools`,
 //! `metadata`, Claude-only fields…): the editor only owns `name` and `description`, so saving a
 //! skill that came from somewhere else never silently drops its other settings.
+//!
+//! YAML is read and written with `saphyr` (pure Rust, YAML 1.2). The frontmatter is kept as a
+//! generic insertion-ordered map rather than a typed struct, which is what lets unknown fields
+//! and their order survive a round trip.
 
+use saphyr::{LoadableYamlNode, MappingOwned, ScalarOwned, Yaml, YamlEmitter, YamlOwned};
 use serde::{Deserialize, Serialize};
-use serde_yaml_ng::{Mapping, Value};
 
 use crate::store::{Result, StoreError};
 
@@ -42,9 +46,14 @@ pub struct SkillInput {
 /// A parsed `SKILL.md`.
 #[derive(Debug, Clone)]
 pub struct ParsedSkill {
-  /// Frontmatter as it was written, unknown fields included.
-  pub front: Mapping,
+  /// Frontmatter as it was written, unknown fields included, in file order.
+  pub front: MappingOwned,
   pub body: String,
+}
+
+/// YAML string node for `text`: the form of a frontmatter key, and of the values the editor writes.
+fn yaml_str(text: &str) -> YamlOwned {
+  YamlOwned::Value(ScalarOwned::String(text.to_string()))
 }
 
 /// Skill name rule: lowercase letters, digits and hyphens, 1..=64, not starting or ending with a
@@ -69,7 +78,7 @@ pub fn parse(text: &str) -> Result<ParsedSkill> {
   // A BOM would hide the opening fence.
   let text = text.strip_prefix('\u{feff}').unwrap_or(text);
   let Some(rest) = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n")) else {
-    return Ok(ParsedSkill { front: Mapping::new(), body: text.to_string() });
+    return Ok(ParsedSkill { front: MappingOwned::new(), body: text.to_string() });
   };
   // The closing fence is a line made only of `---`.
   let mut offset = 0;
@@ -78,12 +87,15 @@ pub fn parse(text: &str) -> Result<ParsedSkill> {
       let yaml = &rest[..offset];
       let body = rest[offset + line.len()..].trim_start_matches(['\r', '\n']);
       let front = if yaml.trim().is_empty() {
-        Mapping::new()
+        MappingOwned::new()
       } else {
-        match serde_yaml_ng::from_str::<Value>(yaml) {
-          Ok(Value::Mapping(m)) => m,
-          Ok(_) => return Err(invalid("the frontmatter is not a list of fields")),
-          Err(e) => return Err(invalid(format!("invalid frontmatter: {e}"))),
+        // The loader returns one node per YAML document; the frontmatter must be a single map.
+        // Aliases are resolved by the loader (the anchor's value is copied), so none survive.
+        let docs = YamlOwned::load_from_str(yaml)
+          .map_err(|e| invalid(format!("invalid frontmatter: {e}")))?;
+        match <[YamlOwned; 1]>::try_from(docs) {
+          Ok([YamlOwned::Mapping(m)]) => m,
+          _ => return Err(invalid("the frontmatter is not a list of fields")),
         }
       };
       return Ok(ParsedSkill { front, body: body.to_string() });
@@ -96,18 +108,30 @@ pub fn parse(text: &str) -> Result<ParsedSkill> {
 impl ParsedSkill {
   /// String value of a frontmatter field, if it is a string.
   pub fn str_field(&self, key: &str) -> Option<&str> {
-    self.front.get(key).and_then(Value::as_str)
+    self.front.get(&yaml_str(key)).and_then(YamlOwned::as_str)
   }
 
   /// True when the skill asks not to be shown to the model.
   pub fn hidden_from_model(&self) -> bool {
-    self.front.get(HIDDEN_KEY).and_then(Value::as_bool).unwrap_or(false)
+    self.front.get(&yaml_str(HIDDEN_KEY)).and_then(YamlOwned::as_bool).unwrap_or(false)
   }
 
   /// Text of the file: frontmatter (known and unknown fields, original order) then the body.
   pub fn render(&self) -> Result<String> {
-    let yaml = serde_yaml_ng::to_string(&Value::Mapping(self.front.clone()))
-      .map_err(|e| invalid(format!("cannot write the frontmatter: {e}")))?;
+    let yaml = if self.front.is_empty() {
+      // The emitter would write `{}`; an empty block reads back the same and looks cleaner.
+      String::new()
+    } else {
+      let doc = YamlOwned::Mapping(self.front.clone());
+      let mut out = String::new();
+      YamlEmitter::new(&mut out)
+        .dump(&Yaml::from(&doc))
+        .map_err(|e| invalid(format!("cannot write the frontmatter: {e}")))?;
+      // `dump` opens with its own `---` document marker and ends without a line break; the
+      // fences are written below, so keep only the map itself.
+      let body = out.strip_prefix("---\n").unwrap_or(&out);
+      format!("{body}\n")
+    };
     Ok(format!("---\n{yaml}---\n\n{}\n", self.body.trim_end()))
   }
 }
@@ -140,13 +164,11 @@ pub fn validate_input(input: &SkillInput) -> Result<()> {
 pub fn render_input(existing: Option<&str>, input: &SkillInput) -> Result<String> {
   let mut parsed = match existing {
     Some(text) => parse(text)?,
-    None => ParsedSkill { front: Mapping::new(), body: String::new() },
+    None => ParsedSkill { front: MappingOwned::new(), body: String::new() },
   };
-  // Only the two fields the editor owns are touched.
-  parsed.front.insert(Value::from(NAME_KEY), Value::from(input.name.clone()));
-  parsed
-    .front
-    .insert(Value::from(DESCRIPTION_KEY), Value::from(input.description.trim().to_string()));
+  // Only the two fields the editor owns are touched. Replacing an existing key keeps its position.
+  parsed.front.replace(yaml_str(NAME_KEY), yaml_str(&input.name));
+  parsed.front.replace(yaml_str(DESCRIPTION_KEY), yaml_str(input.description.trim()));
   parsed.body = input.body.clone();
   let text = parsed.render()?;
   if text.len() > MAX_SKILL_FILE {
@@ -231,9 +253,68 @@ mod tests {
     let parsed = parse(&text).unwrap();
     assert_eq!(parsed.str_field("description"), Some("new"));
     assert_eq!(parsed.str_field("license"), Some("MIT"));
-    assert!(parsed.front.contains_key("allowed-tools"));
-    assert!(parsed.front.contains_key("metadata"));
+    assert!(parsed.front.contains_key(&yaml_str("allowed-tools")));
+    assert!(parsed.front.contains_key(&yaml_str("metadata")));
     assert_eq!(parsed.body.trim(), "New body");
+    // Field order is the original one: editing a field does not move it to the end.
+    let keys: Vec<_> = parsed.front.keys().filter_map(YamlOwned::as_str).collect();
+    assert_eq!(keys, ["name", "license", "description", "allowed-tools", "metadata"]);
+    // Nested and list values come back intact.
+    let tools = parsed.front.get(&yaml_str("allowed-tools")).unwrap();
+    assert_eq!(tools.as_sequence_get(0).and_then(YamlOwned::as_str), Some("read"));
+    let meta = parsed.front.get(&yaml_str("metadata")).unwrap();
+    assert_eq!(meta.as_mapping_get("team").and_then(YamlOwned::as_str), Some("a"));
+  }
+
+  /// Scenario: descriptions that look like YAML syntax, other types or fences are written quoted,
+  /// so they read back as the same string and never break the frontmatter.
+  #[test]
+  fn render_round_trips_tricky_strings() {
+    for desc in [
+      "Use when: the user asks",
+      "# not a comment",
+      "true",
+      "123",
+      "null",
+      "- dash",
+      "[brackets] and {braces}",
+      "quote \" and ' apostrophe",
+      "line one\nline two",
+      "---",
+      "àccénti e emoji 📄",
+    ] {
+      let mut skill = input("tricky");
+      skill.description = desc.into();
+      let text = render_input(None, &skill).unwrap();
+      let parsed = parse(&text).unwrap();
+      assert_eq!(parsed.str_field("description"), Some(desc), "{text}");
+      assert_eq!(parsed.str_field("name"), Some("tricky"));
+      assert_eq!(parsed.body, "Steps.\n");
+    }
+  }
+
+  /// Scenario: a new skill is written as a plain, readable frontmatter.
+  #[test]
+  fn render_writes_plain_frontmatter() {
+    let text = render_input(None, &input("pdf")).unwrap();
+    assert_eq!(text, "---\nname: pdf\ndescription: Does a thing\n---\n\nSteps.\n");
+  }
+
+  /// Scenario: an empty frontmatter block is written empty and reads back as no fields.
+  #[test]
+  fn render_empty_frontmatter() {
+    let skill = ParsedSkill { front: MappingOwned::new(), body: "b".into() };
+    let text = skill.render().unwrap();
+    assert_eq!(text, "---\n---\n\nb\n");
+    assert!(parse(&text).unwrap().front.is_empty());
+  }
+
+  /// Scenario: anchors and aliases are resolved on read, so the value is written out in full.
+  #[test]
+  fn aliases_are_resolved() {
+    let p = parse("---\nbase: &d Shared text\ndescription: *d\n---\nb").unwrap();
+    assert_eq!(p.str_field("description"), Some("Shared text"));
+    assert!(p.render().unwrap().contains("description: Shared text"));
   }
 
   /// Scenario: a file without frontmatter is all body; an unclosed or non-map block is refused.
