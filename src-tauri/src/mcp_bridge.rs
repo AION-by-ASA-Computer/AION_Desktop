@@ -119,7 +119,22 @@ fn describe(env: &Env, resolved: &[ActiveServer], have: &[&str]) -> (Value, Valu
   for s in resolved {
     let base = json!({ "name": s.pi_name, "plugin": s.plugin, "server": s.server });
     let mut entry = base.as_object().cloned().unwrap_or_default();
-    match &s.outcome {
+    // The agent browser is served by the shell itself: its real address and token are known only
+    // here, at run time (`browser/mcp.rs`). The plugin must be the built-in one, which nobody
+    // else can install.
+    let browser = s.plugin == crate::plugins_builtin::BUILTIN_PLUGIN_ID
+      && s.server == crate::browser::mcp::SERVER_NAME;
+    // Turned off by the company policy: not offered at all (no error to show, IT chose it).
+    if browser && !crate::browser::managed::browser_enabled() {
+      continue;
+    }
+    let outcome = match &s.outcome {
+      Ok(config) if browser => crate::browser::mcp::resolved_config(config).ok_or_else(|| {
+        crate::plugins::mcp::Problem { code: "unavailable".into(), detail: "browser".into() }
+      }),
+      other => other.clone(),
+    };
+    match &outcome {
       Ok(config) => {
         // Only HTTP servers use OAuth (pi starts the flow for those without an Authorization header).
         if config.get("url").is_some() && !have.contains(&s.pi_name.as_str()) {
@@ -473,6 +488,33 @@ pub(crate) mod tests {
     );
     assert!(again["oauth"].as_object().unwrap().is_empty());
     assert_eq!(handle(&env(&d, &blank, &secrets, &oauth), &json!({"op":"nope"}))["ok"], false);
+  }
+
+  /// Scenario: the agent browser of the built-in plugin reaches pi with the shell's real address
+  /// and token instead of the placeholder of `.mcp.json`, its tools declared directly and a timeout
+  /// long enough for a sign-in, and no OAuth sign-in.
+  #[test]
+  fn builtin_browser_gets_the_real_endpoint() {
+    let d = Tmp::new("bridge-browser");
+    crate::plugins_builtin::write_builtin(&d.0.join("plugins")).unwrap();
+    write(
+      &d.0,
+      "pi/aion/active-plugins.json",
+      &json!({"version":1,"agent":"aion","skills":[],"servers":[{"plugin":"aion","server":"browser"}]})
+        .to_string(),
+    );
+    crate::browser::mcp::ensure_test_endpoint();
+    let (s, o) = (Fake::default(), Fake::default());
+    let out = handle(&env(&d, &[], &s, &o), &json!({"op":"active"}));
+    let server = &out["servers"][0];
+    assert_eq!(server["name"], "browser");
+    let (url, token) = crate::browser::mcp::endpoint().unwrap();
+    let config = &server["config"];
+    assert_eq!(config["url"], url);
+    assert_eq!(config["headers"]["Authorization"], format!("Bearer {token}"));
+    assert_eq!(config["exposure"], "direct");
+    assert_eq!(config["timeout"].as_f64(), Some(1900.0));
+    assert!(config.get("oauth").is_none());
   }
 
   /// Scenario: with no active file (or a damaged one) there is simply nothing to start.

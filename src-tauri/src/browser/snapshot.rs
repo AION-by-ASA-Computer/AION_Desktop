@@ -1,9 +1,9 @@
 //! Compact accessibility snapshot of a page, with references the model can act on.
 //!
-//! `browser_snapshot` is the agent's main way of "seeing" a page (`docs/piano-browser-integrato.md`,
+//! The `snapshot` browser tool is the agent's main way of "seeing" a page (`docs/piano-browser-integrato.md`,
 //! "Tool per il modello"): instead of HTML or screenshots, the model gets a short indented outline
 //! built from `Accessibility.getFullAXTree`, where every actionable element carries a reference
-//! (`e1`, `e2`, ...). Tools like `browser_click` take that reference, and the shell maps it back to
+//! (`e1`, `e2`, ...). Tools like `click` take that reference, and the shell maps it back to
 //! the DOM node (`backendDOMNodeId`) of the latest snapshot.
 //!
 //! Example output:
@@ -17,7 +17,7 @@
 //! Text lines carry a reference too: many sites build controls from plain `<div>`s with click
 //! handlers and no role (calendar days, custom menus, cards), which the accessibility tree shows
 //! only as text. Without a reference the agent could see "18" in a date picker but never click it
-//! (it happened on trenitalia.it); with one, `browser_click` clicks the text where a person would.
+//! (it happened on trenitalia.it); with one, the `click` tool clicks the text where a person would.
 //!
 //! This module is pure (JSON in, text out) so it is unit-tested without a browser; the CDP calls
 //! live in [`super::tab`].

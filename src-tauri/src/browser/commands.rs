@@ -9,9 +9,16 @@
 //!
 //! Locking: the slow parts (launch, navigation) never hold the locks that `browser_input` needs,
 //! because `browser_input` is a sync command running on the main thread.
+//!
+//! Lifecycle (plan 1.2): the browser starts on first use and closes by itself after
+//! [`IDLE_CLOSE`] without use ([`watch_idle`]): nobody watching it in the panel, no agent tool call,
+//! nobody holding it for a handoff. The next use starts it again on the page it was showing. A
+//! browser that crashed or that the user closed is started again by the next use too
+//! ([`BrowserState::ensure_tab`]).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::json;
@@ -32,6 +39,13 @@ const HOME_URL: &str = "https://www.google.com/";
 /// How long one `browser_frame` request waits for a new frame before returning empty (the panel
 /// then asks again). Short enough that a stopped panel's last request ends quickly.
 const FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The browser closes after this long without use, to give memory and CPU back (a Chrome with a
+/// few tabs holds hundreds of MB). Cookies and sign-ins stay in the profile.
+pub const IDLE_CLOSE: Duration = Duration::from_secs(15 * 60);
+
+/// How often [`watch_idle`] looks.
+const IDLE_CHECK: Duration = Duration::from_secs(30);
 
 /// The stream shown by a panel: its generation, its threads and its newest frame.
 struct ActiveCast {
@@ -62,6 +76,11 @@ pub struct BrowserState {
   /// Incremented by every start. A panel stops only its own stream: with React StrictMode (or a
   /// fast chat switch) the stop of an old panel can arrive after the start of the new one.
   generation: AtomicU64,
+  /// Last time the browser was used (agent tool, panel start); `None` before the first use.
+  last_used: Mutex<Option<Instant>>,
+  /// Page the agent tab showed when the browser was closed for inactivity: the next start
+  /// reopens it instead of the home page, so a conversation can go on where it was.
+  resume_url: Mutex<Option<String>>,
 }
 
 /// Locks a mutex, recovering from poisoning (a panicked command must not brick the browser).
@@ -92,6 +111,13 @@ impl BrowserState {
   /// tools ([`super::bridge`]), so both always act on the same tab. Blocks during a launch: never
   /// call it on the main thread.
   pub(crate) fn ensure_tab(&self, data_dir: &std::path::Path) -> Result<AgentTab, BrowserError> {
+    // IT can turn the agent browser off for the whole machine (`managed.rs`).
+    if !super::managed::browser_enabled() {
+      return Err(BrowserError::Policy(
+        "your organization turned the AION agent browser off on this computer".into(),
+      ));
+    }
+    *lock(&self.last_used) = Some(Instant::now());
     let mut browser_slot = lock(&self.browser);
     // The browser may have exited (crash, killed by the user): the pipe is closed, start again.
     if browser_slot.as_ref().is_some_and(|b| b.client().is_closed()) {
@@ -116,7 +142,9 @@ impl BrowserState {
         // for the tab (the panel or an agent tool) runs only after this, so an agent navigation can
         // never be overtaken by the home page (the panel used to load it on a separate thread,
         // racing the agent's first page). A failure (offline) just leaves the blank tab.
-        if let Err(e) = tab.navigate_started(HOME_URL) {
+        // After a close for inactivity the tab reopens the page it showed.
+        let first = lock(&self.resume_url).take().unwrap_or_else(|| HOME_URL.to_string());
+        if let Err(e) = tab.navigate_started(&first) {
           log::warn!("agent browser home page: {e}");
         }
         tab
@@ -133,6 +161,55 @@ impl BrowserState {
       browser_name: browser.install().kind.display_name().to_string(),
       product: browser.product().to_string(),
     })
+  }
+}
+
+impl BrowserState {
+  /// Closes the browser if it has not been used for `idle` and nobody needs it (see
+  /// [`is_idle`]). Returns true when it closed it. Called by [`watch_idle`].
+  fn close_if_idle(&self, idle: Duration) -> bool {
+    let panel_open = lock(&self.cast).is_some();
+    // A handoff or "Prendo io il controllo" keeps the browser for the user, however long it takes.
+    let user_holds = !super::control::with(None, |c| c.agent_drives());
+    let last_used = *lock(&self.last_used);
+    if !is_idle(last_used, Instant::now(), idle, panel_open || user_holds) {
+      return false;
+    }
+    // Take the browser out under its lock (an agent call starting now waits, then relaunches),
+    // close it outside, so a slow close never blocks anyone.
+    let browser = {
+      let mut slot = lock(&self.browser);
+      let Some(browser) = slot.take() else { return false };
+      if let Some(tab) = self.screen.current() {
+        let url = tab.evaluate("location.href").ok().and_then(|v| v.as_str().map(String::from));
+        *lock(&self.resume_url) = url.filter(|u| u.starts_with("http"));
+      }
+      self.screen.reset();
+      browser
+    };
+    log::info!("agent browser closed after {} minutes without use", idle.as_secs() / 60);
+    browser.close();
+    true
+  }
+}
+
+/// True when a running browser should close: used before and not for `idle`, and not `busy` (the
+/// panel shows it or the user holds it). `None` means never used since start (nothing to close).
+fn is_idle(last_used: Option<Instant>, now: Instant, idle: Duration, busy: bool) -> bool {
+  !busy && last_used.is_some_and(|t| now.duration_since(t) >= idle)
+}
+
+/// Starts the thread that closes the browser after [`IDLE_CLOSE`] without use. Called once from
+/// `lib.rs` after the state is managed.
+pub fn watch_idle(app: AppHandle) {
+  let spawned = std::thread::Builder::new().name("browser-idle".into()).spawn(move || {
+    loop {
+      std::thread::sleep(IDLE_CHECK);
+      app.state::<BrowserState>().close_if_idle(IDLE_CLOSE);
+    }
+  });
+  if let Err(e) = spawned {
+    log::warn!("browser idle watch not started: {e}");
   }
 }
 
@@ -234,6 +311,8 @@ pub async fn browser_screen_stop(
   };
   if let Some(active) = cast {
     active.stop();
+    // Watching counts as use: the idle time starts when the panel closes, not when it opened.
+    *lock(&state.last_used) = Some(Instant::now());
   }
   Ok(())
 }
@@ -378,6 +457,19 @@ pub async fn browser_dialog(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Scenario: the browser closes only after the idle time, never while the panel shows it or the
+  /// user holds it, and not before its first use.
+  #[test]
+  fn idle_rule() {
+    let now = Instant::now();
+    let long_ago = now - IDLE_CLOSE - Duration::from_secs(1);
+    let recently = now - Duration::from_secs(60);
+    assert!(is_idle(Some(long_ago), now, IDLE_CLOSE, false));
+    assert!(!is_idle(Some(recently), now, IDLE_CLOSE, false));
+    assert!(!is_idle(Some(long_ago), now, IDLE_CLOSE, true), "panel open or user in control");
+    assert!(!is_idle(None, now, IDLE_CLOSE, false), "never used");
+  }
   use std::sync::atomic::AtomicUsize;
   use std::time::{Duration, Instant};
 
@@ -447,6 +539,22 @@ mod tests {
     let second = report("after cross-site navigation to google");
     tab.navigate("https://www.aion-asa.com/").unwrap();
     let third = report("after cross-site navigation back");
+
+    // Idle close (plan 1.2): never while the panel streams; once it is stopped the browser closes
+    // and the next use starts it again on the page it showed.
+    assert!(!state.close_if_idle(Duration::ZERO), "the panel is open");
+    let generation = lock(&state.cast).as_ref().unwrap().generation;
+    let cast = lock(&state.cast).take().filter(|a| a.generation == generation).unwrap();
+    cast.stop();
+    let pid = state.browser.lock().unwrap().as_ref().unwrap().pid();
+    assert!(state.close_if_idle(Duration::ZERO), "nobody uses it");
+    assert!(lock(&state.browser).is_none());
+    let again = state.ensure_tab(&data_dir).unwrap();
+    assert_ne!(lock(&state.browser).as_ref().unwrap().pid(), pid, "a new browser process");
+    let resumed = again.tab.wait_for_text("AION", Duration::from_secs(10)).map(|_| ());
+    let url = again.tab.evaluate("location.href").unwrap_or_default();
+    println!("[{:>5} ms] after idle close and reopen: {url}", t0.elapsed().as_millis());
+    assert!(url.as_str().unwrap_or_default().contains("aion-asa.com"), "{url} {resumed:?}");
     state.shutdown();
     let _ = std::fs::remove_dir_all(&data_dir);
     assert!(first > 0 && second > 0 && third > 0, "frames stopped: {first} {second} {third}");

@@ -16,6 +16,8 @@ pub mod cdp;
 pub mod commands;
 pub mod control;
 pub mod launcher;
+pub mod managed;
+pub mod mcp;
 pub mod policy;
 pub mod screen;
 pub mod snapshot;

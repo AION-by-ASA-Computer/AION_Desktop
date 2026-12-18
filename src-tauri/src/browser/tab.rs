@@ -3,10 +3,10 @@
 //!
 //! A [`Tab`] owns a flattened CDP session attached to one page target (`Target.attachToTarget`
 //! with `flatten: true`): every page-level command is sent with that `sessionId`. It also keeps the
-//! reference map of its latest snapshot, so `browser_click e3` acts on the element the model saw.
+//! reference map of its latest snapshot, so a `click` on e3 acts on the element the model saw.
 //!
-//! These are the building blocks of the agent tools (`browser_navigate`, `browser_snapshot`,
-//! `browser_click`, ...); the tool layer (`bridge.rs`) runs the safety rules (`policy.rs`) before
+//! These are the building blocks of the agent tools (`navigate`, `snapshot`,
+//! `click`, ...); the tool layer (`bridge.rs`) runs the safety rules (`policy.rs`) before
 //! calling them. Actions use real input events (mouse, keyboard, `Input.insertText`), not scripts
 //! that set values, so pages behave as with a person; the few page scripts here are fixed strings
 //! written by us, never text from the model.
@@ -28,11 +28,11 @@ use super::snapshot::{Snapshot, build_snapshot};
 /// settled (a click that navigates starts loading within a few hundred milliseconds).
 const SETTLE_QUIET: Duration = Duration::from_millis(400);
 /// Longest wait for a page to finish loading after an action; past it the agent gets the page as it
-/// is (it can wait more with `browser_wait`).
+/// is (it can wait more with the `wait` tool).
 const SETTLE_MAX: Duration = Duration::from_secs(10);
 /// How long an input event may wait for the page to handle it (see [`Tab::input`]).
 const INPUT_WAIT: Duration = Duration::from_secs(2);
-/// Longest `browser_wait` the model may ask for.
+/// Longest `wait` the model may ask for.
 pub const WAIT_MAX: Duration = Duration::from_secs(15);
 
 /// Page script (fixed, ours) run on an element to describe it for the safety rules: returns an
@@ -52,10 +52,22 @@ const ELEMENT_INFO_JS: &str = r#"function () {
   const labelEl = el.labels && el.labels[0];
   const label = labelEl ? ([...labelEl.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').trim()
     || labelEl.innerText) : '';
-  const raw = el.getAttribute('aria-label') || (tag === 'input' || tag === 'textarea' || tag === 'select' ? label : '')
+  const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const aria = clean(el.getAttribute('aria-label'));
+  const raw = aria || (tag === 'input' || tag === 'textarea' || tag === 'select' ? label : '')
     || el.innerText || (tag === 'input' && ['submit', 'button'].includes(type) ? el.value : '')
     || el.getAttribute('title') || el.getAttribute('alt') || el.getAttribute('placeholder') || el.getAttribute('name') || '';
-  const text = String(raw).replace(/\s+/g, ' ').trim().slice(0, 100);
+  // A page can name a control for screen readers differently from what it shows ("Filtra" on an
+  // "Elimina account" button, a prompt-injection trick): keep both, so the rules see either.
+  const shown = tag === 'input' || tag === 'textarea' || tag === 'select' ? '' : clean(el.innerText);
+  const differs = aria && shown && !aria.toLowerCase().includes(shown.toLowerCase())
+    && !shown.toLowerCase().includes(aria.toLowerCase());
+  const text = clean(differs ? `${aria} / ${shown}` : raw).slice(0, 100);
+  // Fields that ask for a secret without saying so with `type=password` (a PIN, an OTP, a
+  // "password" text field): the agent never types those either, the user does (handoff).
+  const hints = [el.getAttribute('name'), el.id, el.getAttribute('placeholder'), label, aria].join(' ').toLowerCase();
+  const secretField = tag === 'input' && ['', 'text', 'tel', 'number'].includes(type)
+    && /passw|parola d.ordine|\bpin\b|\botp\b|codice di verifica|codice di sicurezza|verification code|one-time code|security code/.test(hints);
   const submits = !!form && ((tag === 'button' && (type === '' || type === 'submit'))
     || (tag === 'input' && (type === 'submit' || type === 'image')));
   const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
@@ -66,10 +78,29 @@ const ELEMENT_INFO_JS: &str = r#"function () {
     inForm: !!form,
     formMethod: form ? (form.getAttribute('method') || 'get').toLowerCase() : '',
     submits,
-    password: type === 'password' || auto.includes('password'),
+    password: type === 'password' || auto.includes('password') || auto === 'one-time-code' || secretField,
     search: type === 'search' || role === 'searchbox' || !!el.closest('search, [role=search]'),
     multiline: tag === 'textarea' || el.getAttribute('aria-multiline') === 'true',
   };
+}"#;
+
+/// Page script (fixed, ours) run on the click target with the element under the pointer: may the
+/// click go ahead? See [`Tab::check_in_front`].
+const IN_FRONT_JS: &str = r#"function (hit) {
+  const el = hit && (hit.nodeType === 1 ? hit : hit.parentElement);
+  if (!el) return { ok: true };
+  // Content of a frame: the top page's hit test stops at the frame element.
+  if (el.ownerDocument !== this.ownerDocument && /^(IFRAME|FRAME)$/.test(el.tagName)) return { ok: true };
+  if (this === el || this.contains(el)) return { ok: true };
+  const INTERACTIVE = 'a[href], button, input, select, textarea, summary, [role=button], [role=link], '
+    + '[role=menuitem], [role=option], [role=tab], [role=checkbox], [role=radio], [role=switch]';
+  const control = this.closest(INTERACTIVE);
+  if (control && control === el.closest(INTERACTIVE)) return { ok: true };
+  // A styled control whose label sits on top of it (custom checkboxes): the label acts on it.
+  if (this.labels && [...this.labels].some((l) => l.contains(el))) return { ok: true };
+  const what = String(el.getAttribute('aria-label') || el.innerText || el.tagName.toLowerCase())
+    .replace(/\s+/g, ' ').trim().slice(0, 60);
+  return { ok: false, what };
 }"#;
 
 /// Page script (fixed, ours) that picks an option of a `<select>` by its visible text (exact, then
@@ -150,6 +181,21 @@ pub struct Settled {
   pub still_loading: bool,
 }
 
+/// A JavaScript dialog open on the page, as the agent saw it open ([`Tab::settle`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenDialog {
+  /// `alert`, `confirm`, `prompt` or `beforeunload`.
+  pub kind: String,
+  pub message: String,
+}
+
+/// JPEG quality of [`Tab::screenshot`]: readable text at a fraction of the PNG size (a model
+/// request carries the image as base64).
+const SCREENSHOT_QUALITY: u8 = 70;
+
+/// How a screenshot may take: the page renders off screen, but a busy page answers late.
+const SCREENSHOT_WAIT: Duration = Duration::from_secs(10);
+
 /// How long a navigation may take to reach the `load` lifecycle event.
 pub const NAVIGATION_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -160,6 +206,9 @@ pub struct Tab {
   session_id: String,
   /// References of the latest snapshot (`e1` → backendDOMNodeId).
   refs: Mutex<HashMap<String, i64>>,
+  /// The JavaScript dialog an agent action opened and nobody answered yet: what the `dialog`
+  /// tool answers, and what the safety rules judge.
+  dialog: Mutex<Option<OpenDialog>>,
 }
 
 impl Tab {
@@ -184,8 +233,13 @@ impl Tab {
       None,
     )?;
     let session_id = str_field(&attached, "sessionId")?;
-    let tab =
-      Tab { client: client.clone(), target_id, session_id, refs: Mutex::new(HashMap::new()) };
+    let tab = Tab {
+      client: client.clone(),
+      target_id,
+      session_id,
+      refs: Mutex::new(HashMap::new()),
+      dialog: Mutex::new(None),
+    };
     tab.call("Page.enable", json!({}))?;
     // Lifecycle events carry the loaderId, which lets `navigate` wait for *its* load and not for a
     // late `load` of the previous document.
@@ -245,8 +299,34 @@ impl Tab {
     if let Some(text) = prompt_text {
       params["promptText"] = json!(text);
     }
+    // Whatever the outcome, the dialog the agent saw is gone (answered here, by the user in the
+    // panel, or closed by the page): a stale one must not be judged or answered again.
+    self.dialog.lock().unwrap_or_else(|e| e.into_inner()).take();
     self.call("Page.handleJavaScriptDialog", params)?;
     Ok(())
+  }
+
+  /// The tab's URL as the browser knows it, without asking the page (which a dialog blocks).
+  pub fn url_from_target(&self) -> Option<String> {
+    let info =
+      self.client.call("Target.getTargetInfo", json!({ "targetId": self.target_id }), None).ok()?;
+    info["targetInfo"]["url"].as_str().map(String::from)
+  }
+
+  /// The JavaScript dialog an agent action opened, if it is still unanswered.
+  pub fn open_dialog(&self) -> Option<OpenDialog> {
+    self.dialog.lock().unwrap_or_else(|e| e.into_inner()).clone()
+  }
+
+  /// A JPEG of what the tab shows (the viewport), base64-encoded, for models that see images.
+  pub fn screenshot(&self) -> Result<String, BrowserError> {
+    let shot = self.client.call_with_timeout(
+      "Page.captureScreenshot",
+      json!({ "format": "jpeg", "quality": SCREENSHOT_QUALITY }),
+      Some(&self.session_id),
+      SCREENSHOT_WAIT,
+    )?;
+    str_field(&shot, "data")
   }
 
   /// Moves through the tab history by `delta` entries (-1 back, +1 forward). No-op at either end.
@@ -336,6 +416,7 @@ impl Tab {
     let backend_node_id = self.resolve_element(reference)?;
     self.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend_node_id }))?;
     let (x, y) = self.center_of(backend_node_id)?;
+    self.check_in_front(reference, backend_node_id, x, y)?;
     for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
       self.input(
         "Input.dispatchMouseEvent",
@@ -343,6 +424,59 @@ impl Tab {
       )?;
     }
     Ok(())
+  }
+
+  /// Refuses a click whose point is covered by another element: a real click goes to whatever is
+  /// in front, so a transparent overlay could take a click the safety rules judged on the element
+  /// below (clickjacking, a prompt-injection trick), and a cookie banner would swallow it. Passes
+  /// when the element under the pointer is the target, inside it, part of the same control, or one
+  /// of its labels.
+  fn check_in_front(
+    &self,
+    reference: &str,
+    backend_node_id: i64,
+    x: f64,
+    y: f64,
+  ) -> Result<(), BrowserError> {
+    let Ok(hit) = self.call(
+      "DOM.getNodeForLocation",
+      json!({ "x": x.round() as i64, "y": y.round() as i64, "includeUserAgentShadowDOM": false,
+              "ignorePointerEventsNone": true }),
+    ) else {
+      // No answer (e.g. the point is outside the viewport): the click itself will tell.
+      return Ok(());
+    };
+    let Some(hit_id) = hit["backendNodeId"].as_i64() else { return Ok(()) };
+    if hit_id == backend_node_id {
+      return Ok(());
+    }
+    let resolve = |id: i64| {
+      self
+        .call("DOM.resolveNode", json!({ "backendNodeId": id }))
+        .ok()
+        .and_then(|o| o.pointer("/object/objectId").and_then(Value::as_str).map(String::from))
+    };
+    let (Some(target), Some(front)) = (resolve(backend_node_id), resolve(hit_id)) else {
+      return Err(BrowserError::UnknownRef(reference.to_string()));
+    };
+    let verdict = self.call(
+      "Runtime.callFunctionOn",
+      json!({
+        "objectId": target,
+        "functionDeclaration": IN_FRONT_JS,
+        "arguments": [{ "objectId": front }],
+        "returnByValue": true,
+      }),
+    )?;
+    let value = verdict.pointer("/result/value").cloned().unwrap_or(Value::Null);
+    if value["ok"].as_bool().unwrap_or(true) {
+      return Ok(());
+    }
+    Err(BrowserError::NotClickable(format!(
+      "another element is in front of it («{}»): a banner, popup or overlay. Close it or scroll, \
+       then take a new snapshot",
+      value["what"].as_str().unwrap_or_default()
+    )))
   }
 
   /// Sends one input event. Chrome answers an input event only once the page has handled it, and a
@@ -440,7 +574,7 @@ impl Tab {
     let answer = self.call_on(reference, backend_node_id, SELECT_OPTION_JS, vec![json!(choice)])?;
     if answer["notSelect"] == true {
       return Err(BrowserError::Action(
-        "this element is not a drop-down list (<select>): open it with browser_click and click the option"
+        "this element is not a drop-down list (<select>): open it with the click tool and click the option"
           .into(),
       ));
     }
@@ -534,7 +668,11 @@ impl Tab {
           "Page.frameStartedLoading" if ours && main_frame => loading = true,
           "Page.frameStoppedLoading" if ours && main_frame => loading = false,
           "Page.javascriptDialogOpening" if ours => {
-            settled.dialog = Some(event.params["message"].as_str().unwrap_or_default().to_string());
+            let message = event.params["message"].as_str().unwrap_or_default().to_string();
+            let kind = event.params["type"].as_str().unwrap_or("alert").to_string();
+            *self.dialog.lock().unwrap_or_else(|e| e.into_inner()) =
+              Some(OpenDialog { kind, message: message.clone() });
+            settled.dialog = Some(message);
             return settled;
           }
           _ => {}

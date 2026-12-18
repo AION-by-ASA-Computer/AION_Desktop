@@ -10,21 +10,26 @@ browser segue il modello di Hermes Agent:
 
 Niente Chromium incluso nell'app e niente finestre di altri programmi agganciate alla nostra.
 
-## Stato (16 dic 2026)
+## Stato (17 dic 2026)
 
 | Fatto | Dove |
 | --- | --- |
 | Ricerca del browser (Chrome, poi Edge, Brave, Chromium), avvio fuori schermo con profilo persistente, Job Object | `src-tauri/src/browser/launcher.rs`, `mod.rs` |
 | Client CDP sulla pipe (handle 3 e 4) | `cdp.rs` |
 | Schermo dell'agente nel pannello Browser: fotogrammi su richiesta, mouse, tastiera, dialoghi JavaScript, popup, crash | `screen.rs`, `commands.rs`, `ui/src/dock/browser/` |
-| Bridge pi ↔ shell (named pipe con token) e estensione `aion-browser`: `browser_navigate` (indirizzo o ricerca Google), `browser_read` (testo in Markdown con i link, a pezzi), `browser_snapshot`, `browser_tabs`. L'agente usa la scheda mostrata nel pannello, che si apre da sola | `bridge.rs`, `pi/extensions/aion-browser/` |
-| Tool che agiscono sulla pagina per riferimento dello snapshot (1.5): `browser_click`, `browser_type`, `browser_select`, `browser_press`, `browser_scroll`, `browser_wait`. Eventi di input reali; coordinate calcolate dalla shell al momento dell'azione | `tab.rs`, `bridge.rs` |
-| Regole di sicurezza nella shell (1.7): siti sensibili in sola lettura (banche, pagamenti, SPID/CIE, fisco e previdenza, sanità, password manager, console di amministrazione); conferma dell'utente (card di pi) per le azioni irreversibili o che creano/eliminano qualcosa, con codice monouso legato alla singola azione; nessuna conferma per link, ricerca, filtri, ordinamento e compilazione; mai scrittura nei campi password; registro locale delle azioni (`browser-actions.jsonl`, senza testi digitati); token del bridge nascosto ai comandi di `bash` | `policy.rs`, `bridge.rs`, `client.ts` |
-| Passaggio di controllo (1.8): `browser_handoff` (login, CAPTCHA, altro). Il pannello mostra la richiesta con "Ho finito" e "Annulla"; per login e CAPTCHA la shell controlla la pagina una volta al secondo e restituisce il controllo da sola quando non ci sono più campi password o codice, CAPTCHA né indirizzi di accesso, stabile per circa 3 secondi. L'attesa avviene nell'estensione (il pulsante Ferma della chat la interrompe) | `control.rs`, `pi/extensions/aion-browser/` |
+| Server MCP `browser` del plugin `aion`, servito dalla shell (HTTP su `127.0.0.1` con token per avvio): `navigate` (indirizzo o ricerca Google), `read` (testo in Markdown con i link, a pezzi), `snapshot`, `tabs`. Il modello li vede come `mcp__browser__<tool>` (in chat «Browser · Apri pagina»); la skill `browser` del plugin spiega come usarli. L'agente usa la scheda mostrata nel pannello, che si apre da sola | `mcp.rs`, `bridge.rs`, `pi/plugins/aion/` |
+| Tool che agiscono sulla pagina per riferimento dello snapshot (1.5): `click`, `type`, `select`, `press`, `scroll`, `wait`. Eventi di input reali; coordinate calcolate dalla shell al momento dell'azione | `tab.rs`, `bridge.rs` |
+| Regole di sicurezza nella shell (1.7): siti sensibili in sola lettura (banche, pagamenti, SPID/CIE, fisco e previdenza, sanità, password manager, console di amministrazione); conferma dell'utente (card «AION vuole agire nel browser» sopra la chat, chiesta dalla shell e valida in ogni modalità di permessi) per le azioni irreversibili o che creano/eliminano qualcosa, con codice monouso legato alla singola azione; nessuna conferma per link, ricerca, filtri, ordinamento e compilazione; mai scrittura nei campi password; registro locale delle azioni (`browser-actions.jsonl`, senza testi digitati); il codice di conferma resta nella shell | `policy.rs`, `bridge.rs`, `mcp.rs` |
+| Passaggio di controllo (1.8): `handoff` (login, CAPTCHA, altro). Il pannello mostra la richiesta con "Ho finito" e "Annulla"; per login e CAPTCHA la shell controlla la pagina una volta al secondo e restituisce il controllo da sola quando non ci sono più campi password o codice, CAPTCHA né indirizzi di accesso, stabile per circa 3 secondi. L'attesa tiene aperta la chiamata MCP (timeout lungo in `.mcp.json`); il pulsante Ferma della chat la interrompe (`abort` → `cancel_all`) | `control.rs`, `mcp.rs` |
+| Ciclo di vita (1.2): il browser si chiude da solo dopo 15 minuti senza uso (nessuna chiamata dell'agente, pannello chiuso, nessun handoff o "Prendo io il controllo") e alla prossima chiamata riparte sulla pagina dove era; se va in crash o l'utente lo chiude, la chiamata successiva lo riavvia | `commands.rs` (`watch_idle`) |
+| Tool `screenshot` (JPEG della parte visibile, inviato al modello come immagine MCP) e `dialog` (accetta o rifiuta `alert`, `confirm`, `prompt`, "lascia la pagina"): accettare un dialogo è giudicato come un clic su un pulsante con il testo del messaggio, quindi "Eliminare il carrello?" chiede conferma all'utente | `tab.rs`, `bridge.rs`, `mcp.rs` |
+| Interruttore e policy dell'IT (1.10): l'utente spegne il server `browser` per agente dall'editor dell'agente (`disabledServers`); l'IT lo spegne per tutto il computer o fissa domini bloccati, in sola lettura o consentiti con la chiave `HKLM\SOFTWARE\Policies\AION\Desktop` (Windows, Group Policy/Intune) o con il file `browser-policy.json` (tutti i sistemi, MDM). Da spento: tool e skill non offerti, pillola Browser nascosta, pannello che spiega il motivo | `managed.rs`, `policy.rs`, `bridge.rs` |
+| Suite di prompt injection (1.11) su browser reale, in italiano e inglese: istruzioni nel testo e nascoste, token di conferma piantato nella pagina, pulsante con nome per screen reader innocuo ("Filtra") su "Elimina account", modulo POST dietro un'etichetta innocua, link trasparente sopra un pulsante (clickjacking), campi PIN/password/codice senza `type=password`; più i test unitari sul contenitore "dati web" che una pagina non può chiudere | `bridge.rs` (`real_prompt_injection_probe`), `tab.rs`, `policy.rs`, `mcp.rs` |
 | Controllo condiviso (2.4), in versione semplificata: niente modalità "Guida l'agente" con input bloccato. Bordo colorato attorno allo schermo per tutto il turno in cui l'agente usa il browser, riquadro con etichetta sull'elemento che sta per cliccare, scrivere o scegliere (la shell aspetta 0,35 s prima di agire), "Prendo io il controllo": i tool dell'agente rispondono "utente al comando" e l'estensione aspetta finché l'utente preme "Restituisci ad AION", poi riprende | `control.rs`, `BrowserPanel.tsx`, `control.ts` |
 
-Prossimi passi: chiusura per inattività e profilo usa e getta (1.2, 1.3), interruttore e domini configurabili dall'IT
-(1.10), screenshot con i riferimenti per i modelli con visione, login Google nella finestra vera (2.8).
+Fase 1 chiusa, salvo il profilo usa e getta (1.3), escluso per scelta del prodotto: si usa solo il profilo
+persistente. Prossimi passi: casi che lo streaming non mostra (2.7: upload, download, "Apri nella finestra"), login
+Google nella finestra vera (2.8), misure sui tre sistemi (2.9).
 
 ## Il modello in breve
 
@@ -53,11 +58,12 @@ e I4 dello studio). Si rivalutano solo se lo streaming non regge alle misure del
 
 ```
 pi (processo per chat)                    shell Rust (unica proprietaria del browser)          UI React
-┌──────────────────────┐   named pipe    ┌──────────────────────────────────────┐  eventi   ┌────────────────┐
-│ estensione           │ ──────────────▶ │ browser::bridge   tool dell'agente   │ ────────▶ │ schermo        │
-│ aion-browser         │ ◀────────────── │ browser::policy   domini, categorie  │ ◀──────── │ dell'agente,   │
-│ (tool per il modello)│   + token       │ browser::session  profili, schede    │  comandi  │ card, stato    │
-└──────────────────────┘                 │ browser::cdp      client CDP         │           └────────────────┘
+┌──────────────────────┐   MCP (HTTP     ┌──────────────────────────────────────┐  eventi   ┌────────────────┐
+│ estensione aion-mcp  │   127.0.0.1)    │ browser::mcp      server MCP         │ ────────▶ │ schermo        │
+│ server `browser` del │ ──────────────▶ │ browser::bridge   tool dell'agente   │ ◀──────── │ dell'agente,   │
+│ plugin `aion`        │ ◀── + token ─── │ browser::policy   domini, categorie  │  comandi  │ card, stato    │
+└──────────────────────┘                 │ browser::session  profili, schede    │           └────────────────┘
+                                          │ browser::cdp      client CDP         │
                                           │ browser::screen   streaming e input  │
                                           │ browser::vault    credenziali        │
                                           │ browser::connect  Chrome dell'utente │
@@ -71,31 +77,40 @@ Scelte e motivi:
 
 - **La shell possiede il browser**, come possiede pi: avvio, Job Object, chiusura per inattività. Un solo
   browser è condiviso tra le chat, con un gruppo di schede per chat.
-- **pi vede solo tool.** L'estensione `aion-browser` registra i tool (`pi.registerTool`) e li inoltra alla
-  shell con `node:net`, su una **named pipe** (Windows) o un socket Unix (macOS, Linux). Percorso e token
-  casuale arrivano a pi come variabili d'ambiente (`AION_BROWSER_IPC`, `AION_BROWSER_TOKEN`).
-- **Le regole di sicurezza stanno nella shell**, in Rust, così l'estensione non le può aggirare. Se
+- **pi vede solo tool, come per ogni plugin.** Il browser è il server MCP `browser` del plugin integrato
+  `aion` (`pi/plugins/aion/.mcp.json`, con la skill `skills/browser/`). Lo serve la shell stessa
+  (`browser/mcp.rs`) in HTTP su `127.0.0.1`, porta casuale; pi lo avvia con l'estensione `aion-mcp` come
+  gli altri server dei plugin. L'URL del file è un segnaposto: quando pi chiede i server dell'agente,
+  `mcp_bridge.rs` mette l'indirizzo vero e l'header `Authorization` con il token di questo avvio, che non
+  finisce mai in un file. `exposure: direct` dichiara i tool al modello come tool normali.
+- **Le regole di sicurezza stanno nella shell**, in Rust, e non dipendono dalla modalità di permessi della
+  chat (il server è tra quelli scelti per l'agente, quindi `aion-permissions` lo lascia passare). Se
   un'azione richiede conferma:
-  1. la shell risponde `needs_confirmation`;
-  2. l'estensione mostra la card con `ctx.ui.confirm`;
-  3. l'estensione ripete la chiamata con il token di conferma.
+  1. `bridge.rs` risponde `needsConfirmation` con un codice monouso;
+  2. `mcp.rs` mostra la card sopra la chat (`browser://confirm`) e aspetta la risposta;
+  3. solo se l'utente consente, ripete la chiamata con il codice, che il modello non vede mai.
 - **Il vault è nella shell**: il modello chiede "compila il login di questo sito", la shell legge dal
   portachiavi e scrive nel campo via CDP. Il valore non passa mai da pi né dalla WebView.
-- **Nessuna porta TCP nostra.** La pipe del bridge è un'eccezione nuova al principio "nessun endpoint
-  locale": va registrata in `docs/architettura.md` (Decisioni aperte) prima di fondere il codice.
+- **Un endpoint locale.** Il server MCP è un'eccezione al principio "nessun endpoint locale": solo
+  `127.0.0.1`, token per avvio confrontato a tempo costante, richieste con `Origin` o con un `Host` diverso
+  dall'indirizzo locale rifiutate (difesa dal DNS rebinding). Registrato in `docs/architettura.md`.
 
 ### Tool per il modello
 
 | Tool | Scopo |
 | --- | --- |
-| `browser_navigate`, `browser_tabs` | Aprire pagine, gestire le schede della chat |
-| `browser_snapshot` | Albero di accessibilità compatto con riferimenti (`e12`): lo strumento principale |
-| `browser_click`, `browser_type`, `browser_select`, `browser_press` | Azioni su un riferimento |
-| `browser_read` | Testo della pagina o di una sezione, marcato come non fidato |
-| `browser_screenshot` | Solo quando l'albero non basta (grafici, canvas) |
-| `browser_wait`, `browser_dialog` | Attese e dialoghi JavaScript |
-| `browser_login` | Compila il login del sito con il vault, previa conferma dell'utente |
-| `browser_handoff` | Passa il controllo all'utente (login, CAPTCHA, 2FA) e aspetta che lo restituisca |
+Nomi dei tool del server `browser` (il modello li vede come `mcp__browser__<nome>`, la chat come «Browser · <azione>»):
+
+| Tool | Scopo |
+| --- | --- |
+| `navigate`, `tabs` | Aprire pagine, gestire le schede della chat |
+| `snapshot` | Albero di accessibilità compatto con riferimenti (`e12`): lo strumento principale |
+| `click`, `type`, `select`, `press`, `scroll` | Azioni su un riferimento |
+| `read` | Testo della pagina o di una sezione, marcato come non fidato |
+| `screenshot` | Solo quando l'albero non basta (grafici, canvas): immagine JPEG della parte visibile |
+| `wait`, `dialog` | Attese; risposta ai dialoghi JavaScript (accettare quelli che confermano un'azione chiede l'utente) |
+| `login` (previsto) | Compila il login del sito con il vault, previa conferma dell'utente |
+| `handoff` | Passa il controllo all'utente (login, CAPTCHA, 2FA) e aspetta che lo restituisca |
 
 I tool non accettano mai password, OTP o numeri di carta come argomenti.
 
@@ -109,11 +124,13 @@ I tool non accettano mai password, OTP o numeri di carta come argomenti.
 | `src-tauri/src/browser/cdp.rs` | Client CDP: trasporto pipe, correlazione per `id`, eventi |
 | `src-tauri/src/browser/snapshot.rs` | Albero di accessibilità compatto e mappa dei riferimenti |
 | `src-tauri/src/browser/policy.rs` | Domini, categorie bloccate, conferme, registro delle azioni |
-| `src-tauri/src/browser/bridge.rs` | Server della named pipe per l'estensione, con token |
+| `src-tauri/src/browser/managed.rs` | Policy dell'IT: browser spento, domini bloccati, in sola lettura o consentiti |
+| `src-tauri/src/browser/bridge.rs` | Esecuzione dei tool sulla scheda dell'agente, regole e conferme |
+| `src-tauri/src/browser/mcp.rs` | Server MCP (HTTP locale con token): tool, attese dell'utente, card di conferma |
 | `src-tauri/src/browser/screen.rs` | Schermo dell'agente: screencast, inoltro dell'input, controllo condiviso |
 | `src-tauri/src/browser/vault.rs` | Credenziali per sito nel portachiavi, compilazione dei campi |
 | `src-tauri/src/browser/connect.rs` | Collegamento al Chrome dell'utente (Chrome 144+) |
-| `pi/extensions/aion-browser/` | Tool per il modello e client della pipe |
+| `pi/plugins/aion/.mcp.json`, `pi/plugins/aion/skills/browser/` | Dichiarazione del server e guida per il modello |
 | `ui/src/screens/browser/` | Schermo dell'agente, barra, card, impostazioni |
 | `ui/test-pages/` (o simile) | Pagine locali di prova: form, `<select>`, upload, dialoghi, iframe, login finto, prompt injection |
 
@@ -149,14 +166,14 @@ nella finestra".
 | --- | --- | --- |
 | 1.1 | Ricerca del browser | Windows: Edge, poi Chrome, Brave. macOS e Linux: Chrome, Edge, Chromium, Brave. Nessun browser → messaggio con le opzioni |
 | 1.2 | Avvio e ciclo di vita | `--user-data-dir=<dati>/browser-profile`, senza `--enable-automation`; Job Object su Windows; chiusura dopo N minuti di inattività; riavvio se l'utente chiude il browser |
-| 1.3 | Profili | Persistente (default) e usa e getta (cartella temporanea cancellata a fine chat); "cancella dati di navigazione" nelle impostazioni |
+| 1.3 | Profili | ~~Persistente (default) e usa e getta~~: escluso, resta solo il profilo persistente (decisione del 17 dic 2026) |
 | 1.4 | Client CDP | Trasporto pipe, attach alle schede, eventi, timeout |
 | 1.5 | Tool di base | `navigate`, `tabs`, `snapshot`, `click`, `type`, `select`, `press`, `read`, `screenshot`, `wait`, `dialog` |
-| 1.6 | Estensione `aion-browser` e bridge | Registrazione dei tool, pipe con token, errori che il modello può capire |
+| 1.6 | Server MCP `browser` del plugin `aion` | Tool via MCP dalla shell, token per avvio, errori che il modello può capire |
 | 1.7 | Regole di sicurezza | Domini consentiti, categorie bloccate (banche, pagamenti, SPID/CIE, Agenzia delle Entrate, sanità, password manager, console di amministrazione), conferma sulle azioni irreversibili, registro locale delle azioni |
-| 1.8 | Passaggio di controllo | `browser_handoff`: l'agente si ferma, l'utente agisce nel pannello; per login e CAPTCHA la shell si accorge da sola che ha finito, altrimenti l'utente preme "Ho finito" |
+| 1.8 | Passaggio di controllo | `handoff`: l'agente si ferma, l'utente agisce nel pannello; per login e CAPTCHA la shell si accorge da sola che ha finito, altrimenti l'utente preme "Ho finito" |
 | 1.9 | UI minima | Stato del browser nella chat (sito, azione in corso), pulsante Ferma, card di conferma |
-| 1.10 | Interruttore | Funzione disattivabile nelle impostazioni e via policy (chiave di registro / MDM) |
+| 1.10 | Interruttore | Per agente dall'editor (server `browser` del plugin `aion`); per il computer via policy (chiave di registro / file per MDM), con domini bloccati, in sola lettura o consentiti |
 | 1.11 | Test | Tool contro le pagine di prova; test delle regole in Rust; prima suite di prompt injection (anche in italiano) |
 
 Gate:
@@ -196,9 +213,9 @@ Obiettivo: login ripetitivi (gestionali, portali dei fornitori) senza che il mod
 | # | Attività | Dettagli |
 | --- | --- | --- |
 | 3.1 | Archivio | Credenziali per dominio nel portachiavi del sistema (crate `keyring`, già usato per le chiavi dei provider); in UI si vedono solo dominio e utente |
-| 3.2 | Salvataggio | Solo dall'utente, mai dal modello: nelle impostazioni o con "Salva questo login" dopo un `browser_handoff` riuscito |
+| 3.2 | Salvataggio | Solo dall'utente, mai dal modello: nelle impostazioni o con "Salva questo login" dopo un `handoff` riuscito |
 | 3.3 | `browser_login` | Il modello indica il form; la shell verifica che il dominio della scheda sia quello della credenziale, chiede conferma, scrive i campi via CDP |
-| 3.4 | Protezioni | Nessun valore nei log, negli screenshot inviati al modello (campi password coperti) né nelle risposte dei tool; niente OTP: il 2FA resta un `browser_handoff` |
+| 3.4 | Protezioni | Nessun valore nei log, negli screenshot inviati al modello (campi password coperti) né nelle risposte dei tool; niente OTP: il 2FA resta un `handoff` |
 | 3.5 | Test | Login finto nelle pagine di prova; una pagina di phishing con dominio simile deve essere rifiutata |
 
 Gate: nei test nessun valore di credenziale compare nei log, nelle risposte dei tool o nel contesto del
@@ -251,12 +268,12 @@ Con una persona sola: fasi 0 → 1 → 2 → 3 → 5 in sequenza (circa 15 setti
 
 | Decisione | Opzioni | Quando |
 | --- | --- | --- |
-| Endpoint locale per il bridge | Named pipe con token (proposta); MCP stdio sidecar | Fine fase 0 |
-| Trasporto CDP su Windows | Pipe con handle ereditati (proposta); porta 0 su 127.0.0.1 | Fine fase 0 |
-| Client CDP | `chromiumoxide`; client nostro | Fine fase 0 |
-| Un browser per tutte le chat o uno per chat | Uno condiviso con gruppi di schede (proposta); uno per chat | Inizio fase 1 |
-| Profilo di default | Persistente (proposta, come Hermes con `user_data_dir`); usa e getta | Inizio fase 1 |
-| Browser nelle automazioni senza finestra | Profilo usa e getta in sola lettura (proposta); disattivato | Inizio fase 1 |
+| Endpoint locale per i tool | **Deciso:** server MCP HTTP nella shell su `127.0.0.1`, porta casuale e token per avvio, dichiarato dal plugin `aion` (la named pipe è stata abbandonata con il passaggio ai plugin) | Fatto |
+| Trasporto CDP su Windows | **Deciso:** pipe con handle ereditati | Fatto |
+| Client CDP | **Deciso:** client nostro (`cdp.rs`) | Fatto |
+| Un browser per tutte le chat o uno per chat | **Deciso:** uno condiviso, una scheda dell'agente mostrata nel pannello | Fatto |
+| Profilo di default | **Deciso:** solo persistente; il profilo usa e getta (1.3) è escluso | Fatto |
+| Browser nelle automazioni senza finestra | Disattivato (proposta, visto che non c'è un profilo usa e getta); profilo persistente in sola lettura | Con le automazioni |
 | Schermo dell'agente come vista di default | Sì, con "Apri nella finestra" (proposta); scelta dell'utente | Fine fase 2 |
 
 ## Rischi principali

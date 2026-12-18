@@ -14,8 +14,9 @@ import { useEffect, useRef, useState } from 'react'
 export const AGENT_EVENT = 'browser://agent'
 
 /**
- * Payload of the event. `action` is the bridge method: `navigate`, `read`, `snapshot`, `tabs`,
- * `click`, `type`, `select`, `press`, `scroll` or `wait`.
+ * Payload of the event. `action` is the bridge method: `navigate`, `read`, `snapshot`,
+ * `screenshot`, `tabs`, `click`, `type`, `select`, `press`, `scroll`, `wait` or `dialog`
+ * (the last two kinds of look and answer show the generic "looking" label).
  */
 export interface AgentActivity {
   active: boolean
