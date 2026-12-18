@@ -886,7 +886,10 @@ pub(crate) mod tests {
       .map(|(i, _)| Path::new(args[i + 1]))
       .collect();
     // The plan-step tool must be in the `--tools` selection or the model never sees it.
-    assert!(PI_TOOLS.split(',').any(|t| t == "plan_step_done"), "plan_step_done must be in PI_TOOLS");
+    assert!(
+      PI_TOOLS.split(',').any(|t| t == "plan_step_done"),
+      "plan_step_done must be in PI_TOOLS"
+    );
     let [prompt, plugins, mcp, plan, permissions] = extensions[..] else {
       panic!("five --extension flags expected")
     };
