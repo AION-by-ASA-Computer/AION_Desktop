@@ -25,6 +25,8 @@ mod pi;
 mod plugins;
 mod plugins_builtin;
 mod profiles;
+// Projects: a real folder on the user's disk is the working folder of a project's chats.
+mod projects;
 mod secrets;
 mod session;
 mod store;
@@ -160,6 +162,12 @@ pub fn run() {
 
       // Drop chat folders whose chat was never created (uploads in an unsent chat) after 24 h.
       files::cleanup_at_startup(&data_dir, &app.state::<store::IndexState>());
+
+      // Projects: the background PDF extraction queue, the folders picked in the native dialog
+      // and not used yet, and the preview scope of every existing project folder.
+      app.manage(projects::extraction::ExtractQueue::default());
+      app.manage(projects::commands::PickState::default());
+      projects::commands::allow_previews_at_startup(app.handle());
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
@@ -261,6 +269,23 @@ pub fn run() {
       files::files_list,
       files::files_read,
       files::app_paths,
+      projects::commands::project_list,
+      projects::commands::project_get,
+      projects::commands::project_default_location,
+      projects::commands::project_pick_folder,
+      projects::commands::project_create,
+      projects::commands::project_update,
+      projects::commands::project_relink,
+      projects::commands::project_delete,
+      projects::commands::project_soul_get,
+      projects::commands::project_soul_put,
+      projects::commands::project_scan,
+      projects::commands::project_files_upload,
+      projects::commands::project_reveal,
+      projects::commands::project_conversations,
+      projects::commands::project_conv_create,
+      projects::commands::project_folder_list,
+      projects::commands::project_folder_create,
       browser::commands::browser_screen_start,
       browser::commands::browser_screen_stop,
       browser::commands::browser_frame,

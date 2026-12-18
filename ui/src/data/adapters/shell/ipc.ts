@@ -5,12 +5,13 @@
  * the pi lifecycle), so command names and payload shapes are spelled once. Commands live in
  * `src-tauri/src/store/commands.rs` (conversations/folders), `src-tauri/src/profiles.rs` (agents),
  * `src-tauri/src/agent_writer.rs` (improving an agent's instructions), `src-tauri/src/permissions/commands.rs`
- * (what the agent may do in a chat) and `src-tauri/src/files.rs` (files).
+ * (what the agent may do in a chat), `src-tauri/src/files.rs` (files) and `src-tauri/src/projects/commands.rs`
+ * (projects and their folders).
  * Argument names are camelCase here; Tauri maps them to the snake_case Rust parameters.
  *
  * Errors: the shell rejects with `{ code, message }` (`StoreError`). Folder codes become a
  * {@link FolderError}, profile codes a {@link ProfileError}, writer codes an {@link AgentWriterError} and permission
- * codes a {@link PermissionError}, so the UI can show a translated message; any other failure is rethrown
+ * codes a {@link PermissionError}, project codes a {@link ProjectError}, so the UI can show a translated message; any other failure is rethrown
  * as a {@link ShellCommandError} carrying the code and the shell message. Update codes become an {@link UpdateError}.
  */
 import { invoke, type Channel } from '@tauri-apps/api/core'
@@ -23,6 +24,7 @@ import { FolderError, type FolderErrorCode } from '@/data/folders'
 import { PermissionError, type PermissionErrorCode } from '@/data/permissions'
 import { PluginError, type PluginErrorCode } from '@/data/plugins'
 import { ProfileError, type ProfileErrorCode } from '@/data/profiles'
+import { ProjectError, type ProjectErrorCode, type Project, type ProjectInstructions, type ProjectScan } from '@/data/projects'
 import { UpdateError, type UpdateCheck, type UpdateErrorCode, type UpdateEvent } from '@/data/updater'
 
 /** Codes the shell uses for folder failures (mirror of {@link FolderErrorCode}). */
@@ -64,6 +66,19 @@ const PLUGIN_CODES: readonly string[] = [
 /** Codes the shell uses for permission failures (mirror of {@link PermissionErrorCode}). */
 const PERMISSION_CODES: readonly string[] = ['protected_path', 'folder_too_wide', 'permissions_unavailable']
 
+/** Codes the shell uses for project failures (mirror of {@link ProjectErrorCode}). */
+const PROJECT_CODES: readonly string[] = [
+  'project_not_found',
+  'project_name_required',
+  'project_name_too_long',
+  'project_description_too_long',
+  'project_soul_too_long',
+  'project_folder_missing',
+  'project_folder_in_use',
+  'project_folder_not_allowed',
+  'conversation_not_in_project',
+]
+
 /** Codes the shell uses for update failures (mirror of {@link UpdateErrorCode}). */
 const UPDATE_CODES: readonly string[] = [
   'update_check_failed',
@@ -99,6 +114,7 @@ function mapError(err: unknown): Error {
   if (e.code && WRITER_CODES.includes(e.code)) return new AgentWriterError(e.code as AgentWriterErrorCode, e.message)
   if (e.code && PLUGIN_CODES.includes(e.code)) return new PluginError(e.code as PluginErrorCode, e.message)
   if (e.code && PERMISSION_CODES.includes(e.code)) return new PermissionError(e.code as PermissionErrorCode)
+  if (e.code && PROJECT_CODES.includes(e.code)) return new ProjectError(e.code as ProjectErrorCode, e.message)
   if (e.code && UPDATE_CODES.includes(e.code)) return new UpdateError(e.code as UpdateErrorCode, e.message)
   if (err instanceof Error) return err
   return new ShellCommandError(e.code ?? 'unknown', e.message ?? (typeof err === 'string' ? err : 'shell command failed'))
@@ -214,6 +230,47 @@ export async function filesRead(conversationId: string, relativePath: string): P
 /** App data folder, used to build asset-protocol URLs. */
 export const appPaths = () => call<{ data_dir: string }>('app_paths')
 
+// --- projects ----------------------------------------------------------------------------------
+// Commands live in `src-tauri/src/projects/commands.rs`; the port is `@/data/projects`.
+
+export const projectList = () => call<Project[]>('project_list')
+export const projectGet = (slug: string) => call<Project>('project_get', { slug })
+export const projectDefaultLocation = (name: string) => call<string>('project_default_location', { name })
+/** Opens the native folder dialog in the shell. Null when cancelled; the path is for display only. */
+export const projectPickFolder = () => call<{ pick_id: string; path: string } | null>('project_pick_folder')
+export const projectCreate = (name: string, description: string | null, pickId: string | null) =>
+  call<Project>('project_create', { name, description, pickId })
+export const projectUpdate = (slug: string, name: string | null, description: string | null) =>
+  call<Project>('project_update', { slug, name, description })
+export const projectRelink = (slug: string, pickId: string) => call<Project>('project_relink', { slug, pickId })
+export const projectDelete = (slug: string) => call<void>('project_delete', { slug })
+export const projectSoulGet = (slug: string) => call<ProjectInstructions>('project_soul_get', { slug })
+export const projectSoulPut = (slug: string, content: string) => call<ProjectInstructions>('project_soul_put', { slug, content })
+export const projectScan = (slug: string) => call<ProjectScan>('project_scan', { slug })
+export const projectReveal = (slug: string, path: string | null) => call<void>('project_reveal', { slug, path })
+export const projectConversations = (slug: string, folderId: string | null) =>
+  call<ConversationSummary[]>('project_conversations', { slug, folderId })
+export const projectConvCreate = (slug: string, id: string, profile: string | null) =>
+  call<ConversationSummary>('project_conv_create', { slug, id, profile })
+export const projectFolderList = (slug: string) => call<ChatFolder[]>('project_folder_list', { slug })
+export const projectFolderCreate = (slug: string, name: string) => call<ChatFolder>('project_folder_create', { slug, name })
+
+/**
+ * Copy raw bytes into the project folder (raw IPC body, metadata in headers like {@link filesUpload}).
+ * Resolves with the relative path written; a taken name gets a suffix, nothing is overwritten.
+ */
+export async function projectFilesUpload(slug: string, name: string, bytes: Uint8Array, dir?: string): Promise<string> {
+  const headers: Record<string, string> = {
+    // Slugs are safe ids; the name and the folder are percent-encoded (headers are ASCII-only) and
+    // decoded by the shell, which also rejects `..`, absolute paths and `.aion/`.
+    'x-project-slug': slug,
+    'x-file-name': encodeURIComponent(name),
+  }
+  if (dir) headers['x-project-dir'] = encodeURIComponent(dir)
+  const out = await call<{ path: string }>('project_files_upload', bytes as unknown as Record<string, unknown>, { headers })
+  return out.path
+}
+
 // --- environment checks ------------------------------------------------------------------------
 
 /** Answer of `git_bash_status` (`src-tauri/src/git_bash.rs`): is the bash pi's shell tool needs there? */
@@ -271,8 +328,21 @@ export interface SessionParentFork {
 export interface SessionInfo {
   /** File pi must `switch_session` to; `null` for a branch that has no session yet. */
   sessionPath: string | null
-  /** Working folder of the chat (canonical path): `sessions/<root>/workspace`, pi's tools run here. */
+  /**
+   * Working folder of the chat (canonical path), where pi's tools run: `sessions/<root>/workspace`,
+   * or the project folder on the user's disk for a chat of a project.
+   */
   cwd: string
+  /**
+   * Folder of the chat group (`sessions/<root>`, canonical), where `uploads/` live. Explicit because
+   * it is not the parent of `cwd` for a project chat.
+   */
+  sessionRoot: string
+  /**
+   * The shell rewrote a session header's `cwd` in this call (the project folder was relinked): pi
+   * must `switch_session` again even if it already holds the file, or it keeps the old folder.
+   */
+  reload: boolean
   /** The shell created the file in this call. */
   created: boolean
   /** Fork point of a branch without session; `null` for roots or when it cannot be resolved. */

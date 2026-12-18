@@ -2,16 +2,18 @@
  * Header of the chat area: editable title pill, export button, right-dock toggle.
  *
  * Ported from AION_Agents chat-ui (`components/layout/ChatHeader.tsx`, commit c860fcd, Apache-2.0);
- * see docs/ui-port-manifest.md. Pruned: the project badge (no projects yet), the capabilities chip,
+ * see docs/ui-port-manifest.md. Pruned: the capabilities chip,
  * the unused profile/provider/mode props. The export button only shows when an exporter is injected
  * (see `shell/chat-export.ts`). Differs from the web: the left-panel toggle is only an "open" button
  * for narrow windows, because on wide ones the sidebar already carries its own toggle. Desktop
- * addition: the "Browser" pill (`BrowserDockButton`) that opens the agent screen in the dock.
+ * addition: the "Browser" pill (`BrowserDockButton`) that opens the agent screen in the dock. The
+ * project badge (a link back to `/projects/<slug>`) shows before the title for a chat of a project.
  *
  * Used by the chat screen (Phase 4) through the shell's header slot; in Phase 3 `MainShell` renders
  * it for every route, so the frame matches the web layout.
  */
-import { FileDown, PanelLeft, PanelRight } from "lucide-react";
+import { FileDown, FolderKanban, PanelLeft, PanelRight } from "lucide-react";
+import { Link } from "@/router";
 import { useCallback, useState, useRef, useEffect } from "react";
 import { ExportChatDialog } from "@/shell/ExportChatDialog";
 import { BrowserDockButton } from "@/shell/BrowserDockButton";
@@ -30,6 +32,7 @@ export function ChatHeader({
   onTitleChange,
   canExport = false,
   exporter,
+  project = null,
 }: {
   conversationId?: string;
   dockTab?: DockTab;
@@ -42,6 +45,8 @@ export function ChatHeader({
   canExport?: boolean;
   /** Builds the export document; the export button is hidden without it. */
   exporter?: ChatExporter;
+  /** Project of the open chat: shows the badge linking to the project page. */
+  project?: { slug: string; name: string } | null;
 }) {
   const [isEditing, setIsEditing] = useState(false);
   /** "Export as PDF" dialog (button next to the right panel toggle). */
@@ -110,6 +115,17 @@ export function ChatHeader({
               <PanelLeft size={15} aria-hidden />
             </button>
           )}
+
+          {project ? (
+            <Link
+              href={`/projects/${encodeURIComponent(project.slug)}`}
+              className="focus-ring inline-flex min-w-0 shrink items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/15"
+              title={t("projects_ws.open_project")}
+            >
+              <FolderKanban size={12} className="shrink-0" aria-hidden />
+              <span className="truncate max-w-[8rem] sm:max-w-[12rem]">{project.name}</span>
+            </Link>
+          ) : null}
 
           {isEditing ? (
             <input

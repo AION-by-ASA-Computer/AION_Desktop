@@ -83,16 +83,25 @@ impl ChatStore for IndexStore {
 }
 
 /// The folders of a chat, as the rules see them. `session_dir` is its folder below `sessions/`;
-/// `skills` are the folders of the skills its agent uses.
+/// `project_root` is the project folder of a project chat, which then IS the workspace (read
+/// freely, written in Auto, asked in Ask) with its `.aion/` protected from writes; `skills` are
+/// the folders of the skills its agent uses.
 pub fn chat_places(
   data: &Path,
   home: &Path,
   session_dir: &str,
+  project_root: Option<&Path>,
   skills: Vec<PathBuf>,
 ) -> Result<Places> {
   let mut readable = vec![layout::uploads_dir(data, session_dir)?];
   readable.extend(skills);
-  Ok(Places::new(home, data, &layout::workspace_dir(data, session_dir)?, &readable))
+  let Some(root) = project_root else {
+    return Ok(Places::new(home, data, &layout::workspace_dir(data, session_dir)?, &readable));
+  };
+  let mut places = Places::new(home, data, root, &readable);
+  places.protected_writes =
+    vec![super::paths::canonical(&root.join(crate::projects::disk::META_DIR)).path];
+  Ok(places)
 }
 
 /// The part of `active-plugins.json` needed here (written by `profiles::activate_with`).
@@ -184,13 +193,14 @@ impl Gate {
   /// Makes `chat` the one whose tool calls are judged from now on. Called before every prompt, after
   /// the agent was activated: skills and servers are read from what pi itself will read.
   ///
-  /// `session_dir` is the chat's folder below `sessions/`.
-  pub fn activate(&self, chat: &str, session_dir: &str) -> Result<()> {
+  /// `session_dir` is the chat's folder below `sessions/`; `project_root` the project folder of a
+  /// project chat (its working folder, see [`chat_places`]).
+  pub fn activate(&self, chat: &str, session_dir: &str, project_root: Option<&Path>) -> Result<()> {
     let text = std::fs::read_to_string(layout::active_plugins_file(&self.data))?;
     let file: ActiveFile = serde_json::from_str(&text)?;
     let skills =
       file.skills.iter().filter_map(|s| s.file_path.parent().map(Path::to_path_buf)).collect();
-    let places = chat_places(&self.data, &self.home, session_dir, skills)?;
+    let places = chat_places(&self.data, &self.home, session_dir, project_root, skills)?;
     let active = Active { chat: chat.into(), places, servers: file.servers };
     let mut state = self.lock()?;
     // A question of an earlier turn can no longer be answered.
@@ -350,6 +360,34 @@ pub(crate) mod tests {
   use crate::permissions::{Access, Grant, Mode};
   use crate::plugins::manifest::tests::{Tmp, write};
 
+  /// Scenario: in a project chat the project folder is the workspace (so the usual rules apply:
+  /// read freely, write in Auto, ask in Ask), while a write into its `.aion/` always asks with the
+  /// `project_meta` warning and reading it stays free.
+  #[test]
+  fn a_project_folder_is_the_workspace_with_aion_protected() {
+    let d = Tmp::new("gate-project");
+    let (home, data, project) = (d.0.join("home"), d.0.join("data"), d.0.join("home/Gara"));
+    write(&project, ".aion/SOUL.md", "x");
+    write(&project, "brief.md", "x");
+    std::fs::create_dir_all(&data).unwrap();
+    let places = chat_places(&data, &home, "c1", Some(&project), Vec::new()).unwrap();
+    let real = std::fs::canonicalize(&project).unwrap();
+    assert_eq!(places.workspace, real);
+    let at = |rel: &str| super::super::paths::canonical(&real.join(rel));
+    let risk = super::super::paths::risk;
+    assert_eq!(risk(&places, &at(".aion/SOUL.md"), true).map(|r| r.name()), Some("project_meta"));
+    assert_eq!(
+      risk(&places, &at(".aion/derived/new.md"), true).map(|r| r.name()),
+      Some("project_meta")
+    );
+    assert_eq!(risk(&places, &at(".aion/SOUL.md"), false), None);
+    assert_eq!(risk(&places, &at("brief.md"), true), None);
+    // A classic chat keeps its `workspace/` and has nothing protected inside it.
+    let classic = chat_places(&data, &home, "c1", None, Vec::new()).unwrap();
+    assert!(classic.workspace.ends_with("sessions/c1/workspace"));
+    assert!(classic.protected_writes.is_empty());
+  }
+
   /// Permissions kept in memory, one set per chat.
   #[derive(Default)]
   pub struct Memory(pub Mutex<HashMap<String, ChatPermissions>>);
@@ -401,7 +439,7 @@ pub(crate) mod tests {
         Arc::new(|_| Ok(())),
         chats.clone(),
       );
-      gate.activate("c1", "c1").unwrap();
+      gate.activate("c1", "c1", None).unwrap();
       Bench { gate, chats, workspace: places.workspace, home: places.home }
     }
 
@@ -456,7 +494,7 @@ pub(crate) mod tests {
     assert_eq!(answer(&asked["askId"], "once"), "deny");
     assert!(b.authorize("bash", json!({ "command": "x" }), false)["askId"].is_null());
     let old = b.authorize("bash", json!({ "command": "x" }), true);
-    b.gate.activate("c1", "c1").unwrap();
+    b.gate.activate("c1", "c1", None).unwrap();
     assert_eq!(answer(&old["askId"], "once"), "deny");
   }
 

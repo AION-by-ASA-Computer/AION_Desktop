@@ -64,6 +64,20 @@ pub enum ExtractError {
   Other(String),
 }
 
+impl ExtractError {
+  /// Stable code of the error, as the UI translates it (`text_error` of a chat upload, `error` of a
+  /// project document): `no_runtime`, `unreadable`, `no_text`, `timeout`, `failed`.
+  pub fn code(&self) -> &'static str {
+    match self {
+      ExtractError::NoRuntime => "no_runtime",
+      ExtractError::Unreadable => "unreadable",
+      ExtractError::NoText => "no_text",
+      ExtractError::TimedOut => "timeout",
+      ExtractError::Other(_) => "failed",
+    }
+  }
+}
+
 /// Writes the extractor script to `dir` (idempotent) and returns its path.
 fn script_path(dir: &Path) -> std::io::Result<PathBuf> {
   std::fs::create_dir_all(dir)?;
