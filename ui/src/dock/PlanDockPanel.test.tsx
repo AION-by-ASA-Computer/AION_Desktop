@@ -224,3 +224,28 @@ describe('PlanDockPanel (executing / done)', () => {
     expect(a.onClose).toHaveBeenCalled()
   })
 })
+
+describe('PlanDockPanel (drag reorder)', () => {
+  /** Scenario: pressing a step's grip and releasing over another row moves it there (pointer-based drag). */
+  it('reorders steps by dragging the grip', async () => {
+    const a = actions()
+    await render(review(['a', 'b', 'c']), a)
+    const grips = host.querySelectorAll('[data-testid="plan-step-grip"]')
+    // happy-dom has no layout: give the rows stacked 40px boxes so `rowAt` can resolve the drop target.
+    host.querySelectorAll('ol > li').forEach((li, i) => {
+      li.getBoundingClientRect = () => ({ top: i * 40, bottom: i * 40 + 39 }) as DOMRect
+    })
+    const fire = (el: Element, type: string, clientY: number) =>
+      act(async () => {
+        const ev = new Event(type, { bubbles: true, cancelable: true }) as Event & { clientY: number; pointerId: number }
+        ev.clientY = clientY
+        ev.pointerId = 1
+        el.dispatchEvent(ev)
+      })
+    await fire(grips[0]!, 'pointerdown', 10)
+    await fire(grips[0]!, 'pointermove', 90)
+    await fire(grips[0]!, 'pointerup', 90) // over the third row
+    await click(button(t('plan.panel.execute')))
+    expect(a.onExecute).toHaveBeenCalledWith([{ text: 'b' }, { text: 'c' }, { text: 'a' }])
+  })
+})

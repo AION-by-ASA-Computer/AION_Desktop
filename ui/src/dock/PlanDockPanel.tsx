@@ -14,11 +14,14 @@
  *    offers a close button.
  * While a turn runs (`busy`) every control is disabled: pi has a single session and the extension
  * refuses plan commands during a run (`plan_busy`).
+ * Look ("Percorso"): the plan is a vertical rail, steps are stations joined by a line that fills as steps
+ * complete; the step being executed (the first uncompleted one: the extension has no explicit "current"
+ * flag) gets a pulsing node and a raised card. Actions live in a sticky footer so they never scroll away.
  * Pure presentation: ChatView owns the commands, `usePlanState` owns the snapshot.
  * Used by: `dock/DockShell.tsx`.
  */
-import { useState } from 'react'
-import { ArrowDown, ArrowUp, Check, Circle, Plus, Trash2 } from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, Check, GripVertical, Plus, Square, Trash2 } from 'lucide-react'
 
 import type { PlanExecutionState } from '@/domain/sse/types'
 import { useT } from '@/i18n/use-t'
@@ -52,7 +55,11 @@ const toDraft = (state: PlanExecutionState): DraftStep[] => state.steps.map((s) 
 
 /** Shared look of the small icon buttons of a step row. */
 const ICON_BTN =
-  'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
+  'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
+
+/** Secondary footer actions (text buttons). */
+const TEXT_BTN =
+  'rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
 
 /**
  * Runs a plan command (`onSave`, `onDiscard`) with a busy flag and an inline error message
@@ -77,70 +84,157 @@ function useGuardedCommand() {
   return { guarded, pending, error }
 }
 
-/** Executing view: checklist plus the Interrompi button (disabled while a turn runs, as `planCommand` would refuse). */
-function ExecutingView({ state, busy, onDiscard }: Pick<Props, 'state' | 'busy' | 'onDiscard'>) {
+/** Visual state of a station on the rail. */
+type StationKind = 'todo' | 'active' | 'done'
+
+/**
+ * One station of the rail: a numbered node, the connector down to the next station (filled green once
+ * this step is done) and the step card. `children` is the card content (an input in review, text otherwise).
+ */
+function Station({
+  kind,
+  n,
+  last,
+  completed,
+  children,
+}: {
+  kind: StationKind
+  n: number
+  last: boolean
+  completed?: boolean
+  children: ReactNode
+}) {
   const t = useT()
-  const { guarded, pending, error } = useGuardedCommand()
   return (
-    <div data-testid="plan-panel-progress">
-      <Progress state={state} />
-      <div className="flex flex-col gap-2 px-4 pb-4">
-        {error ? (
-          <p role="alert" className="text-xs text-destructive">
-            {error}
-          </p>
-        ) : null}
-        <div className="flex items-center gap-2">
-          <p className="text-xs text-muted-foreground">{t('plan.panel.stop_hint')}</p>
-          <button
-            type="button"
-            disabled={busy || pending}
-            onClick={() => void guarded(onDiscard)}
-            className="ml-auto rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-40"
-          >
-            {t('plan.panel.stop')}
-          </button>
-        </div>
+    <li
+      data-completed={completed}
+      aria-current={kind === 'active' ? 'step' : undefined}
+      className={cn('relative grid grid-cols-[1.75rem_1fr] gap-3', !last && 'pb-3')}
+    >
+      {/* Connector: starts under the node, grey until the step is done. */}
+      {!last ? (
+        <span
+          aria-hidden
+          className={cn('absolute left-[13px] top-7 bottom-0 w-0.5 rounded-full', kind === 'done' ? 'bg-success' : 'bg-border')}
+        />
+      ) : null}
+      <span
+        className={cn(
+          'relative z-10 flex size-7 items-center justify-center rounded-full border-2 border-card text-xs font-semibold tabular-nums',
+          kind === 'done' && 'bg-success text-card',
+          kind === 'active' && 'plan-node-active bg-plan text-plan-foreground',
+          kind === 'todo' && 'bg-muted text-muted-foreground',
+        )}
+      >
+        {kind === 'done' ? <Check size={14} strokeWidth={2.5} aria-label={t('plan.panel.step_done')} /> : n}
+      </span>
+      {children}
+    </li>
+  )
+}
+
+/** Panel header: title + hint on the left, the big step counter on the right. */
+function Header({ title, hint, value, caption }: { title: string; hint: string; value: string; caption: string }) {
+  return (
+    <div className="flex items-start gap-3 px-5 pb-2 pt-5">
+      <div className="min-w-0">
+        <h3 className="text-sm font-semibold">{title}</h3>
+        <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>
+      </div>
+      <div className="ml-auto shrink-0 text-right text-xs text-muted-foreground">
+        <b className="block text-2xl font-semibold leading-none tracking-tight text-foreground tabular-nums">{value}</b>
+        {caption}
       </div>
     </div>
   )
 }
 
-/** Read-only checklist + progress bar (executing and done states). */
-function Progress({ state }: { state: PlanExecutionState }) {
+/** Sticky footer holding the panel actions (they stay reachable however long the plan is). */
+function Footer({ children }: { children: ReactNode }) {
+  return <div className="sticky bottom-0 mt-auto flex flex-col gap-2 border-t border-border bg-card px-4 py-3">{children}</div>
+}
+
+/** Read-only rail (executing and done states) with the progress bar and the live step. */
+function ProgressRail({ state }: { state: PlanExecutionState }) {
   const t = useT()
   const done = state.steps.filter((s) => s.completed).length
   const total = state.steps.length
   const pct = total === 0 ? 0 : Math.round((done / total) * 100)
+  // The step being executed: the first uncompleted one while the plan runs.
+  const activeIdx = state.status === 'executing' ? state.steps.findIndex((s) => !s.completed) : -1
   return (
-    <div className="flex flex-col gap-3 p-4">
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
-          <span>{t(state.status === 'done' ? 'plan.panel.done_title' : 'plan.panel.executing_title')}</span>
-          <span>{t('plan.panel.progress', { done, total })}</span>
-        </div>
-        <div
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-          className="h-1.5 overflow-hidden rounded-full bg-muted"
-        >
-          <div className="h-full rounded-full bg-primary transition-all duration-300" style={{ width: `${pct}%` }} />
-        </div>
+    <>
+      <Header
+        title={t(state.status === 'done' ? 'plan.panel.done_title' : 'plan.panel.executing_title')}
+        hint={t('plan.panel.progress', { done, total })}
+        value={`${done}/${total}`}
+        caption={t('plan.panel.steps_label')}
+      />
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        className="mx-5 mt-2 h-1 overflow-hidden rounded-full bg-muted"
+      >
+        {/* Orange while running, fully green once the plan is done. */}
+        <div className={cn('h-full rounded-full transition-all duration-500', state.status === 'done' ? 'bg-success' : 'bg-plan')} style={{ width: `${pct}%` }} />
       </div>
-      <ol className="flex flex-col gap-1.5">
-        {state.steps.map((s) => (
-          <li key={s.step} className="flex items-start gap-2 text-xs" data-completed={s.completed}>
-            {s.completed ? (
-              <Check size={14} className="mt-0.5 shrink-0 text-primary" aria-label={t('plan.panel.step_done')} />
-            ) : (
-              <Circle size={14} className="mt-0.5 shrink-0 text-muted-foreground/60" aria-hidden />
-            )}
-            <span className={cn(s.completed && 'text-muted-foreground line-through')}>{s.text}</span>
-          </li>
-        ))}
+      <ol className="px-5 pb-5 pt-4">
+        {state.steps.map((s, i) => {
+          const kind: StationKind = s.completed ? 'done' : i === activeIdx ? 'active' : 'todo'
+          return (
+            <Station key={s.step} kind={kind} n={i + 1} last={i === total - 1} completed={s.completed}>
+              <div
+                className={cn(
+                  'min-w-0 rounded-xl border px-3 py-2 text-[13px]',
+                  kind === 'active' && 'border-plan/50 bg-background shadow-[0_6px_18px_-8px_hsl(var(--plan)/0.45)]',
+                  kind === 'todo' && 'border-border',
+                  kind === 'done' && 'border-transparent py-1.5 text-muted-foreground',
+                )}
+              >
+                {kind === 'active' ? (
+                  <div className="mb-0.5 flex items-center gap-1.5 text-[11px] font-semibold text-plan">
+                    <span className="size-1.5 rounded-full bg-plan" aria-hidden />
+                    {t('plan.panel.in_progress')}
+                  </div>
+                ) : null}
+                {s.text}
+              </div>
+            </Station>
+          )
+        })}
       </ol>
+    </>
+  )
+}
+
+/** Executing view: rail plus the Interrompi button (disabled while a turn runs, as `planCommand` would refuse). */
+function ExecutingView({ state, busy, onDiscard }: Pick<Props, 'state' | 'busy' | 'onDiscard'>) {
+  const t = useT()
+  const { guarded, pending, error } = useGuardedCommand()
+  return (
+    <div data-testid="plan-panel-progress" className="flex min-h-full flex-col">
+      <ProgressRail state={state} />
+      <Footer>
+        {error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <div className="flex items-center gap-3">
+          <p className="text-xs text-muted-foreground">{t('plan.panel.stop_hint')}</p>
+          <button
+            type="button"
+            disabled={busy || pending}
+            onClick={() => void guarded(onDiscard)}
+            className="ml-auto flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-40"
+          >
+            <Square size={11} fill="currentColor" aria-hidden />
+            {t('plan.panel.stop')}
+          </button>
+        </div>
+      </Footer>
     </div>
   )
 }
@@ -181,24 +275,54 @@ function ReviewEditor({ state, busy, onSave, onExecute, onDiscard, onContinue }:
       ;[next[i], next[j]] = [next[j]!, next[i]!]
       return next
     })
+  // Drag-to-reorder with POINTER events on the grip (not HTML5 drag-and-drop: the Tauri webview captures
+  // native drag events for file drops, so `draggable` rows would silently never fire). `dragFrom` is the
+  // row being moved, `dragOver` the row under the pointer (drop indicator); both index into `draft`.
+  const listRef = useRef<HTMLOListElement>(null)
+  const [dragFrom, setDragFrom] = useState<number | null>(null)
+  const [dragOver, setDragOver] = useState<number | null>(null)
+  const reorder = (from: number, to: number) =>
+    setDraft((d) => {
+      if (from === to || from < 0 || to < 0 || from >= d.length || to >= d.length) return d
+      const next = d.slice()
+      next.splice(to, 0, next.splice(from, 1)[0]!)
+      return next
+    })
+  const endDrag = () => {
+    setDragFrom(null)
+    setDragOver(null)
+  }
+  /** Row index under a viewport Y (clamped to the first/last row when the pointer leaves the list). */
+  const rowAt = (clientY: number) => {
+    const rows = Array.from(listRef.current?.children ?? [])
+    const hit = rows.findIndex((r) => {
+      const b = r.getBoundingClientRect()
+      return clientY >= b.top && clientY <= b.bottom
+    })
+    if (hit >= 0) return hit
+    const first = rows[0]?.getBoundingClientRect()
+    return first && clientY < first.top ? 0 : rows.length - 1
+  }
   const remove = (id: string) => setDraft((d) => d.filter((x) => x.id !== id))
   const add = () => setDraft((d) => [...d, { id: randomUUID(), text: '' }])
 
   return (
-    <div className="flex flex-col gap-3 p-4">
-      <div>
-        <h3 className="text-sm font-semibold">{t('plan.panel.review_title')}</h3>
-        <p className="mt-0.5 text-xs text-muted-foreground">{t('plan.panel.review_hint')}</p>
-      </div>
+    <div className="flex min-h-full flex-col">
+      <Header
+        title={t('plan.panel.review_title')}
+        hint={t('plan.panel.review_hint')}
+        value={String(draft.length)}
+        caption={t('plan.panel.steps_label')}
+      />
 
       {conflict ? (
-        <div role="alert" className="flex flex-col gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+        <div role="alert" className="mx-5 mt-2 flex flex-col gap-2 rounded-xl border border-warning/50 bg-warning/10 p-3 text-xs">
           <span>{t('plan.panel.conflict', { rev: state.revision })}</span>
           <div className="flex gap-2">
             <button
               type="button"
               onClick={() => setConflict(false)}
-              className="rounded-md border border-border bg-card px-2.5 py-1 font-medium hover:bg-muted/60"
+              className="rounded-lg border border-border bg-card px-2.5 py-1 font-medium hover:bg-muted"
             >
               {t('plan.panel.keep_mine')}
             </button>
@@ -209,7 +333,7 @@ function ReviewEditor({ state, busy, onSave, onExecute, onDiscard, onContinue }:
                 setBase(state.steps.map((s) => s.text))
                 setConflict(false)
               }}
-              className="rounded-md border border-border bg-card px-2.5 py-1 font-medium hover:bg-muted/60"
+              className="rounded-lg border border-border bg-card px-2.5 py-1 font-medium hover:bg-muted"
             >
               {t('plan.panel.take_agent')}
             </button>
@@ -217,82 +341,107 @@ function ReviewEditor({ state, busy, onSave, onExecute, onDiscard, onContinue }:
         </div>
       ) : null}
 
-      <ol className="flex flex-col gap-1.5">
+      <ol ref={listRef} className="px-5 pb-2 pt-4">
         {draft.map((d, i) => (
-          <li key={d.id} className="flex items-center gap-1.5">
-            <span className="w-5 shrink-0 text-right text-xs text-muted-foreground">{i + 1}.</span>
-            <input
-              value={d.text}
-              disabled={locked}
-              onChange={(e) => edit(d.id, e.target.value)}
-              placeholder={t('plan.panel.step_placeholder')}
-              aria-label={t('plan.panel.step_label', { n: i + 1 })}
-              className="focus-ring min-w-0 flex-1 rounded-md border border-border/60 bg-background/60 px-2 py-1 text-xs disabled:opacity-60"
-            />
-            <button type="button" className={ICON_BTN} disabled={locked || i === 0} onClick={() => move(i, -1)} aria-label={t('plan.panel.move_up')}>
-              <ArrowUp size={13} />
-            </button>
-            <button type="button" className={ICON_BTN} disabled={locked || i === draft.length - 1} onClick={() => move(i, 1)} aria-label={t('plan.panel.move_down')}>
-              <ArrowDown size={13} />
-            </button>
-            <button type="button" className={ICON_BTN} disabled={locked} onClick={() => remove(d.id)} aria-label={t('plan.panel.delete_step')}>
-              <Trash2 size={13} />
-            </button>
-          </li>
+          <Station key={d.id} kind="todo" n={i + 1} last={i === draft.length - 1}>
+            {/* Tools sit on the card's right edge and only show on hover/focus, so the text keeps the full width. */}
+            <div
+              className={cn(
+                'group relative flex min-w-0 items-center gap-2 rounded-xl border border-border bg-background px-3 py-2 transition-colors focus-within:border-plan/50 hover:border-muted-foreground/50',
+                dragFrom === i && 'opacity-40',
+                dragOver === i && dragFrom !== null && dragFrom !== i && 'border-plan ring-2 ring-plan/30',
+              )}
+            >
+              <span
+                data-testid="plan-step-grip"
+                aria-hidden
+                onPointerDown={(e) => {
+                  if (locked) return
+                  e.preventDefault() // no text selection while dragging
+                  e.currentTarget.setPointerCapture?.(e.pointerId)
+                  setDragFrom(i)
+                  setDragOver(i)
+                }}
+                onPointerMove={(e) => {
+                  if (dragFrom !== null) setDragOver(rowAt(e.clientY))
+                }}
+                onPointerUp={(e) => {
+                  if (dragFrom !== null) reorder(dragFrom, rowAt(e.clientY))
+                  endDrag()
+                }}
+                onPointerCancel={endDrag}
+                className={cn('shrink-0 touch-none text-muted-foreground/60', locked ? 'cursor-default' : 'cursor-grab hover:text-foreground active:cursor-grabbing')}
+              >
+                <GripVertical size={14} />
+              </span>
+              <input
+                value={d.text}
+                disabled={locked}
+                onChange={(e) => edit(d.id, e.target.value)}
+                placeholder={t('plan.panel.step_placeholder')}
+                aria-label={t('plan.panel.step_label', { n: i + 1 })}
+                className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground disabled:opacity-60"
+              />
+              <span className="absolute right-1.5 top-1/2 flex -translate-y-1/2 bg-gradient-to-r from-transparent to-background pl-5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                <button type="button" className={ICON_BTN} disabled={locked || i === 0} onClick={() => move(i, -1)} aria-label={t('plan.panel.move_up')}>
+                  <ArrowUp size={13} />
+                </button>
+                <button type="button" className={ICON_BTN} disabled={locked || i === draft.length - 1} onClick={() => move(i, 1)} aria-label={t('plan.panel.move_down')}>
+                  <ArrowDown size={13} />
+                </button>
+                <button type="button" className={ICON_BTN} disabled={locked} onClick={() => remove(d.id)} aria-label={t('plan.panel.delete_step')}>
+                  <Trash2 size={13} />
+                </button>
+              </span>
+            </div>
+          </Station>
         ))}
       </ol>
 
-      <button
-        type="button"
-        disabled={locked}
-        onClick={add}
-        className="flex w-fit items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-      >
-        <Plus size={13} />
-        {t('plan.panel.add_step')}
-      </button>
+      <div className="px-5 pb-4 pl-[3.75rem]">
+        <button
+          type="button"
+          disabled={locked}
+          onClick={add}
+          className="flex w-fit items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+        >
+          <Plus size={13} />
+          {t('plan.panel.add_step')}
+        </button>
+      </div>
 
-      {busy ? <p className="text-xs text-muted-foreground">{t('plan.panel.busy_hint')}</p> : null}
-      {error ? (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-
-      <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+      <Footer>
+        {busy ? <p className="text-xs text-muted-foreground">{t('plan.panel.busy_hint')}</p> : null}
+        {error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        ) : null}
         <button
           type="button"
           disabled={locked || nonEmpty.length === 0}
           onClick={() => onExecute(nonEmpty.map((text) => ({ text })))}
-          className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-40"
+          className="w-full rounded-xl bg-plan px-4 py-2.5 text-[13px] font-semibold text-plan-foreground transition-colors hover:bg-plan/90 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-40"
         >
           {t('plan.panel.execute')}
         </button>
-        <button
-          type="button"
-          disabled={locked || !dirty}
-          onClick={() => void guarded(() => onSave(nonEmpty.map((text) => ({ text }))))}
-          className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-40"
-        >
-          {t('plan.panel.save')}
-        </button>
-        <button
-          type="button"
-          disabled={locked}
-          onClick={onContinue}
-          className="rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-        >
-          {t('plan.panel.continue')}
-        </button>
-        <button
-          type="button"
-          disabled={locked}
-          onClick={() => void guarded(onDiscard)}
-          className="ml-auto rounded-md px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-40"
-        >
-          {t('plan.panel.discard')}
-        </button>
-      </div>
+        <div className="flex items-center gap-1">
+          <button type="button" disabled={locked || !dirty} onClick={() => void guarded(() => onSave(nonEmpty.map((text) => ({ text }))))} className={TEXT_BTN}>
+            {t('plan.panel.save')}
+          </button>
+          <button type="button" disabled={locked} onClick={onContinue} className={TEXT_BTN}>
+            {t('plan.panel.continue')}
+          </button>
+          <button
+            type="button"
+            disabled={locked}
+            onClick={() => void guarded(onDiscard)}
+            className={cn(TEXT_BTN, 'ml-auto text-destructive hover:bg-destructive/10 hover:text-destructive')}
+          >
+            {t('plan.panel.discard')}
+          </button>
+        </div>
+      </Footer>
     </div>
   )
 }
@@ -304,19 +453,21 @@ export function PlanDockPanel(props: Props) {
   if (state.status === 'review') return <ReviewEditor {...props} />
   if (state.status === 'executing') return <ExecutingView state={state} busy={props.busy} onDiscard={props.onDiscard} />
   return (
-    <div data-testid="plan-panel-progress">
-      <Progress state={state} />
+    <div data-testid="plan-panel-progress" className="flex min-h-full flex-col">
+      <ProgressRail state={state} />
       {state.status === 'done' ? (
-        <div className="flex items-center gap-2 px-4 pb-4">
-          <p className="text-xs text-muted-foreground">{t('plan.panel.done_summary')}</p>
-          <button
-            type="button"
-            onClick={onClose}
-            className="ml-auto rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted/60"
-          >
-            {t('plan.panel.close')}
-          </button>
-        </div>
+        <Footer>
+          <div className="flex items-center gap-3">
+            <p className="text-xs text-muted-foreground">{t('plan.panel.done_summary')}</p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="ml-auto shrink-0 rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs font-medium transition-colors hover:bg-muted"
+            >
+              {t('plan.panel.close')}
+            </button>
+          </div>
+        </Footer>
       ) : null}
     </div>
   )

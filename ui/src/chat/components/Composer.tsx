@@ -6,7 +6,7 @@
  * pill that grows into a multi-line box, Enter sends / Shift+Enter newline). Differences, all
  * because of what pi offers: attachments are images only (base64 in the prompt), the model is
  * picked with the ported `ModelSelectChip` (the web "+" menu submenu is replaced by the chip because
- * on the desktop the model is the main per-turn choice). The agent-mode chip offers Normale / Piano (Plan
+ * on the desktop the model is the main per-turn choice). The "+" menu's mode entry offers Normale / Piano (Plan
  * Mode, run by the `aion-plan` pi extension; the choice is `settings.agentMode`); there is no web-restrict /
  * PII / voice control. The agent menu is always there, as in the web chat. The desktop's own permission
  * choice (`PermissionModeChoices`, because here the agent works on the user's computer) is an entry of the "+" menu. Attaching a folder
@@ -15,7 +15,7 @@
  * The component owns the draft text; everything else is controlled by `ChatView`.
  * Used by: `ChatView`.
  */
-import { Brain, Check, ChevronRight, Folder, Paperclip, Plus, Send, Sparkles, Square, Wrench } from 'lucide-react'
+import { Brain, Check, ChevronRight, Folder, ListChecks, MessageSquare, Paperclip, Plus, Send, Sparkles, Square, Wrench, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { CircularUploadProgress } from '@/chat/components/CircularUploadProgress'
@@ -23,7 +23,6 @@ import { ContextBudgetBar, ContextBudgetGauge } from '@/chat/components/ContextB
 import { groupByWhere } from '@/chat/lib/model-groups'
 import { visibleText } from '@/chat/lib/visible-text'
 import { PERMISSION_MODE_ICON, PermissionModeChoices } from '@/chat/components/PermissionModeMenu'
-import { AgentModeSelectChip } from '@/chat/components/AgentModeSelectChip'
 import { ProfileSelectorDropdown } from '@/chat/components/ProfileSelectorDropdown'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 import type { ComposerAttachments } from '@/chat/useComposerAttachments'
@@ -102,7 +101,8 @@ function MenuEntry({
             : 'text-muted-foreground hover:bg-primary/10 hover:text-foreground dark:hover:bg-white/10',
         )}
       >
-        <div className="flex items-center gap-2.5">
+        {/* min-w-0 lets a long label truncate instead of pushing the chevron out of the row. */}
+        <div className="flex min-w-0 items-center gap-2.5">
           {icon}
           <span className="truncate">{label}</span>
         </div>
@@ -226,9 +226,8 @@ export function Composer({
   // A minimum of several lines forces the tall layout even for an empty draft.
   const isMultiLine = autoMultiLine || minLines > 1
   const [plusOpen, setPlusOpen] = useState(false)
-  const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | 'permissions' | null>(null)
+  const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | 'permissions' | 'mode' | null>(null)
   const [budgetOpen, setBudgetOpen] = useState(false)
-  const [modeOpen, setModeOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const plusRef = useRef<HTMLDivElement>(null)
@@ -313,6 +312,22 @@ export function Composer({
     ))
   /** Icon of the chat's current permission mode (the default one until the permissions are read). */
   const PermissionIcon = PERMISSION_MODE_ICON[permissions.permissions?.mode ?? 'ask']
+  /** Plan Mode is on: a removable orange chip next to the "+" says so while the menu is closed. */
+  const planActive = settings.agentMode === 'plan'
+  /** Chip shown only in Plan Mode: names the mode and exits it with one click (back to Normal). */
+  const planChip = planActive ? (
+    <button
+      type="button"
+      onClick={() => onSettingsChange({ agentMode: 'normal' })}
+      title={t('chat.agent_mode.exit_plan')}
+      aria-label={t('chat.agent_mode.exit_plan')}
+      className="focus-ring group inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-plan/40 bg-plan/12 pl-3 pr-2 text-xs font-semibold text-plan transition-colors hover:bg-plan/20 sm:h-9.5"
+    >
+      <ListChecks size={14} aria-hidden />
+      {t('chat.agent_mode.plan')}
+      <X size={13} className="opacity-60 transition-opacity group-hover:opacity-100" aria-hidden />
+    </button>
+  ) : null
   const plusMenu = (
     <div ref={plusRef} className="relative shrink-0">
       <button
@@ -322,7 +337,7 @@ export function Composer({
           setSubMenu(null)
         }}
         className={cn(
-          'focus-ring inline-flex size-9 sm:size-9.5 items-center justify-center rounded-full border shadow-2xs backdrop-blur-md transition-all duration-200 active:scale-95',
+          'focus-ring relative inline-flex size-9 sm:size-9.5 items-center justify-center rounded-full border shadow-2xs backdrop-blur-md transition-all duration-200 active:scale-95',
           // Full access is the one mode that must stay visible while the menu is closed.
           permissions.permissions?.mode === 'full'
             ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:text-amber-300'
@@ -361,6 +376,44 @@ export function Composer({
             <span>{t('desktop.permissions.attachFolder')}</span>
           </button>
           <div className="my-1 border-t border-border/45" />
+          {/* Agent mode (Normale / Piano): the choice lives here, not in a pill in the composer. Only the plan
+              state machine (dock) sets it back to Normale. */}
+          <MenuEntry
+            icon={
+              planActive ? (
+                <ListChecks size={14} className="shrink-0 text-plan" aria-hidden />
+              ) : (
+                <MessageSquare size={14} className="shrink-0 opacity-80" aria-hidden />
+              )
+            }
+            label={`${t('chat.agent_mode.label')}: ${t(planActive ? 'chat.agent_mode.plan' : 'chat.agent_mode.normal')}`}
+            wide
+            open={subMenu === 'mode'}
+            onToggle={() => setSubMenu((s) => (s === 'mode' ? null : 'mode'))}
+          >
+            <div className="px-2.5 py-1 text-[0.714em] font-semibold text-muted-foreground border-b border-border/45 mb-1">
+              {t('chat.agent_mode.select')}
+            </div>
+            <div className="space-y-0.5">
+              {(
+                [
+                  ['normal', 'chat.agent_mode.normal', 'chat.agent_mode.normal_desc'],
+                  ['plan', 'chat.agent_mode.plan', 'chat.agent_mode.plan_desc'],
+                ] as const
+              ).map(([agentMode, label, desc]) => (
+                <Choice
+                  key={agentMode}
+                  selected={(planActive ? 'plan' : 'normal') === agentMode}
+                  label={t(label)}
+                  description={t(desc)}
+                  onClick={() => {
+                    onSettingsChange({ agentMode })
+                    closeMenus()
+                  }}
+                />
+              ))}
+            </div>
+          </MenuEntry>
           {/* Also shown while the list is still loading, so the entry does not pop in later. */}
           {models.length > 0 || modelsLoading ? (
             <MenuEntry
@@ -532,14 +585,8 @@ export function Composer({
   const leftControls = (
     <div className="flex items-center gap-1.5">
       {plusMenu}
+      {planChip}
       {profileSelector}
-      {/* Plan Mode chip: Normale / Piano. Only the plan state machine (dock) sets it back to Normale. */}
-      <AgentModeSelectChip
-        mode={settings.agentMode === 'plan' ? 'plan' : 'normal'}
-        onChange={(agentMode) => onSettingsChange({ agentMode })}
-        open={modeOpen}
-        onOpenChange={setModeOpen}
-      />
     </div>
   )
 

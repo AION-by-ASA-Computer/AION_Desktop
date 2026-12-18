@@ -123,13 +123,14 @@ describe('Composer attached folders', () => {
   })
 })
 
-describe('Composer agent-mode chip', () => {
-  /** Scenario: the Normale/Piano chip is in the composer and choosing Piano reports `agentMode: 'plan'`. */
-  it('reports the chosen agent mode', async () => {
-    await click(t('chat.agent_mode.normal'))
-    const row = [...host.querySelectorAll('[role="button"]')].find((r) => r.textContent?.includes(t('chat.agent_mode.plan')))
-    if (!row) throw new Error('no Piano row')
-    await act(async () => (row as HTMLElement).click())
+describe('Composer agent mode in the "+" menu', () => {
+  /** Scenario: the mode is no longer a pill in the composer; it lives in the "+" menu and choosing Piano reports `agentMode: 'plan'`. */
+  it('reports the chosen agent mode from the plus menu', async () => {
+    // Closed menu: no mode control in the composer.
+    expect(host.textContent).not.toContain(t('chat.agent_mode.plan'))
+    await click(t('chat.tools.plus_tooltip'))
+    await click(t('chat.agent_mode.label'))
+    await click(t('chat.agent_mode.plan'))
     expect(onSettingsChange).toHaveBeenCalledWith({ agentMode: 'plan' })
   })
 })

@@ -979,8 +979,9 @@
       "beta": "Beta",
       "normal": "Normal",
       "normal_desc": "Standard chat — tools and memory as configured.",
-      "plan": "Plan / Task Plan",
+      "plan": "Plan",
       "plan_desc": "Break work into steps before executing.",
+      "exit_plan": "Exit Plan mode",
       "deep_research": "Deep Research",
       "deep_research_desc": "Autonomous web research with dedicated panel.",
       "ask": "Ask",
@@ -1534,9 +1535,18 @@
       "done_summary": "All steps have been executed.",
       "progress": "{{done}} of {{total}} steps",
       "step_done": "Done",
+      "in_progress": "In progress",
+      "steps_label": "steps",
       "close": "Close",
       "stop": "Stop",
       "stop_hint": "Stops the plan; work already done is kept"
+    },
+    "card": {
+      "proposed": "Plan proposed",
+      "count": "{{total}} steps",
+      "review": "Review plan",
+      "open": "Open plan",
+      "step": "Step {{n}} of {{total}}"
     },
     "execute_prompt": "Run the plan.",
     "tool": {

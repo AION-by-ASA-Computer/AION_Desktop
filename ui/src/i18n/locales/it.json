@@ -979,8 +979,9 @@
       "beta": "Beta",
       "normal": "Normale",
       "normal_desc": "Chat standard — tool e memoria come configurati.",
-      "plan": "Piano / Task Plan",
+      "plan": "Piano",
       "plan_desc": "Scompone il lavoro in passi prima di eseguire.",
+      "exit_plan": "Esci dalla modalità Piano",
       "deep_research": "Deep Research",
       "deep_research_desc": "Ricerca web autonoma avanzata.",
       "ask": "Chiedi",
@@ -1534,9 +1535,18 @@
       "done_summary": "Tutti i passi sono stati eseguiti.",
       "progress": "{{done}} di {{total}} passi",
       "step_done": "Completato",
+      "in_progress": "In corso",
+      "steps_label": "passi",
       "close": "Chiudi",
       "stop": "Interrompi",
       "stop_hint": "Interrompe il piano; il lavoro già fatto resta"
+    },
+    "card": {
+      "proposed": "Piano proposto",
+      "count": "{{total}} passi",
+      "review": "Rivedi piano",
+      "open": "Apri piano",
+      "step": "Passo {{n}} di {{total}}"
     },
     "execute_prompt": "Esegui il piano.",
     "tool": {

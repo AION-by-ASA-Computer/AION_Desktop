@@ -40,6 +40,7 @@ import { DockShell } from '@/dock/DockShell'
 import { dockArtifactItems } from '@/dock/dock-artifacts'
 import type { ChatChunk } from '@/domain/sse/types'
 import { useDockState } from '@/dock/useDockState'
+import { PlanStatusCard } from '@/chat/components/PlanStatusCard'
 import { endsPlanMode, usePlanState } from '@/dock/usePlanState'
 import { useT } from '@/i18n/use-t'
 import { toggleMessageRating, type MessageRating } from '@/lib/message-feedback'
@@ -363,6 +364,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
               <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col items-center">
                 {/* The agent waits for the user in the browser (sign-in, CAPTCHA, user in control). */}
                 <BrowserWaitNotice />
+                {/* Plan Mode: proposed/running plan summary with a shortcut to the dock's Piano tab. */}
+                <PlanStatusCard plan={dockState.dockTab === 'plan' ? null : planApi.plan} onOpen={() => dockState.openTab('plan')} />
                 {composer}
               </div>
             </div>
