@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "browser": {
+      "type": "http",
+      "url": "http://127.0.0.1/aion-browser",
+      "description": "The AION agent browser: open, read and act on web pages the user watches in AION Desktop.",
+      "exposure": "direct",
+      "timeout": 1900000
+    }
+  }
+}

@@ -655,7 +655,7 @@ pub(crate) mod tests {
     let d = Tmp::new("perm-win");
     let p = fixture(&d);
     let text = p.workspace.join("a.txt").display().to_string().replace('\\', "/");
-    let bash = format!("/{}{}", &text[..1].to_lowercase(), &text[2..]);
+    let bash = format!("/{}{}", text[..1].to_lowercase(), &text[2..]);
     assert_eq!(resolve_for_shell(&bash, &p.workspace).path, p.workspace.join("a.txt"));
     assert!(!resolve_for_shell("/etc/passwd", &p.workspace).certain);
     for odd in [".git./config", ".env ", "a.txt:stream"] {

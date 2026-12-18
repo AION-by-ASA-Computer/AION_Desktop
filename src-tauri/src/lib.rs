@@ -9,9 +9,9 @@
 mod agent_writer;
 mod exec_path;
 mod extract;
-// Agent browser (docs/piano-browser-integrato.md). First slice of phase 1: launcher, CDP client,
-// snapshot and click. Only a temporary test command uses it (pi is not wired yet), hence the
-// dead-code allowance, to be removed together with the tool bridge.
+// Agent browser (docs/piano-browser-integrato.md): launcher, CDP client, screen stream and the
+// `browser` MCP server of the built-in plugin. Some helpers are used only by the real-browser
+// probes, hence the dead-code allowance.
 #[allow(dead_code)]
 mod browser;
 mod files;
@@ -122,14 +122,15 @@ pub fn run() {
         let _ = models::pi_config::sanitize(&dir.join("pi"));
       }
       // Agent browser: nothing starts here, the browser is launched on first use (panel or
-      // agent tool). The tool bridge must exist BEFORE pi starts: pi gets its endpoint and token
-      // in the environment (see `pi.rs`). Without it the browser tools simply report an error.
+      // agent tool). The `browser` MCP server of the built-in plugin listens from here on; pi
+      // learns its address and token from `mcp_bridge.rs` when it asks for the agent's servers.
+      // Without it the agent simply has no browser tools.
       app.manage(browser::commands::BrowserState::default());
-      match browser::bridge::start(app.handle()) {
-        Ok(bridge) => {
-          app.manage(bridge);
-        }
-        Err(e) => log::error!("browser bridge not started: {e}"),
+      browser::commands::watch_idle(app.handle().clone());
+      // Uploads through the system file picker, downloads into the user's Downloads folder.
+      browser::files::install(app.handle());
+      if let Err(e) = browser::mcp::start(app.handle()) {
+        log::error!("browser MCP server not started: {e}");
       }
       // Start pi at launch so the UI can talk to it right away (phase 0: one process for
       // the whole app). A start failure is kept in the state and reported by `pi_send`.
@@ -272,7 +273,12 @@ pub fn run() {
       browser::commands::browser_dialog,
       browser::control::browser_control_get,
       browser::control::browser_control_take,
-      browser::control::browser_control_release
+      browser::control::browser_control_release,
+      browser::mcp::browser_confirm_get,
+      browser::mcp::browser_confirm_answer,
+      browser::managed::browser_enabled_get,
+      browser::files::browser_downloads_get,
+      browser::files::browser_download_reveal
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")

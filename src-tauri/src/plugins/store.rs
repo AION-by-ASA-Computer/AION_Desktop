@@ -346,7 +346,14 @@ pub fn active_skills(data: &Path, selection: &PluginSelection) -> Vec<ActiveSkil
     let Some(choice) = selection.get(&id).filter(|c| c.enabled) else { continue };
     let Ok(root) = layout::plugin_dir(data, &id) else { continue };
     let Ok(loaded) = manifest::load(&root) else { continue };
-    let offered = |s: &&FoundSkill| !s.hidden && !choice.disabled_skills.contains(&s.name);
+    // The browser skill only makes sense with the browser tools: hidden when IT turned them off.
+    let browser_off = id == crate::plugins_builtin::BUILTIN_PLUGIN_ID
+      && !crate::browser::managed::browser_enabled();
+    let offered = |s: &&FoundSkill| {
+      !s.hidden
+        && !choice.disabled_skills.contains(&s.name)
+        && !(browser_off && s.name == crate::browser::mcp::SERVER_NAME)
+    };
     for s in loaded.skills.iter().filter(offered) {
       let name = if id == PERSONAL_PLUGIN { s.name.clone() } else { format!("{id}:{}", s.name) };
       out.push(ActiveSkill {

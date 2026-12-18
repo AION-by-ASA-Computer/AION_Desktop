@@ -652,6 +652,19 @@ mod tests {
     let _ = fs::remove_dir_all(&outside);
   }
 
+  /// Opens a folder so its modification time can be set. Windows opens a folder only with
+  /// `FILE_FLAG_BACKUP_SEMANTICS` (else "access denied") and needs write access to change times.
+  fn open_dir_for_times(dir: &Path) -> fs::File {
+    #[cfg(windows)]
+    {
+      use std::os::windows::fs::OpenOptionsExt;
+      const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+      fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir).unwrap()
+    }
+    #[cfg(not(windows))]
+    fs::File::open(dir).unwrap()
+  }
+
   /// Scenario: cleanup removes only old folders with no conversation, keeping the reserved `_pi`, recent
   /// folders and folders that still have a conversation.
   #[test]
@@ -662,7 +675,7 @@ mod tests {
     }
     let two_days_ago = SystemTime::now() - Duration::from_secs(48 * 3600);
     for d in ["orphan_old", "kept_old", "_pi"] {
-      fs::File::open(r.join(d)).unwrap().set_modified(two_days_ago).unwrap();
+      open_dir_for_times(&r.join(d)).set_modified(two_days_ago).unwrap();
     }
     let removed = cleanup_orphans(&r, ORPHAN_GRACE, |dir| dir == "kept_old");
     assert_eq!(removed, ["orphan_old"]);

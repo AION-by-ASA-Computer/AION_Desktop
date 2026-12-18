@@ -17,6 +17,8 @@ import { cn } from "@/lib/cn";
 import type { WebSourceCard } from "@/domain/sse/types";
 import { ShimmerText } from "@/chat/components/ShimmerText";
 import { useT } from "@/i18n/use-t";
+import { HANDOFF_TOOL } from "@/dock/browser/control";
+import { toolDisplayName } from "@/chat/lib/tool-names";
 
 function webHostLabel(url: string): string {
   try {
@@ -380,14 +382,16 @@ export function AssistantToolStepBlock({
   // Skills are loaded with a plain `read` of SKILL.md; show it as "Skill read: X".
   const skill = skillNameFromToolCall(name, input);
   const skillName = skill || "SKILL.md";
+  // MCP tools have code-like names (`mcp__browser__navigate`): show "Browser · Apri pagina".
+  const label = toolDisplayName(name, t);
 
   const header = (
     <div className="flex items-center gap-2 font-mono text-[0.714em] font-semibold text-muted-foreground">
       <StatusDot running={running} isError={isError} />
-      <span>{skill !== null ? t("chat.tool.skill_read", { name: skillName }) : name}</span>
+      <span title={label !== name ? name : undefined}>{skill !== null ? t("chat.tool.skill_read", { name: skillName }) : label}</span>
       {running ? (
         <ShimmerText className="text-[0.714em] font-medium">
-          {skill !== null ? t("chat.tool.skill_reading", { name: skillName }) : t("chat.tool.running", { name })}
+          {skill !== null ? t("chat.tool.skill_reading", { name: skillName }) : t("chat.tool.running", { name: label })}
         </ShimmerText>
       ) : tokens_in !== undefined && tokens_out !== undefined ? (
         <span className="ml-auto rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[0.643em] font-medium">
@@ -471,7 +475,7 @@ export function AssistantToolStepBlock({
           <p className="mt-2 pl-4">
             {/* Desktop: a handoff waits for the user, not for a server (see dock/browser/BrowserWaitNotice). */}
             <ShimmerText className="text-[0.786em]">
-              {t(name === "browser_handoff" ? "chat.tool.waiting_user" : "chat.tool.waiting")}
+              {t(name === HANDOFF_TOOL ? "chat.tool.waiting_user" : "chat.tool.waiting")}
             </ShimmerText>
           </p>
         ) : null}
