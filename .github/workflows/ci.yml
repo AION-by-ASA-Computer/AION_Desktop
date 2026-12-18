@@ -1,4 +1,4 @@
-# Main CI pipeline for AION Desktop (private repository).
+# Main CI pipeline for AION Desktop (public repository).
 #
 # Runs on every PR and on every push to the default branch. The job `name:` values
 # below are the REQUIRED status checks of the branch ruleset: renaming a job here
@@ -46,7 +46,7 @@ jobs:
         uses: pnpm/action-setup@b0f76dfb45f55f8421693e4803ac7bb65143bd34 # v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v6
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -138,6 +138,38 @@ jobs:
       - name: Test the permission rules
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked permissions
 
+  rust-macos:
+    # macOS is the other desktop target with OS-specific shell code (keychain through
+    # keyring/apple-native, process handling, signing-related paths); compile and test it on every PR
+    # like Windows, so a Mac-only break is caught before a release build.
+    name: Rust Shell (macOS)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Create placeholder frontendDist
+        run: mkdir -p ui/dist && echo '<!doctype html>' > ui/dist/index.html
+
+      - name: Check compilation
+        run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets --locked
+
+      # Same suite as the Linux job: the code is OS-conditional in places (paths, keychain, process
+      # groups), so passing on Linux alone does not prove it on macOS.
+      - name: Unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
   project-guards:
     name: Project Constraints
     runs-on: ubuntu-latest
@@ -163,8 +195,8 @@ jobs:
         with:
           submodules: false
 
-      # Closed-source product: only licenses listed in src-tauri/deny.toml are
-      # allowed (no AGPL/GPL). Advisories are covered by the security job.
+      # Shipped Rust code must stay compatible with a closed-source product: only licenses listed
+      # in src-tauri/deny.toml are allowed (no AGPL/GPL), even though the repository itself is public. Advisories are covered by the security job.
       - name: Check Rust dependency licenses (cargo-deny)
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:

@@ -248,12 +248,7 @@ fn writer_command(
     .args(["--provider", provider, "--model", id])
     // A short reflection is enough for a rewrite; pi ignores the level for models without reasoning.
     .args(["--thinking", "low", "--system-prompt", WRITER_PROMPT]);
-  // pi is a console program: without this, Windows would flash a terminal window at every request.
-  #[cfg(windows)]
-  {
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-  }
+  // No console window on Windows: `pi::pi_environment` already did `exec_path::prepare_child`.
   Ok(cmd)
 }
 
@@ -317,7 +312,9 @@ fn run(
     for line in BufReader::new(stderr).split(b'\n').map_while(std::io::Result::ok) {
       let line = String::from_utf8_lossy(&line).trim().to_string();
       if !line.is_empty() {
-        log::warn!("pi (agent writer) stderr: {line}");
+        // The raw line stays in `last` (it explains a failure to the user); the log gets a masked copy
+        // because this pi works on the user's instructions text and provider errors may echo it.
+        log::warn!("pi (agent writer) stderr: {}", crate::log_redact::redact_line(&line));
         last = line;
       }
     }
@@ -391,7 +388,7 @@ pub async fn agent_improve_instructions(
   let job = state.begin(&request_id)?;
   // Keychain, process and pipes all block: keep them off the async executor.
   let outcome = tauri::async_runtime::spawn_blocking(move || {
-    let bin = pi::resolve_binary().map_err(failed)?;
+    let bin = pi::resolve_binary(&app).map_err(failed)?;
     let data_dir = app.path().app_data_dir().map_err(|e| failed(e.to_string()))?;
     let cmd = writer_command(&bin, &data_dir, &pi::provider_env(&app), &input.model)?;
     // A send fails only when the window is gone; the request then ends by itself or at app exit.
@@ -558,7 +555,7 @@ mod tests {
 
   /// pi's binary, or `None` (test skipped) when it is not downloaded.
   fn pi_bin() -> Option<PathBuf> {
-    pi::resolve_binary().map_err(|_| eprintln!("skipped: pi binary not found")).ok()
+    pi::resolve_dev_binary().map_err(|_| eprintln!("skipped: pi binary not found")).ok()
   }
 
   /// Scenario: the draft, its context and the writing guide reach exactly the chosen model, with no tools;

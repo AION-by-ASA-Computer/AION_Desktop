@@ -38,7 +38,7 @@
 - [ ] `vendor/aion-agent` non è modificato (solo lettura; al massimo si cambia il tag fissato, con motivazione)
 - [ ] pi non è modificato né aggiornato (`pi update` mai usato); ogni avvio di pi imposta `PI_OFFLINE=1`
 - [ ] Nessun segreto, chiave API o token in file, `auth.json` o WebView (solo portachiavi del sistema)
-- [ ] Nessuna nuova dipendenza con licenza incompatibile con un prodotto chiuso (no AGPL; no pymupdf, poppler, `config_proprietary/`, Unsloth `studio/`)
+- [ ] Nessuna nuova dipendenza con licenza incompatibile con un prodotto chiuso (no AGPL; no poppler, `config_proprietary/`, Unsloth `studio/`; pymupdf4llm/pymupdf solo fissati e solo per l'estrattore PDF, mai `pymupdf_layout`)
 - [ ] Nessun backend Python di AION: le funzioni locali sono estensioni pi o codice Rust
 - [ ] Nulla di AION Desktop (codice, PR, piani, segreti) è stato scritto nel repository pubblico AION_Agents
 - [ ] Il codice nuovo o modificato ha commenti e docstring come richiesto da CLAUDE.md

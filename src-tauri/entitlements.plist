@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for the pi executable that AION Desktop ships inside the app (Contents/Resources/pi/pi).
+
+  Role: used by the release workflow (.github/workflows/release.yml, "Passo 7" signing steps) as
+  `codesign --options runtime --entitlements src-tauri/entitlements.plist` on pi when a Developer ID
+  certificate is available. Entitlements belong to ONE executable and are not inherited by child
+  processes, so this file is about pi, not about the Tauri app itself: the shell is plain Rust and its
+  WKWebView renders in Apple's own WebContent process, so the app needs no entitlement. It is
+  therefore deliberately NOT referenced from `bundle.macOS.entitlements` in tauri.conf*.json.
+
+  pi is the official Bun-compiled binary and is never modified. Bun upstream signs it with five
+  entitlements; this file keeps only what was shown to matter. Measured on macOS 26 / arm64 with pi
+  1.10.0, ad-hoc signed with the hardened runtime (`codesign --options runtime`):
+
+    - no entitlement            : `--version` and an RPC session work, but JavaScript runs WITHOUT
+                                  JIT: a 4e8-iteration loop took 17.3 s (unsigned binary: 0.34 s).
+    - allow-jit                 : 0.36 s, RPC session works.
+    - allow-jit + allow-unsigned-executable-memory: identical to allow-jit alone.
+
+  So the hardened runtime silently turns the JIT off instead of crashing, and a signed build without
+  `allow-jit` would make the agent roughly 50x slower at any JS-heavy work. Keep this file to that one key.
+
+  Deliberately left out (add one only with evidence from a real notarized build):
+    - com.apple.security.cs.allow-unsigned-executable-memory: no measurable effect (see above).
+    - com.apple.security.cs.disable-executable-page-protection and
+      com.apple.security.cs.allow-dyld-environment-variables: Bun upstream's defaults for features
+      pi does not use (debugging hooks, DYLD injection); they only widen the attack surface.
+    - com.apple.security.cs.disable-library-validation: pi loads native/darwin/**/darwin-platform.node
+      with dlopen. Hardened runtime requires the library to carry the SAME Team ID as pi, which holds
+      when the release workflow signs pi and its .node files with the same Developer ID (it does).
+      An ad-hoc signed pi with a differently signed .node fails with "different Team IDs"; that case
+      is avoided because ad-hoc (unsigned) builds do not enable the hardened runtime at all.
+-->
+<plist version="1.0">
+<dict>
+  <!-- JavaScriptCore (inside Bun) needs MAP_JIT memory to compile JS to machine code; without this
+       key the hardened runtime disables the JIT (about 50x slower, see header). -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+</dict>
+</plist>

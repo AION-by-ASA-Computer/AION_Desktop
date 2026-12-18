@@ -7,12 +7,37 @@ pymupdf4llm (built on pymupdf), which keeps headings, lists and tables.
 Licensing: pymupdf and pymupdf4llm are AGPL-3.0. Their use here is a deliberate project decision
 (the repository is public); see python/aion_extract/README.md.
 
+Pinned packages: only the exact versions in PINNED below are accepted. The shell runs this script
+through `uv run --with pymupdf4llm==... --with pymupdf==...` (src-tauri/src/extract.rs, same
+versions), but it can also run under a system Python that already has packages installed; the
+guard makes that fallback refuse anything else (newer pymupdf4llm releases require `pymupdf_layout`,
+which the project must not use). scripts/check_project_constraints.py keeps both places in sync.
+
 Usage: extract_pdf.py <input.pdf> <output.md>
-Exit codes: 0 ok, 2 bad arguments, 3 unreadable/encrypted PDF, 4 no text layer (scanned PDF).
+Exit codes: 0 ok, 2 bad arguments, 3 unreadable/encrypted PDF, 4 no text layer (scanned PDF),
+5 the required packages are missing or not at the pinned versions.
 Called by: src-tauri/src/extract.rs (the script is embedded in the binary and written to disk).
 """
 
 import sys
+from importlib import metadata
+
+# Exact versions this extractor is validated with (see the module docstring).
+PINNED = {"pymupdf4llm": "0.3.4", "pymupdf": "1.28.2"}
+
+
+def pins_satisfied() -> bool:
+    """True when every package in PINNED is installed at exactly the pinned version."""
+    for name, wanted in PINNED.items():
+        try:
+            found = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            print(f"{name} is not installed (need {wanted})", file=sys.stderr)
+            return False
+        if found != wanted:
+            print(f"{name} {found} is installed, need exactly {wanted}", file=sys.stderr)
+            return False
+    return True
 
 
 def main(argv: list[str]) -> int:
@@ -21,7 +46,10 @@ def main(argv: list[str]) -> int:
         return 2
     src, dst = argv[1], argv[2]
 
-    # Imported late so a missing package is reported as a clear message, not a stack trace.
+    # Checked before importing so a wrong or missing package is a clear message, not a stack trace.
+    if not pins_satisfied():
+        return 5
+
     import pymupdf
     import pymupdf4llm
 

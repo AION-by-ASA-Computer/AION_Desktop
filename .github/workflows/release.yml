@@ -1,0 +1,428 @@
+# Release pipeline for AION Desktop: builds the installers of the six supported platforms and
+# uploads them to a DRAFT GitHub Release. A person reviews the draft and publishes it by hand;
+# nothing in this workflow ever publishes (see "Publishing job" below).
+#
+# Triggers
+#   - push of a tag `v*` (e.g. v0.1.0): the normal path. The tag must match the version in
+#     src-tauri/tauri.conf.json and src-tauri/Cargo.toml, otherwise every job stops at its first step.
+#   - workflow_dispatch: a rehearsal from any branch. It builds everything and, unless
+#     `create_draft` is switched off, still only creates a draft (the tag is created on publish).
+#
+# Flow of each build job (one per matrix row; all native builds, no cross-compilation)
+#   1. version check -> 2. pi + uv downloaded and SHA-256 verified (build/fetch-sidecars.mjs)
+#   -> 3. [macOS/Windows, only when signing secrets exist] sign pi and uv BEFORE bundling
+#   -> 4. `tauri build` -> 5. smoke test: pi and uv are run from INSIDE the finished installer
+#   -> 6. installers + signed updater payloads renamed without spaces + SHA-256 sums
+#      (build/collect-installers.mjs) -> artifact.
+# The publishing job then downloads the six artifacts, checks that none is missing, merges the sums,
+# writes `latest.json` (the manifest the installed apps poll for updates, build/make-latest-json.mjs)
+# and creates (or refreshes) the draft release.
+#
+# In-app updates need a key pair of their own (minisign, made with `pnpm tauri signer generate`),
+# unrelated to Apple/Microsoft signing: the PUBLIC key is committed in
+# src-tauri/tauri.release.conf.json, the PRIVATE key and its password are the repository secrets
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Without them every run stops at
+# "Check the updater configuration". Setup and rationale: build/README.md, section "Updates".
+#
+# Signing is NOT active yet. The steps exist but run only when the secrets / variables listed under
+# "Signing" below are configured; without them the installers are unsigned (ad-hoc on macOS) and the
+# draft release says so. Obtaining the Apple and Azure accounts is "Passo 7" of the installer plan.
+#
+# Third-party actions are pinned by full commit SHA (same rule and same versions as ci.yml);
+# scripts/check_project_constraints.py enforces it. The release itself is created with the `gh` CLI
+# preinstalled on the runner, so no third-party release action receives the token.
+name: AION Desktop Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      create_draft:
+        description: "Create (or refresh) the draft GitHub Release after a successful build"
+        type: boolean
+        default: true
+
+# Least privilege: the build jobs only read the repository. The single job that needs to write
+# (the publishing job) raises it for itself, so a compromised build step cannot touch releases.
+permissions:
+  contents: read
+
+# One run per tag/branch at a time, and never cancel a release in progress: a half-finished upload
+# is worse than waiting for the previous run.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # pi must never contact pi.dev, also not from the smoke test that launches it (project rule).
+  PI_OFFLINE: "1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    # arm64 Linux builds inside an Ubuntu 22.04 container (see the matrix); the other rows set no
+    # container, which makes this expression empty and runs the job directly on the runner.
+    container: ${{ matrix.container }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        # Same shell on every OS (Git Bash on Windows), so the steps below are written once.
+        shell: bash
+    strategy:
+      # A failing platform must not hide the result of the others (first native arm64 builds may need fixes).
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          # Native Windows on Arm runner (first-class target: Snapdragon laptops).
+          - os: windows-11-arm
+            platform: windows
+            target: aarch64-pc-windows-msvc
+            bundles: nsis
+          # `app` is listed with `dmg` because the DMG is built from the .app and the updater payload
+          # (`.app.tar.gz`, produced from the .app) needs it; the DMG is what people download.
+          - os: macos-15
+            platform: macos
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - os: macos-15-intel
+            platform: macos
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+          # Ubuntu 22.04 = oldest glibc/WebKitGTK we promise to support (a binary built on a newer
+          # system would not start on older ones).
+          - os: ubuntu-22.04
+            platform: linux
+            target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+          # GitHub has no ubuntu-22.04 arm64 runner, so the 24.04 arm64 runner hosts a 22.04
+          # container to keep the same glibc floor as the x86_64 build.
+          - os: ubuntu-24.04-arm
+            platform: linux
+            target: aarch64-unknown-linux-gnu
+            bundles: appimage,deb
+            container: ubuntu:22.04
+    env:
+      # --- Signing switches ------------------------------------------------------------------
+      # The `secrets` context cannot be used in step `if:`, so each signing path is reduced here to
+      # a plain "true"/"false". With no secrets configured both are false and the job produces
+      # unsigned installers, exactly as before signing exists (plan "Passo 7").
+      #   macOS  needs secrets: APPLE_CERTIFICATE (base64 .p12 of "Developer ID Application"),
+      #          APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID,
+      #          APPLE_PASSWORD (app-specific password), APPLE_TEAM_ID.
+      #   Windows needs secrets AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET and repository
+      #          variables AZURE_ARTIFACT_SIGNING_ENDPOINT, AZURE_ARTIFACT_SIGNING_ACCOUNT,
+      #          AZURE_ARTIFACT_SIGNING_PROFILE (Azure Artifact Signing, certificate profile).
+      HAS_APPLE_SIGNING: ${{ matrix.platform == 'macos' && secrets.APPLE_CERTIFICATE != '' }}
+      HAS_AZURE_SIGNING: ${{ matrix.platform == 'windows' && secrets.AZURE_CLIENT_SECRET != '' }}
+      # No FUSE inside containers: AppImage tools (linuxdeploy) must unpack themselves instead of mounting.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      # linuxdeploy's bundled `strip` chokes on binaries built with a newer toolchain than Ubuntu 22.04's binutils.
+      NO_STRIP: "true"
+    steps:
+      # Inside the bare container nothing is installed yet (and there is no sudo, we are root);
+      # on the x86_64 runner the same packages come through sudo. Package list = Tauri 2
+      # prerequisites for Debian/Ubuntu + what the AppImage/deb bundlers and the keyring (D-Bus
+      # Secret Service) need; zstd lets actions/cache restore its archives in the container.
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          SUDO=""
+          if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            git curl ca-certificates build-essential file patchelf xz-utils zstd pkg-config \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libxdo-dev libdbus-1-dev
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The UI no longer compiles anything from vendor/aion-agent (components were copied into
+          # ui/src), so the vendor/aion-agent submodule is not needed to build an installer.
+          submodules: false
+          persist-credentials: false
+
+      # Version comes from "packageManager" in package.json (single source of truth).
+      - name: Install pnpm
+        uses: pnpm/action-setup@b0f76dfb45f55f8421693e4803ac7bb65143bd34 # v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      # First gate, before anything expensive: tag, tauri.conf.json, Cargo.toml and Cargo.lock must
+      # name the same version (the installers take theirs from tauri.conf.json).
+      - name: Check release version
+        run: node build/check-release-version.mjs
+
+      # Second gate: the in-app updater must be set up (real public key in the config, private key in
+      # the secrets, endpoint pointing at this repository). Fails in seconds with an explanation,
+      # instead of after a long build that could only produce a release nobody can update from.
+      # The secret is passed to this one step only, to test that it is not empty.
+      - name: Check the updater configuration
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: node build/check-updater-config.mjs --repo "$GITHUB_REPOSITORY" --require-private-key
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Toolchain version is pinned by rust-toolchain.toml.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          key: release-${{ matrix.target }}
+
+      # All builds are native (the sidecars, the smoke test and the output folder assume it): if a
+      # runner label ever changes architecture, fail here instead of shipping the wrong binary.
+      - name: Check the Rust host matches the target
+        run: |
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "rustc host: $host"
+          if [ "$host" != "${{ matrix.target }}" ]; then
+            echo "::error::runner builds for $host but the matrix target is ${{ matrix.target }}"
+            exit 1
+          fi
+
+      # pi and uv, downloaded from their official release pages and verified against the SHA-256
+      # pinned in pi/version.json and build/uv-version.json, staged in build/stage/{pi,uv}.
+      - name: Fetch pi and uv
+        run: node build/fetch-sidecars.mjs --target ${{ matrix.target }}
+
+      - name: Test the build scripts
+        run: pnpm test:sidecars
+
+      # ---- macOS signing (inactive until the Apple secrets exist; plan "Passo 7") ---------------
+      # Signs the executables we ship next to the app BEFORE Tauri bundles them. Tauri signs the
+      # app itself, but not these resources, and Apple's notarization rejects unsigned executables
+      # anywhere inside the bundle. Hardened runtime (`--options runtime`) is mandatory for
+      # notarization; its entitlements apply per executable, so pi gets the entitlement file
+      # (JIT for its JavaScript engine, rationale in src-tauri/entitlements.plist) and everything
+      # else gets none. Every Mach-O is signed with OUR Team ID on purpose: pi loads its native
+      # addons (*.node) with library validation, which refuses libraries from another team.
+      - name: Import the Apple certificate and sign pi and uv
+        if: env.HAS_APPLE_SIGNING == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          # Throw-away keychain, deleted at the end of the job, holding only the signing identity.
+          KEYCHAIN="$RUNNER_TEMP/aion-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          echo "AION_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+          # Sign every Mach-O file under the staged sidecars (pi, its native addons, uv).
+          # The file type is captured first and then matched with [[ ]], not piped into `grep -q`:
+          # under pipefail `grep -q` exits on the first match, `file` can then fail with SIGPIPE,
+          # and the pipeline would report "not Mach-O", leaving an executable unsigned (SC2337).
+          find build/stage/pi build/stage/uv -type f | while read -r f; do
+            kind="$(file -b "$f")"
+            if [[ "$kind" == *Mach-O* ]]; then
+              entitlements=()
+              if [ "$f" = "build/stage/pi/pi" ]; then entitlements=(--entitlements src-tauri/entitlements.plist); fi
+              codesign --force --timestamp --options runtime "${entitlements[@]}" \
+                --sign "$APPLE_SIGNING_IDENTITY" "$f"
+              echo "signed $f"
+            fi
+          done
+
+          # Tauri config merged on top of tauri.release.conf.json: the committed file carries
+          # signingIdentity "-" (ad-hoc, for unsigned builds) and would override the environment.
+          node -e 'require("fs").writeFileSync(process.env.RUNNER_TEMP + "/tauri.sign.json", JSON.stringify({bundle: {macOS: {signingIdentity: process.env.APPLE_SIGNING_IDENTITY}}}))'
+
+      # ---- Windows signing (inactive until the Azure secrets exist; plan "Passo 7") -------------
+      # Azure Artifact Signing (formerly Trusted Signing) through a small CLI that Tauri calls as
+      # its `signCommand` for the app exe, the installer and the uninstaller. pi.exe and uv.exe are
+      # signed here first because Tauri does not touch bundled resources. The CLI needs the Azure
+      # CLI, .NET and signtool, which the Windows runner images provide; it is pinned by version.
+      - name: Install the signing tool and sign pi and uv
+        if: env.HAS_AZURE_SIGNING == 'true'
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          SIGN_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          SIGN_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          SIGN_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+        run: |
+          cargo install artifact-signing-cli --version 0.12.0 --locked
+          find build/stage/pi build/stage/uv -type f \( -name '*.exe' -o -name '*.dll' -o -name '*.node' \) | while read -r f; do
+            artifact-signing-cli -e "$SIGN_ENDPOINT" -a "$SIGN_ACCOUNT" -c "$SIGN_PROFILE" "$f"
+            echo "signed $f"
+          done
+          # Config merged on top of tauri.release.conf.json. "%1" is replaced by Tauri with each file to sign.
+          node -e 'const e=process.env; require("fs").writeFileSync(e.RUNNER_TEMP + "/tauri.sign.json", JSON.stringify({bundle: {windows: {signCommand: {cmd: "artifact-signing-cli", args: ["-e", e.SIGN_ENDPOINT, "-a", e.SIGN_ACCOUNT, "-c", e.SIGN_PROFILE, "%1"]}}}}))'
+
+      # `pnpm tauri build` directly instead of `pnpm build:release`: that script first re-runs
+      # fetch-sidecars, which would overwrite the signed pi/uv above with fresh unsigned copies.
+      # (The explicit fetch above already did what the script's first half does.)
+      #
+      # TAURI_SIGNING_PRIVATE_KEY[_PASSWORD] (updater key, NOT the Apple/Azure signing) are given only
+      # to the two build steps: `createUpdaterArtifacts` makes `tauri build` sign the updater payloads
+      # (`.sig` files) with it, and no other step needs to see the key.
+      - name: Build installers (unsigned)
+        if: env.HAS_APPLE_SIGNING != 'true' && env.HAS_AZURE_SIGNING != 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri build --config src-tauri/tauri.release.conf.json --bundles ${{ matrix.bundles }}
+
+      # Notarization is triggered by Tauri when APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID are set,
+      # which is why they are given only to this variant of the build step. On the Windows signing
+      # path the Azure credentials must be visible to the sign command Tauri spawns.
+      - name: Build installers (signed)
+        if: env.HAS_APPLE_SIGNING == 'true' || env.HAS_AZURE_SIGNING == 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: pnpm tauri build --config src-tauri/tauri.release.conf.json --config "$RUNNER_TEMP/tauri.sign.json" --bundles ${{ matrix.bundles }}
+
+      # Removes the signing identity from the runner (it is ephemeral, but a leftover keychain
+      # would be one more place a secret sits after the job's last step).
+      - name: Delete the temporary keychain
+        if: always() && env.HAS_APPLE_SIGNING == 'true'
+        run: security delete-keychain "$AION_KEYCHAIN" || true
+
+      # Opens the finished installer like a user would and runs pi and uv from inside it: catches a
+      # missing/non-executable binary, lost sidecar folders or a signing step that broke them.
+      - name: Smoke test the installer
+        run: node build/smoke-test-bundle.mjs --target ${{ matrix.target }}
+
+      # Space-free names + sums into release-out/. SIGNING-<target>.txt records whether this build
+      # was signed, so the publishing job can say so in the release notes.
+      - name: Collect installers and checksums
+        run: |
+          node build/collect-installers.mjs --target ${{ matrix.target }}
+          if [ "$HAS_APPLE_SIGNING" = "true" ] || [ "$HAS_AZURE_SIGNING" = "true" ]; then signed=signed; else signed=unsigned; fi
+          echo "$signed" > "release-out/SIGNING-${{ matrix.target }}.txt"
+
+      - name: Upload installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ matrix.target }}
+          path: release-out/
+          # A job that built nothing must be red, never an empty artifact.
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---- Publishing job ----------------------------------------------------------------------------
+  # The only job with write access. It never publishes: it creates (or refreshes) a DRAFT release,
+  # which stays invisible to users until a person reviews it and presses "Publish" on GitHub.
+  release:
+    name: Draft GitHub Release
+    needs: build
+    # Only when every platform built: a release missing one OS must not even exist as a draft.
+    if: ${{ needs.build.result == 'success' && (github.event_name == 'push' || inputs.create_draft) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+          # The token is only needed by `gh` below, never by git: don't leave it in .git/config.
+          persist-credentials: false
+
+      - name: Download all installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-out
+
+      # The artifact set must be exactly the six builds' output; anything missing or unexpected stops here.
+      - name: Check the set is complete and merge the checksums
+        run: node build/collect-installers.mjs --merge release-out
+
+      # Independent re-check of every downloaded file against the sums written by its build job.
+      - name: Verify checksums
+        working-directory: release-out
+        run: sha256sum -c SHA256SUMS.txt
+
+      # The manifest the installed apps read (`releases/latest/download/latest.json`): per platform,
+      # the URL of the updater payload and the content of its signature. It goes in release-out/, so
+      # the upload below attaches it. It is not part of SHA256SUMS.txt (written before it exists).
+      # The in-app "what's new" text is only a one-liner; a person may edit the draft's latest.json
+      # before publishing (see build/README.md, "Updates").
+      - name: Write latest.json
+        run: |
+          VERSION="$(node build/check-release-version.mjs)"
+          node build/make-latest-json.mjs --dir release-out --repo "$GITHUB_REPOSITORY" \
+            --notes "AION Agents Desktop $VERSION" --out release-out/latest.json
+
+      - name: Create or refresh the draft release
+        run: |
+          VERSION="$(node build/check-release-version.mjs)"
+          TAG="v$VERSION"
+
+          # Release notes: what this is, and which platforms were signed (read from the markers).
+          {
+            echo "Draft build of AION Agents Desktop $VERSION. Review, then publish by hand."
+            echo
+            echo "Platform status:"
+            for f in release-out/SIGNING-*.txt; do
+              t="$(basename "$f" .txt)"; echo "- ${t#SIGNING-}: $(cat "$f")"
+            done
+            echo
+            echo "Unsigned installers trigger SmartScreen (Windows) and Gatekeeper (macOS) warnings."
+            echo "Verify a download with \`sha256sum -c SHA256SUMS.txt\`."
+            echo
+            echo "Installed apps update themselves from \`latest.json\` of the newest published release."
+            echo "Publish this as a normal release (not a pre-release: those are ignored by the updater)."
+            echo "The \`.deb\` is not updated in place: its users reinstall the new package."
+          } > release-notes.md
+
+          # Upload everything except the signing markers (they only feed the notes above).
+          rm release-out/SIGNING-*.txt
+
+          # `gh release view` does not find drafts by tag, so look in the list (which includes them).
+          state="$(gh release list --limit 200 --json tagName,isDraft --jq ".[] | select(.tagName==\"$TAG\") | .isDraft")"
+          if [ "$state" = "false" ]; then
+            echo "::error::release $TAG is already published; refusing to modify it"
+            exit 1
+          elif [ "$state" = "true" ]; then
+            # A re-run: refresh the files of the existing draft and its notes.
+            gh release upload "$TAG" release-out/* --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            # On a tag run the tag already exists (--verify-tag makes gh fail rather than create it);
+            # on a manual run the tag does not exist, so the draft points at the built commit.
+            if [ "$GITHUB_REF_TYPE" = "tag" ]; then ref=(--verify-tag); else ref=(--target "$GITHUB_SHA"); fi
+            gh release create "$TAG" release-out/* --draft --title "AION Agents Desktop $TAG" \
+              --notes-file release-notes.md "${ref[@]}"
+          fi

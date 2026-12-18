@@ -1,0 +1,36 @@
+{
+    "version": "0.13.17",
+    "release_url": "https://github.com/astral-sh/uv/releases/download/0.13.17",
+    "binaries": {
+        "darwin-arm64": {
+            "file": "uv-aarch64-apple-darwin.tar.gz",
+            "sha256": "12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab",
+            "size": 15030232
+        },
+        "darwin-x64": {
+            "file": "uv-x86_64-apple-darwin.tar.gz",
+            "sha256": "eb37547e938896bcaa35fb0d7e52b41cb5f62cf4e41f5ea5cc676216e8ef25ff",
+            "size": 17971446
+        },
+        "linux-arm64": {
+            "file": "uv-aarch64-unknown-linux-gnu.tar.gz",
+            "sha256": "2eefc2d3869caf3d37b709ac7c06b5edf41fedae286a0c0d98f62ee20f8980b4",
+            "size": 16788505
+        },
+        "linux-x64": {
+            "file": "uv-x86_64-unknown-linux-gnu.tar.gz",
+            "sha256": "aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c",
+            "size": 17621584
+        },
+        "windows-arm64": {
+            "file": "uv-aarch64-pc-windows-msvc.zip",
+            "sha256": "7f95115162af9e345304e9b4e3c7a24e0d0e1601220103b4fbffb7c1dd6adfe9",
+            "size": 16357402
+        },
+        "windows-x64": {
+            "file": "uv-x86_64-pc-windows-msvc.zip",
+            "sha256": "36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55",
+            "size": 16144625
+        }
+    }
+}

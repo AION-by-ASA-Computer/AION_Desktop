@@ -1,6 +1,7 @@
 # Contribuire ad AION Desktop
 
-Questo repository è **privato**: `https://github.com/AION-by-ASA-Computer/AION_Desktop`.
+Questo repository è **pubblico**: `https://github.com/AION-by-ASA-Computer/AION_Desktop`.
+Per questo nessun segreto, piano riservato o dato di un cliente va mai scritto in un commit, in una PR o in una issue.
 Segui le stesse regole di AION Agents, adattate al desktop (Tauri + pi + React).
 
 Prima di iniziare leggi [CLAUDE.md](CLAUDE.md) (vincoli di progetto e regola dei commenti) e
@@ -46,7 +47,11 @@ pnpm --filter ui dev    # solo UI nel browser (porta 5173)
 - Modifiche dentro `vendor/aion-agent` (solo lettura; si cambia solo il tag fissato, con motivazione)
 - Modifiche a pi, o `pi update` (si configura solo con estensioni, skill e MCP)
 - Segreti, chiavi API, token, `.env` o `auth.json` nei file o nella WebView (solo portachiavi del sistema)
-- Dipendenze con licenza incompatibile con un prodotto chiuso (AGPL, pymupdf, poppler, `config_proprietary/`, Unsloth `studio/`)
+- Dipendenze con licenza incompatibile con un prodotto chiuso (AGPL, poppler, `config_proprietary/`, Unsloth `studio/`).
+  Unica eccezione, per decisione di progetto perché il repository è pubblico: `pymupdf4llm==0.3.4` e `pymupdf==1.28.2`
+  (AGPL-3.0) **solo** per l'estrattore dei PDF caricati in chat (`python/aion_extract/`, `src-tauri/src/extract.rs`),
+  scaricati da uv al primo uso e mai inclusi nell'app né in un manifest. Mai `pymupdf_layout`.
+  Dettagli e decisione aperta sulla licenza: [docs/architettura.md](docs/architettura.md#decisione-aperta-licenza-del-progetto-e-pymupdf)
 - Un backend Python di AION nel desktop
 - Qualsiasi cosa di AION Desktop scritta nel repository pubblico AION_Agents
 - Codice senza i commenti richiesti da CLAUDE.md

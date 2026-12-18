@@ -210,13 +210,10 @@ pub fn parse_nvidia_smi(output: &str) -> Vec<Gpu> {
 /// (a hung driver must never freeze the Models screen). `None` on any failure.
 fn run_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
   let mut cmd = Command::new(program);
+  // No console window flashing on screen when the shell spawns a console tool (Windows), and the
+  // system's libraries for system tools such as `nvidia-smi` (AppImage on Linux).
+  crate::exec_path::prepare_child(&mut cmd);
   cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-  #[cfg(windows)]
-  {
-    // No console window flashing on screen when the shell spawns a console tool.
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-  }
   let mut child = cmd.spawn().ok()?;
   let start = Instant::now();
   loop {

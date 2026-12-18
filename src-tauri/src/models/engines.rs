@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::exec_path::{find_executable, search_dirs};
+use crate::exec_path::{find_executable, prepare_child, search_dirs};
 
 /// Architectures the pinned llama.cpp build can load, generated from its source.
 const LLAMA_ARCHS: &str = include_str!("llama_archs.json");
@@ -196,7 +196,9 @@ pub fn find_omlx() -> Option<PathBuf> {
 /// First line printed by `exe args...`, with a hard time limit: a hung engine must not hang the
 /// Engines tab. `None` when it cannot be run or prints nothing.
 pub fn version_of(exe: &Path, args: &[&str]) -> Option<String> {
-  let mut child = Command::new(exe)
+  let mut cmd = Command::new(exe);
+  prepare_child(&mut cmd);
+  let mut child = cmd
     .args(args)
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
@@ -293,7 +295,9 @@ pub fn strata_plan(
   extra: &[String],
 ) -> Result<StrataPlan, String> {
   use std::process::{Command, Stdio};
-  let mut child = Command::new(cli)
+  let mut cmd = Command::new(cli);
+  prepare_child(&mut cmd);
+  let mut child = cmd
     .args([
       "launch",
       "--plan",

@@ -2664,6 +2664,38 @@
         "permissions_unavailable": "the permission check did not start. Restart the app and try again.",
         "generic": "The permissions could not be updated: {{error}}"
       }
+    },
+    "gitBash": {
+      "title": "Git for Windows is not installed",
+      "body": "The agent's shell tool needs Git Bash. Chat works without it, but commands the agent wants to run in a terminal will fail until Git for Windows is installed.",
+      "download": "Download Git for Windows",
+      "recheck": "Check again",
+      "dismiss": "Dismiss"
+    },
+    "update": {
+      "available": "Version {{version}} is available",
+      "restartNote": "Installing restarts AION Agents Desktop; your chats are kept.",
+      "reinstall": "This installation cannot update itself: download and install the new package to get it.",
+      "downloading": "Downloading {{progress}}…",
+      "installing": "Installing, the app will restart…",
+      "install": "Install and restart",
+      "later": "Later",
+      "settingsTitle": "About and updates",
+      "currentVersion": "Version {{version}}",
+      "check": "Check for updates",
+      "checking": "Checking…",
+      "upToDate": "You have the latest version.",
+      "disabled": "Updates are not available in this build.",
+      "notes": "What's new",
+      "error": {
+        "update_check_failed": "Could not check for updates. Check your connection and try again.",
+        "update_no_update": "No update is ready. Check for updates first.",
+        "update_turn_running": "A reply is being written. Wait for it to finish, then try again.",
+        "update_already_installing": "The update is already being installed.",
+        "update_unsupported": "This installation cannot update itself: download and install the new package.",
+        "update_download_failed": "The download failed. Check your connection and try again.",
+        "update_install_failed": "The update could not be installed. Nothing was changed; try again later."
+      }
     }
   }
 }
