@@ -1892,6 +1892,7 @@
       "restarting": "Restarting…",
       "sendFailed": "Could not send the message: {{error}}",
       "busy": "A reply is already in progress.",
+      "imageRejected": "The model most likely does not accept images: turn off \"Accepts images\" in the model connection or use a model with vision.",
       "agentSearch": "Search agents…",
       "agentNoMatch": "No agent found",
       "agentChangeFailed": "Could not change the agent: {{error}}",

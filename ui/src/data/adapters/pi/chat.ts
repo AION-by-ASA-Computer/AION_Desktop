@@ -85,6 +85,31 @@ function plainText(segments: TurnSegment[]): string {
     .join('\n\n')
 }
 
+/**
+ * Segments to store for a turn that ended in error: the persisted ones plus the error as a text
+ * segment ("Errore: …"), as the web chat does when it stores the turn (`ChatWorkspace`, content
+ * `chat.error`).
+ *
+ * Why: the reducer shows the error as a live `status` segment, and `segmentsForPersist` drops
+ * status segments. A turn that failed before producing anything (e.g. a provider 400 on an image
+ * prompt) was then stored as an empty message: once the chat re-read its history the warning was
+ * gone and the user saw no reply and no error. As text the error is also the message's content,
+ * so the stored message renders and can be copied.
+ *
+ * @param segments segments already normalized by `segmentsForPersist`
+ * @param error `TurnState.error` of the turn (null when it did not fail)
+ * @param translate i18n lookup (`chat.error`)
+ * @returns `segments` unchanged without an error, otherwise a copy ending with the error text
+ */
+export function withErrorText(
+  segments: TurnSegment[],
+  error: string | null,
+  translate: NonNullable<PiChatDeps['translate']>,
+): TurnSegment[] {
+  if (!error?.trim()) return segments
+  return [...segments, { kind: 'text', id: 'turn_error', content: translate('chat.error', { msg: error.trim() }) }]
+}
+
 /** Decode a base64 payload (no data-URL prefix) to bytes; returns null on malformed input. */
 function base64ToBytes(b64: string): Uint8Array | null {
   try {
@@ -131,6 +156,27 @@ export function promptWithAttachments(prompt: string, attachments: RunTurnInput[
   }
   const list = files.map((a) => `- "${cite(a)}"${a.text_path ? ' (text extracted from the PDF)' : ''}`).join('\n')
   return `${prompt}\n\nAttached files (read them with the read tool):\n${list}`
+}
+
+/**
+ * Add a hint to a provider error of a turn that carried images, when the provider answered 400.
+ *
+ * Why: OpenAI-compatible servers (vLLM behind a router, in the case that prompted this) reject an
+ * `image_url` part with a bare "400 Bad Request" when the model is not served with vision, and the
+ * router hides the server's explanation. The raw message alone does not tell the user that the
+ * image is the problem nor what to change ("Accetta immagini" of the connection).
+ *
+ * @param chunk a chunk produced for the turn; only `llm_error` chunks are touched
+ * @param hadImages whether the turn's prompt sent images inline
+ * @param hint translated hint appended on a new line
+ * @returns the chunk unchanged, or a copy whose `message` ends with the hint
+ */
+export function withImageHint(chunk: ChatChunk, hadImages: boolean, hint: string): ChatChunk {
+  if (!hadImages || chunk.type !== 'llm_error') return chunk
+  const message = typeof chunk.message === 'string' ? chunk.message : ''
+  // "400" as a whole number (status code), not as part of a port or a longer figure.
+  if (!/(^|\D)400(\D|$)/.test(message)) return chunk
+  return { ...chunk, message: `${message}\n${hint}` }
 }
 
 /** Create the `chat` port on top of pi. One instance per app (it owns the single-turn lock). */
@@ -228,7 +274,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
         // Remember which pi entry this turn's prompt became (before the stream closes, and awaited
         // by the next turn through `recording`).
         recording = sessionTurn ? sessionTurn.recordEntry() : Promise.resolve()
-        const segments = segmentsForPersist(state.segments)
+        const segments = withErrorText(segmentsForPersist(state.segments), state.error, translate)
         if (segments.length > 0) {
           // Await the write BEFORE closing the stream: the chat view re-reads the history when the
           // stream ends, and with the shell adapter the write is an IPC round trip. A failed write
@@ -255,7 +301,9 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
       // From now on pi records belong to this turn (the prompt is sent below).
       unsubscribe = client.subscribe((record: PiRecord) => {
         const result = translator.push(record)
-        result.chunks.forEach(emit)
+        // A provider 400 on a turn with images most likely means the model takes no images.
+        const hadImages = Boolean(input.images?.length)
+        result.chunks.forEach((chunk) => emit(withImageHint(chunk, hadImages, translate('desktop.chat.imageRejected'))))
         for (const reply of result.replies) void client.send(reply).catch(() => {})
         // pi does not announce a dialog timeout, so each approval card gets a local timer.
         for (const chunk of result.chunks) {
