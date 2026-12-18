@@ -59,8 +59,9 @@ const RULES = [
   { re: /^components\/dock\/ToolResultsPanel/, d: 'drop', why: 'orphan in the vendor: no importer (grep); the kept ArtifactsPanel never renders toolLedgerEntries' },
   // Plan/sub-agent tabs are out of v1: pi emits no plan events and has no sub-agents
   // (docs/ui-dock-feasibility.md). The Track B (side threads) panels stay `prune` until decision D-B.
-  { re: /^components\/dock\/(PlanDockPanel|TaskPlanManagerV4|SubagentPanel|SideThreadPanel)/, d: 'drop', why: 'plan/sub-agent/side-thread tabs out of v1: pi emits no plan events, has no sub-agents; side threads (Track B) not approved (D-B)' },
-  { re: /^hooks\/use-plan-dock-state/, d: 'drop', why: 'plan tab out of v1 (no plan events from pi)' },
+  { re: /^components\/dock\/PlanDockPanel/, d: 'drop', why: 'not ported: the desktop has its own `ui/src/dock/PlanDockPanel.tsx` (Plan Mode via the `aion-plan` pi extension; the vendor panel needs the server orchestrator)' },
+  { re: /^components\/dock\/(TaskPlanManagerV4|SubagentPanel|SideThreadPanel)/, d: 'drop', why: 'plan/sub-agent/side-thread tabs out of v1: no server orchestrator, pi has no sub-agents; side threads (Track B) not approved (D-B)' },
+  { re: /^hooks\/use-plan-dock-state/, d: 'drop', why: 'replaced by the desktop `dock/usePlanState.ts` + `useDockState` (plan events come from the `aion-plan` pi extension)' },
   { re: /^components\/chat\/SubagentCard/, d: 'drop', why: 'sub-agent tab out of v1' },
   { re: /^lib\/subagent\/panel-context/, d: 'drop', why: 'sub-agent tab out of v1' },
   // Auth / Knowledge Hub / projects dependencies: the chat-files sections cover the desktop case
@@ -70,7 +71,7 @@ const RULES = [
   { re: /^components\/chat\/KhubPdfViewer/, d: 'prune', why: 'file tab preview: ported → ui/src/dock/FilePreview.tsx (local pdfjs worker instead of unpkg CDN; AION api deps replaced by the files port)' },
   { re: /^components\/chat\/PiiReviewArtifactBlock/, d: 'drop', why: 'PII review is a server feature' },
   { re: /^lib\/api\/(research|project-memory|query-memory|user-memory|plan-execution|telegram|whatsapp|api-keys|feature-errors)/, d: 'drop', why: 'API of a dropped feature' },
-  { re: /^hooks\/use-plan-execution-/, d: 'drop', why: 'plan execution needs the server orchestrator (re-evaluate with the Plan tab)' },
+  { re: /^hooks\/use-plan-execution-/, d: 'drop', why: 'plan execution needs the server orchestrator; the desktop tracks progress from the `plan_execution` chunk (`dock/usePlanState.ts`)' },
   { re: /^lib\/(auth|branding|integrations)\//, d: 'drop', why: 'no login/branding/integrations in the personal space' },
   // Pure state logic shared with the translator: copied untouched (contract with the renderers).
   { re: /^lib\/sse\//, d: 'identical', why: 'pure reducer/types: the contract with every renderer' },

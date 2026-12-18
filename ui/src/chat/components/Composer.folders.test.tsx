@@ -22,6 +22,7 @@ import { t } from '@/i18n/i18n-store'
 let root: Root
 let host: HTMLElement
 const onSend = vi.fn()
+const onSettingsChange = vi.fn()
 /** Path the fake system dialog returns; null stands for a closed dialog. */
 let picked: string | null
 
@@ -31,8 +32,8 @@ function Harness() {
   return (
     <Composer
       streaming={false}
-      settings={{ model: null, thinkingEnabled: false, effort: 'medium', toolsView: 'compact' }}
-      onSettingsChange={() => {}}
+      settings={{ model: null, thinkingEnabled: false, effort: 'medium', toolsView: 'compact', agentMode: 'normal' }}
+      onSettingsChange={onSettingsChange}
       models={[]}
       modelsLoading={false}
       startingModelSlug={null}
@@ -119,5 +120,17 @@ describe('Composer attached folders', () => {
 
     await click(t('desktop.permissions.detachFolder', { name: 'my-site' }))
     expect(host.textContent).not.toContain('my-site')
+  })
+})
+
+describe('Composer agent mode in the "+" menu', () => {
+  /** Scenario: the mode is no longer a pill in the composer; it lives in the "+" menu and choosing Piano reports `agentMode: 'plan'`. */
+  it('reports the chosen agent mode from the plus menu', async () => {
+    // Closed menu: no mode control in the composer.
+    expect(host.textContent).not.toContain(t('chat.agent_mode.plan'))
+    await click(t('chat.tools.plus_tooltip'))
+    await click(t('chat.agent_mode.label'))
+    await click(t('chat.agent_mode.plan'))
+    expect(onSettingsChange).toHaveBeenCalledWith({ agentMode: 'plan' })
   })
 })

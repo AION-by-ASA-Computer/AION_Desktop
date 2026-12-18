@@ -48,6 +48,11 @@ export function useComposerSettings(
       const metadata: Record<string, unknown> = {}
       if (patch.thinkingEnabled !== undefined) metadata[METADATA_KEYS.thinkingEnabled] = patch.thinkingEnabled
       if (patch.effort !== undefined) metadata[METADATA_KEYS.effort] = patch.effort
+      if (patch.agentMode !== undefined) {
+        // Same keys as the vendor chat (`agent_mode`, plus the boolean `plan_mode` flag).
+        metadata[METADATA_KEYS.agentMode] = patch.agentMode
+        metadata.plan_mode = patch.agentMode === 'plan'
+      }
       if (patch.model !== undefined) metadata[METADATA_KEYS.model] = patch.model ?? '__default__'
       if (Object.keys(metadata).length > 0) {
         // Best effort: losing the per-chat copy is harmless (the last choice is still remembered).

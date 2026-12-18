@@ -53,6 +53,8 @@ function words(identifier: string): string {
  * @param t the translation function of `useT`
  */
 export function toolDisplayName(name: string, t: (key: string) => string): string {
+  // Plan Mode's own tool (registered by the `aion-plan` extension): translated label, not raw code.
+  if (name === 'plan_step_done') return t('plan.tool.step_done')
   const mcp = parseMcpToolName(name)
   if (!mcp) return name
   if (BROWSER_SERVERS.has(mcp.server) && BROWSER_TOOLS.has(mcp.tool)) {

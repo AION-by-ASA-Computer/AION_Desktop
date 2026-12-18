@@ -979,8 +979,9 @@
       "beta": "Beta",
       "normal": "Normale",
       "normal_desc": "Chat standard — tool e memoria come configurati.",
-      "plan": "Piano / Task Plan",
+      "plan": "Piano",
       "plan_desc": "Scompone il lavoro in passi prima di eseguire.",
+      "exit_plan": "Esci dalla modalità Piano",
       "deep_research": "Deep Research",
       "deep_research_desc": "Ricerca web autonoma avanzata.",
       "ask": "Chiedi",
@@ -1509,6 +1510,47 @@
       "remove_task": "Rimuovi",
       "export_md": "Esporta markdown",
       "preview_md": "Anteprima markdown"
+    },
+    "panel": {
+      "review_title": "Piano da approvare",
+      "review_hint": "Modifica i passi a mano o chiedi all'agente in chat di cambiarli.",
+      "step_placeholder": "Descrivi il passo…",
+      "step_label": "Passo {{n}}",
+      "move_up": "Sposta su",
+      "move_down": "Sposta giù",
+      "delete_step": "Elimina passo",
+      "add_step": "Aggiungi passo",
+      "save": "Salva modifiche",
+      "execute": "Esegui piano",
+      "continue": "Continua a pianificare",
+      "discard": "Scarta",
+      "conflict": "L'agente ha pubblicato la revisione {{rev}} mentre avevi modifiche non salvate.",
+      "keep_mine": "Tieni le mie",
+      "take_agent": "Usa quella dell'agente",
+      "busy_hint": "L'agente sta lavorando: le modifiche sono disabilitate.",
+      "busy_error": "L'agente sta lavorando, riprova a fine risposta.",
+      "error": "Operazione non riuscita.",
+      "executing_title": "Esecuzione in corso",
+      "done_title": "Piano completato",
+      "done_summary": "Tutti i passi sono stati eseguiti.",
+      "progress": "{{done}} di {{total}} passi",
+      "step_done": "Completato",
+      "in_progress": "In corso",
+      "steps_label": "passi",
+      "close": "Chiudi",
+      "stop": "Interrompi",
+      "stop_hint": "Interrompe il piano; il lavoro già fatto resta"
+    },
+    "card": {
+      "proposed": "Piano proposto",
+      "count": "{{total}} passi",
+      "review": "Rivedi piano",
+      "open": "Apri piano",
+      "step": "Passo {{n}} di {{total}}"
+    },
+    "execute_prompt": "Esegui il piano.",
+    "tool": {
+      "step_done": "Piano · Passo completato"
     }
   },
   "theme": {
@@ -1790,7 +1832,7 @@
     "empty": "Nessun documento selezionato."
   },
   "dock": {
-    "none_hint": "Seleziona una tab (Artifacts, Browser, File).",
+    "none_hint": "Seleziona una tab (Artifacts, Browser, File, Piano).",
     "tab_artifacts": "Artifacts",
     "tab_browser": "Browser",
     "tab_file": "File",
@@ -1803,7 +1845,8 @@
       "zoom_in": "Aumenta zoom (Ctrl +)",
       "zoom_out": "Riduci zoom (Ctrl −)",
       "zoom_reset": "Reimposta zoom (Ctrl 0)"
-    }
+    },
+    "tab_plan": "Piano"
   },
   "prompt_debug": {
     "title": "Prompt",

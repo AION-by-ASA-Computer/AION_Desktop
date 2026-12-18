@@ -31,7 +31,23 @@ export interface RunTurnInput {
   model?: string
   /** Reasoning level for this turn; omitted keeps the runtime's current level. */
   thinking?: ThinkingLevel
+  /**
+   * Plan Mode of this turn ("Normale"/"Piano" chip). The adapter sends it before the prompt
+   * (`/aion-plan mode ...`); omitted leaves the runtime's mode untouched. Ignored by the runtime
+   * while a plan is executing.
+   */
+  agentMode?: 'normal' | 'plan'
+  /**
+   * Approved plan steps ("Esegui"): the adapter fixes them and switches the runtime to execute mode
+   * before the prompt (`/aion-plan execute ...`). Takes precedence over `agentMode`.
+   */
+  planExecute?: { text: string }[]
 }
+
+/** Plan Mode command issued outside a turn (manual edit of the draft, or discarding the plan). */
+export type PlanCommand =
+  | { type: 'update'; steps: { text: string; completed?: boolean }[] }
+  | { type: 'discard' }
 
 /** What a user answered on an approval card. */
 export type ElicitationAnswer = { action: 'accept'; choice: string } | { action: 'decline' }
@@ -55,6 +71,15 @@ export interface ChatPort {
    * @throws when the runtime can no longer accept the answer (the card expired)
    */
   answerElicitation(conversationId: string, elicitationId: string, answer: ElicitationAnswer): Promise<void>
+  /**
+   * Send a Plan Mode command outside a turn (starts no agent run). Resolves with the plan chunks
+   * the runtime published in response (`plan_execution`, and `orchestration_plan_pending` while in
+   * review), which the caller feeds to its reducer: there is no turn stream to carry them.
+   *
+   * @throws `plan_busy` when a turn is running (pi has a single session; the extension state would
+   * race the run, and the UI does not allow edits while it runs), or when pi rejects the command
+   */
+  planCommand(conversationId: string, cmd: PlanCommand): Promise<ChatChunk[]>
   /** True while a turn runs on `conversationId`. */
   isStreaming(conversationId: string): boolean
   /** Ids of the conversations with a running turn (empty when idle). */

@@ -28,6 +28,16 @@ Stato: esistono `aion-permissions`, `aion-prompt`, `aion-plugins` e `aion-mcp`.
   `/aion-mcp` che la pagina Plugin usa per provare un server o accedere. Senza `AION_MCP_NONCE` non fa nulla. Vedi
   `docs/architettura.md`, «Server MCP dei plugin».
 
+- `aion-plan` è la modalità Piano: derivata dall'esempio MIT `plan-mode` di pi, con `aion-plan-utils.ts` per la logica
+  pura (testata in `ui/src/pi-extensions/`). Il comando `/aion-plan` (`mode normal|plan`, `update <json>`,
+  `execute <json>`, `discard`, tutti idempotenti) la comanda dalla UI. In plan mode blocca in `tool_call` (senza
+  `setActiveTools`, per non perdere `mcp__*`) `edit`/`write`, i tool senza `readOnlyHint` e i comandi bash fuori
+  dall'allowlist. Ammette solo un'esplorazione breve: al massimo `PLAN_EXPLORATION_BUDGET` (6) chiamate browser/MCP/bash
+  per richiesta, poi blocca e chiede di presentare il piano. Pubblica il piano con `ctx.ui.setWidget("aion-plan", [json])`; il contratto JSON è nell'intestazione
+  del file. Va caricata prima di `aion-permissions`. Registra anche il tool `plan_step_done({ step })`: durante
+  l'esecuzione l'agente lo chiama dopo ogni passo e la barra del dock avanza (i tag `[DONE:n]` nel testo restano come
+  fallback). Il tool è in `PI_TOOLS` (`pi.rs`) e in `ALWAYS_ALLOWED` del gate dei permessi.
+
 Le altre sono previste.
 
 pi non si modifica: tutto ciò che serve si fa qui o con la configurazione.

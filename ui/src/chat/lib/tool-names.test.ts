@@ -19,6 +19,10 @@ describe('toolDisplayName', () => {
     expect(toolDisplayName('mcp__browser__unknown_tool', t)).toBe('browser · unknown tool')
   })
 
+  it('labels the Plan Mode step tool with its translated name', () => {
+    expect(toolDisplayName('plan_step_done', t)).toBe('<plan.tool.step_done>')
+  })
+
   it('leaves pi tools and malformed names as they are', () => {
     expect(toolDisplayName('read', t)).toBe('read')
     expect(toolDisplayName('mcp__broken', t)).toBe('mcp__broken')

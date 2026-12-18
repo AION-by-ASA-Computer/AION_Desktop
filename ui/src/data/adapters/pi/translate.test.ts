@@ -7,7 +7,7 @@
  * (segments) is what the timeline renders.
  */
 import { t } from '@/i18n/i18n-store'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import fixture from './__fixtures__/write-edit-run.json'
 import { newTurn, reduceChunk } from '@/domain/sse/reducer'
 import type { ChatChunk } from '@/domain/sse/types'
@@ -350,3 +350,75 @@ describe('write/edit artifact synthesis (dock, Phase 5)', () => {
 function settledOf(chunks: ChatChunk[]): boolean {
   return chunks.some((c) => c.type === 'final')
 }
+
+describe('aion-plan widget (Plan Mode)', () => {
+  const steps = [
+    { step: 1, text: 'Read the code', completed: false },
+    { step: 2, text: 'Write the fix', completed: false },
+  ]
+  /** Build the `setWidget` record the aion-plan extension publishes. */
+  const widget = (payload: unknown): PiRecord => ({
+    type: 'extension_ui_request',
+    id: 'w1',
+    method: 'setWidget',
+    widgetKey: 'aion-plan',
+    widgetLines: [typeof payload === 'string' ? payload : JSON.stringify(payload)],
+  })
+  const snapshot = (over: Record<string, unknown>) => ({
+    v: 1, mode: 'plan', status: 'review', steps, revision: 1, markdown: '1. Read the code\n2. Write the fix', ...over,
+  })
+
+  /** Scenario: a draft plan awaiting review feeds the existing plan dock event and the new snapshot. */
+  it('emits orchestration_plan_pending and plan_execution for status review', () => {
+    const { chunks, state } = run([widget(snapshot({}))])
+    expect(chunks.map((c) => c.type)).toEqual(['orchestration_plan_pending', 'plan_execution'])
+    expect(chunks[0]).toMatchObject({
+      plan_id: 'pi-plan',
+      revision: 1,
+      plan_markdown: '1. Read the code\n2. Write the fix',
+      plan: { tasks: [{ id: 'step-1', title: 'Read the code' }, { id: 'step-2', title: 'Write the fix' }] },
+    })
+    expect(state.planState).toMatchObject({ mode: 'plan', status: 'review', revision: 1 })
+    expect(state.lastPlanEvent).toMatchObject({ plan_id: 'pi-plan' })
+  })
+
+  /** Scenario: progress while executing yields only plan_execution (no new review card). */
+  it('emits only plan_execution with the completed flags while executing', () => {
+    const done = [{ ...steps[0], completed: true }, steps[1]]
+    const { chunks, state } = run([widget(snapshot({ mode: 'execute', status: 'executing', steps: done, revision: 2 }))])
+    expect(chunks.map((c) => c.type)).toEqual(['plan_execution'])
+    expect(state.planState?.steps.map((s) => s.completed)).toEqual([true, false])
+  })
+
+  /** Scenario: the final snapshot (mode normal, status done) is passed through. */
+  it('emits plan_execution for status done', () => {
+    const all = steps.map((s) => ({ ...s, completed: true }))
+    const { state } = run([widget(snapshot({ mode: 'normal', status: 'done', steps: all, revision: 3 }))])
+    expect(state.planState).toMatchObject({ mode: 'normal', status: 'done', revision: 3 })
+  })
+
+  /** Scenario: widgetLines missing means the extension cleared the plan: planState goes back to null. */
+  it('clears the plan state when widgetLines is missing', () => {
+    const { chunks, state } = run([
+      widget(snapshot({})),
+      { type: 'extension_ui_request', id: 'w2', method: 'setWidget', widgetKey: 'aion-plan' },
+    ])
+    expect(chunks.at(-1)).toMatchObject({ type: 'plan_execution', status: 'none', steps: [] })
+    expect(state.planState).toBeNull()
+  })
+
+  /** Scenario: a malformed widget must not throw nor change state; it only warns. */
+  it('warns and ignores invalid JSON or an unknown contract', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { chunks } = run([widget('{not json'), widget({ v: 2, mode: 'plan', status: 'review', steps: [] })])
+    expect(chunks).toEqual([])
+    expect(warn).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
+  })
+
+  /** Scenario: widgets of other extensions stay ignored. */
+  it('ignores widgets with another key', () => {
+    const { chunks } = run([{ type: 'extension_ui_request', id: 'w3', method: 'setWidget', widgetKey: 'other', widgetLines: ['x'] }])
+    expect(chunks).toEqual([])
+  })
+})
