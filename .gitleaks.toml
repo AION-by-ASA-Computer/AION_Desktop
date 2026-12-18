@@ -32,3 +32,18 @@ paths = [
 regexes = [
   '''RWSdGVzdGtleXRlc3RrZXl0ZXN0a2V5dGVzdA==''',
 ]
+
+# The fixture lives only in the history of the browser-integration branch (commit 0259881), where a
+# unit test of the browser bridge plants a made-up `confirmToken` to check that a token copied from
+# page text does not confirm an action. File AND exact value must match, so a real token pasted into
+# the same test is still reported.
+[[allowlists]]
+description = "Made-up confirmToken used as a fixture by the browser bridge tests (not a real secret)"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''src-tauri/src/browser/bridge\.rs''',
+]
+regexes = [
+  '''"confirmToken": "0123456789abcdef0123456789abcdef"''',
+]
