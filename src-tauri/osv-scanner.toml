@@ -1,0 +1,30 @@
+# OSV-Scanner exceptions for the Rust dependencies of the desktop shell (src-tauri/Cargo.lock).
+#
+# Role: read by the OSV-Scanner workflow (.github/workflows/osv-scanner.yml), which looks for an
+# `osv-scanner.toml` next to each scanned lockfile. Every entry must say why it is safe to accept
+# and carry an `ignoreUntil` date: after that date the advisory is reported again, so the exception
+# is re-examined instead of staying forever. Listed in docs/ci.md.
+#
+# RUSTSEC-2026-0370/0371/0372 (published 2026-10-16) are "unmaintained" notices, not vulnerabilities:
+# zvariant, zvariant_derive and zbus_names were merged into zbus 6 and are no longer released on
+# their own. They are pulled in only on Linux, through zbus 4 and 5, by:
+#   - keyring -> secret-service (API keys in the Secret Service, Linux only),
+#   - tauri-plugin-single-instance and tauri-plugin-opener (D-Bus on Linux).
+# On 2026-12-18 both Tauri plugins were already at their latest stable version and still on zbus 5,
+# so no update can remove these crates yet. When ignoreUntil expires: check whether the plugins
+# and keyring/secret-service have moved to zbus 6; if so, update them and delete these entries.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-03-31T00:00:00Z
+reason = "zvariant is unmaintained (merged into zbus 6), no known vulnerability; only reachable through zbus 4/5 of keyring and the Tauri plugins on Linux, which have no zbus 6 release yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-03-31T00:00:00Z
+reason = "zbus_names is unmaintained (merged into zbus 6), no known vulnerability; only reachable through zbus 4/5 of keyring and the Tauri plugins on Linux, which have no zbus 6 release yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-03-31T00:00:00Z
+reason = "zvariant_derive is unmaintained (merged into zbus 6), no known vulnerability; only reachable through zbus 4/5 of keyring and the Tauri plugins on Linux, which have no zbus 6 release yet."

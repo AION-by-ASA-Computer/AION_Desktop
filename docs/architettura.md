@@ -4,7 +4,7 @@ Dec 14, 2026 · @Luca
 
 ## Sintesi
 
-AION Desktop è un'app privata e installabile (Windows prima di tutto, poi macOS e Linux) che fa girare un assistente AION in locale, senza bisogno di alcun server. È fatta di tre pezzi:
+AION Desktop è un'app installabile (Windows, macOS e Linux, su processori x64 e ARM64) che fa girare un assistente AION in locale, senza bisogno di alcun server. È fatta di tre pezzi:
 
 - una shell **Tauri 2** in Rust, che gestisce finestra, tray, processi e segreti;
 - **[pi](https://github.com/earendil-works/pi)** (Earendil, licenza MIT) come unico backend: interroga i modelli LLM e gestisce skill e server MCP;
@@ -20,11 +20,11 @@ La prima release porta in locale anche le funzioni che AION ha sul server: memor
 
 | # | Decisione | Conseguenza |
 | --- | --- | --- |
-| 1 | Repository completamente privato. pi è l'unico backend (LLM, skill, MCP). AION\_Agents si integra a una versione fissata solo per i componenti UI | Nessuna modifica al repository pubblico, salvo il login desktop via browser, che esiste già nella PR #135 di AION\_Agents, aperta e non ancora unita (vedi Login). Il backend Python di AION non entra nel desktop: le sue funzioni si rifanno come estensioni di pi |
+| 1 | Repository **pubblico** (`AION-by-ASA-Computer/AION_Desktop`), e così resta: installer e aggiornamenti stanno nelle sue GitHub Releases. pi è l'unico backend (LLM, skill, MCP). AION\_Agents si integra a una versione fissata solo per i componenti UI | Nessun segreto, dato di clienti o piano riservato può stare nel repository. Nessuna modifica al repository AION\_Agents, salvo il login desktop via browser, che esiste già nella PR #135 di AION\_Agents, aperta e non ancora unita (vedi Login). Il backend Python di AION non entra nel desktop: le sue funzioni si rifanno come estensioni di pi |
 | 2 | Ambiente Python creato al primo avvio | Installer piccolo; serve internet al primo avvio |
 | 3 | Shell Tauri | Motore web del sistema, nessun Chromium incluso |
 | 4 | Modelli locali installabili e avviabili | Schermate Modelli e motore llama-server nella prima release (decisione 9) |
-| 5 | Estrazione dei documenti con pacchetti il più possibile open source | MarkItDown, pdfminer.six e pypdfium2 (MIT, BSD, Apache); nessuna dipendenza AGPL o commerciale |
+| 5 | Estrazione dei documenti con pacchetti il più possibile open source | MarkItDown, pdfminer.six e pypdfium2 (MIT, BSD, Apache). Unica eccezione: l'estrattore dei PDF caricati in chat usa pymupdf4llm e pymupdf (AGPL-3.0), scaricati da uv al primo uso e non inclusi nell'app (vedi Estrazione dei documenti) |
 | 6 | Admin UI, WhatsApp e Telegram esclusi per sempre | Nessuna schermata di amministrazione né canale di messaggistica. La gestione resta nel pannello web dell'istanza AION |
 | 7 | Login facoltativo con un'istanza AION remota fin dalla prima versione: SSO, nome utente e password, 2FA | Tutti i metodi passano dalla pagina di login web dell'istanza, aperta nel browser di sistema, con PKCE e ritorno su loopback (`/auth/desktop/*`). Il server lo supporta con la PR #135, da unire (vedi Login) |
 | 8 | Profili come su AION Agent: ognuno si crea i propri agenti | Editor dei profili di chat-ui portato nel desktop; le istruzioni arrivano a pi con l'estensione `aion-prompt` |
@@ -38,15 +38,15 @@ La prima release porta in locale anche le funzioni che AION ha sul server: memor
 - **LLM a scelta**: provider esterni con chiave API dell'utente, oppure modelli locali scaricati e avviati dall'app.
 - **Funzioni di AION in locale**: memoria a lungo termine, skill imparate dall'uso, progetti e automazioni, senza server.
 - **Modelli su misura**: fine-tuning LoRA di modelli locali con i dati dell'utente, sui PC con GPU NVIDIA o Mac Apple Silicon.
-- **Codice chiuso**: il prodotto desktop è privato. Usa pi (MIT) e i componenti UI di AION\_Agents (Apache-2.0) senza renderli open source.
+- **Nessun obbligo di aprire il codice**: il repository è pubblico ma non ha ancora una licenza (manca il file `LICENSE`), e il prodotto non è offerto come open source. Usa pi (MIT) e i componenti UI di AION\_Agents (Apache-2.0), che lo permettono. La licenza del progetto è una decisione aperta (vedi [Decisione aperta](#decisione-aperta-licenza-del-progetto-e-pymupdf)).
 - **Collegamento all'azienda**: chi ha un account su un'istanza AION accede con SSO, oppure con password e 2FA, e usa anche chat e agenti aziendali nella stessa UI.
 
 ### Vincoli
 
-- Tutto il codice del desktop sta nel repository privato `aion-desktop`. Nel repository pubblico AION\_Agents non si scrive nulla: niente codice, PR, piani o segreti del desktop. Unica eccezione: il login desktop via browser, già scritto da un collega nella PR #135 e da unire (vedi Login).
-- AION\_Agents si legge a un tag fissato e non si modifica. Gli adattamenti stanno nel privato.
+- Tutto il codice del desktop sta nel repository pubblico `AION_Desktop`. Nel repository AION\_Agents non si scrive nulla: niente codice, PR, piani o segreti del desktop. Nessun segreto sta nemmeno in `AION_Desktop`, che è pubblico: chiavi e token solo nel portachiavi del sistema e nei secret di GitHub. Unica eccezione: il login desktop via browser, già scritto da un collega nella PR #135 e da unire (vedi Login).
+- AION\_Agents si legge a un tag fissato e non si modifica. Gli adattamenti stanno in `AION_Desktop` (`ui/src/shims/` e `ui/src/backend/`).
 - pi è una dipendenza esterna fissata a una versione esatta. Non lo si modifica: lo si configura e lo si estende con le sue estensioni.
-- Le dipendenze ridistribuite o scaricate dall'app devono avere licenze compatibili con un prodotto chiuso (vedi Licenze).
+- Le dipendenze ridistribuite o scaricate dall'app devono avere licenze compatibili con un prodotto chiuso (vedi Licenze). Unica eccezione deliberata: pymupdf4llm e pymupdf, solo per l'estrattore dei PDF caricati in chat (vedi Estrazione dei documenti).
 
 ### Esclusi per sempre
 
@@ -193,18 +193,31 @@ Chiudendo la finestra l'app resta nell'area di notifica, pronta a riaprirsi o a 
 
 ### Installer
 
-- Contenuto: shell Tauri, eseguibile di pi, estensioni e skill di AION, `uv`, lockfile dell'ambiente Python. Niente Python né pacchetti Python.
-- Windows: installer NSIS per utente, senza diritti di amministratore. `webviewInstallMode` con bootstrapper incluso, per i rari PC senza WebView2.
-- macOS: `.dmg` firmato e notarizzato. Linux: `.AppImage` e `.deb`.
-- Firma del codice obbligatoria su Windows (certificato EV o firma cloud tipo Azure Trusted Signing) per evitare gli avvisi di SmartScreen. Vanno firmati anche `pi.exe` e `uv.exe`.
-- Distribuzione aziendale: pacchetto MSI o installazione silenziosa per Intune e GPO.
+Il workflow `release.yml` costruisce **sei installer nativi** (nessuna compilazione incrociata) e li carica in una **bozza** di GitHub Release; una persona la controlla e la pubblica. Procedura completa, nomi dei file e prove ancora da fare: [rilascio.md](rilascio.md).
+
+| Sistema | Installer | Note |
+| --- | --- | --- |
+| Windows x64 e ARM64 | NSIS `-setup.exe`, uno per architettura | Per utente (`currentUser`), senza diritti di amministratore, italiano e inglese; `webviewInstallMode` con bootstrapper incluso, per i rari PC senza WebView2 |
+| macOS Apple Silicon e Intel | `.dmg`, uno per architettura | Separati perché pi (circa 100 MB) è un eseguibile per architettura. Versione minima macOS 13 |
+| Linux x64 e ARM64 | `.AppImage` e `.deb` per ciascuna architettura | Compilati su Ubuntu 22.04 (anche ARM64, in un container) per girare sulle distribuzioni più diffuse |
+
+- Contenuto: shell Tauri, eseguibile di pi, estensioni e skill di AION, `uv`, `THIRD_PARTY_NOTICES.txt`. Niente Python né pacchetti Python: i pacchetti dell'estrattore PDF si scaricano al primo uso.
+- pi e uv si scaricano dai loro rilasci ufficiali e si verificano con dimensione e SHA-256 fissati (`pi/version.json`, `build/uv-version.json`) **prima** di essere estratti. Dopo la compilazione, il workflow apre l'installer finito e lancia pi e uv da dentro (`PI_OFFLINE=1`).
+- **Firma del codice: prevista, non ancora attiva.** Finché non ci sono gli account Apple e Azure, gli installer sono non firmati (su macOS con firma ad hoc) e l'utente vede gli avvisi di Gatekeeper e SmartScreen; va bene per i test interni, non per i clienti. Quando i secret esistono i passi di firma partono da soli: macOS con Developer ID e notarizzazione, Windows con Azure Artifact Signing; pi, il suo codice nativo e uv si firmano **prima** del bundle. Vedi [rilascio.md](rilascio.md#firma-del-codice-passo-7-non-ancora-attiva).
+- Windows: il tool `bash` di pi richiede Git for Windows, che l'installer non include (licenza GPL). Se manca, l'app mostra un avviso con il link e la chat funziona comunque.
+- **Windows ARM64 e modelli locali**: il motore Strata non esiste per Windows ARM (né per Linux ARM64), quindi lì i modelli locali girano con llama.cpp su CPU. I provider online non cambiano.
+- Fuori dalla prima release: pacchetto MSI per Intune e GPO (distribuzione aziendale), store, canale `beta`.
 
 ### Aggiornamenti
 
-- Plugin updater di Tauri con firma minisign: l'app scarica solo aggiornamenti firmati dalla chiave privata di AION.
-- pi si aggiorna insieme all'app: la versione è quella fissata nel repository privato. Il comando `pi update` non si usa.
-- Il manifest degli aggiornamenti sta su un endpoint privato (ad esempio GitHub Releases del repository privato o uno storage dedicato).
-- Canali `stable` e `beta`. In azienda l'aggiornamento automatico si può disattivare via policy.
+- Plugin updater di Tauri con firma **minisign**, gratuita e indipendente dai certificati Apple e Microsoft: l'app installa solo aggiornamenti firmati dalla chiave privata di AION. La chiave pubblica sta in `src-tauri/tauri.release.conf.json`; la privata nei secret di GitHub (più una copia sicura: se si perde, le app installate non si aggiornano più).
+- Il manifest `latest.json` sta nelle GitHub Releases di questo repository pubblico, all'indirizzo `releases/latest/download/latest.json`. Lo scrive il workflow di rilascio, con un'entrata per ciascuna delle sei piattaforme.
+- **Un solo canale.** `releases/latest` ignora le pre-release, quindi anche le versioni alpha si pubblicano come release normali `0.x`. I canali `stable` e `beta` non esistono.
+- L'app controlla all'avvio e da Impostazioni; l'utente **conferma sempre** («Installa e riavvia») e non si installa mai durante un turno dell'agente. Prima si fermano pi e gli altri processi figli (su Windows `pi.exe` in uso bloccherebbe la sostituzione).
+- Si aggiornano NSIS (Windows), l'app macOS e l'AppImage. Il `.deb` **non** si aggiorna da solo (i file sono del gestore dei pacchetti): l'app segnala la nuova versione e chiede di reinstallare il pacchetto.
+- pi si aggiorna insieme all'app: la versione è quella fissata in `pi/version.json`. Il comando `pi update` non si usa.
+- Su macOS, dopo un aggiornamento, il Portachiavi può chiedere di nuovo il permesso (da verificare con la prima release).
+- In azienda l'aggiornamento automatico si potrà disattivare via policy (non ancora fatto).
 
 ### Plugin Tauri previsti
 
@@ -300,7 +313,7 @@ Rischi residui noti:
 
 ### Rischi da gestire
 
-- **pi cambia spesso**: si fissa una versione esatta e la si aggiorna con una PR nel repository privato. I test di contratto sugli eventi RPC girano a ogni aggiornamento.
+- **pi cambia spesso**: si fissa una versione esatta e la si aggiorna con una PR. I test di contratto sugli eventi RPC girano a ogni aggiornamento.
 - **Nessuna modifica a monte**: il progetto chiude in automatico issue e PR dei nuovi contributori. Tutto ciò che serve va fatto con estensioni e configurazione.
 - **Nessun sistema di permessi integrato**: il controllo dipende dall'estensione `aion-permissions`, da `src-tauri/src/permissions/` e dall'elenco dei tool. I test in `pi.rs` lo provano con il pi vero: vanno rilanciati a ogni aggiornamento.
 - **Chiamate di rete**: senza `PI_OFFLINE=1` pi contatta `pi.dev` all'avvio. La variabile è sempre impostata.
@@ -489,7 +502,14 @@ L'estrazione si fa con pacchetti open source con licenze permissive, senza dipen
 | pypdfium2 | Apache-2.0 / BSD-3-Clause | Pagine PDF renderizzate come immagini, per anteprime e per i modelli con visione; testo veloce come alternativa |
 | [Docling](https://github.com/docling-project/docling) | MIT | Facoltativo: impaginazione e tabelle complesse. Pesa di più (modelli e PyTorch), si installa solo su richiesta |
 
-Da escludere: pymupdf e pymupdf4llm (AGPL-3.0), pymupdf-layout (non commerciale), poppler (GPL).
+Da escludere: pymupdf-layout (non commerciale) e poppler (GPL). pymupdf e pymupdf4llm (AGPL-3.0) sono esclusi da tutto tranne che dall'**estrattore dei PDF caricati in chat** (`python/aion_extract/extract_pdf.py`, avviato dalla shell in `src-tauri/src/extract.rs`), dove sono ammessi per decisione esplicita di progetto, perché il repository è pubblico. Regole:
+
+- versioni fissate: `pymupdf4llm==0.3.4` e `pymupdf==1.28.2` (la 0.3.4 è l'ultima senza `pymupdf_layout` obbligatorio; la 1.28.2 ha pacchetti per tutte e sei le piattaforme);
+- **mai** `pymupdf_layout`, né installato né importato;
+- non sono in nessun manifest (`pyproject.toml`, `package.json`, lockfile) e **non sono inclusi nell'installer**: li scarica uv al primo PDF, nella cache dell'app (`<dati app>/extract/`);
+- `scripts/check_project_constraints.py` controlla che le versioni restino fissate e che `pymupdf_layout` non compaia.
+
+La coppia di versioni è stata provata solo con un `uv run` su questo Mac; le altre cinque piattaforme si verificano con la prima release ([rilascio.md](rilascio.md#da-verificare-alla-prima-release)). Se fallisce, l'alternativa è pypdfium2, con una resa peggiore di titoli e tabelle. La licenza è una decisione aperta: vedi [Decisione aperta](#decisione-aperta-licenza-del-progetto-e-pymupdf).
 
 Licenze verificate su PyPI il 2026-12-14. Vanno verificate anche quelle delle dipendenze transitive, con uno scanner nella CI.
 
@@ -519,7 +539,7 @@ Comandi Tauri previsti (contratto tra UI e shell): `models_hardware`, `models_ca
 
 ### Modelli locali: motore
 
-- **llama-server** (llama.cpp, MIT) come processo gestito dalla shell, registrato in pi come provider compatibile OpenAI. Build per CPU, Vulkan, CUDA e Metal, compilate e firmate nella CI privata. La shell sceglie la build in base all'hardware rilevato.
+- **llama-server** (llama.cpp, MIT) come processo gestito dalla shell, registrato in pi come provider compatibile OpenAI. Build ufficiali di llama.cpp per CPU, Vulkan, CUDA e Metal, scaricate al primo uso con hash verificato. La shell sceglie la build in base all'hardware rilevato.
 - **Catalogo** curato in JSON firmato: file GGUF, SHA-256, quantizzazione, requisiti, capacità, licenza. Per i modelli che si possono addestrare anche i pesi safetensors.
 - **Download** ripresi dopo le interruzioni, con hash verificato, nella cartella dei modelli. Rispettano proxy e mirror come l'ambiente Python.
 - Un modello di chat caricato alla volta, scaricato dalla memoria dopo un periodo di inattività. Un piccolo modello di embedding per la memoria si può tenere accanto.
@@ -633,10 +653,10 @@ L'adattatore è coperto da test con registrazioni reali degli eventi di pi. Si r
 
 ## Organizzazione del repository
 
-Tutto sta in un **repository privato**, `aion-desktop`. AION\_Agents si legge come submodule fissato a un tag; pi entra come eseguibile ufficiale a una versione esatta.
+Tutto sta in un **repository pubblico**, `AION_Desktop`. AION\_Agents si legge come submodule fissato a un tag; pi entra come eseguibile ufficiale a una versione esatta.
 
 ```
-aion-desktop/                      (PRIVATO)
+AION_Desktop/                      (PUBBLICO)
 ├── vendor/
 │   └── aion-agent/                submodule di AION_Agents a un commit di main (9edec8a, v2.0.0), mai modificato
 │       └── chat-ui/               unica parte usata: componenti e lib/sse
@@ -654,15 +674,15 @@ aion-desktop/                      (PRIVATO)
 │   ├── aion_extract/              server MCP di estrazione dei documenti
 │   └── train/                     ambiente e script di fine-tuning (pyproject e lockfile propri)
 ├── src-tauri/                     shell Rust: processi pi, RPC, profili, indice chat, automazioni, login, ambiente Python, modelli locali, telemetria, portachiavi, updater
-├── build/                         script di packaging e firma
-└── .github/workflows/             CI privata: build, test, firma, release
+├── build/                         script di packaging: download di pi e uv, nomi degli installer, latest.json, note di terze parti
+└── .github/workflows/             CI, rilascio (bozza di GitHub Release) e firma
 ```
 
 ### Regole
 
 - **Il pubblico non si tocca**: niente PR, niente file copiati senza motivo. Gli adattamenti stanno in `ui/src/shims/` e `ui/src/backend/`.
-- **Aggiornare AION\_Agents**: il submodule si sposta a un nuovo tag con una PR nel privato. La CI ricompila la UI e fa girare i test dell'adattatore. Se un componente cambia in modo incompatibile, si corregge lo shim o l'adattatore.
-- **Aggiornare pi**: una PR cambia `pi/version.json`. La CI scarica gli eseguibili ufficiali, ne verifica gli hash, li firma e fa girare i test di contratto RPC.
+- **Aggiornare AION\_Agents**: il submodule si sposta a un nuovo tag con una PR. La CI ricompila la UI e fa girare i test dell'adattatore. Se un componente cambia in modo incompatibile, si corregge lo shim o l'adattatore.
+- **Aggiornare pi**: una PR cambia `pi/version.json`. La CI scarica gli eseguibili ufficiali, ne verifica gli hash (e, quando la firma sarà attiva, li firma) e fa girare i test di contratto RPC.
 - **Patch**: solo come ultima risorsa, in `patches/` con il motivo, riviste a ogni aggiornamento.
 
 ## Peso della build
@@ -696,8 +716,8 @@ Un prodotto chiuso basato su pi e sui componenti di AION\_Agents è possibile: M
 
 | Dipendenza | Licenza | Problema |
 | --- | --- | --- |
-| pymupdf, pymupdf4llm | AGPL-3.0 o commerciale | Obbliga a pubblicare il codice dell'app |
-| pymupdf-layout | Polyform Noncommercial o commerciale | Vietato l'uso commerciale |
+| pymupdf, pymupdf4llm | AGPL-3.0 o commerciale | Obbliga a pubblicare il codice dell'app. **Eccezione**: ammessi, fissati a `0.3.4` e `1.28.2`, solo per l'estrattore dei PDF caricati in chat (vedi Estrazione dei documenti) |
+| pymupdf-layout | Polyform Noncommercial o commerciale | Vietato l'uso commerciale, **senza eccezioni** |
 | poppler (binari) | GPL | Copyleft forte |
 | Skill di `config_proprietary/` (docx, pdf, pptx, xlsx) | Non ridistribuibili | Si scrivono skill proprie |
 | Codice di Unsloth Studio (`studio/`) | AGPL-3.0 | Solo da leggere, mai da copiare |
@@ -706,11 +726,21 @@ Da verificare con un legale: `unsloth_zoo` (LGPL-3.0), se si sceglie Unsloth per
 
 ### Riservatezza del codice
 
+- Il repository è **pubblico**: tutto il codice, anche quello di Rust, si può leggere. Nulla di ciò che deve restare riservato (chiavi, token, dati di clienti, cataloghi o regole di policy non pubblici) può stare nel repository: va nei secret di GitHub, nel portachiavi del sistema o in un servizio.
 - JavaScript, estensioni di pi e codice Python distribuiti si possono leggere. Non contengono segreti.
-- La logica davvero riservata (verifica delle licenze, catalogo, regole di policy) va in Rust, nella shell.
-- Nessuna chiave privata nell'app: firme di aggiornamenti e catalogo si verificano con chiavi pubbliche.
-- **Chiavi di licenza** firmate con Ed25519 e verificabili offline.
-- Questo documento e i piani del desktop restano nel repository privato.
+- Nessuna chiave privata nell'app né nel repository: firme di aggiornamenti e catalogo si verificano con chiavi pubbliche.
+- **Chiavi di licenza** firmate con Ed25519 e verificabili offline; la chiave privata sta fuori dal repository.
+- Questo documento e i piani del desktop sono pubblici: non vi si scrivono segreti, dati di clienti o accordi commerciali.
+
+### Decisione aperta: licenza del progetto e pymupdf
+
+Il repository è pubblico ma **non ha un file `LICENSE`**: senza, il codice è visibile ma non concesso in licenza a nessuno. Insieme alle note sul «prodotto chiuso» e all'AGPL di pymupdf questo lascia una scelta da fare **prima della distribuzione esterna**, con un parere legale:
+
+- l'estrattore dei PDF usa pymupdf4llm e pymupdf (AGPL-3.0), ammessi perché il repository è pubblico; la sola visibilità però potrebbe non bastare a rispettare l'AGPL (per esempio sul codice sorgente corrispondente di ciò che si distribuisce);
+- le strade sono una licenza del progetto compatibile con l'AGPL, oppure sostituire pymupdf con **pypdfium2** o **pdfminer.six** (permissivi, già previsti da questa architettura), con una resa peggiore di titoli e tabelle;
+- fino ad allora vale la regola scritta in `CLAUDE.md`: pymupdf e pymupdf4llm solo fissati e solo per l'estrattore, `pymupdf_layout` mai, e nessun pacchetto AGPL nell'installer.
+
+Non blocca le build interne né i test; blocca la distribuzione ai clienti.
 
 ## Login con un'istanza AION
 

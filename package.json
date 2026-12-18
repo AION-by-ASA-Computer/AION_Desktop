@@ -9,7 +9,10 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "setup:pi": "node build/fetch-sidecars.mjs --dev",
+    "build:release": "node build/fetch-sidecars.mjs && tauri build --config src-tauri/tauri.release.conf.json",
+    "test:sidecars": "node --test build/*.test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1"

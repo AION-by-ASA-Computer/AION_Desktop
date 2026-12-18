@@ -770,9 +770,14 @@ mod tests {
   fn falls_back_in_preference_order() {
     let list =
       windows_candidates(Some(PathBuf::from(r"C:\PF")), Some(PathBuf::from(r"C:\PF86")), None);
-    let found =
-      pick_first_existing(&list, |p| p.ends_with(r"msedge.exe") || p.ends_with(r"brave.exe"))
-        .unwrap();
+    // Compare as strings, not with `Path::ends_with`: the candidates use Windows `\` separators,
+    // which on Linux/macOS are not separators, so component-wise matching would never find a
+    // `msedge.exe` component and the test would fail on non-Windows CI.
+    let found = pick_first_existing(&list, |p| {
+      let s = p.to_string_lossy();
+      s.ends_with("msedge.exe") || s.ends_with("brave.exe")
+    })
+    .unwrap();
     assert_eq!(found.kind, BrowserKind::Edge);
     assert!(pick_first_existing(&list, |_| false).is_none());
   }

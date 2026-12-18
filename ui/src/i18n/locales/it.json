@@ -2763,6 +2763,38 @@
         "permissions_unavailable": "il controllo dei permessi non si è avviato. Riavvia l'app e riprova.",
         "generic": "Impossibile aggiornare i permessi: {{error}}"
       }
+    },
+    "gitBash": {
+      "title": "Git per Windows non è installato",
+      "body": "Lo strumento terminale dell'agente richiede Git Bash. La chat funziona anche senza, ma i comandi che l'agente vuole eseguire in un terminale falliranno finché Git per Windows non è installato.",
+      "download": "Scarica Git per Windows",
+      "recheck": "Controlla di nuovo",
+      "dismiss": "Chiudi"
+    },
+    "update": {
+      "available": "È disponibile la versione {{version}}",
+      "restartNote": "L'installazione riavvia AION Agents Desktop; le tue chat restano al loro posto.",
+      "reinstall": "Questa installazione non può aggiornarsi da sola: scarica e installa il nuovo pacchetto.",
+      "downloading": "Download in corso {{progress}}…",
+      "installing": "Installazione in corso, l'app si riavvierà…",
+      "install": "Installa e riavvia",
+      "later": "Più tardi",
+      "settingsTitle": "Informazioni e aggiornamenti",
+      "currentVersion": "Versione {{version}}",
+      "check": "Controlla aggiornamenti",
+      "checking": "Controllo in corso…",
+      "upToDate": "Hai già l'ultima versione.",
+      "disabled": "Gli aggiornamenti non sono disponibili in questa build.",
+      "notes": "Novità",
+      "error": {
+        "update_check_failed": "Impossibile controllare gli aggiornamenti. Verifica la connessione e riprova.",
+        "update_no_update": "Nessun aggiornamento è pronto. Controlla prima gli aggiornamenti.",
+        "update_turn_running": "Una risposta è in corso. Attendi che finisca, poi riprova.",
+        "update_already_installing": "L'aggiornamento è già in corso di installazione.",
+        "update_unsupported": "Questa installazione non può aggiornarsi da sola: scarica e installa il nuovo pacchetto.",
+        "update_download_failed": "Download non riuscito. Verifica la connessione e riprova.",
+        "update_install_failed": "Non è stato possibile installare l'aggiornamento. Nulla è stato modificato; riprova più tardi."
+      }
     }
   }
 }

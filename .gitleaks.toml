@@ -1,8 +1,8 @@
 # Gitleaks configuration for the secret-scanning job (CI: "Security Vulnerability
 # Scanning"). Extends the default ruleset so every built-in rule stays active.
 # Provider API keys and AION tokens must only live in the OS keychain (CLAUDE.md),
-# so there is deliberately no allowlist for real-looking values: the only exception is the
-# one unit-test fixture below, which holds a made-up key to prove snippets mask/copy it.
+# so there is deliberately no allowlist for real-looking values: the only exceptions are the
+# unit-test fixtures below, which hold made-up keys (never values that work anywhere).
 [extend]
 useDefault = true
 
@@ -17,4 +17,18 @@ paths = [
 description = "Fake `sk-aion-...` key used as a fixture by the endpoint snippet unit tests (not a real secret)"
 paths = [
   '''ui/src/screens/models/endpointSnippets\.test\.ts''',
+]
+
+# Both the file AND the exact value must match, so a real key pasted into the same test is still
+# reported. It must be an allowlist (not just a reworded test) because the scan covers the full git
+# history, where the commit that introduced the fixture stays.
+[[allowlists]]
+description = "Made-up minisign PUBLIC key used as a fixture by the updater configuration tests (not a real key)"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''build/check-updater-config\.test\.mjs''',
+]
+regexes = [
+  '''RWSdGVzdGtleXRlc3RrZXl0ZXN0a2V5dGVzdA==''',
 ]
