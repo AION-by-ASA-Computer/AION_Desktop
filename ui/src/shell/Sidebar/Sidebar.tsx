@@ -104,7 +104,7 @@ export function Sidebar({
   const chatFolders = useChatFolders({ items, onRefresh });
   const { folders, folderOf, allConversations } = chatFolders;
   // "Projects" section: empty and hidden while the feature flag is off.
-  const sidebarProjects = useSidebarProjects({ enabled: features.projects });
+  const sidebarProjects = useSidebarProjects({ enabled: features.projects, items });
   /** Chat being dragged (to reveal the "Chat" drop hint while dragging out of a folder). */
   const [draggingId, setDraggingId] = useState<string | null>(null);
   /** Highlighted drop zone key (folder id, CHAT_ROOT_KEY, project root), undefined = none. */

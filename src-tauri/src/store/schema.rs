@@ -79,6 +79,37 @@ const MIGRATIONS: &[&str] = &[
   DELETE FROM conversations;
   ALTER TABLE conversations RENAME COLUMN files_dir TO session_dir;
   ",
+  // v3: projects, whose folder is a real folder of the user (docs/architettura.md, § Progetti).
+  //
+  // - `projects.root_path` is the canonical absolute path of the project folder, chosen by the user
+  //   or created under Documents/AION. It is NOT unique in SQL: two spellings of one folder (case on
+  //   macOS, verbatim prefixes on Windows) would slip past a text constraint, so `projects::store`
+  //   compares canonical paths in code before inserting or relinking.
+  // - `slug` is the URL id of the page (`/projects/<slug>`); `id` (a UUID) is also written to
+  //   `<folder>/.aion/project.json`, so a moved or re-adopted folder is recognised.
+  // - `conversations.project_id` is set when a chat is created in a project and never changes;
+  //   branches inherit it (`store::branches::fork`). CASCADE is only a backstop: deleting a project
+  //   deletes its chats through `conversations::delete` first, which also reports the files to remove.
+  // - `folders.project_id`: chat folders inside a project (sidebar tree of the project). The v1
+  //   column constraint `name_key UNIQUE` cannot be relaxed without rebuilding `folders` (a rebuild
+  //   would SET NULL every `conversations.folder_id` through the foreign key), so project folders
+  //   namespace their key instead: `<project id>\u{1f}<lower-case name>` (see `store::folders`).
+  "
+  CREATE TABLE projects (
+    id             TEXT PRIMARY KEY,
+    slug           TEXT NOT NULL UNIQUE,
+    name           TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    root_path      TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    last_opened_at TEXT
+  );
+  ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE CASCADE;
+  ALTER TABLE folders ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE CASCADE;
+  CREATE INDEX conversations_project ON conversations(project_id, updated_at DESC);
+  CREATE INDEX folders_project ON folders(project_id, position);
+  ",
 ];
 
 /// First schema version whose layout is `sessions/<session_dir>/...`. A database that was opened at
@@ -170,6 +201,31 @@ mod tests {
     // A second run must report the latest version and keep the new data.
     assert_eq!(migrate(&conn).unwrap(), latest_version());
     assert_eq!(count("conversations"), 1);
+  }
+
+  /// Scenario: v3 adds the projects table and the project columns, and a project chat and a project
+  /// folder whose name equals a classic folder's can coexist (namespaced key).
+  #[test]
+  fn v3_adds_projects() {
+    let conn = super::super::open_in_memory().unwrap();
+    conn
+      .execute_batch(
+        "INSERT INTO projects (id, slug, name, root_path, created_at, updated_at) VALUES ('p1','demo','Demo','/tmp/demo','t','t');
+         INSERT INTO conversations (id, profile_slug, created_at, updated_at, session_dir, project_id) VALUES ('c1','p','t','t','c1','p1');
+         INSERT INTO folders (id, name, name_key, position, created_at, updated_at) VALUES ('f1','Work','work',0,'t','t');
+         INSERT INTO folders (id, name, name_key, position, created_at, updated_at, project_id) VALUES ('f2','Work','p1\u{1f}work',0,'t','t','p1');",
+      )
+      .unwrap();
+    // Deleting the project row cascades to its chats and folders (backstop of `projects::store::delete`).
+    conn.execute("DELETE FROM projects WHERE id = 'p1'", []).unwrap();
+    let left: i64 = conn
+      .query_row(
+        "SELECT (SELECT count(*) FROM conversations) + (SELECT count(*) FROM folders)",
+        [],
+        |r| r.get(0),
+      )
+      .unwrap();
+    assert_eq!(left, 1);
   }
 
   /// Scenario: a brand-new file reports version 0, which still counts as "layout reset".

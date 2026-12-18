@@ -60,6 +60,9 @@ pub enum Risk {
   GitInternals,
   /// The real file cannot be established (dangling link, unreadable folder, odd Windows name).
   Unverifiable,
+  /// A write into the `.aion/` folder of a project (its instructions and extracted texts): the
+  /// user changes those from the project page, so the agent asks even in Auto.
+  ProjectMeta,
 }
 
 impl Risk {
@@ -71,6 +74,7 @@ impl Risk {
       Risk::EnvFile => "env_file",
       Risk::GitInternals => "git_internals",
       Risk::Unverifiable => "unverifiable",
+      Risk::ProjectMeta => "project_meta",
     }
   }
 }
@@ -88,6 +92,9 @@ pub struct Places {
   pub readable: Vec<PathBuf>,
   /// Single files pi saved outside the chat (long outputs) and told the model to read.
   pub outputs: Vec<PathBuf>,
+  /// Folders inside the workspace where a write always asks ([`Risk::ProjectMeta`]): the `.aion/`
+  /// of a project folder. Empty for a classic chat.
+  pub protected_writes: Vec<PathBuf>,
 }
 
 impl Places {
@@ -100,6 +107,7 @@ impl Places {
       workspace: real(workspace),
       readable: readable.iter().map(|p| real(p)).collect(),
       outputs: Vec::new(),
+      protected_writes: Vec::new(),
     }
   }
 }
@@ -330,6 +338,10 @@ pub fn risk(places: &Places, target: &Target, writing: bool) -> Option<Risk> {
   }
   if secret_dirs(&places.home).any(|dir| loosely_under(&dir, path)) {
     return Some(Risk::Secrets);
+  }
+  // AION's own files in a project folder: readable like the rest, written only from the project page.
+  if writing && places.protected_writes.iter().any(|dir| loosely_under(dir, path)) {
+    return Some(Risk::ProjectMeta);
   }
   // The chat's own folders live under the app data and are the one exception to its protection.
   let own = path.starts_with(&places.workspace)

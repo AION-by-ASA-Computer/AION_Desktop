@@ -56,6 +56,13 @@ type Props = {
   /** Send the text (with the ready attachments, read from `attachments.forTurn()` by the parent). */
   onSend: (text: string) => void
   onStop: () => void
+  /** Hides the "AION can make mistakes" footer under the box (default: shown). */
+  hideFooterHint?: boolean
+  /**
+   * Minimum height of the text area in lines (default 1 = the single-line pill that grows with the text).
+   * Above 1 the composer always uses the tall box layout, e.g. the project page's starter composer.
+   */
+  minLines?: number
 }
 
 /** One entry of the "+" menu that opens a submenu on hover/click. */
@@ -189,6 +196,9 @@ const TOOLS_VIEW_LABELS: { mode: ToolsViewMode; label: string; desc?: string }[]
   { mode: 'hidden', label: 'chat.tools.hide' },
 ]
 
+/** Line height of the textarea (`leading-[24px]`), used to size `minLines`. */
+const LINE_HEIGHT_PX = 24
+
 /** Composer bar. */
 export function Composer({
   streaming,
@@ -205,10 +215,14 @@ export function Composer({
   attachments,
   onSend,
   onStop,
+  hideFooterHint = false,
+  minLines = 1,
 }: Props) {
   const t = useT()
   const [input, setInput] = useState('')
-  const [isMultiLine, setIsMultiLine] = useState(false)
+  const [autoMultiLine, setIsMultiLine] = useState(false)
+  // A minimum of several lines forces the tall layout even for an empty draft.
+  const isMultiLine = autoMultiLine || minLines > 1
   const [plusOpen, setPlusOpen] = useState(false)
   const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | 'permissions' | null>(null)
   const [budgetOpen, setBudgetOpen] = useState(false)
@@ -216,7 +230,7 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const plusRef = useRef<HTMLDivElement>(null)
 
-  useAutoResizeTextarea(textareaRef, input, { minHeight: 28, maxHeight: 220, onMultiLineChange: setIsMultiLine })
+  useAutoResizeTextarea(textareaRef, input, { minHeight: Math.max(28, minLines * LINE_HEIGHT_PX + 8), maxHeight: 220, onMultiLineChange: setIsMultiLine })
 
   // Close the "+" menu when clicking elsewhere.
   useEffect(() => {
@@ -671,6 +685,7 @@ export function Composer({
                   : 'h-[32px] min-h-[32px] max-h-[32px] px-2 py-0.5 leading-[24px] overflow-hidden whitespace-nowrap',
               )}
               rows={1}
+              style={minLines > 1 ? { minHeight: minLines * LINE_HEIGHT_PX + 8 } : undefined}
             />
           </div>
           {!isMultiLine ? <div className="shrink-0 animate-in fade-in duration-150">{sendButton}</div> : null}
@@ -682,7 +697,9 @@ export function Composer({
           ) : null}
         </div>
       </div>
-      <div className="mt-3 text-center text-[0.857em] font-medium text-muted-foreground">{t('chat.footer_hint')}</div>
+      {hideFooterHint ? null : (
+        <div className="mt-3 text-center text-[0.857em] font-medium text-muted-foreground">{t('chat.footer_hint')}</div>
+      )}
     </div>
   )
 }

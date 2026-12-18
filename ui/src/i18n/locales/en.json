@@ -2790,7 +2790,8 @@
         "secrets": "It holds credentials, such as keys or passwords.",
         "env_file": "It may hold passwords and keys (.env file).",
         "git_internals": "It changes Git's internal files, which can make other commands run.",
-        "unverifiable": "The file that would be opened could not be verified."
+        "unverifiable": "The file that would be opened could not be verified.",
+        "project_meta": "This is the project's data (instructions and extracted text): change it from the app."
       },
       "errors": {
         "protected_path": "This folder is protected (credentials, AION data…): it cannot be attached and the agent will always have to ask.",
@@ -2831,6 +2832,64 @@
         "update_install_failed": "The update could not be installed. Nothing was changed; try again later."
       }
     },
-    "settingsIntro": "Connect OpenAI, Claude, Gemini or your own server."
+    "settingsIntro": "Connect OpenAI, Claude, Gemini or your own server.",
+    "projects": {
+      "subtitle": "Each project is a folder on your computer: the project's chats work inside it, with its instructions and documents.",
+      "empty_body": "Create a project to keep documents, instructions and chats about one topic in a folder. Files the agent creates stay in the folder, where you see them in Finder or File Explorer.",
+      "new_subtitle": "A working folder for the agent",
+      "folder": "Folder",
+      "folder_use_default": "Use the default folder",
+      "folder_choose": "Choose…",
+      "folder_hint_default": "A new folder will be created in Documents/AION. You can also choose an existing one: the files it holds stay where they are.",
+      "folder_hint_picked": "Files already in the folder stay where they are and become project documents.",
+      "folder_missing": "The project folder can no longer be found: it may have been moved, renamed or deleted. Relink it to keep using the project.",
+      "folder_missing_short": "Folder not found",
+      "relink": "Relink…",
+      "relink_hint": "If you move or rename the folder, relink it here. Renaming the project does not rename the folder.",
+      "open_folder": "Open folder",
+      "card_chats": "Chats",
+      "card_files": "Files",
+      "chats": "Project chats",
+      "chats_empty_body": "Chats opened here work in the project folder and follow its instructions.",
+      "refresh": "Refresh",
+      "reveal_file": "Show in folder",
+      "docs_in_folder": "Files in the project folder",
+      "docs_add": "Add files",
+      "docs_expand_all": "Expand all",
+      "docs_collapse_all": "Collapse all",
+      "docs_drop_overlay": "Drop files to add them to the project folder",
+      "docs_drop_hint": "They are copied into the project folder",
+      "docs_empty": "The folder is empty. Add files here or copy them into the folder from Finder or File Explorer.",
+      "docs_truncated": "Showing the first {{count}} files of the folder.",
+      "delete_hint": "Deletes the project, its chats and its instructions. The folder and your files stay on your computer.",
+      "delete_body": "The project's chats, its instructions and the text extracted from its documents (the .aion folder) will be deleted. The project folder and all your files stay where they are.",
+      "doc_status": {
+        "direct": "Read directly",
+        "ready": "Text extracted",
+        "pending": "Waiting for extraction",
+        "processing": "Extracting…",
+        "failed": "Extraction failed",
+        "unsupported": "Not extracted"
+      },
+      "doc_error": {
+        "unreadable": "File cannot be read",
+        "no_text": "No text found",
+        "no_runtime": "PDF extractor not available",
+        "timeout": "Extraction took too long and was stopped",
+        "failed": "Extraction failed"
+      },
+      "errors": {
+        "project_not_found": "This project no longer exists.",
+        "project_name_required": "Give the project a name.",
+        "project_name_too_long": "The name is too long.",
+        "project_description_too_long": "The description is too long.",
+        "project_soul_too_long": "The instructions are too long.",
+        "project_folder_missing": "The project folder cannot be found. Relink it from the project settings.",
+        "project_folder_in_use": "This folder is already used by another project.",
+        "project_folder_not_allowed": "This folder cannot be used for a project: choose a more specific one (not your home folder, the disk root or AION's data).",
+        "conversation_not_in_project": "This chat does not belong to the project.",
+        "projects_unavailable": "Projects are not available in this version."
+      }
+    }
   }
 }

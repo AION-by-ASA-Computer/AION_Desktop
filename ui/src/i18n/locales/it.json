@@ -2790,7 +2790,8 @@
         "secrets": "Contiene credenziali, come chiavi o password.",
         "env_file": "Può contenere password e chiavi (file .env).",
         "git_internals": "Modifica i file interni di Git, che possono far eseguire altri comandi.",
-        "unverifiable": "Non è stato possibile verificare quale file verrebbe aperto."
+        "unverifiable": "Non è stato possibile verificare quale file verrebbe aperto.",
+        "project_meta": "Sono i dati del progetto (istruzioni e testo estratto): si modificano dall'app."
       },
       "errors": {
         "protected_path": "Questa cartella è protetta (credenziali, dati di AION…): non si può allegare e l'agente dovrà sempre chiedere.",
@@ -2831,6 +2832,64 @@
         "update_install_failed": "Non è stato possibile installare l'aggiornamento. Nulla è stato modificato; riprova più tardi."
       }
     },
-    "settingsIntro": "Collega OpenAI, Claude, Gemini o un tuo server."
+    "settingsIntro": "Collega OpenAI, Claude, Gemini o un tuo server.",
+    "projects": {
+      "subtitle": "Ogni progetto è una cartella sul tuo computer: le chat del progetto lavorano lì dentro, con le sue istruzioni e i suoi documenti.",
+      "empty_body": "Crea un progetto per raccogliere in una cartella documenti, istruzioni e chat su uno stesso argomento. I file che l'agente crea restano nella cartella e li vedi nel Finder o in Esplora risorse.",
+      "new_subtitle": "Una cartella di lavoro per l'agente",
+      "folder": "Cartella",
+      "folder_use_default": "Usa la cartella predefinita",
+      "folder_choose": "Scegli…",
+      "folder_hint_default": "Verrà creata una nuova cartella in Documenti/AION. Puoi anche sceglierne una esistente: i file che contiene restano dove sono.",
+      "folder_hint_picked": "I file già presenti nella cartella restano dove sono e diventano documenti del progetto.",
+      "folder_missing": "La cartella del progetto non si trova più: forse è stata spostata, rinominata o eliminata. Ricollegala per continuare a usare il progetto.",
+      "folder_missing_short": "Cartella non trovata",
+      "relink": "Ricollega…",
+      "relink_hint": "Se sposti o rinomini la cartella, ricollegala qui. Rinominare il progetto non rinomina la cartella.",
+      "open_folder": "Apri la cartella",
+      "card_chats": "Chat",
+      "card_files": "File",
+      "chats": "Chat del progetto",
+      "chats_empty_body": "Le chat aperte qui lavorano nella cartella del progetto e seguono le sue istruzioni.",
+      "refresh": "Aggiorna",
+      "reveal_file": "Mostra nella cartella",
+      "docs_in_folder": "File nella cartella del progetto",
+      "docs_add": "Aggiungi file",
+      "docs_expand_all": "Espandi tutto",
+      "docs_collapse_all": "Comprimi tutto",
+      "docs_drop_overlay": "Rilascia i file per aggiungerli alla cartella del progetto",
+      "docs_drop_hint": "Vengono copiati nella cartella del progetto",
+      "docs_empty": "La cartella è vuota. Aggiungi file qui o copiali nella cartella dal Finder o da Esplora risorse.",
+      "docs_truncated": "Sono elencati i primi {{count}} file della cartella.",
+      "delete_hint": "Elimina il progetto, le sue chat e le istruzioni. La cartella e i tuoi file restano sul computer.",
+      "delete_body": "Verranno eliminate le chat del progetto, le istruzioni e il testo estratto dai documenti (la cartella .aion). La cartella del progetto e tutti i tuoi file restano dove sono.",
+      "doc_status": {
+        "direct": "Letto direttamente",
+        "ready": "Testo estratto",
+        "pending": "In attesa di estrazione",
+        "processing": "Estrazione in corso…",
+        "failed": "Estrazione non riuscita",
+        "unsupported": "Non estratto"
+      },
+      "doc_error": {
+        "unreadable": "File non leggibile",
+        "no_text": "Nessun testo trovato",
+        "no_runtime": "Estrattore PDF non disponibile",
+        "timeout": "Estrazione troppo lunga, interrotta",
+        "failed": "Estrazione non riuscita"
+      },
+      "errors": {
+        "project_not_found": "Questo progetto non esiste più.",
+        "project_name_required": "Dai un nome al progetto.",
+        "project_name_too_long": "Il nome è troppo lungo.",
+        "project_description_too_long": "La descrizione è troppo lunga.",
+        "project_soul_too_long": "Le istruzioni sono troppo lunghe.",
+        "project_folder_missing": "La cartella del progetto non si trova. Ricollegala dalle impostazioni del progetto.",
+        "project_folder_in_use": "Questa cartella è già usata da un altro progetto.",
+        "project_folder_not_allowed": "Questa cartella non può essere usata per un progetto: scegline una più specifica (non la cartella home, la radice del disco o i dati di AION).",
+        "conversation_not_in_project": "Questa chat non appartiene al progetto.",
+        "projects_unavailable": "I progetti non sono disponibili in questa versione."
+      }
+    }
   }
 }

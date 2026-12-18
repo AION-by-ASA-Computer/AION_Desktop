@@ -313,7 +313,7 @@ fn new_slug(name: &str) -> String {
 }
 
 /// Writes `text` through a temporary file and a rename, so a crash never leaves a half-written file.
-fn write_atomic(path: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<()> {
   let mut tmp = path.as_os_str().to_owned();
   tmp.push(".tmp");
   std::fs::write(&tmp, text)?;
@@ -689,6 +689,8 @@ pub async fn profile_delete(app: AppHandle, slug: String) -> Result<()> {
 ///
 /// It also makes the chat the one whose permissions apply, and fails with `permissions_unavailable`
 /// when pi runs without the extension that asks for them: no prompt may be sent then.
+/// For a project chat it rescans the project folder and writes `active-project.json` (see
+/// `projects::active`); it fails with `project_folder_missing` when that folder is gone.
 #[tauri::command]
 pub async fn profile_activate(
   app: AppHandle,
@@ -703,6 +705,13 @@ pub async fn profile_activate(
   // The folders attached to this chat, so the model is told where they are (see `aion-prompt`).
   let perms = state.with(|c| crate::permissions::store::load(c, &conversation_id))?;
   write_attached_folders(&data, &perms)?;
+  // The chat's project (instructions and document list for `aion-prompt`), rescanned now since the
+  // folder has no watcher; `null` for a classic chat. Fails when the project folder is gone.
+  let project = state.with(|c| crate::projects::store::of_conversation(c, &conversation_id))?;
+  let queue = app.state::<crate::projects::extraction::ExtractQueue>();
+  let env = crate::projects::extraction::ExtractEnv::from_app(&app);
+  crate::projects::active::write_active_project(&data, project.as_ref(), &queue, env.as_ref())?;
+  let project_root = project.map(|p| p.root());
 
   // With no pi process there is nothing to guard: sending the prompt reports that by itself.
   let Some(gate) = app.state::<PiState>().running_gate() else { return Ok(()) };
@@ -710,7 +719,7 @@ pub async fn profile_activate(
   let session_dir = row.map_or_else(|| conversation_id.clone(), |r| r.session_dir);
   // Off the async runtime: right after a start it waits for pi to load its extensions.
   tauri::async_runtime::spawn_blocking(move || {
-    gate.activate(&conversation_id, &session_dir)?;
+    gate.activate(&conversation_id, &session_dir, project_root.as_deref())?;
     gate.wait_ready()
   })
   .await

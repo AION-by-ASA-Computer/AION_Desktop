@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionInfo } from '../shell/ipc'
 import type { PiCommand } from './client'
-import { createSessionSync, parentDir, type SessionStore } from './session-sync'
+import { createSessionSync, type SessionStore } from './session-sync'
 import type { PiTransport } from './transport'
 
 /** Simulated pi with session files. `files` maps path -> user entries ({ entryId, text }). */
@@ -70,8 +70,9 @@ function fakeStore(
     async session(id, forceNew) {
       calls.push(forceNew ? `session:${id}:new` : `session:${id}`)
       const row = rows[id]!
-      if (forceNew) return { sessionPath: `/sessions/${id}.jsonl`, cwd: '/data/sessions/root/workspace', created: true, parent: null, userMessages: row.userMessages ?? [] }
-      return { sessionPath: null, cwd: '/data/sessions/root/workspace', created: false, parent: null, userMessages: [], ...row }
+      const base = { cwd: '/data/sessions/root/workspace', sessionRoot: '/data/sessions/root', reload: false }
+      if (forceNew) return { ...base, sessionPath: `/sessions/${id}.jsonl`, created: true, parent: null, userMessages: row.userMessages ?? [] }
+      return { ...base, sessionPath: null, created: false, parent: null, userMessages: [], ...row }
     },
     async setSession(id, path) {
       calls.push(`setSession:${id}:${path}`)
@@ -198,19 +199,25 @@ describe('ensureSession', () => {
     expect(pi.log.filter((c) => c.type === 'switch_session')).toHaveLength(1)
   })
 
-  /** Scenario: the turn exposes the chat folder (parent of pi's cwd) so uploads can be cited by absolute path. */
-  it('exposes the session root as the parent of the cwd', async () => {
+  /** Scenario: the turn exposes the chat folder the shell names, also when it is not the parent of the cwd (project chat). */
+  it('exposes the session root given by the shell', async () => {
     const pi = fakePi({ '/sessions/a.jsonl': [] })
-    const { store } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u1', 1, null)] } })
+    const { store } = fakeStore({
+      a: { sessionPath: '/sessions/a.jsonl', cwd: '/Users/me/Documents/AION/Bilancio', sessionRoot: '/data/sessions/a', userMessages: [um('u1', 1, null)] },
+    })
     const turn = await createSessionSync({ client: pi.client, store }).ensureSession('a', 'u1')
-    expect(turn.sessionRoot).toBe('/data/sessions/root')
+    expect(turn.sessionRoot).toBe('/data/sessions/a')
   })
 
-  /** Scenario: parentDir handles POSIX and Windows separators and a trailing separator. */
-  it('computes the parent of a working folder on both path styles', () => {
-    expect(parentDir('/d/sessions/r/workspace')).toBe('/d/sessions/r')
-    expect(parentDir('/d/sessions/r/workspace/')).toBe('/d/sessions/r')
-    expect(parentDir('C:\\d\\sessions\\r\\workspace')).toBe('C:\\d\\sessions\\r')
+  /** Scenario: the project folder was relinked and the shell rewrote the header: pi reopens the file it already holds. */
+  it('switches again to the active session when the shell asks for a reload', async () => {
+    const pi = fakePi({ '/sessions/a.jsonl': [] })
+    const { store, rows } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u1', 1, null)] } })
+    const sync = createSessionSync({ client: pi.client, store })
+    await sync.ensureSession('a', 'u1')
+    rows.a!.reload = true
+    await sync.ensureSession('a', 'u2')
+    expect(pi.log.filter((c) => c.type === 'switch_session')).toHaveLength(2)
   })
 
   /** Scenario: the FIRST exchange was regenerated (the transcript has no other user message): pi is rewound to an empty session. */

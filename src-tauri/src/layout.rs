@@ -222,6 +222,13 @@ pub fn active_plugins_file(data: &Path) -> PathBuf {
   pi_aion_dir(data).join("active-plugins.json")
 }
 
+/// Project of the chat about to answer, read by the `aion-prompt` extension (section "project"):
+/// name, folder, instructions and document list, rewritten before EVERY prompt (`null` for a chat
+/// outside any project), see `crate::projects::active`.
+pub fn active_project_file(data: &Path) -> PathBuf {
+  pi_aion_dir(data).join("active-project.json")
+}
+
 /// Lexical containment: `path` starts with `root` and has no `..` component.
 ///
 /// Works for paths that do not exist yet (a file about to be created). It does not resolve
@@ -323,6 +330,7 @@ mod tests {
     assert_eq!(active_instructions_file(d), Path::new("/data/pi/aion/active-instructions.md"));
     assert_eq!(active_plugins_file(d), Path::new("/data/pi/aion/active-plugins.json"));
     assert_eq!(attached_folders_file(d), Path::new("/data/pi/aion/attached-folders.json"));
+    assert_eq!(active_project_file(d), Path::new("/data/pi/aion/active-project.json"));
     for bad in ["", "..", "a/b", "a\\b", "../sessions"] {
       assert_eq!(agent_dir(d, bad).unwrap_err().code, "invalid_id", "{bad:?}");
     }

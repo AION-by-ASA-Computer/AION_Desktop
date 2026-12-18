@@ -20,9 +20,14 @@
  * (`sessions/_pi/`); the shell moves it into the chat's own folder (`sessions/<root>/.pi/`) when
  * it is bound (`conv_set_session`) and answers with the FINAL path. That path, not the one pi
  * reported, is the session from then on, so {@link forkAndBind} switches pi to it right away,
- * before anything else is sent to pi. pi's tools run in `sessions/<root>/workspace/` (the `cwd`
- * of the shell's answer) and uploads sit beside it in `sessions/<root>/uploads/`, which is why
- * the turn exposes {@link SessionTurn.sessionRoot}.
+ * before anything else is sent to pi. pi's tools run in the `cwd` of the shell's answer
+ * (`sessions/<root>/workspace/`, or the project folder for a chat of a project) and uploads sit in
+ * `sessions/<root>/uploads/`, which is why the turn exposes {@link SessionTurn.sessionRoot} (given
+ * by the shell, since it is not always the parent of `cwd`).
+ *
+ * Moved project folders: when the user relinks a project, the shell rewrites the `cwd` in the
+ * session headers and answers `reload: true`. pi reads the header only when it opens a session, so
+ * the adapter then switches even when pi already holds that file (`switchTo(path, true)`).
  *
  * Why no cache of "which session pi holds": a provider-key change restarts pi without a
  * `pi://exit`, so the only reliable source is `get_state.sessionFile`, read before every prompt.
@@ -66,20 +71,11 @@ export interface SessionTurn {
    */
   recordEntry(): Promise<void>
   /**
-   * Folder of the chat on disk (`sessions/<root>/`): the parent of pi's cwd. Uploads live under
-   * it, so the prompt can cite them with an absolute path (see `promptWithAttachments`).
+   * Folder of the chat on disk (`sessions/<root>/`, `SessionInfo.sessionRoot`). Uploads live under
+   * it, so the prompt can cite them with an absolute path (see `promptWithAttachments`). Not the
+   * parent of pi's cwd for a chat of a project, whose cwd is the project folder.
    */
   readonly sessionRoot: string
-}
-
-/**
- * Parent folder of `cwd` (`.../sessions/<root>/workspace` -> `.../sessions/<root>`), keeping the
- * separator the shell used (backslashes on Windows). A trailing separator is ignored.
- */
-export function parentDir(cwd: string): string {
-  const trimmed = cwd.replace(/[\\/]+$/, '')
-  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
-  return cut > 0 ? trimmed.slice(0, cut) : trimmed
 }
 
 /** Session synchronisation used by the chat adapter. */
@@ -118,9 +114,12 @@ export function createSessionSync(deps: { client: PiTransport; store: SessionSto
     return data?.sessionFile
   }
 
-  /** Switch pi to `path` unless it is already there. */
-  async function switchTo(path: string): Promise<void> {
-    if ((await currentSessionFile()) === path) return
+  /**
+   * Switch pi to `path` unless it is already there. `force` switches anyway: the shell rewrote the
+   * file's header (`SessionInfo.reload`) and pi must reopen it to pick up the new working folder.
+   */
+  async function switchTo(path: string, force = false): Promise<void> {
+    if (!force && (await currentSessionFile()) === path) return
     const res = await client.request<{ cancelled?: boolean }>({ type: 'switch_session', sessionPath: path })
     if (res?.cancelled) throw new Error('session switch was cancelled')
   }
@@ -170,7 +169,8 @@ export function createSessionSync(deps: { client: PiTransport; store: SessionSto
   async function createBranchSession(conversationId: string, info: SessionInfo, others: SessionInfo['userMessages']): Promise<void> {
     const parent = info.parent
     if (!parent?.sessionPath) return startEmpty(conversationId)
-    await switchTo(parent.sessionPath)
+    // The shell realigned the parent's header with the project folder: the fork must inherit it.
+    await switchTo(parent.sessionPath, info.reload)
     const parentMessages = await piUserMessages()
     // Prefer the recorded entry id; fall back to the position among the parent's user messages.
     const entry = parentMessages.find((m) => m.entryId === parent.forkEntryId) ?? parentMessages[parent.forkOrdinal]
@@ -201,10 +201,10 @@ export function createSessionSync(deps: { client: PiTransport; store: SessionSto
   return {
     async ensureSession(conversationId, currentUserMessageId) {
       const info = await store.session(conversationId)
-      const sessionRoot = parentDir(info.cwd)
+      const sessionRoot = info.sessionRoot
       const others = info.userMessages.filter((m) => m.id !== currentUserMessageId)
       if (info.sessionPath) {
-        await switchTo(info.sessionPath)
+        await switchTo(info.sessionPath, info.reload)
         await realign(conversationId, others)
       } else {
         await createBranchSession(conversationId, info, others)

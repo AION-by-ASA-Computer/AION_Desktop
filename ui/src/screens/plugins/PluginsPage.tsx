@@ -153,7 +153,7 @@ export default function PluginsPage() {
         <section aria-label={t('desktop.plugins.title')} className={cn('flex min-h-0 flex-col border-r border-border bg-card @max-[720px]:border-r-0', deep && '@max-[720px]:hidden')}>
           <div className="px-3 pb-2.5 pt-3.5">
             <div className="mb-2.5 flex items-center gap-1.5">
-              <h1 className="min-w-0 flex-1 truncate pl-1.5 text-[15px] font-semibold">{t('desktop.plugins.title')}</h1>
+              <h1 className="min-w-0 flex-1 truncate pl-1.5 text-2xl font-bold tracking-tight text-foreground">{t('desktop.plugins.title')}</h1>
               <button
                 type="button"
                 className={headBtn}

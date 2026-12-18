@@ -61,6 +61,10 @@ const AGENT_PROMPT_FILE_ENV: &str = "AION_AGENT_PROMPT_FILE";
 /// Variable telling `aion-prompt` which file lists the folders attached to the chat about to answer.
 const ATTACHED_FOLDERS_FILE_ENV: &str = "AION_ATTACHED_FOLDERS_FILE";
 
+/// Variable telling `aion-prompt` which file describes the project of the chat about to answer
+/// (`null` for a chat outside projects; written by `projects::active::write_active_project`).
+const ACTIVE_PROJECT_FILE_ENV: &str = "AION_ACTIVE_PROJECT_FILE";
+
 /// Source of the `aion-plugins` extension, embedded like [`AION_PROMPT_EXTENSION`]: it replaces the
 /// skills pi puts in the prompt with the ones enabled for the chat's agent.
 const AION_PLUGINS_EXTENSION: &str = include_str!("../../pi/extensions/aion-plugins.ts");
@@ -452,6 +456,11 @@ fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 4]> {
   if !folders.exists() {
     std::fs::write(&folders, "[]")?;
   }
+  // `null` = no project: until the first turn of a project chat, nothing is added to the prompt.
+  let project = layout::active_project_file(data_dir);
+  if !project.exists() {
+    std::fs::write(&project, "null")?;
+  }
   let skills = active_plugins_file(data_dir);
   if !skills.exists() {
     std::fs::write(&skills, NO_ACTIVE_SKILLS)?;
@@ -532,6 +541,8 @@ pub fn rpc_command(
     .env(AGENT_PROMPT_FILE_ENV, layout::active_instructions_file(data_dir))
     // Same file channel for the folders the user attached to the chat (see `profile_activate`).
     .env(ATTACHED_FOLDERS_FILE_ENV, layout::attached_folders_file(data_dir))
+    // ...and for the project of a project chat: its folder, instructions and documents.
+    .env(ACTIVE_PROJECT_FILE_ENV, layout::active_project_file(data_dir))
     // Same reasoning for skills: `aion-plugins` swaps in the skills of the agent about to answer.
     // `--no-skills` switches off pi's own discovery (`~/.agents/skills`, the project folders...), so
     // the only skills the model sees are the ones the user enabled for that agent in the app.
@@ -868,6 +879,9 @@ pub(crate) mod tests {
     let folders = Path::new(env(ATTACHED_FOLDERS_FILE_ENV));
     assert_eq!(folders, layout::attached_folders_file(&data_dir));
     assert_eq!(std::fs::read_to_string(folders).unwrap(), "[]");
+    let project = Path::new(env(ACTIVE_PROJECT_FILE_ENV));
+    assert_eq!(project, layout::active_project_file(&data_dir));
+    assert_eq!(std::fs::read_to_string(project).unwrap(), "null");
     let skills = Path::new(env(ACTIVE_PLUGINS_FILE_ENV));
     assert_eq!(skills, active_plugins_file(&data_dir));
     assert_eq!(std::fs::read_to_string(skills).unwrap(), NO_ACTIVE_SKILLS);
@@ -951,8 +965,9 @@ pub(crate) mod tests {
 
   /// End-to-end with the real pi binary and a fake model server: the instructions activated before a
   /// prompt reach the model, the next prompt uses the new ones, and an agent without instructions
-  /// leaves no trace of the previous one. Guards the contract with pi's extension API across pi
-  /// upgrades. Skipped when pi is not downloaded.
+  /// leaves no trace of the previous one. Attached folders and the project of a project chat travel
+  /// the same way and disappear once the file says there are none. Guards the contract with pi's
+  /// extension API across pi upgrades. Skipped when pi is not downloaded.
   #[test]
   fn agent_instructions_reach_the_model() {
     let Ok(bin) = resolve_dev_binary() else {
@@ -1008,6 +1023,16 @@ pub(crate) mod tests {
     let fourth = ask("");
     std::fs::write(&folders, "[]").unwrap();
     let fifth = ask("");
+    // The project of a project chat travels the same way, and `null` removes it again.
+    let project = layout::active_project_file(&data_dir);
+    std::fs::write(
+      &project,
+      r#"{"version":1,"name":"Bilancio 2026","description":"","root":"/Users/me/Documents/AION/Bilancio 2026","instructions":"ALWAYS-EUROS","documents":[{"path":"q1.pdf","kind":"pdf","status":"ready","text_path":".aion/derived/x/text.md"}],"truncated":false}"#,
+    )
+    .unwrap();
+    let sixth = ask("");
+    std::fs::write(&project, "null").unwrap();
+    let seventh = ask("");
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -1018,6 +1043,10 @@ pub(crate) mod tests {
     assert!(!third.contains("attached_folders"));
     assert!(fourth.contains("attached_folders") && fourth.contains("/work/my site"), "{fourth}");
     assert!(!fifth.contains("attached_folders") && !fifth.contains("/work/my site"));
+    assert!(!fifth.contains("project_workspace"));
+    assert!(sixth.contains("project_workspace") && sixth.contains("Bilancio 2026"), "{sixth}");
+    assert!(sixth.contains("ALWAYS-EUROS") && sixth.contains("q1.pdf"), "{sixth}");
+    assert!(!seventh.contains("project_workspace") && !seventh.contains("ALWAYS-EUROS"));
   }
 
   /// End-to-end with the real pi binary and a fake model server: the skills written to
@@ -1267,7 +1296,7 @@ pub(crate) mod tests {
     /// Activates `agent` and the chat, as `profile_activate` does before a prompt.
     fn activate(&self, agent: &str) {
       crate::profiles::activate(&self.data_dir, agent).unwrap();
-      self.gate.activate(CHAT, CHAT).unwrap();
+      self.gate.activate(CHAT, CHAT, None).unwrap();
     }
 
     /// Sends "hi" to `agent` and returns the request the model received.

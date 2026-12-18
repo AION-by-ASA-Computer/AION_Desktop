@@ -45,7 +45,7 @@ export function SecondaryPageLayout({
               </div>
             ) : null}
             <div className="min-w-0">
-              <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1>
+              <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
               <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{subtitle}</p>
             </div>
           </div>

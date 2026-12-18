@@ -101,7 +101,12 @@ pub async fn permissions_attach_folder(
   let row = state.with(|c| sessions::get_row(c, &conversation_id))?;
   // A chat without messages yet will get a folder named after itself.
   let session_dir = row.map_or_else(|| conversation_id.clone(), |r| r.session_dir);
-  let places = chat_places(&data_dir(&app)?, &home, &session_dir, Vec::new())?;
+  // In a project chat the project folder is the workspace: attaching it (or a folder inside it)
+  // would add nothing, and the "too wide" check must see the same places the gate will use.
+  let project_root =
+    state.with(|c| crate::projects::store::root_of_conversation(c, &conversation_id))?;
+  let places =
+    chat_places(&data_dir(&app)?, &home, &session_dir, project_root.as_deref(), Vec::new())?;
   let kind = folder_grant(&places, &picked)?;
   state.with(|c| store::add_grant(c, &conversation_id, kind))?;
   changed(&app, &state, &conversation_id).map(Some)

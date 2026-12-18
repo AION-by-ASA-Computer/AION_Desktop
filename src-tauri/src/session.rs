@@ -11,6 +11,11 @@
 //! <app data>/sessions/_pi/                             staging for files pi creates itself
 //! ```
 //!
+//! A chat of a project works in the project folder instead (the user's real folder, see
+//! `crate::projects`): the header's `cwd` is that folder, while `.pi/` and `uploads/` stay in
+//! `sessions/<session_dir>/`. The header is realigned when the project is relinked to a moved
+//! folder (see [`align_header_cwd`]).
+//!
 //! The UI's pi chat adapter (`ui/src/data/adapters/pi/session-sync.ts`) asks [`conv_session`]
 //! which file a chat uses, tells pi to `switch_session` to it, and reports back what pi created
 //! (`conv_set_session`) and which entry each user prompt became (`msg_set_pi_entry`). These three
@@ -49,8 +54,15 @@ pub struct SessionInfo {
   /// File to `switch_session` to. `None` for a branch that has no session yet: pi's `fork`
   /// creates it from the parent's session (see `parent`).
   pub session_path: Option<String>,
-  /// Working folder of the chat (`sessions/<session_dir>/workspace`, canonical), also the `cwd` of the header.
+  /// Working folder of the chat, canonical, also the `cwd` of the header:
+  /// `sessions/<session_dir>/workspace`, or the project folder for a chat of a project.
   pub cwd: String,
+  /// Folder of the chat group on disk (`sessions/<session_dir>`, canonical), where `uploads/`
+  /// live. Explicit because it is no longer always the parent of `cwd` (project chats).
+  pub session_root: String,
+  /// A session header was rewritten by this call (the project folder moved): the adapter must
+  /// `switch_session` even when pi already has the file open, so pi reloads the new `cwd`.
+  pub reload: bool,
   /// The file was created by this call (new chat, or a stored file that had disappeared).
   pub created: bool,
   /// Fork point for a branch without session; `None` for roots and when it cannot be resolved
@@ -133,6 +145,50 @@ fn create_session_file(
   Ok(canon(&path))
 }
 
+/// Rewrites the `cwd` of the header of the session file `path` when it is not `cwd`. Returns
+/// whether the file changed.
+///
+/// Needed for project chats: their working folder is the project folder, which the user can move
+/// and relink; pi takes the tools' cwd from the header, so a stale header would make the agent
+/// work in a folder that no longer exists. Only the first line changes, and the file is replaced
+/// atomically (pi appends to it by path, never through a long-lived handle across turns).
+/// A file whose first line is not a pi header is left alone.
+fn align_header_cwd(path: &Path, cwd: &Path) -> Result<bool> {
+  let Ok(text) = std::fs::read_to_string(path) else { return Ok(false) };
+  let (first, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
+  let Ok(mut header) = serde_json::from_str::<serde_json::Value>(first) else { return Ok(false) };
+  let wanted = cwd.display().to_string();
+  if header.get("type").and_then(|t| t.as_str()) != Some("session")
+    || header.get("cwd").and_then(|c| c.as_str()) == Some(wanted.as_str())
+  {
+    return Ok(false);
+  }
+  header["cwd"] = serde_json::Value::String(wanted);
+  crate::profiles::write_atomic(path, &format!("{header}\n{rest}"))?;
+  Ok(true)
+}
+
+/// Working folder of a conversation: the canonical project folder for a project chat (error
+/// `project_folder_missing` when it is gone: no turn may run in a folder that does not exist),
+/// else `sessions/<session_dir>/workspace`, created on demand.
+fn chat_cwd(
+  conn: &Connection,
+  data_dir: &Path,
+  conversation_id: &str,
+  session_dir: &str,
+) -> Result<PathBuf> {
+  if let Some(root) = crate::projects::store::root_of_conversation(conn, conversation_id)? {
+    if !root.is_dir() {
+      return Err(crate::projects::active::folder_missing());
+    }
+    return Ok(canon(&root));
+  }
+  // Validates the folder name (and refuses the reserved `_pi`) before anything is created.
+  let workspace = layout::workspace_dir(data_dir, session_dir)?;
+  std::fs::create_dir_all(&workspace)?;
+  Ok(canon(&workspace))
+}
+
 /// Resolves the session of a conversation, creating the file when a root chat has none.
 ///
 /// - Known `pi_session`: returned as is (re-created as a header-only file if it vanished).
@@ -154,24 +210,29 @@ pub fn session_info(
   conversations::ensure(conn, conversation_id)?;
   let row = sessions::get_row(conn, conversation_id)?
     .ok_or_else(|| StoreError::new("not_found", "conversation vanished"))?;
-  // Validates the folder name (and refuses the reserved `_pi`) before anything is created.
-  let workspace = layout::workspace_dir(data_dir, &row.session_dir)?;
-  std::fs::create_dir_all(&workspace)?;
-  let cwd = canon(&workspace);
+  let cwd = chat_cwd(conn, data_dir, conversation_id, &row.session_dir)?;
+  // Created so it canonicalizes like `cwd` (a project chat has no `workspace/` inside it).
+  let group_dir = layout::session_root(data_dir, &row.session_dir)?;
+  std::fs::create_dir_all(&group_dir)?;
+  let session_root = canon(&group_dir);
   // Created up front so `canon` resolves it: stored paths are canonical, so the containment check must be too.
   let sessions_dir = layout::sessions_root(data_dir);
   std::fs::create_dir_all(&sessions_dir)?;
   let sessions_root = canon(&sessions_dir);
   let user_messages = sessions::user_messages(conn, conversation_id)?;
   let stamp = conversations::now(conn)?;
-  let respond =
-    |session_path: Option<PathBuf>, created: bool, parent: Option<ParentFork>| SessionInfo {
-      session_path: session_path.map(|p| p.display().to_string()),
-      cwd: cwd.display().to_string(),
-      created,
-      parent,
-      user_messages: user_messages.clone(),
-    };
+  let respond = |session_path: Option<PathBuf>,
+                 created: bool,
+                 parent: Option<ParentFork>,
+                 reload: bool| SessionInfo {
+    session_path: session_path.map(|p| p.display().to_string()),
+    cwd: cwd.display().to_string(),
+    session_root: session_root.display().to_string(),
+    reload,
+    created,
+    parent,
+    user_messages: user_messages.clone(),
+  };
 
   if let Some(stored) = &row.pi_session {
     let path = PathBuf::from(stored);
@@ -182,11 +243,12 @@ pub fn session_info(
       ));
     }
     if path.is_file() {
-      return Ok(respond(Some(canon(&path)), false, None));
+      let reload = align_header_cwd(&path, &cwd)?;
+      return Ok(respond(Some(canon(&path)), false, None, reload));
     }
     // The file was deleted behind our back: restart it empty at the same path so the chat keeps working.
     write_header(&path, &cwd, &stamp)?;
-    return Ok(respond(Some(canon(&path)), true, None));
+    return Ok(respond(Some(canon(&path)), true, None, false));
   }
 
   let is_branch = row.forked_from_id.is_some() && !force_new;
@@ -195,12 +257,21 @@ pub fn session_info(
       (Some(parent_id), Some(seq)) => sessions::parent_fork(conn, parent_id, seq)?,
       _ => None,
     };
-    return Ok(respond(None, false, parent));
+    // pi forks from the parent's file and the branch inherits its cwd: realign the parent first.
+    // Same chat group, same working folder; the path is only trusted inside `sessions/`.
+    let mut reload = false;
+    if let Some(parent_path) = parent.as_ref().and_then(|p| p.session_path.as_deref()) {
+      let parent_path = canon(Path::new(parent_path));
+      if is_context_location(&sessions_root, &parent_path) {
+        reload = align_header_cwd(&parent_path, &cwd)?;
+      }
+    }
+    return Ok(respond(None, false, parent, reload));
   }
 
   let path = create_session_file(data_dir, &row.session_dir, conversation_id, &cwd, &stamp)?;
   sessions::set_pi_session(conn, conversation_id, Some(&path.display().to_string()))?;
-  Ok(respond(Some(path), true, None))
+  Ok(respond(Some(path), true, None, false))
 }
 
 /// Moves `from` to `to` (rename, falling back to copy + remove across file systems).
@@ -590,6 +661,52 @@ mod tests {
     let newer = write_session(&data.join("sessions/c1/.pi/new2.jsonl"));
     set_session(&conn, &data, "c1", &newer.display().to_string()).unwrap();
     assert!(outside.exists(), "outside files are never deleted");
+    let _ = std::fs::remove_dir_all(&data);
+  }
+
+  /// Scenario: a project chat works in the project folder (cwd and header), keeps `.pi/` in
+  /// `sessions/<dir>` (`session_root`), its branch inherits the folder, and after a relink the
+  /// stored header is rewritten with `reload` set; a vanished folder is `project_folder_missing`.
+  #[test]
+  fn project_chats_work_in_the_project_folder() {
+    let data = data_dir("project");
+    let conn = open_in_memory().unwrap();
+    let folder = data.join("Gara");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = crate::projects::store::insert(&conn, "p1", "Gara", "", &canon(&folder)).unwrap();
+    crate::projects::store::create_conversation(&conn, &project, "a", None).unwrap();
+    upsert_message(&conn, "a", &serde_json::json!({ "id": "m1", "role": "user", "content": "hi" }))
+      .unwrap();
+
+    let info = session_info(&conn, &data, "a", false).unwrap();
+    assert_eq!(PathBuf::from(&info.cwd), canon(&folder));
+    assert_eq!(PathBuf::from(&info.session_root), canon(&data.join("sessions/a")));
+    assert!(!data.join("sessions/a/workspace").exists(), "no workspace for a project chat");
+    let path = PathBuf::from(info.session_path.clone().unwrap());
+    let header = |p: &Path| -> serde_json::Value {
+      serde_json::from_str(std::fs::read_to_string(p).unwrap().lines().next().unwrap()).unwrap()
+    };
+    assert_eq!(header(&path)["cwd"].as_str().unwrap(), info.cwd);
+
+    // A branch works in the same folder.
+    let branch =
+      fork(&conn, "a", "m1", "edited").unwrap()["conversation_id"].as_str().unwrap().to_string();
+    assert_eq!(session_info(&conn, &data, &branch, false).unwrap().cwd, info.cwd);
+
+    // The user moved the folder and relinked it: the header follows, and pi must reload.
+    std::fs::write(&path, format!("{}\n{{\"type\":\"message\"}}\n", header(&path))).unwrap();
+    let moved = data.join("Gara spostata");
+    std::fs::rename(&folder, &moved).unwrap();
+    crate::projects::store::set_root(&conn, "p1", &canon(&moved)).unwrap();
+    let after = session_info(&conn, &data, "a", false).unwrap();
+    assert!(after.reload);
+    assert_eq!(header(&path)["cwd"].as_str().unwrap(), after.cwd);
+    assert!(std::fs::read_to_string(&path).unwrap().ends_with("{\"type\":\"message\"}\n"));
+    assert!(!session_info(&conn, &data, "a", false).unwrap().reload, "aligned once");
+
+    std::fs::remove_dir_all(&moved).unwrap();
+    let err = session_info(&conn, &data, "a", false).unwrap_err();
+    assert_eq!(err.code, "project_folder_missing");
     let _ = std::fs::remove_dir_all(&data);
   }
 }

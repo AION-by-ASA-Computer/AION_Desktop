@@ -59,8 +59,9 @@ fn summary_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
   let row = conn
     .query_row(
       "SELECT c.id, c.profile_slug, c.title, c.metadata, c.updated_at, c.created_at, c.folder_id, c.forked_from_id, c.root_id,
-              (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id)
-       FROM conversations c WHERE c.id = ?1",
+              (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id),
+              p.slug, p.name, p.root_path
+       FROM conversations c LEFT JOIN projects p ON p.id = c.project_id WHERE c.id = ?1",
       [id],
       |r| {
         Ok((
@@ -74,11 +75,28 @@ fn summary_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
           r.get::<_, Option<String>>(7)?,
           r.get::<_, Option<String>>(8)?,
           r.get::<_, i64>(9)?,
+          r.get::<_, Option<String>>(10)?,
+          r.get::<_, Option<String>>(11)?,
+          r.get::<_, Option<String>>(12)?,
         ))
       },
     )
     .optional()?;
-  let Some((id, profile, title, metadata, updated, created, folder, forked, root, count)) = row
+  let Some((
+    id,
+    profile,
+    title,
+    metadata,
+    updated,
+    created,
+    folder,
+    forked,
+    root,
+    count,
+    project_slug,
+    project_name,
+    project_root,
+  )) = row
   else {
     return Ok(None);
   };
@@ -93,21 +111,38 @@ fn summary_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
     "folder_id": folder,
     "forked_from_id": forked,
     "root_conversation_id": root,
+    // Project of the chat (null for a classic chat): the header badge links back to the project.
+    "project_slug": project_slug,
+    "project_name": project_name,
+    // The project folder: the dock previews `workspace/...` files of a project chat from there.
+    "project_root": project_root,
   })))
 }
 
-/// Sidebar list: conversations with at least one message, most recently updated first,
-/// optionally restricted to one folder.
+/// Sidebar list: classic conversations (not in a project) with at least one message, most
+/// recently updated first, optionally restricted to one folder.
 pub fn list(conn: &Connection, folder_id: Option<&str>) -> Result<Vec<Value>> {
-  // `rowid DESC` breaks ties between chats touched within the same millisecond.
+  list_in(conn, folder_id, None)
+}
+
+/// Like [`list`], for scope `project`: `None` lists the classic chats, `Some(project id)` the
+/// chats of that project (its page and its sidebar tree). Project chats never appear in the
+/// classic list, as in AION.
+pub fn list_in(
+  conn: &Connection,
+  folder_id: Option<&str>,
+  project: Option<&str>,
+) -> Result<Vec<Value>> {
+  // `rowid DESC` breaks ties between chats touched within the same millisecond; `IS` matches NULL.
   let mut stmt = conn.prepare(
     "SELECT c.id FROM conversations c
      WHERE EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)
        AND (?1 IS NULL OR c.folder_id = ?1)
+       AND c.project_id IS ?2
      ORDER BY c.updated_at DESC, c.rowid DESC",
   )?;
   let ids = stmt
-    .query_map([folder_id], |r| r.get::<_, String>(0))?
+    .query_map(params![folder_id, project], |r| r.get::<_, String>(0))?
     .collect::<std::result::Result<Vec<_>, _>>()?;
   let mut out = Vec::with_capacity(ids.len());
   for id in ids {
