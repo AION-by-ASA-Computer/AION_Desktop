@@ -412,7 +412,12 @@ pub(crate) mod tests {
   /// The chat of [`paths::tests::fixture`], whose agent has two MCP servers.
   pub fn context(d: &Tmp) -> Context {
     let server = |s: &str| ServerRef { plugin: "acme".into(), server: s.into() };
-    Context { places: paths::tests::fixture(d), servers: vec![server("web-site"), server("db")] }
+    // The built-in browser has a short pi name (`mcp__browser__<tool>`, see `plugins::mcp::pi_name`).
+    let browser = ServerRef { plugin: "aion".into(), server: "browser".into() };
+    Context {
+      places: paths::tests::fixture(d),
+      servers: vec![server("web-site"), server("db"), browser],
+    }
   }
 
   fn request(tool: &str, input: Value) -> Request {
@@ -481,6 +486,7 @@ pub(crate) mod tests {
       (mcp("mcp__plugin_acme_db__run_query"), [true, true, true]),
       (mcp("mcp__plugin_acme_db__drop"), [true, true, true]),
       (mcp("mcp__plugin_acme_web_site__post"), [true, true, true]),
+      (mcp("mcp__browser__click"), [true, true, true]),
       // A server the agent does not have is unknown.
       (mcp("mcp__other__tool"), [false, false, true]),
       (mcp("mcp__plugin_acme_dbx__tool"), [false, false, true]),

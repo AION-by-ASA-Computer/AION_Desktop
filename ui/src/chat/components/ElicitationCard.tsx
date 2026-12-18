@@ -2,7 +2,8 @@
  * Ported from AION_Agents chat-ui (`components/chat/ElicitationCard.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
  * Desktop addition: questions of the app's own permissions (`seg.permission`) have their own title and body
- * (`PermissionDetails`); buttons, states and the final notice are the same.
+ * (`PermissionDetails`); buttons, states and the final notice are the same. The tool is shown by its readable
+ * name (`chat/lib/tool-names.ts`), the raw one in the tooltip.
  */
 /**
  * Approval request of a remote MCP server (form elicitation), e.g. Gmail asking
@@ -22,6 +23,7 @@
  *   reload; a persisted card still "pending" (stream cut) reads as unanswered.
  */
 
+import { toolDisplayName } from "@/chat/lib/tool-names";
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -218,7 +220,7 @@ export function ElicitationCard({ seg, conversationId, toolsView = "partial" }: 
           {permission?.kind === "path" || permission?.kind === "command" ? null : (
             <span className="mt-0.5 flex min-w-0 items-center gap-1.5 leading-snug text-muted-foreground">
               <span className="shrink-0">{t(permission ? "desktop.permissions.card.toolLabel" : "chat.elicitation.wants")}</span>
-              <code className="truncate font-mono text-[0.92em] text-foreground/80">{seg.toolName}</code>
+              <code className="truncate font-mono text-[0.92em] text-foreground/80" title={seg.toolName}>{toolDisplayName(seg.toolName, t)}</code>
             </span>
           )}
         </span>

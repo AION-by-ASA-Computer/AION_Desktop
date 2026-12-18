@@ -15,7 +15,10 @@ pub mod bridge;
 pub mod cdp;
 pub mod commands;
 pub mod control;
+pub mod files;
 pub mod launcher;
+pub mod managed;
+pub mod mcp;
 pub mod policy;
 pub mod screen;
 pub mod snapshot;
@@ -94,6 +97,48 @@ impl From<CdpError> for BrowserError {
   }
 }
 
+/// Parameters of `Emulation.setUserAgentOverride` that make a headless browser look like the same
+/// Chrome with a window: the user agent with "HeadlessChrome" put back to "Chrome", and the client
+/// hints (brands, full versions, platform...) read from the browser itself.
+///
+/// The hints must be passed: overriding the user agent alone, as `--user-agent` does, empties
+/// `navigator.userAgentData.getHighEntropyValues().fullVersionList` (measured on Chrome 159), an
+/// inconsistency sign-in pages check. They are read from a throw-away `chrome://version` tab, so
+/// they are always exactly this browser's (`about:blank` is not a secure context and has no
+/// `navigator.userAgentData`).
+fn headless_user_agent(client: &CdpClient, user_agent: &str) -> Result<Value, BrowserError> {
+  let tab = Tab::open(client, "chrome://version/")?;
+  let hints = tab.evaluate(
+    "navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'model', \
+     'platformVersion', 'fullVersionList', 'wow64', 'formFactors']).then((h) => ({ ...h, \
+     brands: navigator.userAgentData.brands, mobile: navigator.userAgentData.mobile, \
+     platform: navigator.userAgentData.platform }))",
+  );
+  let _ = client.call("Target.closeTarget", json!({ "targetId": tab.target_id() }), None);
+  let hints = hints?;
+  let mut metadata = json!({});
+  for key in [
+    "brands",
+    "fullVersionList",
+    "platform",
+    "platformVersion",
+    "architecture",
+    "model",
+    "mobile",
+    "bitness",
+    "wow64",
+    "formFactors",
+  ] {
+    if let Some(value) = hints.get(key) {
+      metadata[key] = value.clone();
+    }
+  }
+  Ok(json!({
+    "userAgent": user_agent.replace("HeadlessChrome", "Chrome"),
+    "userAgentMetadata": metadata,
+  }))
+}
+
 /// A running agent browser: the process plus its CDP connection.
 ///
 /// Dropping it kills the browser; prefer [`Browser::close`] for a clean exit (it lets the browser
@@ -131,7 +176,18 @@ impl Browser {
         BrowserError::NoDebugging(e.to_string())
       })?;
     let product = version.get("product").and_then(Value::as_str).unwrap_or_default().to_string();
-    log::info!("agent browser ready: {} ({product})", install.kind.display_name());
+    let user_agent = version.get("userAgent").and_then(Value::as_str).unwrap_or_default();
+    if window == WindowMode::Headless && user_agent.contains("HeadlessChrome") {
+      match headless_user_agent(&client, user_agent) {
+        Ok(params) => client.set_user_agent_override(params),
+        // Pages will see "HeadlessChrome": worse for sign-ins, but the browser still works.
+        Err(e) => log::warn!("agent browser: cannot correct the headless user agent: {e}"),
+      }
+    }
+    let product = product.replace("HeadlessChrome", "Chrome");
+    // A browser without a visible window cannot show Chrome's file picker: `files.rs` shows ours.
+    client.set_intercept_file_chooser(window != WindowMode::Visible);
+    log::info!("agent browser ready: {} ({product}, {window:?})", install.kind.display_name());
     Ok(Browser { install: install.clone(), product, client, process: Mutex::new(process) })
   }
 
@@ -217,6 +273,10 @@ mod tests {
       <button onclick=\"document.title='CLICCATO'\">Invia ordine</button>";
     let url = format!("data:text/html;charset=utf-8,{}", percent_encode(html));
     let tab = browser.open_tab(&url).unwrap();
+
+    // Sites must see a normal Chrome: `navigator.webdriver` false (launcher.rs, AutomationControlled).
+    let webdriver = tab.evaluate("navigator.webdriver").unwrap();
+    assert_eq!(webdriver, serde_json::json!(false), "pages see an automated browser");
 
     let snap = tab.snapshot().unwrap();
     println!("snapshot:\n{}", snap.text);

@@ -774,6 +774,29 @@
     "admin_setup_required": "Some integrations are not available yet. Ask your administrator to configure the client ID and client secret correctly in MCP Hub."
   },
   "browser": {
+    "tools": {
+      "navigate": "Open page",
+      "read": "Read page",
+      "snapshot": "Look at the page",
+      "screenshot": "Take a screenshot",
+      "tabs": "Open tabs",
+      "click": "Click",
+      "type": "Type",
+      "select": "Pick an option",
+      "press": "Press a key",
+      "scroll": "Scroll",
+      "wait": "Wait",
+      "dialog": "Answer a dialog",
+      "handoff": "Hand control to you"
+    },
+    "downloads": "Browser downloads",
+    "download_done": "Saved to Downloads",
+    "download_canceled": "Canceled",
+    "download_running": "Downloading…",
+    "download_percent": "{{percent}}%",
+    "download_reveal": "Show in folder",
+    "download_hide": "Hide",
+    "disabled_by_policy": "Your organization turned the agent browser off on this computer.",
     "button": "Browser",
     "open_panel": "Open the agent browser",
     "back": "Back",
@@ -821,6 +844,9 @@
     "wait_user_title": "You are in control of the browser",
     "wait_user_hint": "AION is paused: it resumes when you give the browser back.",
     "wait_show": "Show the browser",
+    "confirm_title": "AION wants to act in the browser",
+    "confirm_allow": "Allow",
+    "confirm_deny": "Don't allow",
     "screen_label": "Agent browser screen"
   },
   "chat_export": {

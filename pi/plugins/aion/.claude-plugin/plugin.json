@@ -2,8 +2,15 @@
   "name": "aion",
   "version": "1.0.0",
   "displayName": "AION",
-  "description": "Skills bundled with AION Desktop: long documents, charts and searching files.",
-  "author": { "name": "AION" },
+  "description": "Skills and tools bundled with AION Desktop: long documents, charts, searching files and the agent browser.",
+  "author": {
+    "name": "AION"
+  },
   "license": "LicenseRef-AION-Proprietary",
-  "keywords": ["documents", "charts", "search"]
+  "keywords": [
+    "documents",
+    "charts",
+    "search",
+    "browser"
+  ]
 }

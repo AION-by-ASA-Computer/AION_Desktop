@@ -5,11 +5,13 @@
  * is also in the dock tab bar, but the dock opens on its last tab, so the browser gets its own
  * entry point. Clicking it again while the browser tab is shown closes the dock.
  *
- * When the agent opens a page (`browser_navigate` tool, see `dock/browser/agent-activity.ts`) and
+ * When the agent opens a page (the `navigate` browser tool, see `dock/browser/agent-activity.ts`) and
  * the dock is closed, the pill opens the browser tab so the user sees what the agent does; a dot
  * marks the pill while the agent is using the browser. When the agent hands control to the user
- * (`browser_handoff`: sign in, CAPTCHA, ...) the browser tab is shown whatever the dock showed, since
+ * (the `handoff` browser tool: sign in, CAPTCHA, ...) the browser tab is shown whatever the dock showed, since
  * the agent waits for the user there; the dot then takes the warning colour.
+ *
+ * Hidden when the company's IT turned the agent browser off (`useBrowserEnabled`).
  *
  * Rendered by `ChatHeader` on chat routes only (the dock exists only there).
  */
@@ -19,7 +21,7 @@ import { useShellActions, useShellChrome } from "@/shell/shell-context";
 import { useT } from "@/i18n/use-t";
 import { cn } from "@/lib/cn";
 import { useAgentBrowserActivity } from "@/dock/browser/agent-activity";
-import { useBrowserControl } from "@/dock/browser/control";
+import { useBrowserControl, useBrowserEnabled } from "@/dock/browser/control";
 
 /** Header pill that toggles the browser tab of the dock. */
 export function BrowserDockButton() {
@@ -37,6 +39,8 @@ export function BrowserDockButton() {
   useEffect(() => {
     if (handoff) setDockTab("browser");
   }, [handoff, setDockTab]);
+  const enabled = useBrowserEnabled();
+  if (!enabled) return null;
 
   return (
     <button
