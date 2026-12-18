@@ -33,6 +33,7 @@ export function ChatHeader({
   canExport = false,
   exporter,
   project = null,
+  hideTitle = false,
 }: {
   conversationId?: string;
   dockTab?: DockTab;
@@ -47,6 +48,11 @@ export function ChatHeader({
   exporter?: ChatExporter;
   /** Project of the open chat: shows the badge linking to the project page. */
   project?: { slug: string; name: string } | null;
+  /**
+   * Section pages (projects, profiles, models, settings) already show their own page title, so the
+   * title pill is dropped there; only the drawer button remains on narrow windows.
+   */
+  hideTitle?: boolean;
 }) {
   const [isEditing, setIsEditing] = useState(false);
   /** "Export as PDF" dialog (button next to the right panel toggle). */
@@ -103,6 +109,7 @@ export function ChatHeader({
     >
       {/* Left: pill with the title, preceded by the drawer button on narrow windows */}
       <div className="flex items-center gap-2 min-w-0">
+        {hideTitle && !onOpenSidebar ? null : (
         <div className="flex items-center gap-1.5 rounded-full border border-black/[0.08] dark:border-white/[0.08] bg-card/60 dark:bg-card/40 px-2 py-1 backdrop-blur-md shadow-2xs">
           {onOpenSidebar && (
             <button
@@ -116,7 +123,7 @@ export function ChatHeader({
             </button>
           )}
 
-          {project ? (
+          {hideTitle ? null : project ? (
             <Link
               href={`/projects/${encodeURIComponent(project.slug)}`}
               className="focus-ring inline-flex min-w-0 shrink items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/15"
@@ -127,7 +134,7 @@ export function ChatHeader({
             </Link>
           ) : null}
 
-          {isEditing ? (
+          {hideTitle ? null : isEditing ? (
             <input
               ref={inputRef}
               type="text"
@@ -150,6 +157,7 @@ export function ChatHeader({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Right: export PDF and dock toggle, two separate pills so they read

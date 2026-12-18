@@ -60,8 +60,9 @@ html[data-theme='dark'] .ag-scope,
 .ag-wr { max-width: 1140px; margin: 0 auto; padding: 30px 32px 60px; }
 .ag-h { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 24px; }
 .ag-h > div { flex: 1; min-width: 0; }
-.ag-h h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.028em; line-height: 1.15; }
-.ag-h p { font-size: 15px; color: hsl(var(--muted-foreground)); margin-top: 5px; }
+/* Page title: same scale as text-2xl/bold/tracking-tight used by the other section pages. */
+.ag-h h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.33; color: hsl(var(--foreground)); }
+.ag-h p { font-size: 14px; color: hsl(var(--muted-foreground)); margin-top: 5px; }
 .ag-gr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; list-style: none; padding: 0; margin: 0; }
 
 /* The poster: a colour field, a large symbol cropped by the corner behind the text, name and description at the bottom. */

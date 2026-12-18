@@ -9,7 +9,6 @@
  */
 import { useState } from 'react'
 import { useSearchParams } from '@/router'
-import { Cpu } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { useT } from '@/i18n/use-t'
 import { ApiTab } from './ApiTab'
@@ -43,9 +42,8 @@ export default function ModelsPage() {
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-7xl px-4 py-6 text-foreground sm:px-6">
         <header className="mb-6 flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary"><Cpu className="h-5 w-5" aria-hidden /></span>
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">{t('desktop.models.title')}</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('desktop.models.title')}</h1>
             <p className="text-sm text-muted-foreground">{t('desktop.models.subtitle')}</p>
           </div>
         </header>

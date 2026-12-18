@@ -111,6 +111,8 @@ function MainShellInner({ children }: { children: ReactNode }) {
       onToggleDock={onChat ? () => actions.invokeDockToggle() : undefined}
       title={onChat ? chatTitle : sectionKey ? t(sectionKey) : null}
       project={chatProject}
+      // Section pages carry their own title: no title pill outside the chat.
+      hideTitle={!onChat}
       onTitleChange={
         onChat && chatTitle !== null ? (next) => void actions.handleRenameConversation(actions.currentId, next) : undefined
       }
