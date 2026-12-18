@@ -145,7 +145,8 @@ export default function ProjectWorkspace({ slug }: { slug: string }) {
   return (
     <div className="flex min-h-0 flex-1">
       {/* Main column: header, composer, chats. */}
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      {/* data-menu-bounds: composer menus (agent, model, permissions) size and place themselves inside this column. */}
+      <div data-menu-bounds className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
           <Link
             href="/projects"
@@ -209,8 +210,11 @@ export default function ProjectWorkspace({ slug }: { slug: string }) {
             </p>
           ) : null}
 
-          {/* `pb-3` adds a little air between the composer and the chats below (on top of the column's gap). */}
-          <div ref={composerRef} className="pb-3">
+          {/* `pb-3` adds a little air between the composer and the chats below (on top of the column's gap).
+              `relative z-20` lifts the composer (and the menus that open from it) above the chat list below:
+              the composer's backdrop blur makes it its own stacking context, so without this the chat rows
+              painted after it would show through the open agent menu. */}
+          <div ref={composerRef} className="relative z-20 pb-3">
             <ProjectComposer project={project} onError={setError} onStarted={(id) => router.push(`/c/${id}`)} />
           </div>
 

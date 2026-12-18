@@ -24,7 +24,7 @@ import type { RenderRow } from '@/shell/Sidebar/helpers'
 import { ProjectTreeBody } from '@/shell/Sidebar/ProjectTree'
 import { useShellActions } from '@/shell/shell-context'
 import type { ProjectChatTreeApi } from '@/shell/use-sidebar-projects'
-import { errorBannerCls, secondaryBtn, sectionCls } from './project-ui'
+import { errorBannerCls, secondaryBtn } from './project-ui'
 
 /** The search box appears once the list is long enough to need it. */
 const SEARCH_FROM = 6
@@ -128,24 +128,22 @@ export function ProjectChatTree({ slug, tree, onNewChat }: { slug: string; tree:
               />
             </label>
           ) : null}
-          {/* The sidebar tree, on a page-sized surface. */}
-          <div className={cn(sectionCls, 'p-2')}>
-            <ProjectTreeBody
-              slug={slug}
-              data={data}
-              ops={tree}
-              query={q}
-              matches={matches}
-              dropTarget={dropTarget}
-              setDropTarget={setDropTarget}
-              renderRow={renderRow}
-              creating={creating}
-              onCreatingChange={setCreating}
-              error={rowError}
-              onError={setRowError}
-              className="min-h-10 rounded-2xl p-1"
-            />
-          </div>
+          {/* The sidebar tree, rendered directly on the page (no wrapper box). */}
+          <ProjectTreeBody
+            slug={slug}
+            data={data}
+            ops={tree}
+            query={q}
+            matches={matches}
+            dropTarget={dropTarget}
+            setDropTarget={setDropTarget}
+            renderRow={renderRow}
+            creating={creating}
+            onCreatingChange={setCreating}
+            error={rowError}
+            onError={setRowError}
+            className="min-h-10 rounded-2xl"
+          />
         </>
       )}
     </section>

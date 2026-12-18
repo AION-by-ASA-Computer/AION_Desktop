@@ -31,6 +31,8 @@ export const RECENT_PROJECTS = 3;
 
 const EXPANDED_PROJECTS_KEY = "aion-sidebar-projects-expanded";
 const EXPANDED_FOLDERS_KEY = "aion-sidebar-project-folders-expanded";
+/** Folders left open on the project page: kept apart from the sidebar's, which opens and closes on its own. */
+const PAGE_EXPANDED_FOLDERS_KEY = "aion-project-page-folders-expanded";
 
 /** One project row of the sidebar (the full project: `ProjectTree` reads only slug and name). */
 export type SidebarProject = Pick<Project, "slug" | "name"> & Partial<Project>;
@@ -113,6 +115,9 @@ interface TreeChangedDetail {
 function emitTreeChanged(detail: TreeChangedDetail): void {
   window.dispatchEvent(new CustomEvent<TreeChangedDetail>(TREE_CHANGED_EVENT, { detail }));
 }
+
+/** Listener callback for hook instances that do not follow the sidebar's open/closed state. */
+const ignoreExpanded = (): void => {};
 
 /** Subscribes to the tree changes made by the other hook instances. */
 function useTreeChangedListener(source: string, onContent: (slug: string) => void, onExpanded: () => void): void {
@@ -349,13 +354,13 @@ export interface ProjectChatTreeApi extends ProjectTreeOps {
  * Chats and folders of one project for the project page (`ProjectChatTree`), with the same
  * operations as the sidebar. Reloaded when the main list changes (`items`), after each mutation and
  * when the sidebar changes this project; its own mutations tell the sidebar in turn. Folder open
- * state is shared with the sidebar through the same localStorage key.
+ * state is independent of the sidebar's (its own localStorage key, no events).
  */
 export function useProjectChatTree({ slug, items }: { slug: string; items: ConversationSummary[] }): ProjectChatTreeApi {
   const { projects: port } = useData();
   const [content, setContent] = useState<SidebarProjectContent | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
-  const [expandedFolders, setExpandedFolders] = useState<string[]>(() => readList(EXPANDED_FOLDERS_KEY));
+  const [expandedFolders, setExpandedFolders] = useState<string[]>(() => readList(PAGE_EXPANDED_FOLDERS_KEY));
   const [version, setVersion] = useState(0);
   const source = useId();
 
@@ -384,10 +389,10 @@ export function useProjectChatTree({ slug, items }: { slug: string; items: Conve
 
   const toggleFolder = useCallback(
     (folderId: string, open?: boolean) => {
-      setExpandedFolders((prev) => toggled(prev, folderId, open, EXPANDED_FOLDERS_KEY));
-      emitTreeChanged({ source, kind: "expanded" });
+      // Page-only state: neither saved under the sidebar's key nor announced to it.
+      setExpandedFolders((prev) => toggled(prev, folderId, open, PAGE_EXPANDED_FOLDERS_KEY));
     },
-    [source],
+    [],
   );
 
   // Changes made from the sidebar to this project: reload at once.
@@ -397,8 +402,8 @@ export function useProjectChatTree({ slug, items }: { slug: string; items: Conve
     },
     [slug],
   );
-  const onExternalExpanded = useCallback(() => setExpandedFolders(readList(EXPANDED_FOLDERS_KEY)), []);
-  useTreeChangedListener(source, onExternalContent, onExternalExpanded);
+  // Folders opened or closed in the sidebar are ignored: the page keeps its own open state.
+  useTreeChangedListener(source, onExternalContent, ignoreExpanded);
 
   const createFolder = useCallback(
     async (s: string, name: string) => {

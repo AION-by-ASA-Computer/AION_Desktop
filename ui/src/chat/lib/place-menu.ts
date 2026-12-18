@@ -27,7 +27,10 @@ export type MenuPlacement = {
  */
 export function placeMenu(trigger: HTMLElement, width: number, height: number): MenuPlacement {
   const rect = trigger.getBoundingClientRect()
-  const pane = (trigger.closest('#chat-pane') ?? document.documentElement).getBoundingClientRect()
+  // The chat pane, or any other page marking its own bounds with `data-menu-bounds` (the project page:
+  // its main column is narrower than the window because the side panel sits beside it and its scroll
+  // container clips whatever overflows it).
+  const pane = (trigger.closest('#chat-pane, [data-menu-bounds]') ?? document.documentElement).getBoundingClientRect()
   const above = rect.top - pane.top
   const under = pane.bottom - rect.bottom
   const below = above < height && under > above

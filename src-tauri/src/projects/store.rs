@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::permissions;
 use crate::store::conversations::{self, DeleteOutcome, now};
 use crate::store::{Result, StoreError};
 
@@ -315,6 +316,15 @@ pub fn create_conversation(
         "UPDATE conversations SET project_id = ?2 WHERE id = ?1",
         params![id, project.id],
       )?;
+      // A chat starting in a project begins in "auto" (workspace writes pass without asking) instead
+      // of the global "ask" default. Only done here, when the chat joins the project, so a mode the
+      // user picks later is never overwritten by the idempotent calls that follow; and only when the
+      // chat has no saved permissions yet, so a mode chosen before the first message is respected.
+      let chosen = conversations::get(conn, id)?
+        .is_some_and(|c| !c["metadata"][permissions::store::KEY].is_null());
+      if !chosen {
+        permissions::store::set_mode(conn, id, permissions::Mode::Auto)?;
+      }
     }
     _ => {
       return Err(StoreError::new(
@@ -376,6 +386,22 @@ mod tests {
     assert!(overlapping(&conn, Path::new("/projects"), None).unwrap().is_some());
     assert!(overlapping(&conn, Path::new("/projects/ab"), None).unwrap().is_none());
     assert!(overlapping(&conn, Path::new("/projects/a"), Some(&p.id)).unwrap().is_none());
+  }
+
+  /// Scenario: a chat created inside a project starts in "auto"; the call is idempotent and never
+  /// resets a mode the user changed afterwards, and a classic chat keeps the "ask" default.
+  #[test]
+  fn project_chats_start_in_auto_mode() {
+    use crate::permissions::{Mode, store as perms};
+    let conn = open_in_memory().unwrap();
+    let p = project(&conn, "P");
+    create_conversation(&conn, &p, "c1", None).unwrap();
+    assert_eq!(perms::load(&conn, "c1").unwrap().mode, Mode::Auto);
+    perms::set_mode(&conn, "c1", Mode::Full).unwrap();
+    create_conversation(&conn, &p, "c1", None).unwrap();
+    assert_eq!(perms::load(&conn, "c1").unwrap().mode, Mode::Full);
+    conversations::ensure(&conn, "classic").unwrap();
+    assert_eq!(perms::load(&conn, "classic").unwrap().mode, Mode::Ask);
   }
 
   /// Scenario: a project chat is listed only in its project, not in the classic list; its branch
