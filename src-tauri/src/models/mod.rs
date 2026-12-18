@@ -19,9 +19,10 @@ pub mod gateway;
 pub mod gguf;
 pub mod hardware;
 pub mod installer;
-pub mod onprem;
 pub mod options;
+pub mod pi_config;
 pub mod recommend;
+pub mod remote;
 pub mod resources;
 pub mod runtime;
 

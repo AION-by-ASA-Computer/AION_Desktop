@@ -117,6 +117,10 @@ pub fn run() {
       // `models.json` (after a crash or kill), otherwise pi lists a model whose server is gone and
       // every turn fails with ECONNREFUSED. Must happen before pi starts: pi reads the file once.
       let _ = models::external::sync_local_provider(app.handle(), None);
+      // Same moment: drop non-AION providers/defaults/credentials from pi's config folder.
+      if let Ok(dir) = app.path().app_data_dir() {
+        let _ = models::pi_config::sanitize(&dir.join("pi"));
+      }
       // Agent browser: nothing starts here, the browser is launched on first use (panel or
       // agent tool). The `browser` MCP server of the built-in plugin listens from here on; pi
       // learns its address and token from `mcp_bridge.rs` when it asks for the agent's servers.
@@ -130,6 +134,8 @@ pub fn run() {
       }
       // Start pi at launch so the UI can talk to it right away (phase 0: one process for
       // the whole app). A start failure is kept in the state and reported by `pi_send`.
+      // Convert what the old on-premise / provider-key screens stored, before pi reads its config.
+      models::remote::migrate_at_startup(app.handle());
       app.manage(pi::PiState::start(app.handle()));
       // In-app updates: the plugin is registered only in builds that carry a real updater config
       // (release builds); the state is always managed so the commands can answer `disabled`.
@@ -162,9 +168,6 @@ pub fn run() {
       pi::pi_status,
       pi::pi_restart,
       git_bash::git_bash_status,
-      secrets::provider_keys_status,
-      secrets::provider_key_set,
-      secrets::provider_key_delete,
       models::models_hardware,
       models::models_catalog,
       models::models_download_start,
@@ -184,10 +187,11 @@ pub fn run() {
       models::models_engine_install_status,
       models::external::models_external_status,
       models::external::models_external_connect,
-      models::onprem::models_onprem_status,
-      models::onprem::models_onprem_test,
-      models::onprem::models_onprem_connect,
-      models::onprem::models_onprem_disconnect,
+      models::remote::models_remote_list,
+      models::remote::models_remote_test,
+      models::remote::models_remote_save,
+      models::remote::models_remote_delete,
+      models::remote::models_remote_legacy_remove,
       models::discover::models_hf_browse,
       models::discover::models_hf_assess,
       models::models_runtime_start,
