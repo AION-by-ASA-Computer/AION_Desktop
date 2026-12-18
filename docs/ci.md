@@ -19,6 +19,7 @@ Come funziona la integrazione continua di AION Desktop e come si lega alle regol
 | [.github/pull_request_template.md](../.github/pull_request_template.md), [ISSUE_TEMPLATE/](../.github/ISSUE_TEMPLATE) | Template di PR e issue |
 | [scripts/check_project_constraints.py](../scripts/check_project_constraints.py) | Controlli automatici dei vincoli di CLAUDE.md |
 | [src-tauri/deny.toml](../src-tauri/deny.toml) | Policy delle licenze Rust (cargo-deny) |
+| [src-tauri/osv-scanner.toml](../src-tauri/osv-scanner.toml) | Avvisi di OSV-Scanner accettati, ognuno con motivo e scadenza (`ignoreUntil`): alla scadenza tornano segnalati e vanno riesaminati |
 | [.gitleaks.toml](../.gitleaks.toml), [_typos.toml](../_typos.toml) | Configurazione di gitleaks e typos |
 
 ## Job della CI
