@@ -5,7 +5,8 @@
  * (`projects.createConversation`), parks the text here under the new chat id and navigates to
  * `/c/<id>`; `ChatView` then takes the text once the empty chat is ready and sends it as a normal
  * turn, so the turn runs with the chat's composer settings, model and agent. Same idea as the vendor
- * `lib/chat/pending-first-message.ts`, reduced to text (the desktop launcher has no attachments).
+ * `lib/chat/pending-first-message.ts`. The attachments the user added in the project composer travel
+ * alongside the text under a second key (`setPendingFirstAttachments`).
  *
  * Kept in `sessionStorage`, not in memory: it survives the dev-mode double mount and a reload of the
  * window between the two screens, and it never outlives the window. Taking the message removes it,
@@ -41,5 +42,39 @@ export function hasPendingFirstMessage(id: string): boolean {
     return sessionStorage.getItem(keyOf(id)) !== null
   } catch {
     return false
+  }
+}
+
+/** Attachments (chips + inline image bytes) of the parked first message, as `toTurnAttachments` returns. */
+export type PendingFirstAttachments = {
+  attachments: { relative_path: string; original_name: string; mime: string }[]
+  images: { data: string; mimeType: string }[]
+}
+
+/** Storage key of the parked attachments of chat `id`. */
+const attachmentsKeyOf = (id: string) => `aion-pending-first-attachments:${id}`
+
+/**
+ * Parks the attachments of the first message of chat `id`. Nothing is stored when there are none. Big
+ * images may exceed the storage quota: the message is then sent without them rather than not at all.
+ */
+export function setPendingFirstAttachments(id: string, value: PendingFirstAttachments): void {
+  if (value.attachments.length === 0 && value.images.length === 0) return
+  try {
+    sessionStorage.setItem(attachmentsKeyOf(id), JSON.stringify(value))
+  } catch {
+    // Quota or storage unavailable: the first message goes out without its attachments.
+  }
+}
+
+/** Removes and returns the parked attachments of chat `id`, or null when there are none. */
+export function takePendingFirstAttachments(id: string): PendingFirstAttachments | null {
+  try {
+    const raw = sessionStorage.getItem(attachmentsKeyOf(id))
+    if (raw === null) return null
+    sessionStorage.removeItem(attachmentsKeyOf(id))
+    return JSON.parse(raw) as PendingFirstAttachments
+  } catch {
+    return null
   }
 }

@@ -1,6 +1,6 @@
 /**
  * The page of one project (`/projects/<slug>`): header with the project folder, a starter composer that
- * opens a new chat in the project, the project's chats (with folders) and the side panel with the
+ * opens a new chat in the project (the chat composer, see `ProjectComposer`), the project's chats (with folders) and the side panel with the
  * documents of the folder and the instructions.
  *
  * Ported from AION_Agents chat-ui (`components/projects/ProjectWorkspace.tsx`, commit c860fcd,
@@ -8,16 +8,15 @@
  * additions: the folder path, "Apri cartella" (`projects.reveal`), the "cartella non trovata" banner
  * with "Ricollega", and the side panel rendered inline (an aside column) instead of in the shell dock.
  *
- * Starting a chat: the composer creates the project conversation with a client id
- * (`projects.createConversation`, idempotent), parks the typed text with `setPendingFirstMessage` and
- * navigates to `/c/<id>`; `ChatView` sends the parked text once the chat is ready. Rendered by
+ * Starting a chat: `ProjectComposer` creates the project conversation with a client id
+ * (`projects.createConversation`, idempotent), parks the typed text and attachments with
+ * `setPendingFirstMessage` and navigates to `/c/<id>`; `ChatView` sends them once the chat is ready. Rendered by
  * `screens/Projects.tsx` with `key={slug}`, so no state leaks between projects.
  */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowUp,
   FolderOpen,
   Loader2,
   PanelRightClose,
@@ -25,16 +24,14 @@ import {
   Settings,
 } from 'lucide-react'
 
-import { setPendingFirstMessage } from '@/chat/pending-first-message'
 import { useData } from '@/data/data-context'
 import { ProjectError, PROJECTS_CHANGED_EVENT, type Project } from '@/data/projects'
 import { useT } from '@/i18n/use-t'
-import { cn } from '@/lib/cn'
-import { randomUUID } from '@/lib/uuid'
 import { Link, useRouter } from '@/router'
 import { useShellActions } from '@/shell/shell-context'
 import { useProjectChatTree } from '@/shell/use-sidebar-projects'
 import { ProjectChatTree } from './ProjectChatTree'
+import { ProjectComposer } from './ProjectComposer'
 import { ProjectMark } from './ProjectMark'
 import { errorBannerCls, iconBtn, projectErrorText, secondaryBtn } from './project-ui'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
@@ -74,7 +71,7 @@ export default function ProjectWorkspace({ slug }: { slug: string }) {
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   const tree = useProjectChatTree({ slug, items: actions.threads })
-  const composerRef = useRef<HTMLTextAreaElement>(null)
+  const composerRef = useRef<HTMLDivElement>(null)
 
   /** (Re)load the project; a missing slug turns the page into the not-found view. */
   const load = useCallback(async () => {
@@ -231,14 +228,16 @@ export default function ProjectWorkspace({ slug }: { slug: string }) {
             </p>
           ) : null}
 
-          <StarterComposer
-            ref={composerRef}
-            project={project}
-            onError={setError}
-            onStarted={(id) => router.push(`/c/${id}`)}
-          />
+          {/* `pb-3` adds a little air between the composer and the chats below (on top of the column's gap). */}
+          <div ref={composerRef} className="pb-3">
+            <ProjectComposer project={project} onError={setError} onStarted={(id) => router.push(`/c/${id}`)} />
+          </div>
 
-          <ProjectChatTree slug={slug} tree={tree} onNewChat={() => composerRef.current?.focus()} />
+          <ProjectChatTree
+            slug={slug}
+            tree={tree}
+            onNewChat={() => composerRef.current?.querySelector('textarea')?.focus()}
+          />
         </div>
       </div>
 
@@ -261,83 +260,6 @@ export default function ProjectWorkspace({ slug }: { slug: string }) {
           }}
         />
       ) : null}
-    </div>
-  )
-}
-
-/**
- * The composer that starts a chat in the project. Enter sends, Shift+Enter adds a line. Sending creates
- * the conversation in the project first (so its session works in the project folder from the first
- * turn), parks the text for `ChatView` and hands the new id to `onStarted`.
- */
-function StarterComposer({
-  ref,
-  project,
-  onError,
-  onStarted,
-}: {
-  ref: Ref<HTMLTextAreaElement>
-  project: Project
-  onError: (message: string | null) => void
-  onStarted: (id: string) => void
-}) {
-  const t = useT()
-  const { projects } = useData()
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const canSend = Boolean(text.trim()) && !busy && !project.missing
-
-  const send = async () => {
-    if (!canSend) return
-    setBusy(true)
-    onError(null)
-    try {
-      const id = randomUUID()
-      await projects.createConversation(project.slug, id)
-      setPendingFirstMessage(id, text.trim())
-      onStarted(id)
-    } catch (err) {
-      onError(projectErrorText(err, t))
-      setBusy(false)
-    }
-  }
-
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    // IME composition (e.g. Japanese input) uses Enter to confirm a candidate, not to send.
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault()
-      void send()
-    }
-  }
-
-  return (
-    <div className="rounded-3xl border border-border/80 bg-card shadow-xs focus-within:border-primary/40 dark:border-white/10">
-      <textarea
-        ref={ref}
-        rows={3}
-        value={text}
-        disabled={busy || project.missing}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={onKeyDown}
-        placeholder={t('projects_ws.composer_placeholder', { name: project.name })}
-        aria-label={t('projects_ws.new_chat_in_project')}
-        className="block max-h-60 min-h-[84px] w-full resize-y rounded-3xl bg-transparent px-5 pb-2 pt-4 text-sm text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-60"
-      />
-      <div className="flex items-center justify-end gap-2 px-3 pb-3">
-        {busy ? <span className="text-xs text-muted-foreground">{t('projects_ws.launching')}</span> : null}
-        <button
-          type="button"
-          disabled={!canSend}
-          onClick={() => void send()}
-          aria-label={t('projects_ws.new_chat_in_project')}
-          className={cn(
-            'focus-ring inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition',
-            'disabled:cursor-not-allowed disabled:opacity-40',
-          )}
-        >
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <ArrowUp className="h-4 w-4" aria-hidden />}
-        </button>
-      </div>
     </div>
   )
 }

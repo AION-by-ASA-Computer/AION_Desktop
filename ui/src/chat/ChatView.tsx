@@ -32,7 +32,7 @@ import { useChatPermissions } from '@/chat/useChatPermissions'
 import { useComposerSettings } from '@/chat/useComposerSettings'
 import { useConversation } from '@/chat/useConversation'
 import { buildFeed } from '@/chat/lib/build-feed'
-import { takePendingFirstMessage } from '@/chat/pending-first-message'
+import { takePendingFirstAttachments, takePendingFirstMessage } from '@/chat/pending-first-message'
 import { getTurnMeta } from '@/chat/turn-store'
 import { useData } from '@/data/data-context'
 import { BrowserWaitNotice } from '@/dock/browser/BrowserWaitNotice'
@@ -137,10 +137,11 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   )
 
   const handleSend = useCallback(
-    (text: string) => {
+    (text: string, parked?: ReturnType<ComposerAttachments['forTurn']>) => {
       const prompt = text.trim()
       if (!prompt || streaming) return
-      const forTurn = attachments.forTurn()
+      // `parked` = attachments chosen in the project composer before this chat was opened.
+      const forTurn = parked ?? attachments.forTurn()
       attachments.clear()
       setScrollKey((k) => k + 1)
       startTurn(prompt, { attachments: forTurn })
@@ -155,10 +156,11 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   useEffect(() => {
     if (!pendingReady) return
     const text = takePendingFirstMessage(conversationId)
+    const parked = takePendingFirstAttachments(conversationId)
     // Sending is the effect's purpose (an external one-shot hand-off from sessionStorage), not derived
     // state: the setState calls inside handleSend are the turn starting.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (text) handleSend(text)
+    if (text) handleSend(text, parked ?? undefined)
   }, [pendingReady, conversationId, handleSend])
 
   /**
@@ -237,7 +239,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       permissions={permissions}
       contextBudget={turn?.state.contextBudget ?? null}
       attachments={attachments}
-      onSend={handleSend}
+      onSend={(text) => handleSend(text)}
       onStop={() => void stop()}
     />
   )

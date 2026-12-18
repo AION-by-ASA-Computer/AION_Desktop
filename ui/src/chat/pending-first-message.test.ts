@@ -3,7 +3,13 @@
  * (`pending-first-message.ts`). The test environment is Node, so `sessionStorage` is a small stub.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { hasPendingFirstMessage, setPendingFirstMessage, takePendingFirstMessage } from './pending-first-message'
+import {
+  hasPendingFirstMessage,
+  setPendingFirstAttachments,
+  setPendingFirstMessage,
+  takePendingFirstAttachments,
+  takePendingFirstMessage,
+} from './pending-first-message'
 
 /** Minimal `Storage` over a Map: only the calls the module makes. */
 function memoryStorage() {
@@ -49,5 +55,19 @@ describe('pending first message', () => {
     expect(() => setPendingFirstMessage('c1', 'x')).not.toThrow()
     expect(takePendingFirstMessage('c1')).toBeNull()
     expect(hasPendingFirstMessage('c1')).toBe(false)
+  })
+
+  /** Scenario: attachments parked with the first message are handed over once; none parked = null. */
+  it('hands over the parked attachments once', () => {
+    expect(takePendingFirstAttachments('c1')).toBeNull()
+    setPendingFirstAttachments('c1', { attachments: [], images: [] })
+    expect(takePendingFirstAttachments('c1')).toBeNull()
+    const value = {
+      attachments: [{ relative_path: 'uploads/a/x.png', original_name: 'x.png', mime: 'image/png' }],
+      images: [{ data: 'AAAA', mimeType: 'image/png' }],
+    }
+    setPendingFirstAttachments('c1', value)
+    expect(takePendingFirstAttachments('c1')).toEqual(value)
+    expect(takePendingFirstAttachments('c1')).toBeNull()
   })
 })
