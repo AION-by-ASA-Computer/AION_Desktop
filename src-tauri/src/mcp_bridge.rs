@@ -76,7 +76,7 @@ pub struct Env<'a> {
 /// Variables a local MCP server must not inherit from pi: the provider API keys pi holds and the
 /// ones pointing at the local model (`provider_env` holds the names actually exported to pi).
 pub fn blank_env(provider_env: &[(String, String)]) -> Vec<String> {
-  let mut names: Vec<String> = secrets::PROVIDERS.iter().map(|(_, var)| var.to_string()).collect();
+  let mut names: Vec<String> = secrets::LEGACY_ENV_VARS.iter().map(|v| v.to_string()).collect();
   names.extend(provider_env.iter().map(|(name, _)| name.clone()));
   names.sort();
   names.dedup();

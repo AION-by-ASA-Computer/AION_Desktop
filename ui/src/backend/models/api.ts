@@ -227,28 +227,64 @@ export interface EngineStatus {
   install: { url: string; command: string | null } | null
 }
 
-/** One model listed by an on-premise server (`models/onprem.rs`). */
-export interface OnPremModel {
+/** The kinds of remote connection (`models/remote.rs`). */
+export type RemoteKind = 'openai' | 'anthropic' | 'gemini' | 'openai_compatible'
+
+/** One model found when testing a remote connection. */
+export interface RemoteModel {
   id: string
+  /** Human name when the provider gives one (Anthropic, Gemini). */
+  display_name: string | null
   context_window: number | null
   max_output_tokens: number | null
   reasoning: boolean
   vision: boolean
 }
 
-/** Saved on-premise endpoint. The key is never sent to the UI: only whether one is stored. */
-export interface OnPremStatus {
-  base_url: string
-  /** Its models are offered in the chat. */
-  connected: boolean
-  models: OnPremModel[]
+/** A saved remote connection (one model). The key is never sent to the UI: only whether one is stored. */
+export interface RemoteConnection {
+  id: string
+  kind: RemoteKind
+  display_name: string
+  model_id: string
+  /** Custom address; null = the kind's default. */
+  base_url: string | null
+  context_window: number | null
+  max_output_tokens: number | null
+  reasoning: boolean
+  vision: boolean
+  /** Offered in the chat. */
+  enabled: boolean
   key_configured: boolean
 }
 
-/** Answer of a connection test: the address that worked (maybe with `/v1` added) and its models. */
-export interface OnPremTest {
+/** Connections plus the keys saved by the old "Manage keys" screen that still wait for a model. */
+export interface RemoteStatus {
+  connections: RemoteConnection[]
+  /** Kinds (`openai`, `anthropic`, `gemini`) with an old key and no connection yet. */
+  legacy_keys: string[]
+}
+
+/** Answer of a connection test: the address that worked, the latency and the models offered. */
+export interface RemoteTest {
   base_url: string
-  models: OnPremModel[]
+  latency_ms: number
+  models: RemoteModel[]
+}
+
+/** What the form sends to create (no `id`) or update a connection. `api_key` empty keeps the stored key. */
+export interface RemoteSaveInput {
+  id: string | null
+  kind: RemoteKind
+  display_name: string
+  model_id: string
+  base_url: string | null
+  api_key: string | null
+  context_window: number | null
+  max_output_tokens: number | null
+  reasoning: boolean
+  vision: boolean
+  enabled: boolean
 }
 
 /** Engines other than the one AION installs: apps the user already runs. */
@@ -429,11 +465,15 @@ export const modelsApi = {
   engineInstallStatus: () => call<InstallProgress>('models_engine_install_status'),
   externalStatus: () => call<ExternalEngine[]>('models_external_status'),
   externalConnect: (kind: ExternalKind, connect: boolean) => call<ExternalEngine[]>('models_external_connect', { kind, connect }),
-  onpremStatus: () => call<OnPremStatus>('models_onprem_status'),
-  onpremTest: (baseUrl: string, apiKey: string) => call<OnPremTest>('models_onprem_test', { baseUrl, apiKey }),
-  /** Stores the key in the OS keychain (empty = keep the stored one) and offers the models in the chat. */
-  onpremConnect: (baseUrl: string, apiKey: string) => call<OnPremStatus>('models_onprem_connect', { baseUrl, apiKey }),
-  onpremDisconnect: () => call<OnPremStatus>('models_onprem_disconnect'),
+  remoteList: () => call<RemoteStatus>('models_remote_list'),
+  /** Lists the models of a provider without saving. Empty key = the stored one of connection `id`, or the old key of the kind. */
+  remoteTest: (kind: RemoteKind, baseUrl: string | null, apiKey: string | null, id: string | null) =>
+    call<RemoteTest>('models_remote_test', { kind, baseUrl, apiKey, id }),
+  /** Stores the key in the OS keychain and the connection on disk, and offers the model in the chat. */
+  remoteSave: (input: RemoteSaveInput) => call<RemoteStatus>('models_remote_save', { input }),
+  remoteDelete: (id: string) => call<RemoteStatus>('models_remote_delete', { id }),
+  /** Deletes the old key of a kind the user does not want to turn into a connection. */
+  remoteLegacyRemove: (kind: RemoteKind) => call<RemoteStatus>('models_remote_legacy_remove', { kind }),
   hfBrowse: (a: { sort: SortKey; search: string; onlyFitting: boolean; listing: Listing; cursor?: string | null }) =>
     call<BrowsePage>('models_hf_browse', { sort: a.sort, search: a.search, onlyFitting: a.onlyFitting, listing: a.listing, cursor: a.cursor ?? null }),
   hfAssess: (repo: string) => call<HfAssessment>('models_hf_assess', { repo }),

@@ -1875,7 +1875,7 @@
   "desktop": {
     "nav": {
       "newChat": "New chat",
-      "providers": "Provider keys",
+      "providers": "Remote models",
       "models": "Models",
       "agents": "Agents",
       "language": "Language",
@@ -1900,8 +1900,6 @@
     },
     "models": {
       "title": "Models",
-      "intro": "The models AION can use right now, based on the providers that have a key configured.",
-      "manageKeys": "Manage keys",
       "back": "Chat",
       "loading": "Loading models…",
       "error": "Could not read the models: {{error}}",
@@ -1909,10 +1907,9 @@
       "tab": {
         "ready": "Ready",
         "discover": "Discover",
-        "cloud": "Cloud",
         "engines": "Engines",
         "api": "API",
-        "onprem": "On-Premise"
+        "remote": "Remote"
       },
       "ready": {
         "emptyTitle": "No local model downloaded yet",
@@ -2309,45 +2306,75 @@
         },
         "keychain": "The keychain could not be read: {{error}}"
       },
-      "onprem": {
-        "title": "On-Premise model",
-        "help": "Connect a model server on your network (vLLM or another OpenAI-compatible service) and use its models in the chat. The key stays in the system keychain.",
-        "url": "Server address",
-        "key": "API key",
-        "keyPlaceholder": "Any value if the server needs none",
-        "keyStored": "Key saved: leave empty to keep it",
-        "keyHelp": "Always required. If the server uses no keys, type any value.",
-        "test": "Test connection",
-        "update": "Update",
-        "notConnected": "Not connected",
-        "connectedTo": "Connected to {{url}}",
-        "found": "Models found ({{n}})",
-        "none": "The server lists no chat model.",
+      "remote": {
+        "title": "Remote models",
+        "help": "Connect a model that runs elsewhere: OpenAI, Claude, Gemini or any OpenAI-compatible server. Each connection is one model. Keys stay in the system keychain and are never shown again.",
+        "add": "Add connection",
+        "emptyTitle": "No remote model connected",
+        "emptyHelp": "Add a connection to use a cloud or company-network model in the chat.",
+        "enabled": "Active",
+        "disabled": "Disabled",
+        "edit": "Edit",
+        "delete": "Delete",
+        "confirmDelete": "Delete “{{name}}”? Its key is removed from the keychain.",
+        "confirmYes": "Delete",
+        "cancel": "Cancel",
+        "close": "Close",
+        "noKey": "Key missing",
+        "defaultUrl": "Default address",
+        "legacy": {
+          "title": "Saved {{kind}} key",
+          "help": "You saved this key before. Choose the model to use with it.",
+          "choose": "Choose model",
+          "remove": "Remove key"
+        },
+        "dialog": {
+          "addTitle": "New connection",
+          "editTitle": "Edit connection",
+          "type": "Type",
+          "key": "API key",
+          "keyPlaceholder": "Paste the API key",
+          "keyOptionalPlaceholder": "Any value if the server needs none",
+          "keyStored": "Key saved: leave empty to keep it",
+          "keyHelp": "Stored in the system keychain; it never comes back to this window.",
+          "url": "Server address",
+          "urlOptional": "Address (optional)",
+          "urlHelp": "Leave empty to use the official address.",
+          "test": "Test connection",
+          "testOk": "Connected in {{ms}} ms · {{n}} models",
+          "testNeeded": "Test the connection to list the models.",
+          "model": "Model",
+          "modelPick": "Choose a model…",
+          "modelManual": "Model id",
+          "modelManualHelp": "The provider listed no model: type its id.",
+          "name": "Display name",
+          "nameHelp": "How it appears in the chat's model picker.",
+          "advanced": "Advanced",
+          "context": "Context window (tokens)",
+          "maxOutput": "Max output (tokens)",
+          "reasoning": "Reasoning model",
+          "vision": "Accepts images",
+          "active": "Available in chat",
+          "activeOn": "Enabled: the model appears in the chat model picker and can be used in conversations.",
+          "activeOff": "Disabled: the connection stays saved, but the model is not available in the chat.",
+          "save": "Save",
+          "saving": "Saving…",
+          "advancedAuto": "filled automatically from the model"
+        },
         "context": "{{n}} context",
         "reasoning": "reasoning",
         "vision": "images",
         "err": {
           "invalid_url": "Invalid address: use http:// or https://.",
           "unreachable": "Server unreachable. Check the address, port and network. ({{detail}})",
-          "unauthorized": "The server refused the API key.",
-          "not_openai": "The address answers but is not an OpenAI-compatible API. Check the path (it usually ends with /v1). ({{detail}})",
-          "no_models": "The server lists no chat model.",
-          "missing_key": "Enter an API key (any value if the server needs none)."
+          "unauthorized": "The provider refused the API key.",
+          "bad_response": "The address answers but is not the expected API. Check the path (it usually ends with /v1). ({{detail}})",
+          "no_models": "The provider lists no chat model.",
+          "missing_key": "Enter the API key (any value if the server needs none).",
+          "invalid_key": "The key contains invalid characters.",
+          "invalid_input": "Check the form: {{detail}}"
         }
       }
-    },
-    "providers": {
-      "title": "Provider keys",
-      "intro": "Keys stay in the operating system keychain. They are never shown or written to files.",
-      "configured": "Configured",
-      "notConfigured": "Not configured",
-      "keyPlaceholder": "Paste the API key",
-      "save": "Save",
-      "delete": "Delete",
-      "savedRestarted": "Key saved. pi was restarted.",
-      "savedPending": "Key saved. It applies at the next restart, because a reply is in progress.",
-      "deleted": "Key deleted.",
-      "error": "Error: {{error}}"
     },
     "agents": {
       "title": "Your agents",
@@ -2776,6 +2803,7 @@
         "update_download_failed": "The download failed. Check your connection and try again.",
         "update_install_failed": "The update could not be installed. Nothing was changed; try again later."
       }
-    }
+    },
+    "settingsIntro": "Connect OpenAI, Claude, Gemini or your own server."
   }
 }
