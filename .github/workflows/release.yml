@@ -237,8 +237,12 @@ jobs:
           echo "AION_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
 
           # Sign every Mach-O file under the staged sidecars (pi, its native addons, uv).
+          # The file type is captured first and then matched with [[ ]], not piped into `grep -q`:
+          # under pipefail `grep -q` exits on the first match, `file` can then fail with SIGPIPE,
+          # and the pipeline would report "not Mach-O", leaving an executable unsigned (SC2337).
           find build/stage/pi build/stage/uv -type f | while read -r f; do
-            if file -b "$f" | grep -q "Mach-O"; then
+            kind="$(file -b "$f")"
+            if [[ "$kind" == *Mach-O* ]]; then
               entitlements=()
               if [ "$f" = "build/stage/pi/pi" ]; then entitlements=(--entitlements src-tauri/entitlements.plist); fi
               codesign --force --timestamp --options runtime "${entitlements[@]}" \
