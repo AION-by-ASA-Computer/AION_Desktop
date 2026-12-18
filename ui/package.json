@@ -17,7 +17,7 @@
     "clsx": "^2.1.1",
     "katex": "^0.18.10",
     "lucide-react": "^1.91.0",
-    "mermaid": "^11.17.2",
+    "mermaid": "^12.4.1",
     "pdfjs-dist": "5.4.296",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
