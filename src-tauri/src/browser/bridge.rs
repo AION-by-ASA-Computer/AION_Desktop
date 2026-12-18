@@ -905,7 +905,10 @@ mod tests {
   /// answer; a second client is served too (a new pipe instance is ready after each accept).
   #[test]
   fn real_endpoint_round_trip() {
-    let dir = std::env::temp_dir().join(format!("aion-bridge-test-{}", uuid::Uuid::new_v4()));
+    // Keep the folder name short: the Unix socket lives inside it and `sockaddr_un.sun_path` is
+    // only 104 bytes on macOS, whose `temp_dir()` (`/var/folders/..`) is already ~50 bytes long.
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let dir = std::env::temp_dir().join(format!("aion-br-{}", &id[..8]));
     let (mut listener, endpoint) = sys::Listener::bind(&dir).unwrap();
     std::thread::spawn(move || {
       for _ in 0..2 {

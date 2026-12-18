@@ -50,8 +50,17 @@ const MAX_OUTPUT_TOKENS: u64 = 32_768;
 
 /// Substrings of OpenAI model ids that cannot chat (embeddings, speech, images, moderation); the
 /// OpenAI list mixes them with the chat models.
-const NON_CHAT_MARKERS: &[&str] =
-  &["embed", "whisper", "tts", "dall-e", "moderation", "transcribe", "gpt-image", "realtime", "audio"];
+const NON_CHAT_MARKERS: &[&str] = &[
+  "embed",
+  "whisper",
+  "tts",
+  "dall-e",
+  "moderation",
+  "transcribe",
+  "gpt-image",
+  "realtime",
+  "audio",
+];
 
 /// The four kinds of connection the UI offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -306,9 +315,8 @@ pub fn parse_openai_models(v: &Value, strict: bool) -> Option<Vec<RemoteModel>> 
           .or_else(|| m["max_completion_tokens"].as_u64())
           .or_else(|| m["top_provider"]["max_completion_tokens"].as_u64())
           .map(|n| n.min(MAX_OUTPUT_TOKENS));
-        let modality_has_image = |k: &str| {
-          m["architecture"][k].as_array().is_some_and(|t| t.iter().any(|x| x == "image"))
-        };
+        let modality_has_image =
+          |k: &str| m["architecture"][k].as_array().is_some_and(|t| t.iter().any(|x| x == "image"));
         Some(RemoteModel {
           id,
           display_name: None,
@@ -409,7 +417,9 @@ fn list_request(
       .get(format!("{base}/v1/models?limit=1000"))
       .header("x-api-key", key)
       .header("anthropic-version", "2023-06-01"),
-    Kind::Gemini => client.get(format!("{base}/models?pageSize=1000")).header("x-goog-api-key", key),
+    Kind::Gemini => {
+      client.get(format!("{base}/models?pageSize=1000")).header("x-goog-api-key", key)
+    }
   }
 }
 
@@ -680,7 +690,9 @@ pub fn migrate_at(data: &Path, keys: &dyn KeyStore) -> Result<bool, String> {
     && let Ok(old) = serde_json::from_str::<LegacyOnPrem>(&text)
   {
     let key = keys.get(secrets::ONPREM_LEGACY_ID).ok().flatten();
-    if old.connected && let Some(key) = key {
+    if old.connected
+      && let Some(key) = key
+    {
       for m in &old.models {
         let id = new_id();
         keys.set(&secrets::remote_key_account(&id), &key)?;
@@ -765,10 +777,7 @@ fn key_for_test(typed: Option<&str>, id: Option<&str>, kind: Kind, keys: &dyn Ke
   {
     return k;
   }
-  kind
-    .legacy_id()
-    .and_then(|l| keys.get(l).ok().flatten())
-    .unwrap_or_default()
+  kind.legacy_id().and_then(|l| keys.get(l).ok().flatten()).unwrap_or_default()
 }
 
 /// Command `models_remote_test`: lists the models of a provider without saving anything. An empty
@@ -808,7 +817,9 @@ pub fn models_remote_save(app: AppHandle, input: SaveInput) -> Result<RemoteStat
         keys.set(&account, &key)?;
         used_legacy = Some(legacy_id);
       }
-      None => return Err("missing_key: enter the API key (any value if the server needs none)".into()),
+      None => {
+        return Err("missing_key: enter the API key (any value if the server needs none)".into());
+      }
     },
   }
   save_store(&data, &store)?;
@@ -984,12 +995,18 @@ mod tests {
     assert!(resolve_base(Kind::OpenAiCompatible, Some("ftp://x")).is_err());
     assert!(resolve_base(Kind::OpenAiCompatible, None).is_err());
     assert_eq!(resolve_base(Kind::OpenAi, None).unwrap(), "https://api.openai.com/v1");
-    assert_eq!(resolve_base(Kind::Anthropic, Some("https://gw.example.com/v1")).unwrap(), "https://gw.example.com");
+    assert_eq!(
+      resolve_base(Kind::Anthropic, Some("https://gw.example.com/v1")).unwrap(),
+      "https://gw.example.com"
+    );
     assert_eq!(
       candidate_urls(Kind::OpenAiCompatible, "http://h:8000"),
       vec!["http://h:8000", "http://h:8000/v1"]
     );
-    assert_eq!(candidate_urls(Kind::OpenAiCompatible, "http://h:8000/v1"), vec!["http://h:8000/v1"]);
+    assert_eq!(
+      candidate_urls(Kind::OpenAiCompatible, "http://h:8000/v1"),
+      vec!["http://h:8000/v1"]
+    );
     assert_eq!(candidate_urls(Kind::OpenAi, "https://api.openai.com/v1").len(), 1);
   }
 
@@ -1134,7 +1151,8 @@ mod tests {
     assert_eq!(keys.get(secrets::ONPREM_LEGACY_ID).unwrap(), None);
     assert_eq!(keys.get("groq").unwrap(), None);
     assert_eq!(keys.get("openai").unwrap().as_deref(), Some("sk-o"));
-    let models: Value = serde_json::from_str(&std::fs::read_to_string(data.join("pi/models.json")).unwrap()).unwrap();
+    let models: Value =
+      serde_json::from_str(&std::fs::read_to_string(data.join("pi/models.json")).unwrap()).unwrap();
     assert!(models["providers"].get("aion-onprem").is_none());
     assert!(models["providers"].get("aion-ollama").is_some());
     assert_eq!(models["providers"].as_object().unwrap().len(), 3);

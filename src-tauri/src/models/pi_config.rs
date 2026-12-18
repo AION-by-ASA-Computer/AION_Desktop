@@ -23,14 +23,40 @@ use super::remote::PROVIDER_PREFIX;
 /// not add models AION did not configure. AION's own variables (`AION_REMOTE_KEY_*`,
 /// `AION_LOCAL_API_KEY`) are not listed and are applied after the removal.
 pub const PROVIDER_ENV_VARS: &[&str] = &[
-  "ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "OPENAI_API_KEY", "AZURE_OPENAI_API_KEY",
-  "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_RESOURCE_NAME", "GEMINI_API_KEY", "GOOGLE_API_KEY",
-  "GOOGLE_CLOUD_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
-  "GOOGLE_CLOUD_LOCATION", "MISTRAL_API_KEY", "GROQ_API_KEY", "CEREBRAS_API_KEY", "XAI_API_KEY",
-  "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "TOGETHER_API_KEY", "FIREWORKS_API_KEY",
-  "HF_TOKEN", "HUGGINGFACE_API_KEY", "MOONSHOT_API_KEY", "ZAI_API_KEY", "MINIMAX_API_KEY",
-  "AI_GATEWAY_API_KEY", "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "AWS_ACCESS_KEY_ID",
-  "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE", "AWS_BEARER_TOKEN_BEDROCK",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_OAUTH_TOKEN",
+  "OPENAI_API_KEY",
+  "AZURE_OPENAI_API_KEY",
+  "AZURE_OPENAI_BASE_URL",
+  "AZURE_OPENAI_RESOURCE_NAME",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "GOOGLE_CLOUD_API_KEY",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_CLOUD_PROJECT",
+  "GOOGLE_CLOUD_LOCATION",
+  "MISTRAL_API_KEY",
+  "GROQ_API_KEY",
+  "CEREBRAS_API_KEY",
+  "XAI_API_KEY",
+  "OPENROUTER_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "TOGETHER_API_KEY",
+  "FIREWORKS_API_KEY",
+  "HF_TOKEN",
+  "HUGGINGFACE_API_KEY",
+  "MOONSHOT_API_KEY",
+  "ZAI_API_KEY",
+  "MINIMAX_API_KEY",
+  "AI_GATEWAY_API_KEY",
+  "COPILOT_GITHUB_TOKEN",
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "AWS_PROFILE",
+  "AWS_BEARER_TOKEN_BEDROCK",
 ];
 
 /// True for the provider keys AION writes into `models.json`: the engine started from the Hub and
@@ -59,7 +85,8 @@ fn clean_settings(mut root: Value) -> Value {
   }
   // `enabledModels` patterns are `provider/id`; keep only AION's.
   if let Some(list) = obj.get_mut("enabledModels").and_then(Value::as_array_mut) {
-    list.retain(|p| p.as_str().is_some_and(|s| is_aion_provider(s.split('/').next().unwrap_or(""))));
+    list
+      .retain(|p| p.as_str().is_some_and(|s| is_aion_provider(s.split('/').next().unwrap_or(""))));
     if list.is_empty() {
       obj.remove("enabledModels");
     }
@@ -84,7 +111,9 @@ fn write_json(path: &Path, value: &Value) -> std::io::Result<()> {
 /// `auth.json` (AION never writes it). Only rewrites a file when it changes; best effort, errors
 /// are returned for logging but must not stop pi from starting.
 pub fn sanitize(pi_dir: &Path) -> std::io::Result<()> {
-  for (name, clean) in [("models.json", clean_models as fn(Value) -> Value), ("settings.json", clean_settings)] {
+  for (name, clean) in
+    [("models.json", clean_models as fn(Value) -> Value), ("settings.json", clean_settings)]
+  {
     let path = pi_dir.join(name);
     if let Some(old) = read_json(&path) {
       let new = clean(old.clone());
@@ -142,8 +171,12 @@ mod tests {
     let d = dir();
     sanitize(&d).unwrap();
     assert!(!d.join("models.json").exists());
-    std::fs::write(d.join("settings.json"), json!({"defaultProvider": "aion-local"}).to_string()).unwrap();
+    std::fs::write(d.join("settings.json"), json!({"defaultProvider": "aion-local"}).to_string())
+      .unwrap();
     sanitize(&d).unwrap();
-    assert_eq!(read_json(&d.join("settings.json")).unwrap(), json!({"defaultProvider": "aion-local"}));
+    assert_eq!(
+      read_json(&d.join("settings.json")).unwrap(),
+      json!({"defaultProvider": "aion-local"})
+    );
   }
 }

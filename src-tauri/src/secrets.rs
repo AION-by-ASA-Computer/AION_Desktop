@@ -74,7 +74,6 @@ pub fn remote_env_var(id: &str) -> String {
   format!("{REMOTE_ENV_PREFIX}{}", id.to_ascii_uppercase())
 }
 
-
 /// Storage backend for provider keys. The real one is the OS keychain; tests use an in-memory
 /// fake so they never touch (or depend on) the developer's keychain.
 pub trait KeyStore {
@@ -266,7 +265,6 @@ pub fn configured_legacy_kinds(store: &dyn KeyStore) -> Vec<&'static str> {
     .map(|(id, _)| *id)
     .collect()
 }
-
 
 #[cfg(test)]
 mod tests {
