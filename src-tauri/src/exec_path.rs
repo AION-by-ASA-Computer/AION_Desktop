@@ -8,8 +8,14 @@
 //! Used by `models/engines.rs` (detection of Strata and oMLX) and by `plugins/mcp.rs`, which
 //! resolves the `command` of a plugin's MCP server to an absolute path and gives the server a
 //! `PATH` that contains the folder of that command (so `npx` can find its `node`).
+//!
+//! It also owns the two fixes every child process of an *installed* app needs, whatever it is
+//! (pi, uv, llama-server, `nvidia-smi`...): no console window on Windows ([`hide_console`]) and no
+//! AppImage library pollution on Linux ([`clean_appimage_env`]). [`prepare_child`] applies both
+//! and is called at every spawn site, so a new one cannot forget either.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The user's home folder (`HOME`, or `USERPROFILE` on Windows).
 fn home() -> Option<PathBuf> {
@@ -86,9 +92,181 @@ pub fn path_for_child(first: Option<&Path>) -> String {
   std::env::join_paths(parts).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// Windows process-creation flag `CREATE_NO_WINDOW`: a console program started without it makes
+/// Windows open (and flash) a terminal window, because the GUI app has no console to share.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Keeps a child console program from opening a terminal window on Windows; does nothing on
+/// macOS and Linux. Call it for every process the shell spawns (see [`prepare_child`]).
+pub fn hide_console(cmd: &mut Command) -> &mut Command {
+  #[cfg(windows)]
+  {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+  }
+  cmd
+}
+
+/// Variables an AppImage's `AppRun` points into its own mounted folder (`$APPDIR`) so the bundled
+/// GTK/WebKit libraries are found. They are right for the app but wrong for its children: a
+/// system tool (or pi, uv, llama-server) started with them would load the AppImage's copy of
+/// `libssl`, `libstdc++`... instead of the system's and often crash or misbehave.
+#[cfg(any(target_os = "linux", test))]
+const APPIMAGE_VARS: &[&str] = &[
+  "LD_LIBRARY_PATH",
+  "LD_PRELOAD",
+  "PYTHONHOME",
+  "PYTHONPATH",
+  "PERLLIB",
+  "GTK_PATH",
+  "GTK_EXEC_PREFIX",
+  "GDK_PIXBUF_MODULE_FILE",
+  "GIO_EXTRA_MODULES",
+  "GSETTINGS_SCHEMA_DIR",
+  "QT_PLUGIN_PATH",
+  "XDG_DATA_DIRS",
+  "PATH",
+];
+
+/// What to do with one environment variable of a child: `Some(value)` sets it, `None` removes it.
+#[cfg(any(target_os = "linux", test))]
+pub type EnvFix = (&'static str, Option<String>);
+
+/// Pure core of [`clean_appimage_env`]: the changes that undo what an AppImage injected, given a
+/// way to read the current environment (a closure, so tests need no real environment).
+///
+/// Outside an AppImage (neither `APPDIR` nor `APPIMAGE` set) the result is empty. Inside one, for
+/// each variable of [`APPIMAGE_VARS`]:
+/// 1. when the launcher saved the original as `<VAR>_ORIG`, that value is restored (an empty one
+///    means "was not set" and removes the variable);
+/// 2. otherwise the `:`-separated entries inside `$APPDIR` are dropped, keeping the user's own, and
+///    the variable is removed when nothing is left.
+#[cfg(any(target_os = "linux", test))]
+pub fn appimage_env_fixes(get: impl Fn(&str) -> Option<String>) -> Vec<EnvFix> {
+  let appdir = get("APPDIR").filter(|d| !d.is_empty());
+  if appdir.is_none() && get("APPIMAGE").is_none() {
+    return Vec::new();
+  }
+  let mut fixes = Vec::new();
+  for &var in APPIMAGE_VARS {
+    if let Some(orig) = get(&format!("{var}_ORIG")) {
+      fixes.push((var, (!orig.is_empty()).then_some(orig)));
+      continue;
+    }
+    // Without a saved original, only entries under APPDIR are known to be injected. Without
+    // APPDIR (only APPIMAGE set) nothing can be told apart, so the variable is left alone.
+    let (Some(appdir), Some(current)) = (appdir.as_deref(), get(var)) else { continue };
+    let kept: Vec<&str> = current
+      .split(':')
+      .filter(|entry| !entry.is_empty() && !Path::new(entry).starts_with(appdir))
+      .collect();
+    let original_len = current.split(':').filter(|e| !e.is_empty()).count();
+    if kept.len() == original_len {
+      continue; // nothing of the AppImage in it
+    }
+    fixes.push((var, (!kept.is_empty()).then(|| kept.join(":"))));
+  }
+  fixes
+}
+
+/// Gives a child process the environment it would have had without the AppImage (Linux only; a
+/// no-op elsewhere and outside an AppImage). Call it before the site's own `.env(...)` calls so
+/// explicit values still win.
+pub fn clean_appimage_env(cmd: &mut Command) -> &mut Command {
+  #[cfg(target_os = "linux")]
+  for (var, value) in appimage_env_fixes(|k| std::env::var(k).ok()) {
+    match value {
+      Some(v) => cmd.env(var, v),
+      None => cmd.env_remove(var),
+    };
+  }
+  cmd
+}
+
+/// The setup every child process of the shell gets: [`hide_console`] and [`clean_appimage_env`].
+/// Called right after `Command::new`, at every spawn site.
+pub fn prepare_child(cmd: &mut Command) -> &mut Command {
+  hide_console(cmd);
+  clean_appimage_env(cmd)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Builds the environment reader [`appimage_env_fixes`] takes, from a fixed list.
+  fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+    let map: std::collections::HashMap<String, String> =
+      pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    move |k| map.get(k).cloned()
+  }
+
+  /// Scenario: `hide_console` / `prepare_child` compile and run on every target and leave a
+  /// working command (the Windows flag is invisible here; on other OSes they do nothing).
+  #[test]
+  fn child_helpers_leave_a_runnable_command() {
+    let program = if cfg!(windows) { "cmd" } else { "sh" };
+    let flag = if cfg!(windows) { "/C" } else { "-c" };
+    let mut cmd = Command::new(program);
+    prepare_child(&mut cmd);
+    hide_console(&mut cmd);
+    let out = cmd.args([flag, "echo ok"]).output().unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("ok"));
+  }
+
+  /// Scenario: outside an AppImage nothing is touched, even if the variables look suspicious.
+  #[test]
+  fn appimage_cleaning_is_off_outside_an_appimage() {
+    assert!(appimage_env_fixes(env_of(&[("LD_LIBRARY_PATH", "/tmp/.mount_x/usr/lib")])).is_empty());
+  }
+
+  /// Scenario: the launcher saved the originals; they come back, and an empty one removes the variable.
+  #[test]
+  fn appimage_cleaning_restores_saved_originals() {
+    let fixes = appimage_env_fixes(env_of(&[
+      ("APPDIR", "/tmp/.mount_aion"),
+      ("LD_LIBRARY_PATH", "/tmp/.mount_aion/usr/lib:/usr/lib"),
+      ("LD_LIBRARY_PATH_ORIG", "/opt/cuda/lib"),
+      ("PYTHONHOME", "/tmp/.mount_aion/usr"),
+      ("PYTHONHOME_ORIG", ""),
+    ]));
+    assert!(fixes.contains(&("LD_LIBRARY_PATH", Some("/opt/cuda/lib".to_string()))));
+    assert!(fixes.contains(&("PYTHONHOME", None)));
+  }
+
+  /// Scenario: no saved original: only the entries inside APPDIR go, the user's own stay, an
+  /// all-AppImage value is removed, and a clean variable produces no change.
+  #[test]
+  fn appimage_cleaning_strips_only_entries_under_appdir() {
+    let fixes = appimage_env_fixes(env_of(&[
+      ("APPDIR", "/tmp/.mount_aion"),
+      ("LD_LIBRARY_PATH", "/tmp/.mount_aion/usr/lib:/home/me/lib:/tmp/.mount_aion/lib64"),
+      ("GTK_PATH", "/tmp/.mount_aion/usr/lib/gtk-3.0"),
+      ("PATH", "/tmp/.mount_aion/usr/bin:/usr/bin:/bin"),
+      // A sibling folder that merely shares the prefix is not inside APPDIR.
+      ("XDG_DATA_DIRS", "/tmp/.mount_aion2/share:/usr/share"),
+      ("QT_PLUGIN_PATH", "/usr/lib/qt"),
+    ]));
+    assert!(fixes.contains(&("LD_LIBRARY_PATH", Some("/home/me/lib".to_string()))));
+    assert!(fixes.contains(&("GTK_PATH", None)));
+    assert!(fixes.contains(&("PATH", Some("/usr/bin:/bin".to_string()))));
+    assert!(!fixes.iter().any(|(k, _)| *k == "XDG_DATA_DIRS" || *k == "QT_PLUGIN_PATH"));
+  }
+
+  /// Scenario: only `APPIMAGE` is known (no APPDIR): originals are still restored, but nothing
+  /// is guessed about unmarked values.
+  #[test]
+  fn appimage_cleaning_without_appdir_only_restores() {
+    let fixes = appimage_env_fixes(env_of(&[
+      ("APPIMAGE", "/home/me/AION.AppImage"),
+      ("LD_LIBRARY_PATH", "/somewhere/lib"),
+      ("LD_PRELOAD", "/x/inject.so"),
+      ("LD_PRELOAD_ORIG", "/y/orig.so"),
+    ]));
+    assert_eq!(fixes, vec![("LD_PRELOAD", Some("/y/orig.so".to_string()))]);
+  }
 
   /// Scenario: a program is found in a given folder; a missing one is not; the override wins.
   #[test]

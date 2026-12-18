@@ -1,10 +1,10 @@
 # Regole del branch predefinito (`master`)
 
-Repository: **[AION-by-ASA-Computer/AION_Desktop](https://github.com/AION-by-ASA-Computer/AION_Desktop)** (privato).
+Repository: **[AION-by-ASA-Computer/AION_Desktop](https://github.com/AION-by-ASA-Computer/AION_Desktop)** (pubblico).
 
 Questa guida usa i **repository ruleset** di GitHub (Settings → **Rules** → **Rulesets**), non le vecchie
 *Branch protection rules*. È la stessa policy di AION Agents, adattata al desktop. La CI gira su runner
-GitHub-hosted (`ubuntu-latest` e `windows-latest`), vedi [workflows/ci.yml](workflows/ci.yml).
+GitHub-hosted (`ubuntu-latest`, `windows-latest` e `macos-15`), vedi [workflows/ci.yml](workflows/ci.yml).
 
 > Il branch predefinito oggi è `master`. Se verrà rinominato in `main`, aggiorna il target del ruleset:
 > i workflow sono già attivi su entrambi.
@@ -18,7 +18,7 @@ GitHub-hosted (`ubuntu-latest` e `windows-latest`), vedi [workflows/ci.yml](work
 3. **Team `asa-core`** esistente nell'organizzazione, con accesso in scrittura al repository (serve a `CODEOWNERS`).
 4. Accesso **admin** al repository.
 5. Il submodule `vendor/aion-agent` punta a un repository pubblico, quindi il checkout con `submodules: true`
-   funziona con il `GITHUB_TOKEN` di default: nessun token aggiuntivo.
+   funziona con il `GITHUB_TOKEN` di default: nessun token aggiuntivo (anche questo repository è pubblico).
 
 Se esiste una vecchia regola in Settings → Branches, eliminala dopo aver attivato il ruleset.
 
@@ -58,6 +58,7 @@ I nomi sono i `name:` dei job (non gli id), definiti in [workflows/ci.yml](workf
 | `UI Lint, Test and Build` | ESLint, Vitest, `tsc` e build Vite della UI |
 | `Rust Shell (Linux)` | `cargo fmt`, `clippy -D warnings`, `cargo test` |
 | `Rust Shell (Windows)` | `cargo check` su Windows (target principale) |
+| `Rust Shell (macOS)` | `cargo check` e test su macOS (Keychain, percorsi e processi specifici del sistema). **Nuovo**: va aggiunto al ruleset già esistente |
 | `Project Constraints` | Vincoli di CLAUDE.md (`scripts/check_project_constraints.py`) |
 | `Dependency Licenses` | `cargo-deny`: licenze compatibili con un prodotto chiuso |
 | `Security Vulnerability Scanning` | gitleaks e Trivy |
@@ -104,6 +105,7 @@ gh api --method POST repos/AION-by-ASA-Computer/AION_Desktop/rulesets --input - 
           { "context": "UI Lint, Test and Build" },
           { "context": "Rust Shell (Linux)" },
           { "context": "Rust Shell (Windows)" },
+          { "context": "Rust Shell (macOS)" },
           { "context": "Project Constraints" },
           { "context": "Dependency Licenses" },
           { "context": "Security Vulnerability Scanning" }

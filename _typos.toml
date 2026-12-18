@@ -14,6 +14,9 @@ extend-exclude = [
   "target/",
   "docs/",
   "CLAUDE.md",
+  # Generated bundle of third-party license texts (build/gen-third-party-notices.mjs): their spelling is not ours.
+  "THIRD_PARTY_NOTICES",
+  "build/licenses/",
   "Architecture.md",
   "*.png",
   "*.jpg",

@@ -28,6 +28,18 @@ tauri-plugin-log = "2"
 # OS keychain for provider API keys (MIT/Apache-2.0). The platform features are mandatory:
 # without one, keyring falls back to a non-persistent mock store.
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
+# Single running copy of the app: a second launch focuses the first window instead of starting a
+# second pi on the same index.db (see lib.rs). MIT/Apache-2.0, official Tauri plugin.
+tauri-plugin-single-instance = "2"
+# Opens a link in the system browser (the "download Git for Windows" notice). The WebView ignores
+# target="_blank"; the capability allows only the Git for Windows URLs. MIT/Apache-2.0, official.
+tauri-plugin-opener = "2"
+# In-app updates (src/updater.rs): checks the signed `latest.json` of the GitHub Release, verifies the
+# minisign signature and replaces the installed app. MIT/Apache-2.0, official Tauri plugin.
+# default-features off: the default `rustls-tls` would bring a second TLS stack; `native-tls` keeps the
+# OS certificate store (corporate proxies), like `reqwest` below. `zip` unpacks the macOS .app.tar.gz.
+# No `tauri-plugin-process`: the restart after an update is `AppHandle::restart()` on the Rust side.
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 # Local models (src/models). All permissive licenses (MIT/Apache-2.0), compatible with a closed product.
 # sysinfo: RAM, CPU and disk detection.
 sysinfo = { version = "0.38", default-features = false, features = ["system", "disk"] }
@@ -72,6 +84,14 @@ windows-sys = { version = "0.61", features = [
 # MIT/Apache-2.0, already in the dependency tree through Tauri.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Linux only: the keyring's Secret Service backend (GNOME Keyring / KWallet over D-Bus). Features
+# are additive per target, so macOS and Windows keep apple-native / windows-native from above.
+# Without a store for the platform keyring falls back to an in-memory mock and the provider API
+# keys would silently be lost when the app closes. crypto-rust = pure-Rust transport encryption
+# (no OpenSSL). Build needs libdbus-1-dev (already installed by ci.yml).
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
 # Local test HTTP server for the download resume tests.

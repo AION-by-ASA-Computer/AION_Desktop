@@ -11,7 +11,7 @@
  * Errors: the shell rejects with `{ code, message }` (`StoreError`). Folder codes become a
  * {@link FolderError}, profile codes a {@link ProfileError}, writer codes an {@link AgentWriterError} and permission
  * codes a {@link PermissionError}, so the UI can show a translated message; any other failure is rethrown
- * as a {@link ShellCommandError} carrying the code and the shell message.
+ * as a {@link ShellCommandError} carrying the code and the shell message. Update codes become an {@link UpdateError}.
  */
 import { invoke, type Channel } from '@tauri-apps/api/core'
 import type { McpActionResult, PluginConfigValue, AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, PluginInfo, SkillContent, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
@@ -23,6 +23,7 @@ import { FolderError, type FolderErrorCode } from '@/data/folders'
 import { PermissionError, type PermissionErrorCode } from '@/data/permissions'
 import { PluginError, type PluginErrorCode } from '@/data/plugins'
 import { ProfileError, type ProfileErrorCode } from '@/data/profiles'
+import { UpdateError, type UpdateCheck, type UpdateErrorCode, type UpdateEvent } from '@/data/updater'
 
 /** Codes the shell uses for folder failures (mirror of {@link FolderErrorCode}). */
 const FOLDER_CODES: readonly string[] = ['folder_name_taken', 'folder_name_required', 'folder_name_too_long', 'folder_limit_reached', 'folder_not_found']
@@ -63,6 +64,17 @@ const PLUGIN_CODES: readonly string[] = [
 /** Codes the shell uses for permission failures (mirror of {@link PermissionErrorCode}). */
 const PERMISSION_CODES: readonly string[] = ['protected_path', 'folder_too_wide', 'permissions_unavailable']
 
+/** Codes the shell uses for update failures (mirror of {@link UpdateErrorCode}). */
+const UPDATE_CODES: readonly string[] = [
+  'update_check_failed',
+  'update_no_update',
+  'update_turn_running',
+  'update_already_installing',
+  'update_unsupported',
+  'update_download_failed',
+  'update_install_failed',
+]
+
 /** Shape of a command failure as serialized by the shell. */
 interface ShellError {
   code?: string
@@ -87,6 +99,7 @@ function mapError(err: unknown): Error {
   if (e.code && WRITER_CODES.includes(e.code)) return new AgentWriterError(e.code as AgentWriterErrorCode, e.message)
   if (e.code && PLUGIN_CODES.includes(e.code)) return new PluginError(e.code as PluginErrorCode, e.message)
   if (e.code && PERMISSION_CODES.includes(e.code)) return new PermissionError(e.code as PermissionErrorCode)
+  if (e.code && UPDATE_CODES.includes(e.code)) return new UpdateError(e.code as UpdateErrorCode, e.message)
   if (err instanceof Error) return err
   return new ShellCommandError(e.code ?? 'unknown', e.message ?? (typeof err === 'string' ? err : 'shell command failed'))
 }
@@ -200,6 +213,37 @@ export async function filesRead(conversationId: string, relativePath: string): P
 
 /** App data folder, used to build asset-protocol URLs. */
 export const appPaths = () => call<{ data_dir: string }>('app_paths')
+
+// --- environment checks ------------------------------------------------------------------------
+
+/** Answer of `git_bash_status` (`src-tauri/src/git_bash.rs`): is the bash pi's shell tool needs there? */
+export interface GitBashStatus {
+  /** This OS needs Git Bash (Windows only); when false nothing should be shown. */
+  required: boolean
+  found: boolean
+  path: string | null
+  /** Where to download Git for Windows. */
+  download_url: string
+}
+export const gitBashStatus = () => call<GitBashStatus>('git_bash_status')
+
+// --- updates -----------------------------------------------------------------------------------
+// Commands live in `src-tauri/src/updater.rs`; the UI side is `shell/updater/`.
+
+/** Asks whether a newer signed version exists (`disabled` in dev builds). */
+export const updateCheck = () => call<UpdateCheck>('update_check')
+/**
+ * Downloads, verifies and installs the update found by the last check, then restarts the app (so a
+ * successful call normally never returns). Call it only from the user's "Install and restart" click:
+ * the shell refuses with `update_turn_running` while an agent turn is in progress.
+ */
+export const updateInstall = (onEvent: Channel<UpdateEvent>) => call<void>('update_install', { onEvent })
+
+/**
+ * Opens `url` in the system browser through the opener plugin. The shell's capability only allows
+ * the Git for Windows download site; anything else is rejected there, not here.
+ */
+export const openExternalUrl = (url: string) => call<void>('plugin:opener|open_url', { url })
 
 // --- pi sessions -------------------------------------------------------------------------------
 // Used only by the pi chat adapter (`pi/session-sync.ts`); not part of any UI port.
