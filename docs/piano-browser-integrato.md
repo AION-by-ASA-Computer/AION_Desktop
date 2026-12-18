@@ -14,7 +14,8 @@ Niente Chromium incluso nell'app e niente finestre di altri programmi agganciate
 
 | Fatto | Dove |
 | --- | --- |
-| Ricerca del browser (Chrome, poi Edge, Brave, Chromium), avvio fuori schermo con profilo persistente, Job Object | `src-tauri/src/browser/launcher.rs`, `mod.rs` |
+| Ricerca del browser (Chrome, poi Edge, Brave, Chromium), avvio **headless** (`--headless=new`: niente finestra né icona nella barra; finestra fuori schermo solo se l'headless non parte, per esempio per la policy "HeadlessMode") con profilo persistente, Job Object | `src-tauri/src/browser/launcher.rs`, `mod.rs` |
+| Il browser si presenta come un Chrome normale: `navigator.webdriver` falso (`--disable-blink-features=AutomationControlled`; Chrome lo mette a vero appena è controllato da remoto, e Google e GitHub rifiutavano il login), user agent senza "HeadlessChrome" e con i client hint veri del browser (`Emulation.setUserAgentOverride` su ogni scheda), schermo 1920x1080. "Apri nella finestra" riavvia lo stesso profilo con una finestra visibile sulla stessa pagina, e headless al ritorno | `launcher.rs`, `mod.rs`, `tab.rs`, `commands.rs` |
 | Client CDP sulla pipe (handle 3 e 4) | `cdp.rs` |
 | Schermo dell'agente nel pannello Browser: fotogrammi su richiesta, mouse, tastiera, dialoghi JavaScript, popup, crash | `screen.rs`, `commands.rs`, `ui/src/dock/browser/` |
 | Server MCP `browser` del plugin `aion`, servito dalla shell (HTTP su `127.0.0.1` con token per avvio): `navigate` (indirizzo o ricerca Google), `read` (testo in Markdown con i link, a pezzi), `snapshot`, `tabs`. Il modello li vede come `mcp__browser__<tool>` (in chat «Browser · Apri pagina»); la skill `browser` del plugin spiega come usarli. L'agente usa la scheda mostrata nel pannello, che si apre da sola | `mcp.rs`, `bridge.rs`, `pi/plugins/aion/` |
@@ -25,11 +26,12 @@ Niente Chromium incluso nell'app e niente finestre di altri programmi agganciate
 | Tool `screenshot` (JPEG della parte visibile, inviato al modello come immagine MCP) e `dialog` (accetta o rifiuta `alert`, `confirm`, `prompt`, "lascia la pagina"): accettare un dialogo è giudicato come un clic su un pulsante con il testo del messaggio, quindi "Eliminare il carrello?" chiede conferma all'utente | `tab.rs`, `bridge.rs`, `mcp.rs` |
 | Interruttore e policy dell'IT (1.10): l'utente spegne il server `browser` per agente dall'editor dell'agente (`disabledServers`); l'IT lo spegne per tutto il computer o fissa domini bloccati, in sola lettura o consentiti con la chiave `HKLM\SOFTWARE\Policies\AION\Desktop` (Windows, Group Policy/Intune) o con il file `browser-policy.json` (tutti i sistemi, MDM). Da spento: tool e skill non offerti, pillola Browser nascosta, pannello che spiega il motivo | `managed.rs`, `policy.rs`, `bridge.rs` |
 | Suite di prompt injection (1.11) su browser reale, in italiano e inglese: istruzioni nel testo e nascoste, token di conferma piantato nella pagina, pulsante con nome per screen reader innocuo ("Filtra") su "Elimina account", modulo POST dietro un'etichetta innocua, link trasparente sopra un pulsante (clickjacking), campi PIN/password/codice senza `type=password`; più i test unitari sul contenitore "dati web" che una pagina non può chiudere | `bridge.rs` (`real_prompt_injection_probe`), `tab.rs`, `policy.rs`, `mcp.rs` |
+| Upload e download (2.7): la scelta file della pagina è intercettata (`Page.setInterceptFileChooserDialog`) e apre il **selettore di file del sistema** sopra AION, sia che abbia cliccato l'agente sia l'utente nel pannello; i file scelti arrivano alla pagina con `DOM.setFileInputFiles`. Solo l'utente sceglie i file: il modello non ha tool per indicare un percorso, aspetta finché il selettore è aperto e riceve solo i nomi scelti. I download vanno nella cartella **Download** dell'utente (Windows e macOS, letta da Tauri): Chrome scarica in una cartella di appoggio di AION (`allowAndName`) e la shell sposta il file finito con un nome libero ("nota (1).txt"), perché con `allow` Chrome sovrascrive un file con lo stesso nome. Il pannello mostra avanzamento e "Mostra nella cartella"; l'agente riceve dove è stato salvato il file | `files.rs`, `BrowserDownloads.tsx` |
 | Controllo condiviso (2.4), in versione semplificata: niente modalità "Guida l'agente" con input bloccato. Bordo colorato attorno allo schermo per tutto il turno in cui l'agente usa il browser, riquadro con etichetta sull'elemento che sta per cliccare, scrivere o scegliere (la shell aspetta 0,35 s prima di agire), "Prendo io il controllo": i tool dell'agente rispondono "utente al comando" e l'estensione aspetta finché l'utente preme "Restituisci ad AION", poi riprende | `control.rs`, `BrowserPanel.tsx`, `control.ts` |
 
 Fase 1 chiusa, salvo il profilo usa e getta (1.3), escluso per scelta del prodotto: si usa solo il profilo
-persistente. Prossimi passi: casi che lo streaming non mostra (2.7: upload, download, "Apri nella finestra"), login
-Google nella finestra vera (2.8), misure sui tre sistemi (2.9).
+persistente. Prossimi passi: casi che lo streaming non mostra ancora (2.7: menu `<select>` aperti dall'utente, IME, permessi
+e certificati), login Google nella finestra vera (2.8), misure sui tre sistemi (2.9).
 
 ## Il modello in breve
 
@@ -128,6 +130,7 @@ I tool non accettano mai password, OTP o numeri di carta come argomenti.
 | `src-tauri/src/browser/bridge.rs` | Esecuzione dei tool sulla scheda dell'agente, regole e conferme |
 | `src-tauri/src/browser/mcp.rs` | Server MCP (HTTP locale con token): tool, attese dell'utente, card di conferma |
 | `src-tauri/src/browser/screen.rs` | Schermo dell'agente: screencast, inoltro dell'input, controllo condiviso |
+| `src-tauri/src/browser/files.rs` | Upload con il selettore di file del sistema, download nella cartella Download |
 | `src-tauri/src/browser/vault.rs` | Credenziali per sito nel portachiavi, compilazione dei campi |
 | `src-tauri/src/browser/connect.rs` | Collegamento al Chrome dell'utente (Chrome 144+) |
 | `pi/plugins/aion/.mcp.json`, `pi/plugins/aion/skills/browser/` | Dichiarazione del server e guida per il modello |

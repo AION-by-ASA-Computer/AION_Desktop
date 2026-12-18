@@ -709,10 +709,19 @@ mod tests {
   use super::*;
   use std::sync::atomic::{AtomicUsize, Ordering};
 
+  /// True when this machine can run the fake engines of these tests: Python scripts started
+  /// directly through their `#!/usr/bin/env python3` line. Windows cannot start a script that way
+  /// ("not a valid Win32 application") and the Strata fake also relies on POSIX signals and
+  /// sessions, so the process tests run on Linux and macOS (CI) and are skipped on Windows, as
+  /// they are on a machine without Python. Real engines on Windows are `.exe` files.
+  fn can_run_fake_engines() -> bool {
+    cfg!(unix) && Command::new("python3").arg("--version").output().is_ok()
+  }
+
   /// Writes a fake `llama-server` (a Python script) that parses --port, answers 503 for
   /// `load_secs` seconds then 200 on /health, or exits at once when `die` is set.
   fn fake_engine(tag: &str, load_secs: f32, die: bool) -> Option<(PathBuf, PathBuf)> {
-    if Command::new("python3").arg("--version").output().is_err() {
+    if !can_run_fake_engines() {
       return None; // no Python on this machine: skip the process tests
     }
     let dir = std::env::temp_dir().join(format!("aion-rt-{tag}-{}", std::process::id()));
@@ -877,7 +886,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
   /// * `strata`: `strata launch ... --port P --api-key K ...` starts a detached server and exits 0
   ///   after printing the JSON a real launch prints; `strata launch --stop` kills that server.
   fn fake_cli(tag: &str, kind: &str) -> Option<PathBuf> {
-    if Command::new("python3").arg("--version").output().is_err() {
+    if !can_run_fake_engines() {
       return None;
     }
     let dir = std::env::temp_dir().join(format!("aion-rt-{tag}-{}", std::process::id()));
@@ -1069,7 +1078,7 @@ elif a[:1] == ["--daemon"]:
   /// A Strata launcher that fails (non-zero exit) is reported with its output, not as ready.
   #[test]
   fn strata_launcher_failure_is_reported() {
-    if Command::new("python3").arg("--version").output().is_err() {
+    if !can_run_fake_engines() {
       return;
     }
     let dir = std::env::temp_dir().join(format!("aion-rt-strata-fail-{}", std::process::id()));

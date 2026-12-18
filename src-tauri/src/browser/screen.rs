@@ -39,8 +39,8 @@
 //! - **Crashes.** A dead renderer (`Inspector.targetCrashed`) is reported so the panel can offer a
 //!   reload instead of showing a frozen frame.
 //!
-//! Not covered yet (plan 2.6-2.8): IME composition, native `<select>` popups, file choosers,
-//! the cursor shape, shared-control states with the agent.
+//! File choosers and downloads are handled for the whole browser by `files.rs`. Not covered yet
+//! (plan 2.6-2.8): IME composition, native `<select>` popups opened by the user, the cursor shape.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};

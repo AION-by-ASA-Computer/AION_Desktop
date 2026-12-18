@@ -123,6 +123,8 @@ pub fn run() {
       // Without it the agent simply has no browser tools.
       app.manage(browser::commands::BrowserState::default());
       browser::commands::watch_idle(app.handle().clone());
+      // Uploads through the system file picker, downloads into the user's Downloads folder.
+      browser::files::install(app.handle());
       if let Err(e) = browser::mcp::start(app.handle()) {
         log::error!("browser MCP server not started: {e}");
       }
@@ -270,7 +272,9 @@ pub fn run() {
       browser::control::browser_control_release,
       browser::mcp::browser_confirm_get,
       browser::mcp::browser_confirm_answer,
-      browser::managed::browser_enabled_get
+      browser::managed::browser_enabled_get,
+      browser::files::browser_downloads_get,
+      browser::files::browser_download_reveal
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")

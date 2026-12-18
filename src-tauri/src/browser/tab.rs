@@ -240,12 +240,22 @@ impl Tab {
       refs: Mutex::new(HashMap::new()),
       dialog: Mutex::new(None),
     };
+    // Headless browsers: pages must see the normal Chrome user agent (see `Browser::launch`). Set
+    // before anything loads in a tab we open; a popup the page opened may have sent its first
+    // request already, with the headless name.
+    if let Some(user_agent) = client.user_agent_override() {
+      tab.call("Emulation.setUserAgentOverride", user_agent)?;
+    }
     tab.call("Page.enable", json!({}))?;
     // Lifecycle events carry the loaderId, which lets `navigate` wait for *its* load and not for a
     // late `load` of the previous document.
     tab.call("Page.setLifecycleEventsEnabled", json!({ "enabled": true }))?;
     // Inspector events report a crashed renderer (`Inspector.targetCrashed`), shown by the screen.
     tab.call("Inspector.enable", json!({}))?;
+    // No window, no Chrome file picker: the shell shows the system one (`files.rs`).
+    if client.intercepts_file_chooser() {
+      tab.call("Page.setInterceptFileChooserDialog", json!({ "enabled": true }))?;
+    }
     Ok(tab)
   }
 

@@ -789,6 +789,13 @@
       "dialog": "Rispondi al dialogo",
       "handoff": "Passa il controllo a te"
     },
+    "downloads": "Download del browser",
+    "download_done": "Salvato in Download",
+    "download_canceled": "Annullato",
+    "download_running": "In corso…",
+    "download_percent": "{{percent}}%",
+    "download_reveal": "Mostra nella cartella",
+    "download_hide": "Nascondi",
     "disabled_by_policy": "Il browser dell'agente è disattivato dalla tua organizzazione su questo computer.",
     "button": "Browser",
     "open_panel": "Apri il browser dell'agente",

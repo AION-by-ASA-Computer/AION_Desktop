@@ -162,17 +162,28 @@ fn linux_candidates(path_var: Option<OsString>) -> Vec<(BrowserKind, PathBuf)> {
   out
 }
 
-/// Where the browser window goes. The agent screen (phase 2) streams an off-screen window; until it
-/// exists the user watches the real window.
+/// Where the browser window goes. The agent screen streams the page into the panel, so by default
+/// there is no window at all ([`WindowMode::Headless`]); "Apri nella finestra" relaunches the same
+/// profile with a [`WindowMode::Visible`] window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowMode {
   /// Normal window. Size and position are left to the browser, which remembers them in the
   /// profile: a fixed size overflowed small or scaled screens (1280x720 logical at 150%).
   Visible,
   /// Real window placed far outside every screen. Never minimized: minimized windows stop painting,
-  /// off-screen ones keep painting (measured in the phase 0 spike: 55 fps of screencast).
+  /// off-screen ones keep painting (measured in the phase 0 spike: 55 fps of screencast). Only the
+  /// fallback when headless cannot start (e.g. the "HeadlessMode" policy of Chrome/Edge): it still
+  /// shows in the taskbar and in Alt+Tab.
   Offscreen,
+  /// No window (`--headless=new`, the same Chrome as the windowed one since Chrome 112): nothing in
+  /// the taskbar. The streaming, input, popups and dialogs work the same (all browser probes pass).
+  /// Pages would see "HeadlessChrome" in the user agent: `Browser::launch` corrects it over CDP.
+  Headless,
 }
+
+/// Screen size headless pages see (`screen.width`/`height`). Without it Chrome reports 800x600,
+/// a size no real desktop has and a classic headless tell.
+const HEADLESS_SCREEN: &str = "--screen-info={1920x1080}";
 
 /// Everything needed to start the browser.
 #[derive(Debug, Clone)]
@@ -182,8 +193,8 @@ pub struct LaunchOptions {
   /// throw-away profiles use a temporary folder deleted by the caller.
   pub user_data_dir: PathBuf,
   pub window: WindowMode,
-  /// Window size in device-independent pixels. Used only for [`WindowMode::Offscreen`], where it
-  /// is the size of the page the agent screen streams.
+  /// Window size in device-independent pixels. Used for [`WindowMode::Offscreen`] and
+  /// [`WindowMode::Headless`], where it is the size of the page the agent screen streams.
   pub window_size: (u32, u32),
 }
 
@@ -213,12 +224,25 @@ pub fn browser_args(opts: &LaunchOptions) -> Vec<OsString> {
     "--disable-backgrounding-occluded-windows".into(),
     "--disable-renderer-backgrounding".into(),
     "--disable-background-timer-throttling".into(),
+    // Chrome sets `navigator.webdriver = true` in every page as soon as it is remote-controlled,
+    // `--remote-debugging-pipe` included (measured on Chrome 159). Google and GitHub sign-in read
+    // it and refuse the browser as "not secure / not trusted". This switch keeps the value a normal
+    // Chrome has; the shell still drives the browser only through its own pipe.
+    "--disable-blink-features=AutomationControlled".into(),
   ];
-  if opts.window == WindowMode::Offscreen {
-    let (w, h) = opts.window_size;
-    args.push(format!("--window-size={w},{h}").into());
-    // Far beyond any realistic multi-monitor layout, but still a valid window position.
-    args.push("--window-position=-32000,-32000".into());
+  let (w, h) = opts.window_size;
+  match opts.window {
+    WindowMode::Visible => {}
+    WindowMode::Offscreen => {
+      args.push(format!("--window-size={w},{h}").into());
+      // Far beyond any realistic multi-monitor layout, but still a valid window position.
+      args.push("--window-position=-32000,-32000".into());
+    }
+    WindowMode::Headless => {
+      args.push("--headless=new".into());
+      args.push(format!("--window-size={w},{h}").into());
+      args.push(HEADLESS_SCREEN.into());
+    }
   }
   // Start on a blank page: tabs are opened by the shell through CDP.
   args.push("about:blank".into());
@@ -810,6 +834,7 @@ mod tests {
       "--disable-backgrounding-occluded-windows",
       "--disable-renderer-backgrounding",
       "--disable-background-timer-throttling",
+      "--disable-blink-features=AutomationControlled",
       "--window-position=-32000,-32000",
     ] {
       assert!(args.iter().any(|a| a == required), "missing {required}");
@@ -818,6 +843,18 @@ mod tests {
       args.iter().any(|a| a.starts_with("--user-data-dir=") && a.ends_with("browser-profile"))
     );
     assert!(!args.iter().any(|a| a.contains("enable-automation") || a.contains("debugging-port")));
+    assert!(!args.iter().any(|a| a.starts_with("--headless")));
+
+    // Headless: no window, a realistic screen, never an off-screen position.
+    let headless: Vec<String> =
+      browser_args(&LaunchOptions { window: WindowMode::Headless, ..opts })
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    for required in ["--headless=new", "--window-size=1280,800", HEADLESS_SCREEN] {
+      assert!(headless.iter().any(|a| a == required), "missing {required}");
+    }
+    assert!(!headless.iter().any(|a| a.starts_with("--window-position")));
   }
 
   /// Windows command-line quoting round-trips the tricky cases (spaces in the profile path under

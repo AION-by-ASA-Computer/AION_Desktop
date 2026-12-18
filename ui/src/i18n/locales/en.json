@@ -789,6 +789,13 @@
       "dialog": "Answer a dialog",
       "handoff": "Hand control to you"
     },
+    "downloads": "Browser downloads",
+    "download_done": "Saved to Downloads",
+    "download_canceled": "Canceled",
+    "download_running": "Downloading…",
+    "download_percent": "{{percent}}%",
+    "download_reveal": "Show in folder",
+    "download_hide": "Hide",
     "disabled_by_policy": "Your organization turned the agent browser off on this computer.",
     "button": "Browser",
     "open_panel": "Open the agent browser",

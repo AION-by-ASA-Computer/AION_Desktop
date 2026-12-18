@@ -1098,7 +1098,11 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&root);
 
     assert!(first.contains("aion:alpha") && first.contains("DESC-alpha"));
-    assert!(first.contains("skills/alpha/SKILL.md"), "the model needs the path to read");
+    // The model needs the skill file's path to read it. pi gives the native absolute path
+    // (backslashes on Windows); the request body is JSON, so compare with the JSON-escaped form.
+    let alpha_file = root.join("skills").join("alpha").join("SKILL.md");
+    let escaped = serde_json::to_string(&alpha_file.display().to_string()).unwrap();
+    assert!(first.contains(escaped.trim_matches('"')), "the model needs the path to read");
     assert!(second.contains("aion:beta") && !second.contains("aion:alpha"));
     assert!(!third.contains("aion:") && !third.contains("available_skills"));
     for body in [&first, &second, &third] {

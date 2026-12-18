@@ -1155,10 +1155,7 @@ mod tests {
       assert!(matches!(&typed, Err(BrowserError::Policy(_))), "{field}: {typed:?}");
     }
     let email = reference("Email");
-    assert_eq!(
-      ok("type", json!({ "ref": email, "text": "mario@example.com" }))["done"].is_string(),
-      true
-    );
+    assert!(ok("type", json!({ "ref": email, "text": "mario@example.com" }))["done"].is_string());
 
     drop(tab);
     browser.close();

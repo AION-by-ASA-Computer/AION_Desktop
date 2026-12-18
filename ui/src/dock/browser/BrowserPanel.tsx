@@ -46,6 +46,7 @@ import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 import { useAnyConversationStreaming } from '@/lib/stream-activity'
 import { activityLabelKey, useAgentBrowserActivity } from './agent-activity'
+import { BrowserDownloads } from './BrowserDownloads'
 import { releaseControl, takeControl, useAgentHighlight, useBrowserControl, useBrowserEnabled } from './control'
 import { hasArea, mapPoint, pageRectToElement, parseFrame, toBytes, type Frame } from './frames'
 
@@ -448,15 +449,20 @@ export function BrowserPanel() {
     canvasRef.current?.focus()
   }
 
+  /**
+   * "Apri nella finestra" and back. The agent browser runs headless (no window), so the shell
+   * relaunches it with a real window on the same page, and headless again on the way back; that is
+   * a new browser, so coming back starts a new stream (`restart`).
+   */
   const toggleWindow = () => {
     const visible = !inWindow
     void invoke('browser_window', { visible }).then(
-      () => setInWindow(visible),
+      () => (visible ? setInWindow(true) : restart()),
       (err: unknown) => setError(String(err)),
     )
   }
 
-  const restart = () => {
+  function restart() {
     setPhase('starting')
     setError(null)
     setInWindow(false)
@@ -672,6 +678,7 @@ export function BrowserPanel() {
           </div>
         ) : null}
       </div>
+      <BrowserDownloads />
       {phase === 'live' && error ? (
         <p className="shrink-0 truncate border-t border-border/60 px-2 py-1 text-[11px] text-destructive" title={error}>
           {error}

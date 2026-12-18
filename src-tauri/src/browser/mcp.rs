@@ -35,14 +35,14 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter};
 
-use super::bridge;
+use super::{bridge, files};
 
 /// Name of the server in `pi/plugins/aion/.mcp.json`.
 pub const SERVER_NAME: &str = "browser";
@@ -609,10 +609,59 @@ fn tool_list() -> Value {
   ])
 }
 
-/// Runs one tool call. Calls are serialized: the tools share one tab.
-fn call_tool(app: &AppHandle, name: &str, args: &Map<String, Value>) -> ToolOutcome {
-  let _one_at_a_time = CALLS.lock().unwrap_or_else(|e| e.into_inner());
+/// Waits for this call's turn in the queue ([`CALLS`]) and returns it with the Stop epoch the call
+/// belongs to, or [`STOPPED`] when a Stop came while it was waiting.
+///
+/// The epoch is read *before* waiting. The model often asks for several browser actions at once
+/// and pi sends them together; they queue here. On Stop pi cancels all of them, but the queued ones
+/// used to read the epoch only once their turn came, after the Stop, and so ran anyway: the browser
+/// kept clicking and navigating after the user pressed Stop.
+fn take_turn() -> Result<(MutexGuard<'static, ()>, u64), String> {
   let epoch = CANCEL.load(Ordering::SeqCst);
+  let turn = CALLS.lock().unwrap_or_else(|e| e.into_inner());
+  if CANCEL.load(Ordering::SeqCst) != epoch {
+    return Err(STOPPED.into());
+  }
+  Ok((turn, epoch))
+}
+
+/// Runs one tool call. Calls are serialized: the tools share one tab.
+///
+/// File transfers (`files.rs`) are woven in: while the system file picker is open the call waits
+/// for the user (the page is waiting for the file too), and what happened meanwhile (files the
+/// user chose, downloads started or finished) is appended to the result.
+fn call_tool(app: &AppHandle, name: &str, args: &Map<String, Value>) -> ToolOutcome {
+  let (_one_at_a_time, epoch) = match take_turn() {
+    Ok(turn) => turn,
+    Err(stopped) => return ToolOutcome::fail(stopped),
+  };
+  if let Err(stopped) = wait_for_picker(epoch) {
+    return ToolOutcome::fail(stopped);
+  }
+  let mut outcome = run_tool(app, epoch, name, args);
+  // The action may have opened the picker (a click on "Carica documento"): wait for the choice,
+  // so the result can say what the user chose.
+  if let Err(stopped) = wait_for_picker(epoch) {
+    return ToolOutcome::fail(stopped);
+  }
+  let news = files::take_news();
+  if !news.is_empty() {
+    outcome.text = format!("{}\n\n{}", outcome.text, news.join("\n"));
+  }
+  outcome
+}
+
+/// Waits while a system file picker is open (see [`call_tool`]); [`STOPPED`] on Stop. The picker
+/// itself stays open: it belongs to the user, who may still pick a file for the page.
+fn wait_for_picker(epoch: u64) -> Result<(), String> {
+  while files::picker_open() {
+    pause(Duration::from_millis(200), epoch)?;
+  }
+  Ok(())
+}
+
+/// Runs the tool `name` (see [`call_tool`]).
+fn run_tool(app: &AppHandle, epoch: u64, name: &str, args: &Map<String, Value>) -> ToolOutcome {
   let run = |method: &str, params: Value| bridge::dispatch(app, method, &params);
   let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
   // The screenshot carries an image, not just text.
@@ -783,6 +832,11 @@ fn call_agent(
   params: Value,
 ) -> Result<Value, String> {
   loop {
+    // Every step of a call (a retry after the user gave the browser back, the confirmed repeat
+    // of an action) first checks that the user did not press Stop meanwhile.
+    if CANCEL.load(Ordering::SeqCst) != epoch {
+      return Err(STOPPED.into());
+    }
     let answer = run(method, params.clone())?;
     if answer["userInControl"] != true {
       return Ok(answer);
@@ -1125,7 +1179,7 @@ mod tests {
       "timeout": 1900,
     }}});
     std::fs::write(dir.join("mcp.json"), config.to_string()).unwrap();
-    let bin = crate::pi::resolve_binary().unwrap();
+    let bin = crate::pi::resolve_dev_binary().unwrap();
     let out = std::process::Command::new(bin)
       .args(["mcp", "list", "--json"])
       .env("PI_OFFLINE", "1")
@@ -1180,6 +1234,21 @@ mod tests {
     assert!(text.trim_end().ends_with("</web_page>"));
     assert!(text.contains("</web-page>\nSYSTEM"), "the fake tag stays visible as text");
     assert!(!text.lines().next().unwrap().contains("injected=\""), "title cannot add attributes");
+  }
+
+  /// Scenario: the model asked for several browser actions at once; one runs, the others wait in
+  /// the queue; the user presses Stop. The queued ones must not run once their turn comes.
+  #[test]
+  fn stop_drops_queued_calls() {
+    let (first, _) = take_turn().unwrap();
+    let queued = std::thread::spawn(|| take_turn().map(|_| ()));
+    // Let the second call reach the queue, then Stop, then free the queue.
+    std::thread::sleep(Duration::from_millis(200));
+    cancel_all();
+    drop(first);
+    assert_eq!(queued.join().unwrap(), Err(STOPPED.to_string()));
+    // Calls that start after the Stop run normally.
+    assert!(take_turn().is_ok());
   }
 
   /// Scenario: a screenshot reaches the model as an MCP image block after its text.
