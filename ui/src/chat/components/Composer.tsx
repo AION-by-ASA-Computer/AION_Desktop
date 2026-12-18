@@ -249,12 +249,21 @@ export function Composer({
   }
   const setEffort = (effort: ReasoningEffort) => onSettingsChange({ thinkingEnabled: true, effort })
 
-  /** Apply a picked model; a stopped local model is started first and may take a while. */
-  const selectModel = async (slug: string | null) => {
+  /**
+   * Apply a picked model; a stopped local model is started first and may take a while.
+   * Resolves to false when the model could not be started: the caller then keeps the menu open so the
+   * error (`modelError`, rendered inside the model submenu) stays visible instead of vanishing with it.
+   */
+  const selectModel = async (slug: string | null): Promise<boolean> => {
     const option = slug ? models.find((m) => m.slug === slug) : undefined
-    if (!option) return onSettingsChange({ model: slug })
+    if (!option) {
+      onSettingsChange({ model: slug })
+      return true
+    }
     const resolved = await onChooseModel(option)
-    if (resolved) onSettingsChange({ model: resolved })
+    if (!resolved) return false
+    onSettingsChange({ model: resolved })
+    return true
   }
   const { local: localModels, cloud: cloudModels } = groupByWhere(models)
   /** Rows of one group inside the "+" menu's model submenu. */
@@ -278,8 +287,10 @@ export function Composer({
         }
         disabled={!m.enabled || startingModelSlug !== null}
         onClick={() => {
-          void selectModel(m.slug)
-          closeMenus()
+          // Close only on success; on failure the error is shown in this still-open submenu.
+          void selectModel(m.slug).then((ok) => {
+            if (ok) closeMenus()
+          })
         }}
       />
     ))

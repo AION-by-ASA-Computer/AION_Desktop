@@ -26,6 +26,7 @@ import { useChatTurn } from '@/chat/useChatTurn'
 import { useComposerAttachments, type ComposerAttachments } from '@/chat/useComposerAttachments'
 import { useChatAgent } from '@/chat/useChatAgent'
 import { useChatModels } from '@/chat/useChatModels'
+import { resolveModel } from '@/chat/lib/model-groups'
 import { useChatPermissions } from '@/chat/useChatPermissions'
 import { useComposerSettings } from '@/chat/useComposerSettings'
 import { useConversation } from '@/chat/useConversation'
@@ -57,6 +58,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const attachments = useComposerAttachments(conversationId, files)
   // Cloud + local models; picking a stopped local model starts it first (see useChatModels).
   const chatModels = useChatModels(modelsPort)
+  // The model really used (and shown in the chip): a stored pick that is no longer offered falls back.
+  const activeModel = resolveModel(settings.model, chatModels.models)
   const agent = useChatAgent(conversationId, convo.conversation, !convo.loading && !convo.error)
   const permissions = useChatPermissions(conversationId)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -117,7 +120,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
           prompt,
           attachments: extra.attachments?.attachments,
           images: extra.attachments?.images,
-          model: settings.model ?? undefined,
+          model: activeModel ?? undefined,
           thinking: thinkingLevelFor(settings.thinkingEnabled, settings.effort),
           userMessageId: extra.userMessageId,
         },
@@ -128,7 +131,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       // The conversation row appears when the adapter stores the first message.
       window.setTimeout(refreshThreads, SIDEBAR_REFRESH_DELAY_MS)
     },
-    [send, settings, refreshThreads, dockState.notifyArtifactActivity],
+    [send, settings, activeModel, refreshThreads, dockState.notifyArtifactActivity],
   )
 
   const handleSend = useCallback(
@@ -208,7 +211,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const composer = (
     <Composer
       streaming={streaming}
-      settings={settings}
+      settings={{ ...settings, model: activeModel }}
       onSettingsChange={updateSettings}
       models={chatModels.models}
       modelsLoading={chatModels.loading}

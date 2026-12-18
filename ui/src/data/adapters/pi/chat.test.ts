@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatChunk } from '@/domain/sse/types'
 import { createMemoryStore } from '../store/memory'
-import { createPiChat, uploadAbsolutePath } from './chat'
+import { createPiChat, uploadAbsolutePath, withImageHint } from './chat'
 import type { PiCommand, PiExit, PiRecord } from './client'
 import { createPiModels } from './models'
 import type { PiTransport } from './transport'
@@ -228,6 +228,72 @@ describe('attachments and images', () => {
   })
 })
 
+describe('provider errors', () => {
+  /** pi records of a turn the provider rejected with a 400 before producing anything. */
+  const rejectedTurn: PiRecord[] = [
+    assistantStart,
+    {
+      type: 'message_end',
+      message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: "Client error '400 Bad Request' for url 'http://h:8000/v1/chat/completions'" },
+    },
+    { type: 'agent_settled', aborted: false },
+  ]
+
+  /**
+   * Scenario: an image prompt rejected with 400 (model served without vision). The turn must be
+   * stored with the error and the image hint, so the warning stays after the history re-read.
+   */
+  it('persists the error of an image turn, with the image hint', async () => {
+    const { store, chat } = setup({ script: rejectedTurn })
+    const chunks = await drain(
+      chat.runTurn({ conversationId: 'c1', prompt: 'cosa c\'è scritto', images: [{ data: 'QUJD', mimeType: 'image/png' }] }),
+    )
+    const error = chunks.find((c) => c.type === 'llm_error') as { message?: string }
+    expect(error.message).toContain('400 Bad Request')
+    expect(error.message).toContain('desktop.chat.imageRejected')
+
+    const history = await store.conversations.history('c1')
+    expect(history.map((m) => m.role)).toEqual(['user', 'assistant'])
+    // Stored as text ("chat.error" + message), so the reply renders and is its content.
+    expect(history[1].content).toContain('chat.error')
+    expect(history[1].content).toContain('400 Bad Request')
+    expect(history[1].content).toContain('desktop.chat.imageRejected')
+    expect(history[1].timeline).toEqual([expect.objectContaining({ kind: 'text', id: 'turn_error' })])
+  })
+
+  /** Scenario: the same 400 on a text-only turn is stored as is, with no image hint. */
+  it('adds no image hint to a text-only turn', async () => {
+    const { store, chat } = setup({ script: rejectedTurn })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' }))
+    const history = await store.conversations.history('c1')
+    expect(history[1].content).toContain('400 Bad Request')
+    expect(history[1].content).not.toContain('imageRejected')
+  })
+
+  /** Scenario: a turn that streamed text and then failed keeps its text, followed by the error. */
+  it('appends the error after the text already streamed', async () => {
+    const { store, chat } = setup({
+      script: [
+        assistantStart,
+        delta('Partial'),
+        { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'Partial' }], stopReason: 'error', errorMessage: 'boom' } },
+        { type: 'agent_settled', aborted: false },
+      ],
+    })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' }))
+    const history = await store.conversations.history('c1')
+    expect(history[1].content).toBe('Partial\n\nchat.error {"msg":"boom"}')
+  })
+
+  /** Scenario: only a status code of 400 triggers the hint, not other errors or other chunks. */
+  it('withImageHint touches only llm_error chunks that mention a 400', () => {
+    expect(withImageHint({ type: 'llm_error', message: '500 Internal' }, true, 'H')).toEqual({ type: 'llm_error', message: '500 Internal' })
+    expect(withImageHint({ type: 'llm_error', message: 'port 14000 refused' }, true, 'H')).toMatchObject({ message: 'port 14000 refused' })
+    expect(withImageHint({ type: 'token', content: '400' }, true, 'H')).toEqual({ type: 'token', content: '400' })
+    expect(withImageHint({ type: 'llm_error', message: '400 Bad Request' }, true, 'H')).toMatchObject({ message: '400 Bad Request\nH' })
+  })
+})
+
 describe('failure and edge paths', () => {
   /** Scenario: a second turn is requested while one is running; it is refused, not queued. */
   it('refuses a concurrent turn with a busy error', async () => {
@@ -243,14 +309,17 @@ describe('failure and edge paths', () => {
     await drain(first)
   })
 
-  /** Scenario: pi rejects the prompt (no model configured); the user sees an error, the lock is freed. */
+  /** Scenario: pi rejects the prompt (no model configured); the user sees an error, it is stored, the lock is freed. */
   it('turns a rejected prompt into llm_error + final and releases the lock', async () => {
     const { store, chat } = setup({ failPrompt: 'No model selected' })
     const chunks = await drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
     expect(chunks.map((c) => c.type)).toEqual(['turn_started', 'llm_error', 'final'])
     expect(chat.isStreaming('c')).toBe(false)
-    // The user message is still stored so the chat is not lost.
-    expect((await store.conversations.history('c')).map((m) => m.role)).toEqual(['user'])
+    // The user message is still stored so the chat is not lost, and so is the error: an
+    // assistant message whose text is the error (it would otherwise vanish on history re-read).
+    const history = await store.conversations.history('c')
+    expect(history.map((m) => m.role)).toEqual(['user', 'assistant'])
+    expect(history[1].content).toContain('No model selected')
   })
 
   /** Scenario: an extension consumed the prompt (e.g. a slash command); no run, no agent_settled. */

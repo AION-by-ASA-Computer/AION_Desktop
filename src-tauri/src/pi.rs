@@ -350,11 +350,18 @@ fn write_record(stdin: &Mutex<Option<ChildStdin>>, command: &Value) -> Result<()
 
 /// Environment variables that let pi reach the model providers.
 ///
-/// Provider keys come from the OS keychain and reach pi only as environment variables. While a local
+/// The keys of the enabled remote connections come from the OS keychain and reach pi only as environment variables. While a local
 /// model is ready, its session key is added too (it comes from memory, never from a file). Read at
 /// every spawn, so each process gets the keys saved at that moment.
 pub(crate) fn provider_env(app: &AppHandle) -> Vec<(String, String)> {
-  let mut env = secrets::load_env(&secrets::Keychain);
+  // Called before every pi spawn (chat and agent writer): the picker must offer only Hub models
+  // and AION remote connections, so drop leftovers (foreign providers, default model, credentials)
+  // pi would otherwise list. Best effort, never blocks pi. Not in `pi_environment`: the
+  // integration tests there deliberately use a fake provider.
+  if let Ok(dir) = app.path().app_data_dir() {
+    let _ = crate::models::pi_config::sanitize(&dir.join("pi"));
+  }
+  let mut env = secrets::load_env(&secrets::Keychain, &crate::models::remote::active_ids(app));
   if let Some(models) = app.try_state::<crate::models::ModelsState>() {
     env.extend(models.runtime.pi_env());
   }
@@ -463,9 +470,9 @@ fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 4]> {
 /// under it, so pi never reads or writes the user's own `~/.pi`. The chat folders themselves
 /// (`sessions/<chat>/{uploads,workspace,.pi}`) are created per chat by `session.rs`, not here;
 /// pi's process only needs the staging folder of `layout.rs`. The parent environment is
-/// inherited on purpose, so a provider key exported in the terminal reaches pi during
-/// development. `provider_env` holds the keys read from the OS keychain; they are applied last
-/// so a key saved in the app wins over one exported in the terminal.
+/// inherited, except the provider API-key variables (`pi_config::PROVIDER_ENV_VARS`): models come
+/// only from the Hub and the app's remote connections. `provider_env` holds AION's own keys
+/// (keychain, local engine), applied after that removal.
 pub(crate) fn pi_environment(
   cmd: &mut Command,
   data_dir: &Path,
@@ -483,6 +490,11 @@ pub(crate) fn pi_environment(
   let session_dir = layout::staging_dir(data_dir);
   for dir in [&agent_dir, &session_dir] {
     std::fs::create_dir_all(dir)?;
+  }
+  // Provider keys inherited from the user's shell would unlock pi's built-in providers; remove
+  // them BEFORE `provider_env` below, which carries AION's own keys.
+  for var in crate::models::pi_config::PROVIDER_ENV_VARS {
+    cmd.env_remove(var);
   }
   cmd
     // Startup cwd only: `switch_session` moves pi to `sessions/<chat>/workspace/` before a chat's

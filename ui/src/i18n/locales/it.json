@@ -1875,7 +1875,7 @@
   "desktop": {
     "nav": {
       "newChat": "Nuova chat",
-      "providers": "Chiavi dei provider",
+      "providers": "Modelli remoti",
       "models": "Modelli",
       "agents": "Agenti",
       "language": "Lingua",
@@ -1892,6 +1892,7 @@
       "restarting": "Riavvio…",
       "sendFailed": "Impossibile inviare il messaggio: {{error}}",
       "busy": "Una risposta è già in corso.",
+      "imageRejected": "Probabilmente il modello non accetta immagini: disattiva «Accetta immagini» nella connessione del modello o usa un modello con visione.",
       "agentSearch": "Cerca agente…",
       "agentNoMatch": "Nessun agente trovato",
       "agentChangeFailed": "Impossibile cambiare agente: {{error}}",
@@ -1900,8 +1901,6 @@
     },
     "models": {
       "title": "Modelli",
-      "intro": "I modelli che AION può usare adesso, in base ai provider con una chiave configurata.",
-      "manageKeys": "Gestisci le chiavi",
       "back": "Chat",
       "loading": "Caricamento dei modelli…",
       "error": "Impossibile leggere i modelli: {{error}}",
@@ -1909,10 +1908,9 @@
       "tab": {
         "ready": "Pronti",
         "discover": "Scopri",
-        "cloud": "Cloud",
         "engines": "Motori",
         "api": "API",
-        "onprem": "On-Premise"
+        "remote": "Remoti"
       },
       "ready": {
         "emptyTitle": "Nessun modello locale scaricato",
@@ -2309,45 +2307,75 @@
         },
         "keychain": "Impossibile leggere il portachiavi: {{error}}"
       },
-      "onprem": {
-        "title": "Modello On-Premise",
-        "help": "Collega un server di modelli della tua rete (vLLM o un altro servizio compatibile OpenAI) e usa i suoi modelli in chat. La chiave resta nel portachiavi del sistema.",
-        "url": "Indirizzo del server",
-        "key": "Chiave API",
-        "keyPlaceholder": "Qualsiasi valore se il server non la richiede",
-        "keyStored": "Chiave salvata: lascia vuoto per tenerla",
-        "keyHelp": "Richiesta sempre. Se il server non usa chiavi, scrivi un valore qualsiasi.",
-        "test": "Prova connessione",
-        "update": "Aggiorna",
-        "notConnected": "Non collegato",
-        "connectedTo": "Collegato a {{url}}",
-        "found": "Modelli trovati ({{n}})",
-        "none": "Il server non elenca modelli di chat.",
-        "context": "contesto {{n}}",
+      "remote": {
+        "title": "Modelli remoti",
+        "help": "Collega un modello che gira altrove: OpenAI, Claude, Gemini o qualunque server compatibile OpenAI. Ogni connessione è un modello. Le chiavi restano nel portachiavi di sistema e non vengono mai più mostrate.",
+        "add": "Aggiungi connessione",
+        "emptyTitle": "Nessun modello remoto collegato",
+        "emptyHelp": "Aggiungi una connessione per usare in chat un modello cloud o della rete aziendale.",
+        "enabled": "Attivo",
+        "disabled": "Disattivato",
+        "edit": "Modifica",
+        "delete": "Elimina",
+        "confirmDelete": "Eliminare “{{name}}”? La sua chiave viene rimossa dal portachiavi.",
+        "confirmYes": "Elimina",
+        "cancel": "Annulla",
+        "close": "Chiudi",
+        "noKey": "Chiave mancante",
+        "defaultUrl": "Indirizzo predefinito",
+        "legacy": {
+          "title": "Chiave {{kind}} salvata",
+          "help": "Avevi già salvato questa chiave. Scegli il modello da usare con essa.",
+          "choose": "Scegli il modello",
+          "remove": "Rimuovi la chiave"
+        },
+        "dialog": {
+          "addTitle": "Nuova connessione",
+          "editTitle": "Modifica connessione",
+          "type": "Tipo",
+          "key": "Chiave API",
+          "keyPlaceholder": "Incolla la chiave API",
+          "keyOptionalPlaceholder": "Qualsiasi valore se il server non ne richiede",
+          "keyStored": "Chiave salvata: lascia vuoto per mantenerla",
+          "keyHelp": "Salvata nel portachiavi di sistema; non torna mai in questa finestra.",
+          "url": "Indirizzo del server",
+          "urlOptional": "Indirizzo (facoltativo)",
+          "urlHelp": "Lascia vuoto per usare l'indirizzo ufficiale.",
+          "test": "Testa la connessione",
+          "testOk": "Connesso in {{ms}} ms · {{n}} modelli",
+          "testNeeded": "Testa la connessione per elencare i modelli.",
+          "model": "Modello",
+          "modelPick": "Scegli un modello…",
+          "modelManual": "Id del modello",
+          "modelManualHelp": "Il provider non ha elencato modelli: scrivi il suo id.",
+          "name": "Nome visualizzato",
+          "nameHelp": "Come appare nel selettore dei modelli della chat.",
+          "advanced": "Avanzate",
+          "context": "Finestra di contesto (token)",
+          "maxOutput": "Output massimo (token)",
+          "reasoning": "Modello con ragionamento",
+          "vision": "Accetta immagini",
+          "active": "Disponibile in chat",
+          "activeOn": "Abilitato: il modello compare nel selettore dei modelli della chat e puoi usarlo nelle conversazioni.",
+          "activeOff": "Disabilitato: la connessione resta salvata, ma il modello non è disponibile nella chat.",
+          "save": "Salva",
+          "saving": "Salvataggio…",
+          "advancedAuto": "compilate in automatico dal modello"
+        },
+        "context": "{{n}} di contesto",
         "reasoning": "ragionamento",
         "vision": "immagini",
         "err": {
           "invalid_url": "Indirizzo non valido: usa http:// o https://.",
           "unreachable": "Server non raggiungibile. Controlla indirizzo, porta e rete. ({{detail}})",
-          "unauthorized": "Il server ha rifiutato la chiave API.",
-          "not_openai": "L'indirizzo risponde ma non è un'API compatibile OpenAI. Controlla il percorso (di solito finisce con /v1). ({{detail}})",
-          "no_models": "Il server non elenca modelli di chat.",
-          "missing_key": "Inserisci una chiave API (un valore qualsiasi se il server non la richiede)."
+          "unauthorized": "Il provider ha rifiutato la chiave API.",
+          "bad_response": "L'indirizzo risponde ma non è l'API attesa. Controlla il percorso (di solito finisce con /v1). ({{detail}})",
+          "no_models": "Il provider non elenca modelli di chat.",
+          "missing_key": "Inserisci la chiave API (qualsiasi valore se il server non ne richiede).",
+          "invalid_key": "La chiave contiene caratteri non validi.",
+          "invalid_input": "Controlla il modulo: {{detail}}"
         }
       }
-    },
-    "providers": {
-      "title": "Chiavi dei provider",
-      "intro": "Le chiavi restano nel portachiavi del sistema operativo. Non vengono mai mostrate né scritte su file.",
-      "configured": "Configurata",
-      "notConfigured": "Non configurata",
-      "keyPlaceholder": "Incolla la chiave API",
-      "save": "Salva",
-      "delete": "Elimina",
-      "savedRestarted": "Chiave salvata. pi è stato riavviato.",
-      "savedPending": "Chiave salvata. Si applicherà al prossimo riavvio, perché c'è una risposta in corso.",
-      "deleted": "Chiave eliminata.",
-      "error": "Errore: {{error}}"
     },
     "agents": {
       "title": "I tuoi agenti",
@@ -2776,6 +2804,7 @@
         "update_download_failed": "Download non riuscito. Verifica la connessione e riprova.",
         "update_install_failed": "Non è stato possibile installare l'aggiornamento. Nulla è stato modificato; riprova più tardi."
       }
-    }
+    },
+    "settingsIntro": "Collega OpenAI, Claude, Gemini o un tuo server."
   }
 }
