@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "*",
+        "files": [
+          "ui/src/screens/models/ModelsPage.tsx"
+        ],
+        "createdAt": "2026-12-16T15:08:57.919Z",
+        "reason": "Claude triage: L69 is the pre-existing underline tab strip (rounded-t-md + border-b-2 active indicator), a standard tab pattern, not an accent border on a card"
+      }
+    ]
+  }
+}

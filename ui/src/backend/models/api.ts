@@ -227,6 +227,30 @@ export interface EngineStatus {
   install: { url: string; command: string | null } | null
 }
 
+/** One model listed by an on-premise server (`models/onprem.rs`). */
+export interface OnPremModel {
+  id: string
+  context_window: number | null
+  max_output_tokens: number | null
+  reasoning: boolean
+  vision: boolean
+}
+
+/** Saved on-premise endpoint. The key is never sent to the UI: only whether one is stored. */
+export interface OnPremStatus {
+  base_url: string
+  /** Its models are offered in the chat. */
+  connected: boolean
+  models: OnPremModel[]
+  key_configured: boolean
+}
+
+/** Answer of a connection test: the address that worked (maybe with `/v1` added) and its models. */
+export interface OnPremTest {
+  base_url: string
+  models: OnPremModel[]
+}
+
 /** Engines other than the one AION installs: apps the user already runs. */
 export type ExternalKind = 'ollama' | 'lm_studio'
 
@@ -405,6 +429,11 @@ export const modelsApi = {
   engineInstallStatus: () => call<InstallProgress>('models_engine_install_status'),
   externalStatus: () => call<ExternalEngine[]>('models_external_status'),
   externalConnect: (kind: ExternalKind, connect: boolean) => call<ExternalEngine[]>('models_external_connect', { kind, connect }),
+  onpremStatus: () => call<OnPremStatus>('models_onprem_status'),
+  onpremTest: (baseUrl: string, apiKey: string) => call<OnPremTest>('models_onprem_test', { baseUrl, apiKey }),
+  /** Stores the key in the OS keychain (empty = keep the stored one) and offers the models in the chat. */
+  onpremConnect: (baseUrl: string, apiKey: string) => call<OnPremStatus>('models_onprem_connect', { baseUrl, apiKey }),
+  onpremDisconnect: () => call<OnPremStatus>('models_onprem_disconnect'),
   hfBrowse: (a: { sort: SortKey; search: string; onlyFitting: boolean; listing: Listing; cursor?: string | null }) =>
     call<BrowsePage>('models_hf_browse', { sort: a.sort, search: a.search, onlyFitting: a.onlyFitting, listing: a.listing, cursor: a.cursor ?? null }),
   hfAssess: (repo: string) => call<HfAssessment>('models_hf_assess', { repo }),

@@ -19,6 +19,7 @@ pub mod gateway;
 pub mod gguf;
 pub mod hardware;
 pub mod installer;
+pub mod onprem;
 pub mod options;
 pub mod recommend;
 pub mod resources;

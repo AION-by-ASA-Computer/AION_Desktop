@@ -10,6 +10,9 @@
 //! this module ever returns a key. Used by `ui/src/screens/ProviderKeys.tsx` through the Tauri
 //! commands `provider_keys_status`, `provider_key_set` and `provider_key_delete`.
 //!
+//! The key of the on-premise model server (`models/onprem.rs`) is stored here too, under its own
+//! entry ([`ONPREM_ID`]) outside [`PROVIDERS`], so it does not appear among the cloud providers.
+//!
 //! The same keychain also holds two other kinds of secrets, under their own service names so they
 //! never mix with provider keys: the values a user enters for a plugin's MCP servers
 //! ([`PLUGIN_SECRETS_SERVICE`]) and the OAuth tokens those servers hand out
@@ -43,6 +46,11 @@ pub const PROVIDERS: &[(&str, &str)] = &[
   ("xai", "XAI_API_KEY"),
   ("deepseek", "DEEPSEEK_API_KEY"),
 ];
+
+/// Keychain entry of the on-premise model server key (`models/onprem.rs`).
+pub const ONPREM_ID: &str = "onprem";
+/// Environment variable pi reads the on-premise key from (named in `models.json` as `${...}`).
+pub const ONPREM_KEY_ENV: &str = "AION_ONPREM_API_KEY";
 
 /// Storage backend for provider keys. The real one is the OS keychain; tests use an in-memory
 /// fake so they never touch (or depend on) the developer's keychain.
@@ -218,7 +226,48 @@ pub fn load_env(store: &dyn KeyStore) -> Vec<(String, String)> {
       Err(err) => log::warn!("skipping provider {id}: {err}"),
     }
   }
+  match store.get(ONPREM_ID) {
+    Ok(Some(key)) => env.push((ONPREM_KEY_ENV.to_string(), key)),
+    Ok(None) => {}
+    Err(err) => log::warn!("skipping the on-premise key: {err}"),
+  }
   env
+}
+
+/// Validation shared by every stored key (see [`save`]).
+fn check_key(key: &str) -> Result<&str, String> {
+  let key = key.trim();
+  if key.is_empty() {
+    return Err("the key is empty".to_string());
+  }
+  if key.contains(['\0', '\n', '\r']) {
+    return Err("the key contains invalid characters".to_string());
+  }
+  Ok(key)
+}
+
+/// The on-premise server key, if stored (used by `models/onprem.rs` to re-test with the saved key;
+/// never sent to the UI).
+pub fn onprem_key() -> Option<String> {
+  Keychain.get(ONPREM_ID).ok().flatten()
+}
+
+/// Whether an on-premise key is stored.
+pub fn onprem_key_configured() -> bool {
+  onprem_key().is_some()
+}
+
+/// Stores the on-premise server key in the keychain.
+pub fn save_onprem_key(key: &str) -> Result<(), String> {
+  Keychain.set(ONPREM_ID, check_key(key)?)
+}
+
+/// Removes the on-premise server key (no error when there is none).
+pub fn delete_onprem_key() -> Result<(), String> {
+  match Keychain.get(ONPREM_ID) {
+    Ok(None) => Ok(()),
+    _ => Keychain.delete(ONPREM_ID),
+  }
 }
 
 /// Whether one provider has a key. The key itself is never included.
@@ -240,15 +289,8 @@ pub fn status(store: &dyn KeyStore) -> Vec<ProviderStatus> {
 /// carries a trailing newline that would make every request fail with an auth error.
 pub fn save(store: &dyn KeyStore, provider: &str, key: &str) -> Result<(), String> {
   env_var_for(provider)?;
-  let key = key.trim();
-  if key.is_empty() {
-    return Err("the key is empty".to_string());
-  }
   // Env var values cannot hold NUL, and a key never spans several lines.
-  if key.contains(['\0', '\n', '\r']) {
-    return Err("the key contains invalid characters".to_string());
-  }
-  store.set(provider, key)
+  store.set(provider, check_key(key)?)
 }
 
 /// Removes the key of a known provider.
@@ -335,6 +377,16 @@ mod tests {
     remove(&store, "openai").unwrap();
     remove(&store, "openai").unwrap();
     assert!(load_env(&store).is_empty());
+  }
+
+  /// The on-premise key is exported to pi under its fixed variable but is not listed among the
+  /// cloud providers of the keys screen.
+  #[test]
+  fn onprem_key_is_exported_but_not_listed() {
+    let store = FakeStore::default();
+    store.set(ONPREM_ID, "any").unwrap();
+    assert_eq!(load_env(&store), vec![(ONPREM_KEY_ENV.to_string(), "any".to_string())]);
+    assert!(status(&store).iter().all(|p| p.id != ONPREM_ID));
   }
 
   /// Unknown providers are refused, so the UI cannot choose an arbitrary variable to export.

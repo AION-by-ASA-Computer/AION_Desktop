@@ -9,6 +9,11 @@
 mod agent_writer;
 mod exec_path;
 mod extract;
+// Agent browser (docs/piano-browser-integrato.md). First slice of phase 1: launcher, CDP client,
+// snapshot and click. Only a temporary test command uses it (pi is not wired yet), hence the
+// dead-code allowance, to be removed together with the tool bridge.
+#[allow(dead_code)]
+mod browser;
 mod files;
 mod git_bash;
 mod layout;
@@ -58,8 +63,8 @@ fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     .build()
 }
 
-/// Stops every child process the shell owns: pi, the pi that improves an agent's instructions and
-/// the local inference engine, and removes the engine's provider from pi's config.
+/// Stops every child process the shell owns: pi, the agent browser, the pi that improves an agent's
+/// instructions and the local inference engine, and removes the engine's provider from pi's config.
 ///
 /// Called when the app exits (`RunEvent::Exit`) and by the updater right before it replaces the
 /// installed files (`updater.rs`): on Windows a `pi.exe` that is still running blocks that
@@ -68,6 +73,10 @@ fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 pub(crate) fn stop_background_processes(app: &tauri::AppHandle) {
   if let Some(state) = app.try_state::<pi::PiState>() {
     state.shutdown();
+  }
+  // Close the agent browser cleanly so cookies and logins are flushed to its profile.
+  if let Some(browser) = app.try_state::<browser::commands::BrowserState>() {
+    browser.shutdown();
   }
   // Same for a text being improved in the agent editor.
   if let Some(writer) = app.try_state::<agent_writer::WriterState>() {
@@ -108,6 +117,16 @@ pub fn run() {
       // `models.json` (after a crash or kill), otherwise pi lists a model whose server is gone and
       // every turn fails with ECONNREFUSED. Must happen before pi starts: pi reads the file once.
       let _ = models::external::sync_local_provider(app.handle(), None);
+      // Agent browser: nothing starts here, the browser is launched on first use (panel or
+      // agent tool). The tool bridge must exist BEFORE pi starts: pi gets its endpoint and token
+      // in the environment (see `pi.rs`). Without it the browser tools simply report an error.
+      app.manage(browser::commands::BrowserState::default());
+      match browser::bridge::start(app.handle()) {
+        Ok(bridge) => {
+          app.manage(bridge);
+        }
+        Err(e) => log::error!("browser bridge not started: {e}"),
+      }
       // Start pi at launch so the UI can talk to it right away (phase 0: one process for
       // the whole app). A start failure is kept in the state and reported by `pi_send`.
       app.manage(pi::PiState::start(app.handle()));
@@ -164,6 +183,10 @@ pub fn run() {
       models::models_engine_install_status,
       models::external::models_external_status,
       models::external::models_external_connect,
+      models::onprem::models_onprem_status,
+      models::onprem::models_onprem_test,
+      models::onprem::models_onprem_connect,
+      models::onprem::models_onprem_disconnect,
       models::discover::models_hf_browse,
       models::discover::models_hf_assess,
       models::models_runtime_start,
@@ -233,7 +256,19 @@ pub fn run() {
       files::files_upload,
       files::files_list,
       files::files_read,
-      files::app_paths
+      files::app_paths,
+      browser::commands::browser_screen_start,
+      browser::commands::browser_screen_stop,
+      browser::commands::browser_frame,
+      browser::commands::browser_screen_resize,
+      browser::commands::browser_input,
+      browser::commands::browser_navigate,
+      browser::commands::browser_history,
+      browser::commands::browser_window,
+      browser::commands::browser_dialog,
+      browser::control::browser_control_get,
+      browser::control::browser_control_take,
+      browser::control::browser_control_release
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")

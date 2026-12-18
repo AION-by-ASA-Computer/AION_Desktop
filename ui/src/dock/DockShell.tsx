@@ -8,11 +8,12 @@
  * panels receive everything through props.
  *
  * Panels: `artifacts` → `ArtifactsPanel` (session files + artifact rows); `file` → `FilePreview`,
- * loaded with `React.lazy` so pdf.js stays out of the main bundle (docs/piano-fase-5-dock.md).
+ * loaded with `React.lazy` so pdf.js stays out of the main bundle (docs/piano-fase-5-dock.md);
+ * `browser` → `BrowserPanel` (agent screen, docs/piano-browser-integrato.md), also lazy.
  * Used by: `chat/ChatView.tsx` via `setDock`.
  */
 import { Suspense, lazy } from 'react'
-import { FileText, Paperclip, X } from 'lucide-react'
+import { FileText, Globe, Paperclip, X } from 'lucide-react'
 
 import { ArtifactsPanel } from '@/dock/ArtifactsPanel'
 import type { DockArtifactItem } from '@/dock/ArtifactsPanel'
@@ -22,11 +23,14 @@ import { cn } from '@/lib/cn'
 
 // pdf.js must not enter the main chunk: only pulled in when the file tab is opened.
 const FilePreview = lazy(() => import('@/dock/FilePreview').then((m) => ({ default: m.FilePreview })))
+// The agent screen is only loaded when its tab is opened.
+const BrowserPanel = lazy(() => import('@/dock/browser/BrowserPanel').then((m) => ({ default: m.BrowserPanel })))
 
 /** Tab icons (ids come from the capability registry; unknown ids never happen). */
 const TAB_ICONS: Record<string, typeof Paperclip> = {
   artifacts: Paperclip,
   file: FileText,
+  browser: Globe,
 }
 
 type Props = {
@@ -83,7 +87,7 @@ export function DockShell({ state, artifacts, conversationId }: Props) {
       </div>
 
       {/* Active panel */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className={cn('min-h-0 flex-1', dockTab === 'browser' ? 'overflow-hidden' : 'overflow-y-auto')}>
         {dockTab === 'artifacts' ? (
           <ArtifactsPanel
             items={artifacts}
@@ -103,6 +107,11 @@ export function DockShell({ state, artifacts, conversationId }: Props) {
               relativePath={state.filePreview.relativePath}
               name={state.filePreview.name}
             />
+          </Suspense>
+        ) : null}
+        {dockTab === 'browser' ? (
+          <Suspense fallback={null}>
+            <BrowserPanel />
           </Suspense>
         ) : null}
         {dockTab === 'none' ? (

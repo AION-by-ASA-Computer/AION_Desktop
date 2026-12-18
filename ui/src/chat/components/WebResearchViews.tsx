@@ -469,7 +469,10 @@ export function AssistantToolStepBlock({
           <p className="mt-2 pl-4 text-[0.786em] font-medium text-destructive">{t("chat.tool.result_error")}</p>
         ) : running ? (
           <p className="mt-2 pl-4">
-            <ShimmerText className="text-[0.786em]">{t("chat.tool.waiting")}</ShimmerText>
+            {/* Desktop: a handoff waits for the user, not for a server (see dock/browser/BrowserWaitNotice). */}
+            <ShimmerText className="text-[0.786em]">
+              {t(name === "browser_handoff" ? "chat.tool.waiting_user" : "chat.tool.waiting")}
+            </ShimmerText>
           </p>
         ) : null}
       </ToolCardShell>

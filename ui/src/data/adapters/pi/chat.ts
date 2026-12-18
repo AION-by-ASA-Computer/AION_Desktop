@@ -66,7 +66,16 @@ interface ActiveTurn {
   timers: Set<ReturnType<typeof setTimeout>>
   /** Emit a chunk that does not come from a pi record (card resolutions). */
   emit: (chunk: ChatChunk) => void
+  /** Ends the turn locally (used by the stop watchdog). */
+  finish: () => Promise<void>
 }
+
+/**
+ * After a stop, how long pi has to settle the run before the turn is ended locally. pi normally
+ * settles at once (it aborts the model request and the running tool); this only covers a run that
+ * never settles, so Stop always gives the user their chat back.
+ */
+const STOP_GRACE_MS = 5000
 
 /** Plain text of a timeline: the `content` column of the stored assistant message. */
 function plainText(segments: TurnSegment[]): string {
@@ -141,11 +150,25 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
   /**
    * Abort the running turn. `clear_queue` goes first so a queued follow-up does not start right
    * after the abort; the turn then ends by itself when pi reports `agent_settled`.
+   *
+   * Both commands are written at once without waiting for replies: pi answers `abort` with no
+   * response record at all (checked against pi 0.x: only `clear_queue` is answered), and waiting
+   * for one reply before sending the next command used to leave Stop with no effect whenever a
+   * reply did not come. If pi has not settled after `STOP_GRACE_MS`, the turn is ended here.
    */
   async function stop(): Promise<void> {
-    if (!active) return
-    await client.request({ type: 'clear_queue' }).catch(() => {})
-    await client.request({ type: 'abort' }).catch(() => {})
+    const turn = active
+    if (!turn) return
+    await client.send({ type: 'clear_queue' }).catch(() => {})
+    await client.send({ type: 'abort' }).catch(() => {})
+    const watchdog = setTimeout(() => {
+      turn.timers.delete(watchdog)
+      if (active !== turn) return
+      turn.emit({ type: 'error', content: translate('desktop.chat.stopForced') })
+      turn.emit({ type: 'final' })
+      void turn.finish()
+    }, STOP_GRACE_MS)
+    turn.timers.add(watchdog)
   }
 
   /**
@@ -174,7 +197,13 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
       }
 
       const translator = createTranslator()
-      const turn: ActiveTurn = { conversationId, translator, timers: new Set(), emit: () => {} }
+      const turn: ActiveTurn = {
+        conversationId,
+        translator,
+        timers: new Set(),
+        emit: () => {},
+        finish: async () => {},
+      }
       active = turn
       let state: TurnState = newTurn()
       let unsubscribe = () => {}
@@ -216,6 +245,8 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
         await recording
         channel.close()
       }
+
+      turn.finish = finish
 
       // The consumer left early or the caller aborted: stop pi; the turn finishes when pi settles.
       const iterable = channel.iterable(() => void stop())

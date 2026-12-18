@@ -5,7 +5,8 @@
  * see docs/ui-port-manifest.md. Pruned: the project badge (no projects yet), the capabilities chip,
  * the unused profile/provider/mode props. The export button only shows when an exporter is injected
  * (see `shell/chat-export.ts`). Differs from the web: the left-panel toggle is only an "open" button
- * for narrow windows, because on wide ones the sidebar already carries its own toggle.
+ * for narrow windows, because on wide ones the sidebar already carries its own toggle. Desktop
+ * addition: the "Browser" pill (`BrowserDockButton`) that opens the agent screen in the dock.
  *
  * Used by the chat screen (Phase 4) through the shell's header slot; in Phase 3 `MainShell` renders
  * it for every route, so the frame matches the web layout.
@@ -13,6 +14,7 @@
 import { FileDown, PanelLeft, PanelRight } from "lucide-react";
 import { useCallback, useState, useRef, useEffect } from "react";
 import { ExportChatDialog } from "@/shell/ExportChatDialog";
+import { BrowserDockButton } from "@/shell/BrowserDockButton";
 import type { ChatExporter } from "@/shell/chat-export";
 import { cn } from "@/lib/cn";
 import { useT } from "@/i18n/use-t";
@@ -138,6 +140,8 @@ export function ChatHeader({
           as two different actions. The export pill carries a short label
           (hidden on narrow screens, where the icon + tooltip remain). */}
       <div className="flex items-center gap-2 sm:justify-end">
+        {/* Agent screen: opens the browser tab of the dock (chat routes only, where the dock exists). */}
+        {conversationId && onToggleDock ? <BrowserDockButton /> : null}
         {conversationId && canExport && exporter ? (
           <button
             type="button"

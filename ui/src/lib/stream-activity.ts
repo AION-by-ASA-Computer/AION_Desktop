@@ -54,6 +54,18 @@ export function resetStreamActivity(): void {
 }
 
 /**
+ * True while any chat is processing a turn (the Browser panel shows the agent as driving only
+ * during a turn).
+ */
+export function useAnyConversationStreaming(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => active.size > 0,
+    () => false,
+  )
+}
+
+/**
  * True while `conversationId` is processing a turn. Re-renders only the rows whose value flips
  * (`useSyncExternalStore` compares the boolean snapshot).
  */

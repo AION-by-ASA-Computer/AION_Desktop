@@ -5,7 +5,7 @@
  * The simulated pi answers commands and, when it gets `prompt`, plays back a scripted list of pi
  * records (shaped as in pi/bin/pi/docs/json.md), exactly as the real process would stream them.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ChatChunk } from '@/domain/sse/types'
 import { createMemoryStore } from '../store/memory'
 import { createPiChat, uploadAbsolutePath } from './chat'
@@ -18,12 +18,15 @@ function fakePi(opts: { script?: PiRecord[]; disposition?: string; failPrompt?: 
   const records = new Set<(r: PiRecord) => void>()
   const exits = new Set<(e: PiExit) => void>()
   const sent: PiCommand[] = []
+  /** Types of the commands sent with `request` (awaiting a response). */
+  const requested: string[] = []
   const emit = (r: PiRecord) => records.forEach((h) => h(r))
   const client: PiTransport = {
     subscribe: (h) => (records.add(h), () => records.delete(h)),
     onProcessExit: (h) => (exits.add(h), () => exits.delete(h)),
     async request<T>(cmd: PiCommand) {
       sent.push(cmd)
+      requested.push(String(cmd.type))
       if (cmd.type === 'prompt') {
         if (opts.failPrompt) throw new Error(opts.failPrompt)
         // Stream the script after the response, like pi (response first, events after).
@@ -36,7 +39,7 @@ function fakePi(opts: { script?: PiRecord[]; disposition?: string; failPrompt?: 
       sent.push(cmd)
     },
   }
-  return { client, sent, emit, exit: () => exits.forEach((h) => h({ code: 1 })) }
+  return { client, sent, requested, emit, exit: () => exits.forEach((h) => h({ code: 1 })) }
 }
 
 const assistantStart: PiRecord = { type: 'message_start', message: { role: 'assistant', content: [] } }
@@ -282,9 +285,29 @@ describe('stop', () => {
     const chunks = await turn
     const tail = pi.sent.map((c) => c.type).slice(-2)
     expect(tail).toEqual(['clear_queue', 'abort'])
+    // No response is awaited (pi does not answer `abort`): both are plain writes.
+    expect(pi.requested.filter((t) => t === 'abort' || t === 'clear_queue')).toEqual([])
     expect(chunks.map((c) => c.type)).toContain('turn_outcome')
     // The partial answer is persisted even though the turn was aborted.
     expect((await store.conversations.history('c')).at(-1)?.content).toBe('partial')
+  })
+
+  /** Scenario: pi never settles after Stop; the turn still ends after the grace period. */
+  it('ends the turn locally when pi does not settle after a stop', async () => {
+    vi.useFakeTimers()
+    try {
+      const { pi, chat } = setup({ hold: true })
+      const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+      await vi.advanceTimersByTimeAsync(0)
+      pi.emit(assistantStart)
+      await chat.stop()
+      await vi.advanceTimersByTimeAsync(5000)
+      const chunks = await turn
+      expect(chunks).toContainEqual(expect.objectContaining({ type: 'error', content: 'desktop.chat.stopForced' }))
+      expect(chunks.at(-1)?.type).toBe('final')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   /** Scenario: the UI stops iterating (navigates away); that must abort pi, not leak the turn. */

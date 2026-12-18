@@ -41,8 +41,10 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// Tools declared to the model: every built-in tool of pi (file access `read`/`edit`/`write`,
 /// search `grep`/`find`/`ls`, shell `bash`) plus `codemode` (QuickJS sandbox). Enabled wholesale
 /// for now by explicit product decision; the plan is to narrow this per profile later
-/// (architecture doc, "Tool attivi"). Extension and MCP tools are kept by `--tools` regardless.
-const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode";
+/// (architecture doc, "Tool attivi"). `--tools` is an allowlist for extension tools too
+/// (`cli.md`), so the browser tools of the `aion-browser` extension are named here; MCP tools are
+/// kept regardless.
+const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode,browser_navigate,browser_read,browser_snapshot,browser_tabs,browser_click,browser_type,browser_select,browser_press,browser_scroll,browser_wait,browser_handoff";
 
 /// Source of the `aion-prompt` extension, which adds the instructions of the chat's agent to the system
 /// prompt. Embedded in the binary and written to disk at every start, so the extension always matches
@@ -222,11 +224,19 @@ impl PiProcess {
     let data_dir =
       app.path().app_data_dir().map_err(|e| format!("cannot resolve the app data folder: {e}"))?;
 
-    let provider_env = provider_env(app);
+    let mut provider_env = provider_env(app);
+    // Agent browser: the endpoint and token of the shell's tool bridge (`browser/bridge.rs`), read
+    // by the `aion-browser` extension. Like the provider keys, they exist only in pi's environment
+    // (and are added to `provider_env` so `blank_env` also hides them from local MCP servers and bash).
+    let mut extensions = Vec::new();
+    if let Some(browser_bridge) = app.try_state::<crate::browser::bridge::BridgeState>() {
+      provider_env.extend(browser_bridge.pi_env());
+      extensions.extend(crate::browser::bridge::extension_dir());
+    }
     // The nonce of the private MCP channel is valid for this process only. Local MCP servers must
     // not inherit the provider keys pi holds, so the bridge also learns which variables to blank.
     let nonce = mcp_bridge::new_nonce();
-    let mut command = rpc_command(&bin, &data_dir, &provider_env)
+    let mut command = rpc_command(&bin, &data_dir, &provider_env, &extensions)
       .map_err(|e| format!("cannot prepare pi folders in {}: {e}", data_dir.display()))?;
     command.env(mcp_bridge::NONCE_ENV, &nonce);
     let gate_nonce = mcp_bridge::new_nonce();
@@ -491,10 +501,13 @@ pub(crate) fn pi_environment(
 
 /// Builds the command that starts pi in RPC mode, creating the folders and files it needs.
 /// Folders, environment and the meaning of the parameters: see [`pi_environment`].
+/// `extensions` lists extra AION extension folders loaded with `--extension` (e.g. `aion-browser`
+/// from `pi/extensions/`), placed before `aion-permissions` so permission checks still run last.
 pub fn rpc_command(
   bin: &Path,
   data_dir: &Path,
   provider_env: &[(String, String)],
+  extensions: &[PathBuf],
 ) -> std::io::Result<Command> {
   let [prompt_extension, plugins_extension, mcp_extension, permissions_extension] =
     install_extensions(data_dir)?;
@@ -527,6 +540,7 @@ pub fn rpc_command(
     .arg("--no-mcp")
     .arg("--extension")
     .arg(mcp_extension)
+    .args(extensions.iter().flat_map(|dir| [std::ffi::OsStr::new("--extension"), dir.as_os_str()]))
     // Permissions: loaded last, so its check sees the arguments as they will really run. Its
     // nonce is added by `PiProcess::start`; without one it blocks every tool.
     .arg("--extension")
@@ -657,6 +671,11 @@ fn wait_exit_code(child: &Mutex<Child>) -> Option<i32> {
 /// Invoked by the UI; the answer comes back asynchronously as a [`RECORD_EVENT`].
 #[tauri::command]
 pub fn pi_send(state: tauri::State<'_, PiState>, command: Value) -> Result<(), String> {
+  // Stops are logged so a Stop that "did nothing" can be told apart: never reached the shell, or
+  // reached pi without effect.
+  if command["type"] == "abort" {
+    log::info!("pi: abort requested by the UI");
+  }
   state.send(&command)
 }
 
@@ -787,7 +806,7 @@ pub(crate) mod tests {
   fn pi_starts_in_the_staging_folder() {
     let data_dir = std::env::temp_dir().join(format!("aion-pi-layout-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
-    let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
+    let cmd = rpc_command(Path::new("pi"), &data_dir, &[], &[]).unwrap();
     let session_dir = cmd
       .get_envs()
       .find(|(k, _)| *k == "PI_CODING_AGENT_SESSION_DIR")
@@ -806,7 +825,7 @@ pub(crate) mod tests {
   fn pi_starts_with_the_aion_extensions() {
     let data_dir = std::env::temp_dir().join(format!("aion-pi-ext-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
-    let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
+    let cmd = rpc_command(Path::new("pi"), &data_dir, &[], &[]).unwrap();
     let args: Vec<_> = cmd.get_args().collect();
     let extensions: Vec<&Path> = args
       .iter()
@@ -838,7 +857,7 @@ pub(crate) mod tests {
     std::fs::write(skills, "active skills").unwrap();
     std::fs::write(prompt, "old version").unwrap();
     std::fs::write(plugins, "old version").unwrap();
-    rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
+    rpc_command(Path::new("pi"), &data_dir, &[], &[]).unwrap();
     assert_eq!(std::fs::read_to_string(file).unwrap(), "active");
     assert_eq!(std::fs::read_to_string(skills).unwrap(), "active skills");
     assert_eq!(std::fs::read_to_string(prompt).unwrap(), AION_PROMPT_EXTENSION);
@@ -925,7 +944,7 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&data_dir);
     let (seen_tx, seen) = mpsc::channel();
     let port = fake_model_server(seen_tx);
-    let mut cmd = rpc_command(&bin, &data_dir, &[]).unwrap();
+    let mut cmd = rpc_command(&bin, &data_dir, &[], &[]).unwrap();
     let models = serde_json::json!({ "providers": { "fake": {
       "baseUrl": format!("http://127.0.0.1:{port}/v1"),
       "api": "openai-completions", "apiKey": "x", "models": [{ "id": "m" }],
@@ -1027,7 +1046,7 @@ pub(crate) mod tests {
 
     let (seen_tx, seen) = mpsc::channel();
     let port = fake_model_server(seen_tx);
-    let mut cmd = rpc_command(&bin, &data_dir, &[]).unwrap();
+    let mut cmd = rpc_command(&bin, &data_dir, &[], &[]).unwrap();
     cmd.env("HOME", &home);
     let models = serde_json::json!({ "providers": { "fake": {
       "baseUrl": format!("http://127.0.0.1:{port}/v1"),
@@ -1122,7 +1141,7 @@ pub(crate) mod tests {
       let script = Arc::new(Mutex::new(std::collections::VecDeque::new()));
       let port = scripted_model_server(seen_tx, script.clone());
       let nonce = mcp_bridge::new_nonce();
-      let mut cmd = rpc_command(&bin, &data_dir, provider_env).unwrap();
+      let mut cmd = rpc_command(&bin, &data_dir, provider_env, &[]).unwrap();
       cmd.env(mcp_bridge::NONCE_ENV, &nonce);
       // "wrong" is the only value the tests use for a gate that will not recognise pi.
       let given = if expected == "wrong" { mcp_bridge::new_nonce() } else { expected.clone() };
@@ -1597,7 +1616,7 @@ pub(crate) mod tests {
       return;
     };
     let data_dir = std::env::temp_dir().join(format!("aion-pi-test-{}", std::process::id()));
-    let mut child = rpc_command(&bin, &data_dir, &[]).unwrap().spawn().unwrap();
+    let mut child = rpc_command(&bin, &data_dir, &[], &[]).unwrap().spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
 
