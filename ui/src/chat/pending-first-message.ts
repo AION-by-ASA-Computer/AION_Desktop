@@ -12,6 +12,7 @@
  * window between the two screens, and it never outlives the window. Taking the message removes it,
  * so it is sent at most once.
  */
+import type { AttachmentRef } from '@/domain/entities'
 
 /** Storage key of the pending message of chat `id`. */
 const keyOf = (id: string) => `aion-pending-first-message:${id}`
@@ -47,7 +48,7 @@ export function hasPendingFirstMessage(id: string): boolean {
 
 /** Attachments (chips + inline image bytes) of the parked first message, as `toTurnAttachments` returns. */
 export type PendingFirstAttachments = {
-  attachments: { relative_path: string; original_name: string; mime: string }[]
+  attachments: AttachmentRef[]
   images: { data: string; mimeType: string }[]
 }
 

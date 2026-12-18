@@ -371,7 +371,8 @@ pub(crate) mod tests {
     write(&project, "brief.md", "x");
     std::fs::create_dir_all(&data).unwrap();
     let places = chat_places(&data, &home, "c1", Some(&project), Vec::new()).unwrap();
-    let real = std::fs::canonicalize(&project).unwrap();
+    // Same canonical form as the gate (no `\\?\` verbatim prefix on Windows).
+    let real = super::super::paths::canonical(&project).path;
     assert_eq!(places.workspace, real);
     let at = |rel: &str| super::super::paths::canonical(&real.join(rel));
     let risk = super::super::paths::risk;
