@@ -5,7 +5,7 @@
  *
  * Ported from AION_Agents chat-ui (`components/projects/ProjectWorkspace.tsx`, commit c860fcd,
  * Apache-2.0); see docs/ui-port-manifest.md. Pruned: members, memory and automations. Desktop
- * additions: the folder path, "Apri cartella" (`projects.reveal`), the "cartella non trovata" banner
+ * additions: the folder path (the "Apri cartella" action lives in the Documenti tab), the "cartella non trovata" banner
  * with "Ricollega", and the side panel rendered inline (an aside column) instead of in the shell dock.
  *
  * Starting a chat: `ProjectComposer` creates the project conversation with a client id
@@ -17,7 +17,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
-  FolderOpen,
   Loader2,
   PanelRightClose,
   PanelRightOpen,
@@ -106,14 +105,6 @@ export default function ProjectWorkspace({ slug }: { slug: string }) {
     })
   }
 
-  const reveal = async () => {
-    try {
-      await projects.reveal(slug)
-    } catch (err) {
-      setError(projectErrorText(err, t))
-    }
-  }
-
   /** "Ricollega" from the missing-folder banner: native folder dialog, then relink. */
   const relink = async () => {
     try {
@@ -173,16 +164,6 @@ export default function ProjectWorkspace({ slug }: { slug: string }) {
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                className={iconBtn}
-                disabled={project.missing}
-                onClick={() => void reveal()}
-                title={t('desktop.projects.open_folder')}
-                aria-label={t('desktop.projects.open_folder')}
-              >
-                <FolderOpen className="h-4 w-4" aria-hidden />
-              </button>
               <button
                 type="button"
                 className={iconBtn}
