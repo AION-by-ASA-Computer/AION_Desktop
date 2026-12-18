@@ -10,6 +10,7 @@
  * Used by: `useComposerSettings`, `Composer`, `ChatView`.
  */
 import type { ThinkingLevel } from '@/domain/entities'
+import type { AgentMode } from '@/chat/types'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 
 /** Effort the user can pick in the composer (the web vocabulary). */
@@ -22,6 +23,11 @@ export type ComposerSettings = {
   thinkingEnabled: boolean
   effort: ReasoningEffort
   toolsView: ToolsViewMode
+  /**
+   * Plan Mode chip ("Normale"/"Piano"). Per chat only: it is stored in the conversation metadata but
+   * never remembered as the "last choice", so a new chat always starts in Normale.
+   */
+  agentMode: Extract<AgentMode, 'normal' | 'plan'>
 }
 
 /** localStorage keys (same names as the web app so a future settings sync stays trivial). */
@@ -37,6 +43,7 @@ export const METADATA_KEYS = {
   thinkingEnabled: 'thinking_enabled',
   effort: 'reasoning_effort',
   model: 'llm_provider_name',
+  agentMode: 'agent_mode',
 } as const
 
 const TOOLS_VIEWS: ToolsViewMode[] = ['compact', 'partial', 'full', 'hidden']
@@ -91,6 +98,8 @@ export function resolveComposerSettings(metadata: Record<string, unknown> | unde
       typeof metaThinking === 'boolean' ? metaThinking : storedThinking === null ? true : storedThinking === '1',
     effort: parseEffort(metadata?.[METADATA_KEYS.effort] ?? readStored(STORAGE_KEYS.effort)),
     toolsView: parseToolsView(readStored(STORAGE_KEYS.toolsView)),
+    // Only the chat's own metadata decides: anything but 'plan' is the normal chat.
+    agentMode: metadata?.[METADATA_KEYS.agentMode] === 'plan' ? 'plan' : 'normal',
   }
 }
 

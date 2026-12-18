@@ -15,7 +15,7 @@ import type { DockTab } from '@/lib/layout/dock-tab'
 export type DockTabCapability = {
   id: Exclude<DockTab, 'none'>
   labelKey: string
-  icon: 'artifacts' | 'file' | 'browser'
+  icon: 'artifacts' | 'file' | 'browser' | 'plan'
   available: boolean
 }
 
@@ -30,6 +30,8 @@ export const DOCK_TAB_CAPABILITIES: DockTabCapability[] = [
   { id: 'file', labelKey: 'dock.tab_file', icon: 'file', available: false },
   // Agent screen: the agent browser streamed in the dock (docs/piano-browser-integrato.md, phase 2).
   { id: 'browser', labelKey: 'dock.tab_browser', icon: 'browser', available: true },
+  // Plan Mode (pi extension `aion-plan`): gated by the chat having a plan (useDockState `hasPlan`).
+  { id: 'plan', labelKey: 'dock.tab_plan', icon: 'plan', available: false },
 ]
 
 /** The tab ids currently offered, in tab-bar order. */

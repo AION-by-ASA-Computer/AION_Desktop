@@ -31,22 +31,25 @@ It emits **none** of: `orchestration_plan_pending`, `orchestration_task_status`,
 
 | Tab | Verdict | Why |
 |---|---|---|
-| Plan | **Not supported** today | The tab is driven by `orchestration_plan_pending` and the `orchestration_task_status` / `plan_*` events of the AION server orchestrator. pi has no orchestrator and emits no such record. |
+| Plan | **Supported** (via the `aion-plan` pi extension) | The vendor tab is driven by the server orchestrator, which does not exist here; the desktop ships its own `PlanDockPanel` fed by our extension (see below). |
 | Sub-agent | **Not supported** today | The tab is driven by `subagent_*` tool events attached to the `delegate_to_agent` tool segment. pi has no built-in sub-agents, so there is nothing to translate. |
 | Side thread | **Not supported** today (partly feasible later) | Needs child conversations anchored to a message. pi has no such concept in the protocol; only session forks (see below). |
 
 ### Plan
 
-- No pi record carries a structured plan. A plan could only be produced by an extension.
-- The pi example `plan-mode` extension (a) restricts tools, (b) extracts numbered steps from the
-  assistant text under a `Plan:` header, and (c) reports progress through `setWidget`/`setStatus`
-  and `[DONE:n]` markers in the text. In RPC mode `setWidget` arrives as a fire-and-forget
-  `extension_ui_request`, which `translate.ts` currently drops.
-- Possible later (not verified): ship our own extension (`pi/extensions/`) that publishes the plan
-  through a documented channel (for example a `setWidget` payload with a JSON body), and teach the
-  translator to turn it into `orchestration_plan_pending` + `plan_progress`. Executing a plan
-  ("approve and run") would also need the extension to cooperate; the server orchestrator logic is
-  not portable (the manifest marks the hooks `use-plan-execution-*` as `drop`).
+**Status: implemented.** pi itself has no structured plan, so the plan comes from our extension
+`pi/extensions/aion-plan.ts` (derived from pi's MIT `plan-mode` example):
+
+- Plan Mode (composer chip Normale/Piano) makes the extension block mutating tools and ask for a numbered
+  `Plan:`; it publishes the plan with a fire-and-forget `setWidget("aion-plan", [json])`, which
+  `translate.ts` turns into `orchestration_plan_pending` (review) and the desktop `plan_execution` chunk
+  (`{mode, status: review|executing|done|none, steps, revision}`).
+- The dock tab `plan` (`dock/PlanDockPanel.tsx`, state in `dock/usePlanState.ts`, mirrored to the
+  conversation metadata `plan_snapshot`) lets the user edit the steps by hand (`ChatPort.planCommand`
+  `update`/`discard`, sent as `/aion-plan ...`), refine them in chat, then run the plan (`planExecute` on the
+  next turn, `/aion-plan execute`), with step ticks driven by `[DONE:n]` markers.
+- The vendor `TaskPlanManagerV4` and the `use-plan-execution-*` hooks stay dropped: they need the server
+  orchestrator.
 
 ### Sub-agent
 
@@ -78,8 +81,9 @@ It emits **none** of: `orchestration_plan_pending`, `orchestration_task_status`,
 
 ## Consequences for the next phases
 
-- Do not render the Plan and Sub-agent tabs as functional in the first release; hide them behind a
-  capability check (the `ChatPort`/data layer exposes no plan or sub-agent operations).
-- If these tabs are wanted, the work is: (1) an AION pi extension that publishes plan / sub-agent
+- The Plan tab is now offered (only while the chat has a plan). Do not render the Sub-agent tab as
+  functional in the first release; hide it behind a capability check (the data layer exposes no
+  sub-agent operations).
+- If the Sub-agent tab is wanted, the work is: (1) an AION pi extension that publishes plan / sub-agent
   state, (2) translator mappings for it, (3) a recording of a real run to pin the shapes. Item (3)
   requires a model key and should be done before (2).

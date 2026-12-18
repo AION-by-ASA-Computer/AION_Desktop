@@ -6,7 +6,8 @@
  * pill that grows into a multi-line box, Enter sends / Shift+Enter newline). Differences, all
  * because of what pi offers: attachments are images only (base64 in the prompt), the model is
  * picked with the ported `ModelSelectChip` (the web "+" menu submenu is replaced by the chip because
- * on the desktop the model is the main per-turn choice) and there is no agent-mode / web-restrict /
+ * on the desktop the model is the main per-turn choice). The agent-mode chip offers Normale / Piano (Plan
+ * Mode, run by the `aion-plan` pi extension; the choice is `settings.agentMode`); there is no web-restrict /
  * PII / voice control. The agent menu is always there, as in the web chat. The desktop's own permission
  * choice (`PermissionModeChoices`, because here the agent works on the user's computer) is an entry of the "+" menu. Attaching a folder
  * from the "+" menu points the agent at the original (no copy) and is what enables it: it shows as a chip
@@ -22,6 +23,7 @@ import { ContextBudgetBar, ContextBudgetGauge } from '@/chat/components/ContextB
 import { groupByWhere } from '@/chat/lib/model-groups'
 import { visibleText } from '@/chat/lib/visible-text'
 import { PERMISSION_MODE_ICON, PermissionModeChoices } from '@/chat/components/PermissionModeMenu'
+import { AgentModeSelectChip } from '@/chat/components/AgentModeSelectChip'
 import { ProfileSelectorDropdown } from '@/chat/components/ProfileSelectorDropdown'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 import type { ComposerAttachments } from '@/chat/useComposerAttachments'
@@ -226,6 +228,7 @@ export function Composer({
   const [plusOpen, setPlusOpen] = useState(false)
   const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | 'permissions' | null>(null)
   const [budgetOpen, setBudgetOpen] = useState(false)
+  const [modeOpen, setModeOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const plusRef = useRef<HTMLDivElement>(null)
@@ -530,6 +533,13 @@ export function Composer({
     <div className="flex items-center gap-1.5">
       {plusMenu}
       {profileSelector}
+      {/* Plan Mode chip: Normale / Piano. Only the plan state machine (dock) sets it back to Normale. */}
+      <AgentModeSelectChip
+        mode={settings.agentMode === 'plan' ? 'plan' : 'normal'}
+        onChange={(agentMode) => onSettingsChange({ agentMode })}
+        open={modeOpen}
+        onOpenChange={setModeOpen}
+      />
     </div>
   )
 

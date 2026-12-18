@@ -1,24 +1,23 @@
 /**
  * Ported from AION_Agents chat-ui (`components/chat/AgentModeSelectChip.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
+ * Desktop change: only `normal` and `plan` are offered (Plan Mode, `pi/extensions/aion-plan.ts`);
+ * deep research / ask / debug have no pi counterpart and were removed.
+ * Used by: `Composer`.
  */
 import { useEffect, useRef } from "react";
-import {
-  BookOpen,
-  Bug,
-  ChevronDown,
-  HelpCircle,
-  MessageSquare,
-  Sparkles,
-} from "lucide-react";
+import { ChevronDown, MessageSquare, Sparkles } from "lucide-react";
 
 import { ComposerOptionRow } from "@/chat/components/ComposerOptionRow";
 import type { AgentMode } from "@/chat/types";
 import { cn } from "@/lib/cn";
 import { useT } from "@/i18n/use-t";
 
+/** The two modes the desktop offers. */
+type DesktopAgentMode = Extract<AgentMode, "normal" | "plan">;
+
 const MODE_META: Record<
-  AgentMode,
+  DesktopAgentMode,
   { labelKey: string; descKey: string; icon: typeof MessageSquare; soon?: boolean; beta?: boolean }
 > = {
   normal: {
@@ -31,23 +30,6 @@ const MODE_META: Record<
     descKey: "chat.agent_mode.plan_desc",
     icon: Sparkles,
   },
-  deep_research: {
-    labelKey: "chat.agent_mode.deep_research",
-    descKey: "chat.agent_mode.deep_research_desc",
-    icon: BookOpen,
-  },
-  ask: {
-    labelKey: "chat.agent_mode.ask",
-    descKey: "chat.agent_mode.ask_desc",
-    icon: HelpCircle,
-    soon: true,
-  },
-  debug: {
-    labelKey: "chat.agent_mode.debug",
-    descKey: "chat.agent_mode.debug_desc",
-    icon: Bug,
-    soon: true,
-  },
 };
 
 export function AgentModeSelectChip({
@@ -57,11 +39,11 @@ export function AgentModeSelectChip({
   onOpenChange,
   onAfterSelect,
 }: {
-  mode: AgentMode;
-  onChange: (mode: AgentMode) => void;
+  mode: DesktopAgentMode;
+  onChange: (mode: DesktopAgentMode) => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onAfterSelect?: (mode: AgentMode) => void;
+  onAfterSelect?: (mode: DesktopAgentMode) => void;
 }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
@@ -80,11 +62,9 @@ export function AgentModeSelectChip({
   const chipClass =
     mode === "plan"
       ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 shadow-[0_0_12px_rgba(245,158,11,0.15)] font-semibold"
-      : mode === "deep_research"
-        ? "border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-400 hover:bg-violet-500/20 shadow-[0_0_12px_rgba(139,92,246,0.15)] font-semibold"
-        : open
-          ? "border-primary/40 bg-primary/10 text-primary shadow-xs font-semibold"
-          : "border-black/[0.08] dark:border-white/[0.08] bg-card/70 dark:bg-card/40 text-foreground hover:bg-card/95 dark:hover:bg-card/70 hover:border-black/15 dark:hover:border-white/15 font-semibold";
+      : open
+        ? "border-primary/40 bg-primary/10 text-primary shadow-xs font-semibold"
+        : "border-black/[0.08] dark:border-white/[0.08] bg-card/70 dark:bg-card/40 text-foreground hover:bg-card/95 dark:hover:bg-card/70 hover:border-black/15 dark:hover:border-white/15 font-semibold";
 
   return (
     <div ref={ref} className="relative">
@@ -107,7 +87,7 @@ export function AgentModeSelectChip({
             {t("chat.agent_mode.select")}
           </div>
           <div className="max-h-64 overflow-y-auto p-0.5 custom-scrollbar">
-            {(Object.keys(MODE_META) as AgentMode[]).map((key) => {
+            {(Object.keys(MODE_META) as DesktopAgentMode[]).map((key) => {
               const m = MODE_META[key];
               const ModeIcon = m.icon;
               return (

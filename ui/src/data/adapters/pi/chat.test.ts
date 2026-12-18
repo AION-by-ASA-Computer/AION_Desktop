@@ -519,3 +519,78 @@ describe('pi session per conversation (Phase 6)', () => {
     expect(log[0]).toMatch(/^ensure:c1/)
   })
 })
+
+describe('Plan Mode commands', () => {
+  /** Plan widget record as pi would emit it after a plan command. */
+  const planWidget = (status: string): PiRecord => ({
+    type: 'extension_ui_request',
+    id: 'w',
+    method: 'setWidget',
+    widgetKey: 'aion-plan',
+    widgetLines: [JSON.stringify({ v: 1, mode: 'plan', status, steps: [{ step: 1, text: 'a', completed: false }], revision: 2, markdown: '1. a' })],
+  })
+  const prompts = (pi: ReturnType<typeof fakePi>) => pi.sent.filter((c) => c.type === 'prompt').map((c) => String(c.message))
+
+  /** Scenario: the Piano chip sends `/aion-plan mode plan` before the real prompt, after model settings. */
+  it('sends the mode command before the prompt', async () => {
+    const { pi, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi', thinking: 'high', agentMode: 'plan' }))
+    expect(pi.sent.map((c) => c.type)).toEqual(['new_session', 'set_thinking_level', 'prompt', 'prompt'])
+    expect(prompts(pi)).toEqual(['/aion-plan mode plan', 'hi'])
+  })
+
+  /** Scenario: "Esegui" sends the approved steps (one-line JSON, text only) and no separate mode command. */
+  it('sends the execute command with the approved steps', async () => {
+    const { pi, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'go', agentMode: 'plan', planExecute: [{ text: 'a\nb' }, { text: 'c' }] }))
+    const [first, second] = prompts(pi)
+    expect(first).toBe('/aion-plan execute [{"text":"a\\nb"},{"text":"c"}]')
+    expect(first).not.toContain('\n')
+    expect(second).toBe('go')
+  })
+
+  /** Scenario: no mode/plan input sends no plan command at all. */
+  it('sends no plan command by default', async () => {
+    const { pi, chat } = setup({ script: helloTurn })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' }))
+    expect(prompts(pi)).toEqual(['hi'])
+  })
+
+  /** Scenario: a manual edit outside a turn sends `update` and returns the republished plan chunks. */
+  it('planCommand update sends the command and returns the plan chunks', async () => {
+    const { pi, chat } = setup()
+    const origRequest = pi.client.request.bind(pi.client)
+    pi.client.request = async <T,>(cmd: PiCommand) => {
+      const res = await origRequest<T>(cmd)
+      if (cmd.type === 'prompt') pi.emit(planWidget('review'))
+      return res
+    }
+    const chunks = await chat.planCommand('c1', { type: 'update', steps: [{ text: 'a' }] })
+    expect(prompts(pi)).toEqual(['/aion-plan update [{"text":"a"}]'])
+    expect(chunks.map((c) => c.type)).toEqual(['orchestration_plan_pending', 'plan_execution'])
+  })
+
+  /** Scenario: discard sends `/aion-plan discard`; a cleared widget returns status none. */
+  it('planCommand discard returns the cleared state', async () => {
+    const { pi, chat } = setup()
+    const origRequest = pi.client.request.bind(pi.client)
+    pi.client.request = async <T,>(cmd: PiCommand) => {
+      const res = await origRequest<T>(cmd)
+      if (cmd.type === 'prompt') pi.emit({ type: 'extension_ui_request', id: 'w', method: 'setWidget', widgetKey: 'aion-plan' })
+      return res
+    }
+    const chunks = await chat.planCommand('c1', { type: 'discard' })
+    expect(prompts(pi)).toEqual(['/aion-plan discard'])
+    expect(chunks).toEqual([{ type: 'plan_execution', mode: 'normal', status: 'none', steps: [], revision: 0 }])
+  })
+
+  /** Scenario: a command while a turn is running is refused (single pi session). */
+  it('planCommand is refused while a turn is active', async () => {
+    const { pi, chat } = setup({ hold: true })
+    const turn = drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' }))
+    await new Promise((r) => setTimeout(r, 10))
+    await expect(chat.planCommand('c1', { type: 'discard' })).rejects.toThrow('plan_busy')
+    pi.emit({ type: 'agent_settled', aborted: false })
+    await turn
+  })
+})

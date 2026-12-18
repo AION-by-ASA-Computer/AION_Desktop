@@ -38,7 +38,9 @@ import { useData } from '@/data/data-context'
 import { BrowserWaitNotice } from '@/dock/browser/BrowserWaitNotice'
 import { DockShell } from '@/dock/DockShell'
 import { dockArtifactItems } from '@/dock/dock-artifacts'
+import type { ChatChunk } from '@/domain/sse/types'
 import { useDockState } from '@/dock/useDockState'
+import { endsPlanMode, usePlanState } from '@/dock/usePlanState'
 import { useT } from '@/i18n/use-t'
 import { toggleMessageRating, type MessageRating } from '@/lib/message-feedback'
 import { cn } from '@/lib/cn'
@@ -52,7 +54,7 @@ const SIDEBAR_REFRESH_DELAY_MS = 400
 export function ChatView({ conversationId }: { conversationId: string }) {
   const t = useT()
   const router = useRouter()
-  const { conversations, models: modelsPort, identity, files } = useData()
+  const { conversations, models: modelsPort, identity, files, chat } = useData()
   const { refreshThreads, setDock, setDockCloseHandler, setDockToggleHandler, clearChrome } = useShellActions()
 
   const convo = useConversation(conversationId)
@@ -76,20 +78,13 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const { turn, streaming, send, stop } = turnApi
   const feed = useMemo(() => buildFeed(convo.messages, turn, getTurnMeta), [convo.messages, turn])
 
+  // Plan Mode: latest plan snapshot of this chat (survives turns and reloads); its presence adds the Piano tab.
+  const planApi = usePlanState(conversationId, convo.conversation, convo.loading)
   // Right dock state machine (Phase 5, Traccia A): tabs, file preview, auto-open gate, file list.
-  const dockState = useDockState(conversationId)
+  const dockState = useDockState(conversationId, planApi.plan !== null)
+  const { notifyArtifactActivity, closeDock } = dockState
   // Artifact rows derive from the same timelines the transcript renders (single source of truth).
   const dockArtifacts = useMemo(() => dockArtifactItems(feed.messages, feed.live), [feed])
-
-  // Fill the shell dock slot and register the header toggle / close handlers. Layout effect so the
-  // chrome is painted before the first frame (no flash of a closed dock when opening a chat).
-  // No cleanup here: resetting the chrome on every refill would close the dock and re-trigger this
-  // effect in a loop; the reset lives in the unmount-only effect below.
-  useLayoutEffect(() => {
-    setDock(<DockShell state={dockState} artifacts={dockArtifacts} conversationId={conversationId} />)
-    setDockCloseHandler(dockState.closeDock)
-    setDockToggleHandler(dockState.toggleDock)
-  }, [dockState, dockArtifacts, conversationId, setDock, setDockCloseHandler, setDockToggleHandler])
 
   // Leaving the chat (or switching conversation, since ChatView is keyed by id): drop the panel and
   // the handlers so the shell header falls back to its default.
@@ -110,11 +105,29 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     return () => setSessionDownloadUrlResolver(null)
   }, [files])
 
+  /**
+   * Feed plan chunks (from a turn or from `planCommand`) to the plan state. Only a finished plan puts
+   * the chip back on Normale (see `endsPlanMode` for why a cleared plan must not); discarding resets the
+   * mode explicitly in `onDiscard`.
+   */
+  const applyPlanChunks = useCallback(
+    (chunks: ChatChunk | ChatChunk[]) => {
+      const snapshot = planApi.ingest(chunks)
+      if (endsPlanMode(snapshot)) updateSettings({ agentMode: 'normal' })
+    },
+    [planApi, updateSettings],
+  )
+
   /** Start a turn with the current model / thinking settings. */
   const startTurn = useCallback(
     (
       prompt: string,
-      extra: { userMessageId?: string; attachments?: ReturnType<ComposerAttachments['forTurn']> } = {},
+      extra: {
+        userMessageId?: string
+        attachments?: ReturnType<ComposerAttachments['forTurn']>
+        /** Approved plan steps: this turn runs the plan (Esegui piano). */
+        planExecute?: { text: string }[]
+      } = {},
       targetConversationId?: string,
     ) => {
       void send(
@@ -125,15 +138,21 @@ export function ChatView({ conversationId }: { conversationId: string }) {
           model: activeModel ?? undefined,
           thinking: thinkingLevelFor(settings.thinkingEnabled, settings.effort),
           userMessageId: extra.userMessageId,
+          agentMode: settings.agentMode,
+          planExecute: extra.planExecute,
         },
         targetConversationId,
-        // Dock auto-open gate sees every chunk of this turn (docs/piano-fase-5-dock.md T1).
-        dockState.notifyArtifactActivity,
+        // Dock auto-open gate sees every chunk of this turn (docs/piano-fase-5-dock.md T1); the plan
+        // state sees the plan snapshots, but only of this chat (a fork's turn belongs to another chat).
+        (chunk) => {
+          notifyArtifactActivity(chunk)
+          if (!targetConversationId || targetConversationId === conversationId) applyPlanChunks(chunk)
+        },
       )
       // The conversation row appears when the adapter stores the first message.
       window.setTimeout(refreshThreads, SIDEBAR_REFRESH_DELAY_MS)
     },
-    [send, settings, activeModel, refreshThreads, dockState.notifyArtifactActivity],
+    [send, settings, activeModel, refreshThreads, notifyArtifactActivity, conversationId, applyPlanChunks],
   )
 
   const handleSend = useCallback(
@@ -148,6 +167,55 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     },
     [attachments, startTurn, streaming],
   )
+
+  /** "Esegui piano": run a turn that fixes the (possibly hand-edited) steps and executes them. */
+  const executePlan = useCallback(
+    (steps: { text: string }[]) => {
+      if (streaming) return
+      setScrollKey((k) => k + 1)
+      startTurn(t('plan.execute_prompt'), { planExecute: steps })
+    },
+    [streaming, startTurn, t],
+  )
+
+  /** Plan panel actions. `savePlan`/`discardPlan` reject with `plan_busy` while a turn runs (shown by the panel). */
+  const planProps = useMemo(
+    () => ({
+      state: planApi.plan,
+      busy: streaming,
+      actions: {
+        onSave: async (steps: { text: string; completed?: boolean }[]) => {
+          applyPlanChunks(await chat.planCommand(conversationId, { type: 'update', steps }))
+        },
+        onDiscard: async () => {
+          const chunks = await chat.planCommand(conversationId, { type: 'discard' })
+          // Make sure the plan is gone even if the extension's "cleared" widget did not reach us.
+          applyPlanChunks(
+            chunks.some((c) => c.type === 'plan_execution')
+              ? chunks
+              : [{ type: 'plan_execution', mode: 'normal', status: 'none', steps: [], revision: 0 }],
+          )
+          // Discarding ends Plan Mode: the extension is already back to `normal` after `discard`.
+          updateSettings({ agentMode: 'normal' })
+          closeDock()
+        },
+        onExecute: executePlan,
+        onContinue: closeDock,
+        onClose: closeDock,
+      },
+    }),
+    [planApi.plan, streaming, chat, conversationId, applyPlanChunks, executePlan, closeDock, updateSettings],
+  )
+
+  // Fill the shell dock slot and register the header toggle / close handlers. Layout effect so the
+  // chrome is painted before the first frame (no flash of a closed dock when opening a chat).
+  // No cleanup here: resetting the chrome on every refill would close the dock and re-trigger this
+  // effect in a loop; the reset lives in the unmount-only effect below.
+  useLayoutEffect(() => {
+    setDock(<DockShell state={dockState} artifacts={dockArtifacts} conversationId={conversationId} plan={planProps} />)
+    setDockCloseHandler(dockState.closeDock)
+    setDockToggleHandler(dockState.toggleDock)
+  }, [dockState, dockArtifacts, conversationId, planProps, setDock, setDockCloseHandler, setDockToggleHandler])
 
   // First message parked by another screen (the project page's "start a chat" box): send it once the
   // empty chat is ready, i.e. its row and the model list are loaded, so the turn uses the chat's

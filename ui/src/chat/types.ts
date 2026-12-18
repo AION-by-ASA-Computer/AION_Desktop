@@ -7,7 +7,10 @@
  * Used by: `AgentModeSelectChip`, `ContextBudgetBar`, the composer and the chat view.
  */
 
-/** Agent modes of the web composer. The desktop only runs `normal` (pi has no plan/research mode). */
+/**
+ * Agent modes of the web composer. The desktop offers `normal` and `plan` (Plan Mode, run by the
+ * `aion-plan` pi extension); the other values are kept only so the ported types still compile.
+ */
 export type AgentMode = 'normal' | 'plan' | 'ask' | 'debug' | 'deep_research'
 
 /** A tool used during the conversation, aggregated for the context-budget details panel. */
