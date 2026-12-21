@@ -81,7 +81,7 @@ chrono-tz = "0.10.4"
 # the IT policy under `HKLM\SOFTWARE\Policies` (browser/managed.rs).
 # MIT/Apache-2.0, already in the dependency tree through Tauri.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   # WinHTTP's proxy resolver: the PAC / WPAD proxy of a corporate PC, for uv (`python/proxy.rs`).
   "Win32_Networking_WinHttp",
