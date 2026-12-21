@@ -28,3 +28,21 @@ reason = "zbus_names is unmaintained (merged into zbus 6), no known vulnerabilit
 id = "RUSTSEC-2026-0372"
 ignoreUntil = 2027-03-31T00:00:00Z
 reason = "zvariant_derive is unmaintained (merged into zbus 6), no known vulnerability; only reachable through zbus 4/5 of keyring and the Tauri plugins on Linux, which have no zbus 6 release yet."
+
+# RUSTSEC-2026-0543 and RUSTSEC-2026-0555 are "unmaintained" notices (all versions), not
+# vulnerabilities, for `chrono` and `chrono-tz`. The automations scheduler uses them to evaluate
+# 5-field cron expressions in an IANA time zone with correct DST handling
+# (src-tauri/src/automations/cron.rs, scheduler.rs). The advisories recommend `jiff` or `time`.
+# Accepted for now because there is no known flaw and the code only parses the user's own cron
+# strings. When ignoreUntil expires: check whether chrono/chrono-tz have a maintainer again; if not,
+# port `automations/cron.rs` to `jiff` (it has a built-in IANA zone database) and delete these entries.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-03-31T00:00:00Z
+reason = "chrono is unmaintained, no known vulnerability; used only by the automations scheduler to compute cron fire times in the user's time zone."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0555"
+ignoreUntil = 2027-03-31T00:00:00Z
+reason = "chrono-tz is unmaintained, no known vulnerability; used only for the IANA zone rules (DST) of the automations scheduler."
