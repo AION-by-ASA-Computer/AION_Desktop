@@ -979,8 +979,9 @@
       "beta": "Beta",
       "normal": "Normal",
       "normal_desc": "Standard chat — tools and memory as configured.",
-      "plan": "Plan / Task Plan",
+      "plan": "Plan",
       "plan_desc": "Break work into steps before executing.",
+      "exit_plan": "Exit Plan mode",
       "deep_research": "Deep Research",
       "deep_research_desc": "Autonomous web research with dedicated panel.",
       "ask": "Ask",
@@ -1509,6 +1510,47 @@
       "remove_task": "Remove",
       "export_md": "Export markdown",
       "preview_md": "Preview markdown"
+    },
+    "panel": {
+      "review_title": "Plan to review",
+      "review_hint": "Edit the steps by hand or ask the agent in chat to change them.",
+      "step_placeholder": "Describe the step…",
+      "step_label": "Step {{n}}",
+      "move_up": "Move up",
+      "move_down": "Move down",
+      "delete_step": "Delete step",
+      "add_step": "Add step",
+      "save": "Save changes",
+      "execute": "Run plan",
+      "continue": "Keep planning",
+      "discard": "Discard",
+      "conflict": "The agent published revision {{rev}} while you had unsaved edits.",
+      "keep_mine": "Keep mine",
+      "take_agent": "Use the agent's",
+      "busy_hint": "The agent is working: editing is disabled.",
+      "busy_error": "The agent is working, try again when it finishes.",
+      "error": "Operation failed.",
+      "executing_title": "Running",
+      "done_title": "Plan completed",
+      "done_summary": "All steps have been executed.",
+      "progress": "{{done}} of {{total}} steps",
+      "step_done": "Done",
+      "in_progress": "In progress",
+      "steps_label": "steps",
+      "close": "Close",
+      "stop": "Stop",
+      "stop_hint": "Stops the plan; work already done is kept"
+    },
+    "card": {
+      "proposed": "Plan proposed",
+      "count": "{{total}} steps",
+      "review": "Review plan",
+      "open": "Open plan",
+      "step": "Step {{n}} of {{total}}"
+    },
+    "execute_prompt": "Run the plan.",
+    "tool": {
+      "step_done": "Plan · Step completed"
     }
   },
   "theme": {
@@ -1790,7 +1832,7 @@
     "empty": "No document selected."
   },
   "dock": {
-    "none_hint": "Select a tab (Artifacts, Browser, File).",
+    "none_hint": "Select a tab (Artifacts, Browser, File, Plan).",
     "tab_artifacts": "Artifacts",
     "tab_browser": "Browser",
     "tab_file": "File",
@@ -1803,7 +1845,8 @@
       "zoom_in": "Zoom in (Ctrl +)",
       "zoom_out": "Zoom out (Ctrl −)",
       "zoom_reset": "Reset zoom (Ctrl 0)"
-    }
+    },
+    "tab_plan": "Plan"
   },
   "prompt_debug": {
     "title": "Prompt",

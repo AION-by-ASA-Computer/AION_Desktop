@@ -5,6 +5,24 @@
 import type { PermissionRequest } from "@/domain/permissions";
 import type { PlanCapturePhase } from "./planDisplay";
 
+/**
+ * One step of the desktop Plan Mode plan, as published by the `aion-plan` pi extension
+ * (`pi/extensions/aion-plan.ts`, widget contract v1).
+ */
+export type PlanExecutionStep = { step: number; text: string; completed: boolean };
+
+/**
+ * Desktop-only plan snapshot carried by the `plan_execution` chunk and kept in
+ * {@link TurnState.planState}. `status: "none"` means the extension cleared the plan (no plan to
+ * show): then `steps` is empty, `revision` 0 and `mode` "normal".
+ */
+export type PlanExecutionState = {
+  mode: "plan" | "execute" | "normal";
+  status: "review" | "executing" | "done" | "none";
+  steps: PlanExecutionStep[];
+  revision: number;
+};
+
 export type ChatChunk =
   | {
     type: "turn_started";
@@ -67,6 +85,8 @@ export type ChatChunk =
     highlightTaskId?: string;
   }
   | { type: "orchestration_task_status";[k: string]: unknown }
+  /** Desktop only: latest Plan Mode snapshot from pi's `aion-plan` widget (see {@link PlanExecutionState}). */
+  | ({ type: "plan_execution" } & PlanExecutionState)
   | { type: "presentation_preview"; relative_path?: string; title?: string; pdf_relative_path?: string }
   | { type: "final"; text?: string }
   | {
@@ -332,6 +352,8 @@ export type TurnState = {
   artifacts: Record<string, ArtifactState>;
   lastPlanEvent: ChatChunk | null;
   lastPlanProgress: ChatChunk | null;
+  /** Latest Plan Mode snapshot (desktop `plan_execution` chunk); null before any or after a clear. */
+  planState: PlanExecutionState | null;
   planPhase: string | null;
   /** True while streaming tokens inside `<plan>...</plan>` (hide from chat body). */
   planCaptureActive: boolean;
@@ -363,6 +385,7 @@ export function initialTurnState(): TurnState {
     artifacts: {},
     lastPlanEvent: null,
     lastPlanProgress: null,
+    planState: null,
     planPhase: null,
     planCaptureActive: false,
     planCapturePhase: "none",

@@ -62,12 +62,12 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `components/chat/WebResearchViews.tsx` | 475 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
 | `components/dock/AgentFilesSection.tsx` | 177 | drop | auth/projects dependency: chat-files sections cover the desktop use case (dead props in the kept copy) | `components/chat/ChatWorkspace.tsx` |
 | `components/dock/ArtifactsPanel.tsx` | 591 | prune | artifact tab: pruned copy → ui/src/dock/ArtifactsPanel.tsx (token/project/agent/toolLedger props dropped: no callers in the kept copy, verified by grep) | `components/chat/ChatWorkspace.tsx` |
-| `components/dock/PlanDockPanel.tsx` | 99 | drop | plan/sub-agent/side-thread tabs out of v1: pi emits no plan events, has no sub-agents; side threads (Track B) not approved (D-B) | `components/plan/PlanPanel.tsx` |
+| `components/dock/PlanDockPanel.tsx` | 99 | drop | not ported: the desktop has its own `ui/src/dock/PlanDockPanel.tsx` (Plan Mode via the `aion-plan` pi extension; the vendor panel needs the server orchestrator) | `components/plan/PlanPanel.tsx` |
 | `components/dock/ProjectFilesSection.tsx` | 408 | drop | auth/projects dependency: chat-files sections cover the desktop use case (dead props in the kept copy) | `components/chat/ChatWorkspace.tsx` |
 | `components/dock/PromptDebugPanel.tsx` | 371 | drop | prompt debug is not in v1 | `components/chat/ChatWorkspace.tsx` |
-| `components/dock/SideThreadPanel.tsx` | 338 | drop | plan/sub-agent/side-thread tabs out of v1: pi emits no plan events, has no sub-agents; side threads (Track B) not approved (D-B) | `components/chat/ChatWorkspace.tsx` |
+| `components/dock/SideThreadPanel.tsx` | 338 | drop | plan/sub-agent/side-thread tabs out of v1: no server orchestrator, pi has no sub-agents; side threads (Track B) not approved (D-B) | `components/chat/ChatWorkspace.tsx` |
 | `components/dock/StreamingContentPreview.tsx` | 56 | prune | artifact tab preview pane: pruned copy → ui/src/dock/StreamingContentPreview.tsx (imports unchanged: local api-shim/reducer/types) | `components/dock/ArtifactsPanel.tsx` |
-| `components/dock/SubagentPanel.tsx` | 287 | drop | plan/sub-agent/side-thread tabs out of v1: pi emits no plan events, has no sub-agents; side threads (Track B) not approved (D-B) | `components/chat/ChatWorkspace.tsx` |
+| `components/dock/SubagentPanel.tsx` | 287 | drop | plan/sub-agent/side-thread tabs out of v1: no server orchestrator, pi has no sub-agents; side threads (Track B) not approved (D-B) | `components/chat/ChatWorkspace.tsx` |
 | `components/layout/AppShell.tsx` | 209 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/MainShell.tsx` |
 | `components/layout/CapabilitiesChip.tsx` | 95 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ContextBudgetBar.tsx` |
 | `components/layout/ChatHeader.tsx` | 206 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `(entry)` |
@@ -87,9 +87,9 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `components/ui/logo.tsx` | 125 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/brand/ChatBrand.tsx` |
 | `components/ui/Switch.tsx` | 64 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ExportChatDialog.tsx` |
 | `hooks/use-pending-session-uploads.ts` | 192 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `lib/chat/pending-first-message.ts` |
-| `hooks/use-plan-dock-state.ts` | 215 | drop | plan tab out of v1 (no plan events from pi) | `components/chat/ChatWorkspace.tsx` |
-| `hooks/use-plan-execution-progress.ts` | 245 | drop | plan execution needs the server orchestrator (re-evaluate with the Plan tab) | `components/chat/ChatWorkspace.tsx` |
-| `hooks/use-plan-execution-rehydrate.ts` | 159 | drop | plan execution needs the server orchestrator (re-evaluate with the Plan tab) | `components/chat/ChatWorkspace.tsx` |
+| `hooks/use-plan-dock-state.ts` | 215 | drop | replaced by the desktop `dock/usePlanState.ts` + `useDockState` (plan events come from the `aion-plan` pi extension) | `components/chat/ChatWorkspace.tsx` |
+| `hooks/use-plan-execution-progress.ts` | 245 | drop | plan execution needs the server orchestrator; the desktop tracks progress from the `plan_execution` chunk (`dock/usePlanState.ts`) | `components/chat/ChatWorkspace.tsx` |
+| `hooks/use-plan-execution-rehydrate.ts` | 159 | drop | plan execution needs the server orchestrator; the desktop tracks progress from the `plan_execution` chunk (`dock/usePlanState.ts`) | `components/chat/ChatWorkspace.tsx` |
 | `hooks/use-voice-dictation.ts` | 195 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/VoiceInputButton.tsx` |
 | `lib/api/aion.ts` | 1547 | rewrite | HTTP client: replaced by the `@/data/*` ports | `lib/runtime/runtime-settings-store.ts` |
 | `lib/api/plan-execution.ts` | 293 | drop | API of a dropped feature | `lib/plan-execution-view.ts` |

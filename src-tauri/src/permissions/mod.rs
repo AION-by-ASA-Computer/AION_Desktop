@@ -192,8 +192,11 @@ pub enum Decision {
 
 /// Tools that only run other tools or list what exists. `codemode` runs a script whose tool calls
 /// each come back here; the others read what the agent's MCP servers publish.
-const ALWAYS_ALLOWED: [&str; 5] = [
+/// `plan_step_done` (Plan Mode, `aion-plan` extension) only updates the extension's own progress
+/// state; without this entry `decide` would treat it as unknown and open a permission card at every step.
+const ALWAYS_ALLOWED: [&str; 6] = [
   "codemode",
+  "plan_step_done",
   "tool_search",
   "list_mcp_resources",
   "list_mcp_resource_templates",
@@ -580,6 +583,8 @@ pub(crate) mod tests {
       (mcp("mcp__plugin_acme_dbx__tool"), [false, false, true]),
       (request("codemode", json!({ "code": "x" })), [true, true, true]),
       (request("read_mcp_resource", json!({})), [true, true, true]),
+      // Plan Mode's step tool only moves the progress bar: no permission card at every step.
+      (request("plan_step_done", json!({ "step": 1 })), [true, true, true]),
       (request("something_new", json!({})), [false, false, true]),
       // Applying a generated document is a write: free in Auto inside the workspace, asked outside.
       (

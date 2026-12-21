@@ -755,6 +755,16 @@ export function reduceChunk(prev: TurnState, chunk: ChatChunk): TurnState {
     return next;
   }
 
+  if (cType === "plan_execution") {
+    // Desktop Plan Mode: keep the latest snapshot; "none" means the extension cleared the plan.
+    const c = chunk as Extract<ChatChunk, { type: "plan_execution" }>;
+    next.planState =
+      c.status === "none"
+        ? null
+        : { mode: c.mode, status: c.status, steps: c.steps, revision: c.revision };
+    return next;
+  }
+
   if (cType === "plan_progress") {
     next.lastPlanProgress = chunk;
     const md =

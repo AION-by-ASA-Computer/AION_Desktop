@@ -27,8 +27,8 @@ const api = (): DockStateApi => captured.api!
 const chrome = (): ShellChromeState => captured.chrome!
 
 /** Probe: mounts the dock hook for one conversation and captures its api + the shell chrome. */
-function DockProbe({ conversationId }: { conversationId: string }) {
-  const a = useDockState(conversationId)
+function DockProbe({ conversationId, hasPlan = false }: { conversationId: string; hasPlan?: boolean }) {
+  const a = useDockState(conversationId, hasPlan)
   const c = useShellChrome()
   useEffect(() => {
     captured.api = a
@@ -96,6 +96,35 @@ describe('useDockState', () => {
     await mount(createAppData())
     await act(async () => api().notifyArtifactActivity({ type: 'artifact_start', artifact: { identifier: 'p', type: 'plan', title: 'plan' } }))
     expect(chrome().dockTab).toBe('none')
+  })
+
+  /** Scenario: the Piano tab is offered only while the chat has a plan. */
+  it('offers the plan tab only when hasPlan is set', async () => {
+    await mount(createAppData())
+    expect(api().availableTabs).not.toContain('plan')
+    await act(async () => root.render(
+      <DataProvider value={createAppData()}>
+        <ShellProvider>
+          <DockProbe conversationId="c1" hasPlan />
+        </ShellProvider>
+      </DataProvider>,
+    ))
+    expect(api().availableTabs).toContain('plan')
+  })
+
+  /** Scenario: a plan proposed by the agent opens the plan tab, unless the user closed the dock this turn. */
+  it('auto-opens the plan tab on orchestration_plan_pending, respecting a manual close', async () => {
+    await mount(createAppData())
+    const pending = { type: 'orchestration_plan_pending', plan_id: 'pi-plan' } as unknown as ChatChunk
+    await act(async () => api().notifyArtifactActivity(pending))
+    expect(chrome().dockTab).toBe('plan')
+    await act(async () => api().closeDock())
+    await act(async () => api().notifyArtifactActivity(pending))
+    expect(chrome().dockTab).toBe('none')
+    // A new turn re-arms the auto-open.
+    await act(async () => api().notifyArtifactActivity({ type: 'turn_started' } as unknown as ChatChunk))
+    await act(async () => api().notifyArtifactActivity(pending))
+    expect(chrome().dockTab).toBe('plan')
   })
 
   /** Scenario: header toggle closes and restores the last active tab. */

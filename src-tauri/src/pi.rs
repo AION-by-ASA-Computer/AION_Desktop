@@ -53,7 +53,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// packages for the chat, `python/packages.rs`; documents of the user, `documents/`): pi 1.10
 /// declares an extension's tool only when `--tools` names it.
 const PI_TOOLS: &str =
-  "read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,mcp__*";
+  "read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,plan_step_done,mcp__*";
 
 /// Source of the `aion-prompt` extension, which adds the instructions of the chat's agent to the system
 /// prompt. Embedded in the binary and written to disk at every start, so the extension always matches
@@ -82,6 +82,14 @@ const AION_MCP_EXTENSION: &str = include_str!("../../pi/extensions/aion-mcp.ts")
 /// Source of the `aion-permissions` extension: asks the shell before every tool call. It talks to
 /// `permissions/gate.rs`. Embedded like the other extensions.
 const AION_PERMISSIONS_EXTENSION: &str = include_str!("../../pi/extensions/aion-permissions.ts");
+
+/// Source of the `aion-plan` extension (Plan Mode: read-only planning, plan widget, execution
+/// progress). Embedded like the other extensions.
+const AION_PLAN_EXTENSION: &str = include_str!("../../pi/extensions/aion-plan.ts");
+
+/// Pure helpers of `aion-plan`, imported by it as `./aion-plan-utils.ts`: it must be written next
+/// to the extension under exactly that name. It is not an extension, so no `--extension` flag.
+const AION_PLAN_UTILS: &str = include_str!("../../pi/extensions/aion-plan-utils.ts");
 
 /// Environment variable through which `aion-plugins` finds the JSON file of the active skills.
 const ACTIVE_PLUGINS_FILE_ENV: &str = "AION_ACTIVE_PLUGINS_FILE";
@@ -439,12 +447,12 @@ fn locate_binary(
   }
 }
 
-/// Writes the four AION extensions and, if missing, the files they read.
+/// Writes the five AION extensions (plus the helper module `aion-plan-utils.ts`) and, if missing, the files they read.
 ///
 /// Returns the extension paths for `--extension`. The files are created here because
 /// `aion-prompt` treats a missing instructions file as an error; existing ones are kept, since pi can
 /// be restarted between the activation of an agent and its prompt (a provider key was saved).
-fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 4]> {
+fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 5]> {
   let dir = layout::pi_aion_dir(data_dir);
   std::fs::create_dir_all(&dir)?;
   let prompt = dir.join("aion-prompt.ts");
@@ -455,6 +463,10 @@ fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 4]> {
   std::fs::write(&mcp, AION_MCP_EXTENSION)?;
   let permissions = dir.join("aion-permissions.ts");
   std::fs::write(&permissions, AION_PERMISSIONS_EXTENSION)?;
+  let plan = dir.join("aion-plan.ts");
+  std::fs::write(&plan, AION_PLAN_EXTENSION)?;
+  // Helper module imported by `aion-plan.ts` via `./aion-plan-utils.ts`; not passed to pi.
+  std::fs::write(dir.join("aion-plan-utils.ts"), AION_PLAN_UTILS)?;
   let instructions = layout::active_instructions_file(data_dir);
   if !instructions.exists() {
     std::fs::write(&instructions, "")?;
@@ -472,7 +484,7 @@ fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 4]> {
   if !skills.exists() {
     std::fs::write(&skills, NO_ACTIVE_SKILLS)?;
   }
-  Ok([prompt, plugins, mcp, permissions])
+  Ok([prompt, plugins, mcp, plan, permissions])
 }
 
 /// Applies to `cmd` what every pi process of the app needs, whatever its mode: folders (created here),
@@ -530,7 +542,7 @@ pub fn rpc_command(
   data_dir: &Path,
   provider_env: &[(String, String)],
 ) -> std::io::Result<Command> {
-  let [prompt_extension, plugins_extension, mcp_extension, permissions_extension] =
+  let [prompt_extension, plugins_extension, mcp_extension, plan_extension, permissions_extension] =
     install_extensions(data_dir)?;
 
   let mut cmd = Command::new(bin);
@@ -563,6 +575,12 @@ pub fn rpc_command(
     .arg("--no-mcp")
     .arg("--extension")
     .arg(mcp_extension)
+    // Plan Mode: loaded BEFORE `aion-permissions`. pi docs (extensions.md, "Handlers run in
+    // extension load order"; `tool_call` "Can block" with `{ block: true }`) say `tool_call`
+    // handlers run in load order, so plan mode vetoes a mutating call first and the user never
+    // sees a permission card for a call that plan mode refuses anyway.
+    .arg("--extension")
+    .arg(plan_extension)
     // Permissions: loaded last, so its check sees the arguments as they will really run. Its
     // nonce is added by `PiProcess::start`; without one it blocks every tool.
     .arg("--extension")
@@ -856,7 +874,7 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&data_dir);
   }
 
-  /// Scenario: pi is started with the four AION extensions, `--no-mcp`, `--no-skills`, and the
+  /// Scenario: pi is started with the five AION extensions (`aion-plan` before `aion-permissions`, its utils file beside it), `--no-mcp`, `--no-skills`, and the
   /// files they read, all on disk; a restart refreshes the extensions but keeps what was already activated.
   #[test]
   fn pi_starts_with_the_aion_extensions() {
@@ -870,9 +888,19 @@ pub(crate) mod tests {
       .filter(|(_, a)| **a == "--extension")
       .map(|(i, _)| Path::new(args[i + 1]))
       .collect();
-    let [prompt, plugins, mcp, permissions] = extensions[..] else {
-      panic!("four --extension flags expected")
+    // The plan-step tool must be in the `--tools` selection or the model never sees it.
+    assert!(
+      PI_TOOLS.split(',').any(|t| t == "plan_step_done"),
+      "plan_step_done must be in PI_TOOLS"
+    );
+    let [prompt, plugins, mcp, plan, permissions] = extensions[..] else {
+      panic!("five --extension flags expected")
     };
+    // Load order matters: plan mode must veto before the permission card can open.
+    assert_eq!(plan.file_name().unwrap(), "aion-plan.ts");
+    assert_eq!(std::fs::read_to_string(plan).unwrap(), AION_PLAN_EXTENSION);
+    let utils = plan.with_file_name("aion-plan-utils.ts");
+    assert_eq!(std::fs::read_to_string(&utils).unwrap(), AION_PLAN_UTILS);
     assert_eq!(std::fs::read_to_string(permissions).unwrap(), AION_PERMISSIONS_EXTENSION);
     assert_eq!(std::fs::read_to_string(mcp).unwrap(), AION_MCP_EXTENSION);
     assert!(args.iter().any(|a| *a == "--no-mcp"), "pi's own MCP startup stays off");
@@ -897,11 +925,15 @@ pub(crate) mod tests {
     std::fs::write(skills, "active skills").unwrap();
     std::fs::write(prompt, "old version").unwrap();
     std::fs::write(plugins, "old version").unwrap();
+    std::fs::write(plan, "old version").unwrap();
+    std::fs::write(&utils, "old version").unwrap();
     rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
     assert_eq!(std::fs::read_to_string(file).unwrap(), "active");
     assert_eq!(std::fs::read_to_string(skills).unwrap(), "active skills");
     assert_eq!(std::fs::read_to_string(prompt).unwrap(), AION_PROMPT_EXTENSION);
     assert_eq!(std::fs::read_to_string(plugins).unwrap(), AION_PLUGINS_EXTENSION);
+    assert_eq!(std::fs::read_to_string(plan).unwrap(), AION_PLAN_EXTENSION);
+    assert_eq!(std::fs::read_to_string(&utils).unwrap(), AION_PLAN_UTILS);
     let _ = std::fs::remove_dir_all(&data_dir);
   }
 

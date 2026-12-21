@@ -9,14 +9,17 @@
  *
  * Panels: `artifacts` → `ArtifactsPanel` (session files + artifact rows); `file` → `FilePreview`,
  * loaded with `React.lazy` so pdf.js stays out of the main bundle (docs/piano-fase-5-dock.md);
- * `browser` → `BrowserPanel` (agent screen, docs/piano-browser-integrato.md), also lazy.
+ * `browser` → `BrowserPanel` (agent screen, docs/piano-browser-integrato.md), also lazy;
+ * `plan` → `PlanDockPanel` (Plan Mode, shown only while the chat has a plan; its actions come from ChatView).
  * Used by: `chat/ChatView.tsx` via `setDock`.
  */
 import { Suspense, lazy } from 'react'
-import { FileText, Globe, Paperclip, X } from 'lucide-react'
+import { FileText, Globe, ListChecks, Paperclip, X } from 'lucide-react'
 
 import { ArtifactsPanel } from '@/dock/ArtifactsPanel'
 import type { DockArtifactItem } from '@/dock/ArtifactsPanel'
+import { PlanDockPanel, type PlanPanelActions } from '@/dock/PlanDockPanel'
+import type { PlanExecutionState } from '@/domain/sse/types'
 import type { DockStateApi } from '@/dock/useDockState'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
@@ -31,6 +34,7 @@ const TAB_ICONS: Record<string, typeof Paperclip> = {
   artifacts: Paperclip,
   file: FileText,
   browser: Globe,
+  plan: ListChecks,
 }
 
 type Props = {
@@ -40,10 +44,12 @@ type Props = {
   artifacts: DockArtifactItem[]
   /** Conversation the panel shows files for. */
   conversationId: string
+  /** Plan Mode: the chat's plan (null = none) and what the panel can do with it. */
+  plan?: { state: PlanExecutionState | null; busy: boolean; actions: PlanPanelActions }
 }
 
 /** The dock body rendered inside the shell's resizable column. */
-export function DockShell({ state, artifacts, conversationId }: Props) {
+export function DockShell({ state, artifacts, conversationId, plan }: Props) {
   const t = useT()
   const { dockTab, availableTabs } = state
 
@@ -113,6 +119,9 @@ export function DockShell({ state, artifacts, conversationId }: Props) {
           <Suspense fallback={null}>
             <BrowserPanel />
           </Suspense>
+        ) : null}
+        {dockTab === 'plan' && plan?.state ? (
+          <PlanDockPanel state={plan.state} busy={plan.busy} {...plan.actions} />
         ) : null}
         {dockTab === 'none' ? (
           <p className="p-6 text-center text-xs text-muted-foreground">{t('dock.none_hint')}</p>
