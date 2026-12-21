@@ -49,10 +49,11 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// every message) when no entry starts with `mcp__`; the model then never sees them (checked with
 /// the real pi and `aion-mcp`). Which MCP tools may run is still decided by `aion-permissions`.
 ///
-/// `plan_step_done` is registered by the `aion-plan` extension (the agent reports each finished step
-/// of an approved plan with it). `--tools` with explicit names replaces the whole selection declared
-/// to the model, so without this entry the model might never see the tool.
-const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode,plan_step_done,mcp__*";
+/// `sandbox_install` and `apply_file` are registered by the `aion-permissions` extension (Python
+/// packages for the chat, `python/packages.rs`; documents of the user, `documents/`): pi 1.10
+/// declares an extension's tool only when `--tools` names it.
+const PI_TOOLS: &str =
+  "read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,plan_step_done,mcp__*";
 
 /// Source of the `aion-prompt` extension, which adds the instructions of the chat's agent to the system
 /// prompt. Embedded in the binary and written to disk at every start, so the extension always matches
@@ -274,6 +275,8 @@ impl PiProcess {
       hidden_env.clone(),
       write.clone(),
       Arc::new(IndexStore(app.clone())),
+      // Managed by `lib.rs` before pi starts: the chats' Python environments (`python/`).
+      app.try_state::<Arc<crate::python::PythonEnvs>>().map(|s| s.inner().clone()),
     ));
     let bridge = Arc::new(Bridge::new(
       nonce,
@@ -1262,6 +1265,8 @@ pub(crate) mod tests {
         mcp_bridge::blank_env(provider_env),
         write.clone(),
         chats.clone(),
+        // Python support without uv: `bash` gets the chat's folders and variables, no `.venv`.
+        Some(Arc::new(crate::python::PythonEnvs::with_uv(data_dir.clone(), None))),
       ));
       let (tx, records) = mpsc::channel::<Value>();
       let forwarded = Arc::new(Mutex::new(String::new()));
@@ -1659,6 +1664,93 @@ pub(crate) mod tests {
     pi.chats.set_mode(CHAT, Mode::Ask);
     pi.run(agent, vec![vec![("read", serde_json::json!({ "path": &body[start..end] }))]], &never);
     let _ = std::fs::remove_file(&body[start..end]);
+    drop(pi);
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  /// End-to-end with the real pi binary, on every platform: `bash` runs with the chat's environment
+  /// (its temporary folder is inside the chat, the Python variables are set) and the
+  /// `sandbox_install` tool is declared to the model, asks before running, refuses a blocked package
+  /// without asking and reaches the shell's installer once approved. Skipped when pi is missing.
+  #[test]
+  fn bash_gets_the_chat_environment_and_packages_ask() {
+    if resolve_dev_binary().is_err() {
+      eprintln!("skipped: pi binary not found");
+      return;
+    }
+    let root = std::env::temp_dir().join(format!("aion-pi-python-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let provider_env = vec![("ANTHROPIC_API_KEY".to_string(), "LEAK-PROVIDER-KEY".to_string())];
+    let pi = McpPi::start(&root, &provider_env);
+    let agent = crate::store::DEFAULT_PROFILE;
+    let never = |q: &Value| -> Option<&'static str> { panic!("no question expected: {q}") };
+    pi.chats.set_mode(CHAT, Mode::Full);
+
+    // Git Bash shows `$TMP` in its own form, so the check is where a file written there lands.
+    // The chat's variables are added on top: the provider keys stay hidden (Fase 1 gate).
+    let probe = r#"touch "$TMP/probe" && echo "nousersite=$PYTHONNOUSERSITE keys=$(env | grep -c LEAK-PROVIDER)""#;
+    let (body, _) =
+      pi.run(agent, vec![vec![("bash", serde_json::json!({ "command": probe }))]], &never);
+    assert!(body.contains("nousersite=1") && body.contains("keys=0"), "{body}");
+    assert!(layout::tmp_dir(&pi.data_dir, CHAT).unwrap().join("probe").is_file(), "{body}");
+
+    // A licence-blocked package is refused even in full access, without a card.
+    let install = |pkgs: Value| ("sandbox_install", serde_json::json!({ "packages": pkgs }));
+    let (body, _) = pi.run(agent, vec![vec![install(serde_json::json!(["PyMuPDF"]))]], &never);
+    assert!(body.contains("licence"), "{body}");
+
+    // In Ask it shows the packages; once approved the shell runs it (no uv in this test).
+    pi.chats.set_mode(CHAT, Mode::Ask);
+    let (body, asked) =
+      pi.run(agent, vec![vec![install(serde_json::json!(["seaborn"]))]], &|_| Some("once"));
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["kind"], "packages");
+    assert_eq!(asked[0]["packages"], serde_json::json!(["seaborn"]));
+    assert!(body.contains("uv is not available"), "{body}");
+    drop(pi);
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  /// End-to-end with the real pi binary: `apply_file` on a document outside the working folder
+  /// asks with replace / copy / refuse; "once" replaces it after a backup and the result names the
+  /// backup for "Ripristina originale"; "copy" writes `Offerta (1).docx` and leaves the original.
+  #[test]
+  fn apply_file_replaces_a_document_after_asking() {
+    if resolve_dev_binary().is_err() {
+      eprintln!("skipped: pi binary not found");
+      return;
+    }
+    let root = std::env::temp_dir().join(format!("aion-pi-apply-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let desktop = root.join("home").join("Desktop");
+    std::fs::create_dir_all(&desktop).unwrap();
+    let pi = McpPi::start(&root, &[]);
+    let agent = crate::store::DEFAULT_PROFILE;
+    let original = desktop.join("Offerta.docx");
+    crate::documents::apply::write_docx(&original, "old");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    crate::documents::apply::write_docx(&pi.workspace.join("out.docx"), "new");
+    let call = || {
+      let input =
+        serde_json::json!({ "source": "out.docx", "destination": original, "summary": "Prezzi" });
+      vec![vec![("apply_file", input)]]
+    };
+
+    let (body, asked) = pi.run(agent, call(), &|_| Some("once"));
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["kind"], "apply");
+    assert_eq!(asked[0]["options"], serde_json::json!(["once", "copy", "deny"]));
+    assert!(body.contains("Backup id: "), "{body}");
+    assert_eq!(
+      std::fs::read(&original).unwrap(),
+      std::fs::read(pi.workspace.join("out.docx")).unwrap()
+    );
+    assert_eq!(pi.chats.1.lock().unwrap().len(), 1, "the backup is recorded");
+
+    let (body, _) = pi.run(agent, call(), &|_| Some("copy"));
+    assert!(body.contains("Saved as a copy"), "{body}");
+    assert!(desktop.join("Offerta (1).docx").is_file());
     drop(pi);
     let _ = std::fs::remove_dir_all(&root);
   }

@@ -2815,6 +2815,9 @@
         "chat_file": "Questo file, in questa chat",
         "chat_folder": "Cartella «{{folder}}», in questa chat",
         "chat_command": "Questo comando, in questa chat",
+        "replace": "Sostituisci (con backup)",
+        "copy": "Salva come copia",
+        "retry": "Riprova (dopo aver chiuso il file)",
         "deny": "Nega"
       },
       "card": {
@@ -2822,10 +2825,15 @@
         "read": "L'agente vuole leggere",
         "write": "L'agente vuole scrivere",
         "tool": "L'agente vuole usare uno strumento che AION non conosce",
+        "packages": "L'agente vuole installare pacchetti Python nell'ambiente di questa chat",
         "toolLabel": "Strumento",
         "content": "Dettagli della richiesta",
         "long": "Testo lungo: scorri per leggerlo tutto.",
-        "hint": "L'agente aspetta la tua risposta. Puoi rivedere i permessi dal menu accanto all'agente."
+        "hint": "L'agente aspetta la tua risposta. Puoi rivedere i permessi dal menu accanto all'agente.",
+        "apply": "L'agente vuole sostituire un tuo documento",
+        "locked": "Il documento è aperto in un altro programma",
+        "from": "con il file generato: {{source}}",
+        "lockedHint": "Chiudilo (ad esempio in Word o Excel) e riprova, oppure salva il risultato come copia accanto all'originale."
       },
       "warnings": {
         "network": "Usa la rete.",
@@ -2933,6 +2941,27 @@
         "conversation_not_in_project": "Questa chat non appartiene al progetto.",
         "projects_unavailable": "I progetti non sono disponibili in questa versione."
       }
+    },
+    "documents": {
+      "copy": "Copia salvata",
+      "restore": "Ripristina originale",
+      "restoring": "Ripristino…",
+      "restored": "Originale ripristinato",
+      "errors": {
+        "file_locked": "Il file è aperto in un altro programma: chiudilo e riprova.",
+        "backup_missing": "La copia dell'originale non esiste più.",
+        "generic": "Non è stato possibile ripristinare l'originale.",
+        "file_missing": "Il documento è stato spostato o eliminato.",
+        "save_failed": "Non è stato possibile salvare la copia.",
+        "download": "Non è stato possibile scaricare il documento."
+      },
+      "created": "Nuovo documento",
+      "replaced": "Documento aggiornato",
+      "download": "Scarica",
+      "downloading": "Salvataggio…",
+      "saved": "Salvato in {{path}}",
+      "noDownload": "Non scaricabile da qui: il documento è stato creato con una versione precedente.",
+      "in": "In {{folder}}"
     }
   }
 }

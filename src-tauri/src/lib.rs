@@ -14,6 +14,9 @@ mod extract;
 // probes, hence the dead-code allowance.
 #[allow(dead_code)]
 mod browser;
+// Safe changes to the user's documents: `apply_file`, backups and "Ripristina originale"
+// (docs/piano-sandbox-agente.md, Fase 2).
+mod documents;
 mod files;
 mod git_bash;
 mod layout;
@@ -27,6 +30,9 @@ mod plugins_builtin;
 mod profiles;
 // Projects: a real folder on the user's disk is the working folder of a project's chats.
 mod projects;
+// Python runtime of the agent's scripts: uv, the shared base environment, the chats' `.venv`
+// (docs/piano-sandbox-agente.md).
+mod python;
 mod secrets;
 mod session;
 mod store;
@@ -138,6 +144,15 @@ pub fn run() {
       // the whole app). A start failure is kept in the state and reported by `pi_send`.
       // Convert what the old on-premise / provider-key screens stored, before pi reads its config.
       models::remote::migrate_at_startup(app.handle());
+      // Python environments of the chats: managed BEFORE pi, whose permission gate hands their
+      // variables to `bash`. Nothing is installed here: the shared environment is only checked
+      // (and repaired) if it exists, and created on the agent's first command.
+      let python = python::PythonEnvs::new(
+        app.path().app_data_dir()?,
+        app.path().resource_dir().ok().as_deref(),
+      );
+      python.prepare_at_startup();
+      app.manage(python);
       app.manage(pi::PiState::start(app.handle()));
       // In-app updates: the plugin is registered only in builds that carry a real updater config
       // (release builds); the state is always managed so the commands can answer `disabled`.
@@ -266,6 +281,8 @@ pub fn run() {
       plugins::skill_delete,
       updater::update_check,
       updater::update_install,
+      documents::commands::documents_restore_backup,
+      documents::commands::documents_save_copy,
       files::files_upload,
       files::files_list,
       files::files_read,

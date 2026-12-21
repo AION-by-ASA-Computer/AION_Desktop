@@ -147,7 +147,7 @@ Tutto sta nella cartella dati dell'utente, che Tauri nomina con il bundle identi
 | Skill imparate | `plugins/learned/skills/` (previsto) | Cartelle `SKILL.md` scritte da `aion-learning`, come plugin `learned` con le stesse regole degli altri |
 | Progetti | Cartella scelta dall'utente (di default `~/Documents/AION/<nome>/`), **fuori** dalla cartella dati | File dell'utente e dell'agente nella cartella; in `<cartella>/.aion/` `project.json` (`{id, version}`), `SOUL.md` (istruzioni) e `derived/<hash>/` (testo estratto dai PDF). Nome, descrizione e percorso in `index.db` (`projects`); le chat del progetto restano in `sessions/<radice>/` con `conversations.project_id` |
 | Automazioni | `index.db` | Pianificazioni ed esecuzioni, con gli stessi campi di `scheduled_jobs` di AION |
-| Ambiente Python | `python/` | Ambiente creato da uv |
+| Ambiente Python | `python/` | Creato da uv: `uv-python/` (CPython), `uv-cache/`, `shared-env/` (set base condiviso, in sola lettura) e `shared-constraints.txt`. Ogni chat ha poi la sua `sessions/<radice>/.venv/`, creata al primo comando; vedi [piano-sandbox-agente.md](piano-sandbox-agente.md) |
 | Modelli locali | Cartella separata e configurabile | GGUF; pesi safetensors e adattatori LoRA per il fine-tuning |
 | Ambiente di fine-tuning | `python-train/` | Ambiente separato, scaricato solo se l'utente attiva il fine-tuning |
 | Chiavi API e token dell'istanza AION | Portachiavi di sistema | Windows Credential Manager, Keychain di macOS, Secret Service su Linux |
@@ -270,7 +270,9 @@ Vantaggi:
 
 pi per default dà al modello `read`, `bash`, `edit` e `write`, con i permessi dell'utente e senza conferme. Per ora, per scelta di prodotto, sono attivi tutti i tool nativi (`PI_TOOLS` in `src-tauri/src/pi.rs`); in futuro si restringeranno per profilo, perché AION Desktop è per tutti, non solo per sviluppatori:
 
-- `--tools read,bash,edit,write,grep,find,ls,codemode`, più i tool delle estensioni di AION.
+- `--tools read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,mcp__*`: i tool nativi, quelli dei server MCP, `sandbox_install` (pacchetti Python nella `.venv` della chat) e `apply_file`, registrati da `aion-permissions`. pi 1.10 dichiara il tool di un'estensione solo se `--tools` lo nomina.
+- `apply_file {source, destination, summary}`: mette un documento generato nel workspace al posto di un file dell'utente (`src-tauri/src/documents/`). Giudicato come scrittura della destinazione (Auto passa nel workspace e nelle cartelle allegate; altrove card **Sostituisci (con backup)** · **Salva come copia** · **Rifiuta**). Prima della sostituzione l'originale è copiato in `sessions/<dir>/.backups/` e registrato nella tabella `file_backups` di `index.db` (schema v4); la sostituzione è atomica (`ReplaceFileW` / `rename`), rifiutata se l'originale è cambiato dopo la generazione o è aperto in Office (card **Riprova** · **Salva come copia**). Ogni documento scritto è registrato nella tabella `applied_documents` (schema v5): a fine turno una scheda per documento (tipo, nome, cartella) lo fa scaricare con un dialogo di salvataggio (`documents_save_copy`, solo documenti registrati per quella chat) e, per un file sostituito, offre **Ripristina originale** (`documents_restore_backup`). Skill integrata: `pi/plugins/aion/skills/office-documents/`.
+- `bash` gira con l'ambiente della chat: `VIRTUAL_ENV` e `PATH` verso `sessions/<radice>/.venv/` (che vede il set base condiviso tramite un `.pth`), `TMP`/`TEMP`/`TMPDIR` in `workspace/.tmp/` e le variabili Python (`PYTHONNOUSERSITE`, `PIP_REQUIRE_VIRTUALENV`, `PYTHONDONTWRITEBYTECODE`). La shell le manda con ogni `bash` autorizzato; dettagli in [piano-sandbox-agente.md](piano-sandbox-agente.md).
 - La cartella di lavoro di ogni chat è `sessions/<radice>/workspace/`. Fuori da lì si passa dai permessi della chat, salvo la lettura dei file che l'utente ha trascinato nella chat (`sessions/<radice>/uploads/`, citati a pi con il percorso assoluto).
 - I tool MCP sono visibili secondo la loro `exposure`. Quelli dei server dell'agente passano senza chiedere (vedi Permessi dell'agente).
 - `codemode` (esecuzione di JavaScript in QuickJS, senza file system né rete) è attivo insieme agli altri.
@@ -484,7 +486,7 @@ Durante questi passi la UI mostra una barra di avanzamento e la chat funziona gi
 
 Il download al primo avvio è il punto più fragile, soprattutto dietro proxy aziendali e antivirus.
 
-- uv usa le variabili `HTTPS_PROXY` e `NO_PROXY`. La shell le ricava anche dalle impostazioni di sistema di Windows.
+- uv usa le variabili `HTTPS_PROXY` e `NO_PROXY` e, dalla 0.8, anche il proxy fisso scritto nelle impostazioni di Windows e macOS. La configurazione **automatica** di Windows (script PAC o rilevamento WPAD) uv non la legge: la shell la risolve con WinHTTP per `pypi.org`, una volta per processo, e passa il proxy a ogni comando uv (`src-tauri/src/python/proxy.rs`). Le variabili impostate dall'utente hanno sempre la precedenza. Non supportati: proxy con autenticazione NTLM/Kerberos.
 - Certificati aziendali: uv parte con `--native-tls`, così usa il negozio certificati del sistema e accetta i proxy con ispezione TLS.
 - Mirror configurabili per i pacchetti e per Python (`UV_INDEX_URL`, `UV_PYTHON_INSTALL_MIRROR`), anche via policy aziendale.
 - Ritentativi automatici, ripresa dei download e messaggi d'errore chiari, con un pulsante "Riprova" e la diagnostica esportabile.

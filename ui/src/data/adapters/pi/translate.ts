@@ -67,7 +67,12 @@ function parsePermission(title: string, options: string[]): PermissionRequest | 
     if (!known || options.length !== r.options.length || !Array.isArray(r.warnings)) return null
     // What is being approved must be there to be read.
     if (r.kind === 'command') return typeof r.command === 'string' ? r : null
-    if (r.kind === 'path') return typeof r.path === 'string' ? r : null
+    if (r.kind === 'path' || r.kind === 'locked') return typeof r.path === 'string' ? r : null
+    if (r.kind === 'apply') return typeof r.path === 'string' && typeof r.source === 'string' ? r : null
+    if (r.kind === 'packages') {
+      const list = r.packages
+      return Array.isArray(list) && list.length > 0 && list.every((p) => typeof p === 'string') ? r : null
+    }
     // `tool` is the only remaining kind (MCP tools of an unknown server arrive as `tool` too).
     return r.kind === 'tool' && typeof r.tool === 'string' ? r : null
   } catch {
@@ -415,7 +420,10 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
         permission,
         options: permission.options.map((opt) => ({
           value: encodeChoice('select', opt !== 'deny', opt),
-          label: t(`desktop.permissions.choices.${opt}`, { folder: visibleText(folderName(permission.folder)) }),
+          // On a document card "once" replaces the file, after a backup: the button says so.
+          label: t(`desktop.permissions.choices.${permission.kind === 'apply' && opt === 'once' ? 'replace' : opt}`, {
+            folder: visibleText(folderName(permission.folder)),
+          }),
         })),
       },
     })

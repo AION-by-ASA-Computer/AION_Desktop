@@ -1,6 +1,7 @@
 /**
- * Body of an approval card raised by the app's own permissions: the whole command, the real path or the
- * arguments of an unknown tool, with the warnings the shell attached.
+ * Body of an approval card raised by the app's own permissions: the whole command, the real path, the Python
+ * packages to install (one per line), the document `apply_file` would replace (with the generated file and the
+ * agent's summary) or the arguments of an unknown tool, with the warnings the shell attached.
  *
  * Role: what is approved must be what is read, so nothing is shortened (long texts scroll) and invisible
  * characters are spelled out.
@@ -19,13 +20,25 @@ const LONG_CHARS = 700
 export function PermissionDetails({ request }: { request: PermissionRequest }) {
   const t = useT()
   const raw =
-    request.kind === 'command' ? request.command : request.kind === 'path' ? request.path : JSON.stringify(request.input ?? {}, null, 2)
+    request.kind === 'command'
+      ? request.command
+      : request.kind === 'path' || request.kind === 'locked'
+        ? request.path
+        : request.kind === 'apply'
+          ? `${request.path ?? ''}\n${t('desktop.permissions.card.from', { source: request.source ?? '' })}`
+        : request.kind === 'packages'
+          ? (request.packages ?? []).join('\n')
+          : JSON.stringify(request.input ?? {}, null, 2)
   const text = visibleText(raw ?? '')
   const long = text.length > LONG_CHARS || text.split('\n').length > LONG_LINES
   // A tool without arguments has nothing to show.
   const empty = text === '' || text === '{}'
   return (
     <div className="mx-3 mt-2.5 space-y-2">
+      {request.kind === 'apply' && request.summary ? (
+        <p className="leading-snug text-foreground [overflow-wrap:anywhere]">{visibleText(request.summary)}</p>
+      ) : null}
+      {request.kind === 'locked' ? <p className="leading-snug text-foreground">{t('desktop.permissions.card.lockedHint')}</p> : null}
       {empty ? null : (
         <pre
           tabIndex={0}

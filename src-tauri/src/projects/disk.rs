@@ -512,7 +512,10 @@ mod tests {
       let p = std::env::temp_dir().join(format!("aion-projects-disk-{}-{tag}", std::process::id()));
       let _ = fs::remove_dir_all(&p);
       fs::create_dir_all(&p).unwrap();
-      Tmp(p.canonicalize().unwrap())
+      // The app's own normalisation (`paths::canonical`), as `forbidden_places` applies to the home
+      // and data folders: `Path::canonicalize` returns `\\?\C:\...` on Windows, which never
+      // compares equal to the plain `C:\...` form `validate_root` produces.
+      Tmp(crate::permissions::paths::canonical(&p).path)
     }
   }
   impl Drop for Tmp {
