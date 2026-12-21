@@ -15,6 +15,7 @@ export function permissionTitleKey(request: PermissionRequest): string {
 /** Short name of what was asked, for the one-line notice that remains in the chat. */
 export function permissionSubject(request: PermissionRequest): string {
   if (request.kind === 'command') return visibleText(request.command ?? '')
-  if (request.kind === 'path') return visibleText(request.path ?? '')
+  if (request.kind === 'path' || request.kind === 'apply' || request.kind === 'locked') return visibleText(request.path ?? '')
+  if (request.kind === 'packages') return visibleText((request.packages ?? []).join(', '))
   return request.tool
 }

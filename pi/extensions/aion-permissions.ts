@@ -20,13 +20,24 @@
  * Also here: `bash` is replaced by pi's own implementation with the provider keys and the app's
  * variables taken out of its environment, in every mode. It prevents accidental leaks (`env`, a
  * script that logs its environment), not a deliberate attack: an approved command can still inspect
- * the pi process.
+ * the pi process. The shell also sends, with every `bash` call it allows, the environment of the
+ * active chat (its Python `.venv`, its temporary folders: `src-tauri/src/python/session.rs`), added
+ * on top of what `bash` inherits. See `docs/piano-sandbox-agente.md`, "2. Ambiente di bash".
+ *
+ * And the `sandbox_install` tool: Python packages for this chat only, installed by the shell in the
+ * chat's `.venv` once the gate approved the call (`src-tauri/src/python/packages.rs`).
+ *
+ * And the `apply_file` tool: puts a document the agent generated in its working folder in place of a
+ * file of the user, after a backup the user can restore ("Ripristina originale"), atomically and
+ * never over a file open in Word or Excel (`src-tauri/src/documents/apply.rs`). See
+ * `docs/piano-sandbox-agente.md`, "3. Flusso dei documenti dell'utente".
  *
  * Loaded by the shell with `--extension` (`rpc_command` in `src-tauri/src/pi.rs`). pi reloads
  * extensions when the chat changes, so state that must survive a reload lives on `globalThis`.
  */
 import { createBashToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 
 /** Title prefix of a channel request; the shell matches it together with the nonce. */
 const CHANNEL_PREFIX = "aion-permissions:";
@@ -44,6 +55,16 @@ interface Shared {
   nonce?: string;
   /** Upper-case names of the variables `bash` must not inherit; undefined until the shell said them. */
   hide?: Set<string>;
+  /** Environment of the active chat's `bash`, from the last `bash` call the shell allowed. */
+  env?: ChatEnv;
+}
+
+/** Variables the shell adds to `bash` for the active chat (`BashEnv` in `python/session.rs`). */
+interface ChatEnv {
+  /** Variables to set, overriding the inherited value. */
+  set: [string, string][];
+  /** Folders to put at the front of `PATH`, in this order. */
+  pathPrepend: string[];
 }
 
 const g = globalThis as unknown as { __aionPermissions?: Shared };
@@ -67,6 +88,66 @@ interface Reply {
   reason?: string;
   askId?: string;
   details?: { options: string[] } & Record<string, unknown>;
+  /** With an `allow` for `bash`: the chat's environment. */
+  env?: ChatEnv;
+  /** Answer of `install`: what was installed, for the model. */
+  text?: string;
+  /** Answer of `apply`: `applied`, or `locked` when the file is open in another program. */
+  status?: "applied" | "locked";
+  /** `applied`: how the file was written (`path` is the original, or its copy `Name (1).ext`). */
+  mode?: "created" | "replaced" | "copy";
+  /** `applied`: id of the record behind the download card, when it was recorded. */
+  documentId?: string | null;
+  backupId?: string | null;
+  message?: string;
+}
+
+/**
+ * Lines of the `apply_file` result the WebView looks for: the download card and "Ripristina
+ * originale" (`ui/src/chat/lib/applied-documents.ts`). Keep the two in step.
+ */
+const DOCUMENT_LINE = "Document id: ";
+const BACKUP_LINE = "Backup id: ";
+
+/**
+ * Text of a successful `apply_file` for the model. It says plainly that the work is done: small
+ * models told only "Applied to X" read the user's request again as if it were new and made the
+ * same document again, then numbered copies of it (seen with a 3B-active model).
+ */
+function appliedText(reply: Reply): string {
+  const lines =
+    reply.mode === "copy"
+      ? [`Saved as a copy: ${reply.path}. The original was left unchanged.`]
+      : reply.mode === "created"
+        ? [`Created ${reply.path} (it did not exist before).`]
+        : [`Replaced ${reply.path}. The original was saved and the user can restore it.`];
+  lines.push(
+    "This file is done: do not generate or apply it again. Tell the user in your final answer and stop, unless their request asks for more.",
+  );
+  if (reply.documentId) lines.push(DOCUMENT_LINE + reply.documentId);
+  if (reply.backupId) lines.push(BACKUP_LINE + reply.backupId);
+  return lines.join("\n");
+}
+
+/**
+ * Applies the chat's variables to `env` (already without the hidden ones). Names are compared without
+ * case because Windows environments are case-insensitive (`Path` and `PATH` are the same variable):
+ * keeping both spellings would leave the child with two competing values.
+ */
+function applyChatEnv(env: Record<string, string | undefined>, chat: ChatEnv | undefined) {
+  if (!chat) return env;
+  const keyOf = (name: string) => Object.keys(env).find((k) => k.toUpperCase() === name.toUpperCase());
+  for (const [name, value] of chat.set) {
+    const old = keyOf(name);
+    if (old !== undefined) delete env[old];
+    env[name] = value;
+  }
+  if (chat.pathPrepend.length > 0) {
+    const key = keyOf("PATH") ?? "PATH";
+    const sep = process.platform === "win32" ? ";" : ":";
+    env[key] = [...chat.pathPrepend, env[key]].filter((p) => p).join(sep);
+  }
+  return env;
 }
 
 export default function aionPermissions(pi: ExtensionAPI) {
@@ -108,10 +189,90 @@ export default function aionPermissions(pi: ExtensionAPI) {
           if (upper.startsWith("AION_") || sh.hide?.has(upper)) continue;
           clean[name] = value;
         }
-        return { command, cwd, env: clean };
+        return { command, cwd, env: applyChatEnv(clean, sh.env) };
       },
     } as any) as any,
   );
+
+  // --- Python packages for the chat ---------------------------------------------------------------
+
+  pi.registerTool({
+    name: "sandbox_install",
+    label: "Install Python packages",
+    description:
+      "Install Python packages from PyPI into this chat's own Python environment (wheels only). " +
+      "The base set is already installed and must not be installed again: openpyxl, python-docx, python-pptx, " +
+      "pypdfium2, markitdown, Pillow, matplotlib, pandas (and numpy). The user may be asked to approve.",
+    promptSnippet: "Install extra Python packages for this chat's scripts",
+    promptGuidelines: [
+      "Run Python scripts with `python` from bash; write them, and the files they produce, in the working folder.",
+      "Your scripts already import openpyxl, python-docx, python-pptx, pypdfium2, markitdown, Pillow, matplotlib and pandas: never install those.",
+      "For any other package use sandbox_install, never `pip install` (it is disabled) and never the system Python.",
+      "Write paths for Python in the form C:/Users/... (forward slashes).",
+    ],
+    parameters: Type.Object({
+      packages: Type.Array(Type.String({ description: "A PyPI requirement, e.g. `seaborn` or `reportlab>=4`" }), {
+        description: "Packages to install",
+        minItems: 1,
+        maxItems: 20,
+      }),
+    }),
+    // Installations of one message would race on the same environment.
+    executionMode: "sequential",
+    async execute(_toolCallId: string, params: { packages: string[] }, _signal: any, _onUpdate: any, ctx: any) {
+      // Runs only after the gate allowed this exact list (`tool_call` below): the shell checks it again.
+      const reply = await ask(ctx, { op: "install", packages: params.packages, cwd: ctx.cwd });
+      return { content: [{ type: "text", text: reply.text ?? "Installed." }], details: undefined };
+    },
+  } as any);
+
+  // --- documents of the user ---------------------------------------------------------------------
+
+  pi.registerTool({
+    name: "apply_file",
+    label: "Apply a document",
+    description:
+      "Put a file you generated in your working folder in place of a file of the user (Word, Excel, PowerPoint, " +
+      "CSV, PDF...). The original is saved first and the user can restore it; the replacement is atomic and is " +
+      "refused if the original changed after you read it or is open in another program. The user may be asked " +
+      "to approve, and may choose to save your file as a copy next to the original instead.",
+    promptSnippet: "Replace a document of the user with one you generated, reversibly",
+    promptGuidelines: [
+      "Never write a document of the user directly (no `write`, `edit` or script saving over it): generate the result in the working folder, then call apply_file.",
+      "Before apply_file, check the generated file (open it again with its library) and give a short summary of what changed.",
+      "If apply_file says the original changed, read it again and regenerate the file; if it says the file is open, tell the user.",
+      "A new document: first check whether the destination already exists (ask before replacing it). Once apply_file succeeded the document is done: never create it again or a numbered copy, unless the user asks.",
+    ],
+    parameters: Type.Object({
+      source: Type.String({ description: "The generated file, in your working folder" }),
+      destination: Type.String({ description: "The user's file to replace (it may not exist yet)" }),
+      summary: Type.String({ description: "What changed, in one or two sentences for the user" }),
+    }),
+    // Two replacements of one message could touch the same file.
+    executionMode: "sequential",
+    async execute(
+      _toolCallId: string,
+      params: { source: string; destination: string; summary: string },
+      _signal: any,
+      _onUpdate: any,
+      ctx: any,
+    ) {
+      // Runs only after the gate allowed this exact call (`tool_call` below): the shell checks it again.
+      const request = { op: "apply", ...params, cwd: ctx.cwd, copy: false };
+      let reply = await ask(ctx, request);
+      // The file is open in Word or Excel: the user closes it and retries, or keeps a copy instead.
+      while (reply.status === "locked" && reply.details) {
+        const choice = await ctx.ui.select(QUESTION_PREFIX + JSON.stringify(reply.details), reply.details.options, {
+          signal: ctx.signal,
+        });
+        if (choice !== "retry" && choice !== "copy") {
+          throw new Error(`${reply.message ?? "the file is open in another program"}; the user did not retry`);
+        }
+        reply = await ask(ctx, { ...request, copy: choice === "copy" });
+      }
+      return { content: [{ type: "text", text: appliedText(reply) }], details: undefined };
+    },
+  } as any);
 
   // --- the gate -----------------------------------------------------------------------------------
 
@@ -121,6 +282,8 @@ export default function aionPermissions(pi: ExtensionAPI) {
   /** Applies a decision that needs no question. `undefined` lets pi run the tool. */
   function settle(event: any, reply: Reply): { block: true; reason: string } | undefined {
     if (reply.decision === "allow") {
+      // The next command runs in the environment of the chat it was allowed for (none: inherited only).
+      if (event.toolName === "bash") sh.env = reply.env;
       // pi opens exactly the file that was judged, not the name the model used for it.
       if (typeof reply.path === "string") event.input.path = reply.path;
       return undefined;

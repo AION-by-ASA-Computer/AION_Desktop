@@ -5,8 +5,8 @@
  * the pi lifecycle), so command names and payload shapes are spelled once. Commands live in
  * `src-tauri/src/store/commands.rs` (conversations/folders), `src-tauri/src/profiles.rs` (agents),
  * `src-tauri/src/agent_writer.rs` (improving an agent's instructions), `src-tauri/src/permissions/commands.rs`
- * (what the agent may do in a chat), `src-tauri/src/files.rs` (files) and `src-tauri/src/projects/commands.rs`
- * (projects and their folders).
+ * (what the agent may do in a chat), `src-tauri/src/files.rs` (files), `src-tauri/src/projects/commands.rs`
+ * (projects and their folders) and `src-tauri/src/documents/commands.rs` (restoring a document).
  * Argument names are camelCase here; Tauri maps them to the snake_case Rust parameters.
  *
  * Errors: the shell rejects with `{ code, message }` (`StoreError`). Folder codes become a
@@ -270,6 +270,27 @@ export async function projectFilesUpload(slug: string, name: string, bytes: Uint
   const out = await call<{ path: string }>('project_files_upload', bytes as unknown as Record<string, unknown>, { headers })
   return out.path
 }
+
+// --- documents of the user (apply_file) -------------------------------------------------------
+
+/** What "Ripristina originale" did (`Restored` in `src-tauri/src/documents/commands.rs`). */
+export interface RestoredDocument {
+  path: string
+  restoredAt: string
+}
+/**
+ * Puts back the original `apply_file` saved before replacing a file of the user. Fails with a
+ * {@link ShellCommandError} whose code is `file_locked` (open in Word/Excel: close it and retry),
+ * `backup_missing`, `not_found` or `restore_failed`.
+ */
+export const documentsRestoreBackup = (conversationId: string, backupId: string) =>
+  call<RestoredDocument>('documents_restore_backup', { conversationId, backupId })
+/**
+ * Opens the save dialog and copies there a document `apply_file` wrote. Resolves to the path chosen,
+ * or null when the user closed the dialog. Error codes: `not_found`, `file_missing`, `save_failed`.
+ */
+export const documentsSaveCopy = (conversationId: string, documentId: string) =>
+  call<string | null>('documents_save_copy', { conversationId, documentId })
 
 // --- environment checks ------------------------------------------------------------------------
 

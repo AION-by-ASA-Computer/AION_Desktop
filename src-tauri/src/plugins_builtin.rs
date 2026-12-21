@@ -34,6 +34,10 @@ pub const BUILTIN_FILES: &[(&str, &str)] = &[
     "skills/long-documents/SKILL.md",
     include_str!("../../pi/plugins/aion/skills/long-documents/SKILL.md"),
   ),
+  (
+    "skills/office-documents/SKILL.md",
+    include_str!("../../pi/plugins/aion/skills/office-documents/SKILL.md"),
+  ),
 ];
 
 /// Writes the bundled plugin into `<plugins_dir>/aion/`, replacing the files already there.

@@ -2772,6 +2772,9 @@
         "chat_file": "This file, in this chat",
         "chat_folder": "Folder “{{folder}}”, in this chat",
         "chat_command": "This command, in this chat",
+        "replace": "Replace (with backup)",
+        "copy": "Save as a copy",
+        "retry": "Retry (after closing the file)",
         "deny": "Deny"
       },
       "card": {
@@ -2779,10 +2782,15 @@
         "read": "The agent wants to read",
         "write": "The agent wants to write",
         "tool": "The agent wants to use a tool AION does not know",
+        "packages": "The agent wants to install Python packages in this chat's environment",
         "toolLabel": "Tool",
         "content": "Details of the request",
         "long": "Long text: scroll to read all of it.",
-        "hint": "The agent is waiting for your answer. You can review permissions from the menu next to the agent."
+        "hint": "The agent is waiting for your answer. You can review permissions from the menu next to the agent.",
+        "apply": "The agent wants to replace one of your documents",
+        "locked": "The document is open in another program",
+        "from": "with the generated file: {{source}}",
+        "lockedHint": "Close it (for example in Word or Excel) and retry, or save the result as a copy next to the original."
       },
       "warnings": {
         "network": "It uses the network.",
@@ -2890,6 +2898,27 @@
         "conversation_not_in_project": "This chat does not belong to the project.",
         "projects_unavailable": "Projects are not available in this version."
       }
+    },
+    "documents": {
+      "copy": "Copy saved",
+      "restore": "Restore original",
+      "restoring": "Restoring…",
+      "restored": "Original restored",
+      "errors": {
+        "file_locked": "The file is open in another program: close it and try again.",
+        "backup_missing": "The copy of the original no longer exists.",
+        "generic": "The original could not be restored.",
+        "file_missing": "The document was moved or deleted.",
+        "save_failed": "The copy could not be saved.",
+        "download": "The document could not be downloaded."
+      },
+      "created": "New document",
+      "replaced": "Document updated",
+      "download": "Download",
+      "downloading": "Saving…",
+      "saved": "Saved to {{path}}",
+      "noDownload": "Not downloadable from here: the document was made by an earlier version.",
+      "in": "In {{folder}}"
     }
   }
 }

@@ -10,6 +10,9 @@
 //!     uploads/<uuid>/<name>     files attached by the user
 //!     workspace/                files written by the agent (the cwd of pi's tools)
 //!     .pi/<chat id>.jsonl       pi's model context: one file per chat (root and branches)
+//!     .venv/                    the chat's Python environment, created on first use (`python/`)
+//!     .backups/                 originals replaced by `apply_file`, for "Ripristina originale"
+//!     workspace/.tmp/           temporary folder of the chat's `bash` (TMP/TEMP/TMPDIR)
 //!   _pi/                        staging: where pi writes the files it creates itself (`fork`),
 //!                               and pi's cwd until a chat is opened
 //! <data>/agents/<slug>/         one folder per agent (see `profiles.rs`)
@@ -18,6 +21,11 @@
 //!   <id>/                       one folder per plugin (`aion` built in, others imported)
 //!   personal/skills/<name>/     the user's own skills
 //!   .staging/<uuid>/            imports waiting for confirmation
+//! <data>/python/                Python runtime of the agent's scripts (see `python/`)
+//!   uv-python/                  CPython downloaded once by uv
+//!   uv-cache/                   uv's wheel cache
+//!   shared-env/                 base packages shared by every chat, read-only
+//!   shared-constraints.txt      `uv pip freeze` of shared-env: resolution constraints of the chats
 //! <data>/pi/                    pi's own config folder
 //!   aion/                       what the shell hands to pi's AION extensions
 //! ```
@@ -50,6 +58,63 @@ pub const CONTEXT_DIR: &str = ".pi";
 /// Reserved folder where pi writes the session files it creates itself (the `fork` command); also
 /// the cwd pi starts in, before `switch_session` moves it to a chat's workspace.
 pub const STAGING_DIR: &str = "_pi";
+
+/// Sub-folder of a chat with its Python environment (packages installed for that chat only).
+/// Dot-named and outside `workspace/`, so file listings and the asset protocol never show it.
+pub const VENV_DIR: &str = ".venv";
+/// Sub-folder of a chat with the copies of the user's files taken before `apply_file` replaced them
+/// (`documents/`). Dot-named and outside `workspace/`: hidden from listings, deleted with the chat.
+pub const BACKUPS_DIR: &str = ".backups";
+/// Sub-folder of the workspace used as the temporary folder of the chat's `bash`.
+pub const TMP_DIR: &str = ".tmp";
+/// Sub-folder of the workspace with the caches of the chat's scripts (matplotlib's font cache...).
+pub const CACHE_DIR: &str = ".cache";
+
+/// `<data>/sessions/<dir>/.venv`: the chat's Python environment, created lazily (`python::session`).
+pub fn venv_dir(data: &Path, dir: &str) -> Result<PathBuf> {
+  Ok(session_root(data, dir)?.join(VENV_DIR))
+}
+
+/// `<data>/sessions/<dir>/.backups`: snapshots of the user's files replaced by `apply_file`.
+pub fn backups_dir(data: &Path, dir: &str) -> Result<PathBuf> {
+  Ok(session_root(data, dir)?.join(BACKUPS_DIR))
+}
+
+/// `<data>/sessions/<dir>/workspace/.tmp`: TMP/TEMP/TMPDIR of the chat's `bash`, emptied at startup.
+pub fn tmp_dir(data: &Path, dir: &str) -> Result<PathBuf> {
+  Ok(workspace_dir(data, dir)?.join(TMP_DIR))
+}
+
+/// `<data>/sessions/<dir>/workspace/.cache`: caches of the chat's scripts.
+pub fn cache_dir(data: &Path, dir: &str) -> Result<PathBuf> {
+  Ok(workspace_dir(data, dir)?.join(CACHE_DIR))
+}
+
+/// `<data>/python`: everything the app keeps to run the agent's Python scripts (see `python/`).
+pub fn python_root(data: &Path) -> PathBuf {
+  data.join("python")
+}
+
+/// `<data>/python/uv-cache`: uv's wheel cache (`UV_CACHE_DIR`), shared by every uv run of the app.
+pub fn uv_cache_dir(data: &Path) -> PathBuf {
+  python_root(data).join("uv-cache")
+}
+
+/// `<data>/python/uv-python`: the CPython builds uv downloads (`UV_PYTHON_INSTALL_DIR`).
+pub fn uv_python_dir(data: &Path) -> PathBuf {
+  python_root(data).join("uv-python")
+}
+
+/// `<data>/python/shared-env`: the base packages every chat sees, installed by copy and read-only.
+pub fn shared_env_dir(data: &Path) -> PathBuf {
+  python_root(data).join("shared-env")
+}
+
+/// `<data>/python/shared-constraints.txt`: `uv pip freeze` of the shared environment, used as
+/// constraints when a chat installs extra packages.
+pub fn shared_constraints_file(data: &Path) -> PathBuf {
+  python_root(data).join("shared-constraints.txt")
+}
 
 /// Folder under the app data with one sub-folder per agent.
 pub const AGENTS_DIR: &str = "agents";
@@ -276,6 +341,12 @@ mod tests {
     assert_eq!(uploads_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/uploads"));
     assert_eq!(workspace_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/workspace"));
     assert_eq!(context_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/.pi"));
+    assert_eq!(venv_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/.venv"));
+    assert_eq!(backups_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/.backups"));
+    assert_eq!(tmp_dir(d, "abc-1").unwrap(), Path::new("/data/sessions/abc-1/workspace/.tmp"));
+    assert_eq!(uv_cache_dir(d), Path::new("/data/python/uv-cache"));
+    assert_eq!(shared_env_dir(d), Path::new("/data/python/shared-env"));
+    assert!(venv_dir(d, "..").is_err() && tmp_dir(d, "_pi").is_err());
   }
 
   /// Scenario: a branch's context file lives in its root's `.pi/` folder, named after the branch.

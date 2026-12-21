@@ -179,7 +179,9 @@ export default function aionPrompt(pi: ExtensionAPI) {
     if (folders.length > 0) {
       sections[FOLDERS_SECTION] =
         "The user attached these folders of their computer to this chat. They are the user's real folders, not copies: " +
-        "read and change the files in place, with the absolute paths below, and mention it when you change something there.\n" +
+        "read and change the files in place, with the absolute paths below, and mention it when you change something there. " +
+        // Documents go through `apply_file` (backup + atomic replace + "Ripristina originale"): docs/piano-sandbox-agente.md, Fase 2.
+        "Word, Excel, PowerPoint and PDF files are the exception: generate the new version in your working folder and put it in place with apply_file.\n" +
         folders.map((p) => `- ${JSON.stringify(p)}`).join("\n");
     } else delete sections[FOLDERS_SECTION];
 

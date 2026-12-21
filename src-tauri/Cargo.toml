@@ -74,6 +74,8 @@ base64 = "0.22"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
+  # WinHTTP's proxy resolver: the PAC / WPAD proxy of a corporate PC, for uv (`python/proxy.rs`).
+  "Win32_Networking_WinHttp",
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_JobObjects",
