@@ -300,48 +300,68 @@ pub fn replace_atomically(
   result
 }
 
+/// How a failed move of the new file into place is handled.
+// Only Windows produces `LostOriginal` and `Locked` (see `classify`): elsewhere they stay unused.
+#[cfg_attr(not(windows), allow(dead_code))]
+enum Failure {
+  /// Windows removed the original but could not move the new file in (error 1176).
+  LostOriginal,
+  /// Another program holds the file (sharing or lock violation): worth a short retry.
+  Locked,
+  /// Anything else (disk full, permissions...): reported as it is.
+  Other,
+}
+
+/// Sorts an error of [`replace_once`] / `rename`. Only Windows locks files or reports 1176: elsewhere
+/// every failure is [`Failure::Other`].
+fn classify(e: &std::io::Error) -> Failure {
+  #[cfg(windows)]
+  {
+    let code = e.raw_os_error().unwrap_or_default();
+    if code == 1176 {
+      return Failure::LostOriginal;
+    }
+    if is_lock_error(code) {
+      return Failure::Locked;
+    }
+  }
+  #[cfg(not(windows))]
+  let _ = e;
+  Failure::Other
+}
+
 fn replace_with_retries(
   temp: &Path,
   destination: &Path,
   backup: Option<&Path>,
 ) -> Result<(), ApplyError> {
-  let locked = || {
-    ApplyError::Locked(format!(
-      "{} is open in another program (for example Word or Excel)",
-      destination.display()
-    ))
-  };
-  for attempt in 0..=LOCK_RETRIES {
+  let mut attempt = 0;
+  loop {
     let outcome = if destination.exists() {
       replace_once(temp, destination)
     } else {
       std::fs::rename(temp, destination)
     };
     let Err(e) = outcome else { return Ok(()) };
-    #[cfg(windows)]
-    {
-      let code = e.raw_os_error().unwrap_or_default();
-      if code == 1176 {
-        return recover_lost_original(temp, destination, backup, &e);
+    match classify(&e) {
+      Failure::LostOriginal => return recover_lost_original(temp, destination, backup, &e),
+      Failure::Locked if attempt < LOCK_RETRIES => {
+        attempt += 1;
+        std::thread::sleep(LOCK_PAUSE);
       }
-      if is_lock_error(code) {
-        if attempt < LOCK_RETRIES {
-          std::thread::sleep(LOCK_PAUSE);
-          continue;
-        }
-        return Err(locked());
+      Failure::Locked => {
+        return Err(ApplyError::Locked(format!(
+          "{} is open in another program (for example Word or Excel)",
+          destination.display()
+        )));
       }
+      Failure::Other => return Err(failed(e)),
     }
-    #[cfg(not(windows))]
-    let _ = (attempt, backup, &locked);
-    return Err(failed(e));
   }
-  Err(locked())
 }
 
 /// After error 1176 the original no longer exists under its name: move the new file in, or put the
-/// backup back, so the destination is never left missing.
-#[cfg(windows)]
+/// backup back, so the destination is never left missing. Reached only on Windows ([`classify`]).
 fn recover_lost_original(
   temp: &Path,
   destination: &Path,
