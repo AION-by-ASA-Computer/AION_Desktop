@@ -3,11 +3,14 @@
 //! Role: desktop port of AION Agents' `scheduled_jobs` (see `docs/architettura.md`, § Automazioni).
 //! This module holds the data layer: [`cron`] (validation and next-fire computation with correct
 //! DST handling) and [`store`] (CRUD, due-list, run history in `index.db`, schema v4).
-//! The runner, the scheduler and the Tauri commands arrive in later steps and build on these.
+//! [`runner`] executes one run with a dedicated pi and [`commands`] exposes the Tauri API; the
+//! scheduler arrives in a later step.
 
-// The runner/scheduler/commands that call into this layer land in the next steps of the feature;
-// until then the public API is only exercised by the tests.
+// The scheduler (next step) is the one caller still missing: `due`, `count_enabled` and the
+// catch-up helpers are exercised only by the tests until it lands.
 #![allow(dead_code)]
 
+pub mod commands;
 pub mod cron;
+pub mod runner;
 pub mod store;

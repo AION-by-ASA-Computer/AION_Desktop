@@ -46,7 +46,17 @@ pub fn write_active_project(
   queue: &ExtractQueue,
   env: Option<&ExtractEnv>,
 ) -> Result<()> {
-  let file = layout::active_project_file(data);
+  write_active_project_in(&layout::pi_aion_dir(data), project, queue, env)
+}
+
+/// [`write_active_project`] targeting `dir` (the shared folder or a per-run one).
+pub fn write_active_project_in(
+  dir: &Path,
+  project: Option<&ProjectRow>,
+  queue: &ExtractQueue,
+  env: Option<&ExtractEnv>,
+) -> Result<()> {
+  let file = layout::active_project_file_in(dir);
   if let Some(parent) = file.parent() {
     std::fs::create_dir_all(parent)?;
   }

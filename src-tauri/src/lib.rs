@@ -153,6 +153,14 @@ pub fn run() {
       std::fs::create_dir_all(&data_dir)?;
       app.manage(store::IndexState::open(&data_dir.join("index.db")));
 
+      // No run can be in progress at startup: runs left `running` by a crash or a kill would stay
+      // "in progress" forever, so they are closed as errors before anything can start a new one.
+      if let Err(err) =
+        app.state::<store::IndexState>().with(automations::store::cleanup_orphaned_runs)
+      {
+        log::warn!("cannot close the interrupted automation runs: {}", err.message);
+      }
+
       // The index was just reset to the per-chat layout: delete what the old layout left behind.
       if app.state::<store::IndexState>().legacy_layout_reset() {
         files::remove_legacy_layout(&data_dir);
@@ -243,6 +251,14 @@ pub fn run() {
       profiles::profile_update,
       profiles::profile_delete,
       profiles::profile_activate,
+      automations::commands::automation_list,
+      automations::commands::automation_create,
+      automations::commands::automation_update,
+      automations::commands::automation_delete,
+      automations::commands::automation_pause,
+      automations::commands::automation_resume,
+      automations::commands::automation_run_now,
+      automations::commands::automation_runs,
       permissions::commands::permissions_get,
       permissions::commands::permissions_set_mode,
       permissions::commands::permissions_attach_folder,

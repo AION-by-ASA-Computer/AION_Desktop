@@ -481,6 +481,13 @@ pub fn delete(data: &Path, slug: &str) -> Result<()> {
   Ok(())
 }
 
+/// True when agent `slug` can still run: the built-in agent always, a custom one while its card is
+/// on disk. Used by the automation runner to pause automations whose agent was deleted.
+pub fn exists(data: &Path, slug: &str) -> bool {
+  slug == DEFAULT_PROFILE
+    || layout::agent_dir(data, slug).is_ok_and(|dir| dir.join(META_FILE).is_file())
+}
+
 /// Writes what pi needs for agent `slug`: its instructions (read by the `aion-prompt` extension) and
 /// its active skills and MCP server references (read by `aion-plugins` and `aion-mcp`). Same as [`activate_with`] with the installed plugins.
 pub fn activate(data: &Path, slug: &str) -> Result<()> {
@@ -495,6 +502,17 @@ pub fn activate(data: &Path, slug: &str) -> Result<()> {
 /// The skills file is written last and always (an empty list when there are none), so skills of the
 /// previous chat's agent never leak into this one.
 pub fn activate_with(data: &Path, slug: &str, skills: &dyn SkillSource) -> Result<()> {
+  activate_with_in(data, &layout::pi_aion_dir(data), slug, skills)
+}
+
+/// [`activate_with`] writing the two files into `dir` instead of the shared `pi/aion` folder: an
+/// automation run keeps its own copy (`layout::aion_run_dir`) so it never disturbs an open chat.
+pub fn activate_with_in(
+  data: &Path,
+  dir: &Path,
+  slug: &str,
+  skills: &dyn SkillSource,
+) -> Result<()> {
   let exists = layout::agent_dir(data, slug).is_ok_and(|dir| dir.join(META_FILE).is_file());
   let slug = if exists { slug } else { DEFAULT_PROFILE };
   let instructions = read_instructions(data, slug)?;
@@ -504,7 +522,7 @@ pub fn activate_with(data: &Path, slug: &str, skills: &dyn SkillSource) -> Resul
   let active = skills.active_skills(data, &selection)?;
   let servers = skills.active_servers(data, &selection)?;
 
-  let file = layout::active_instructions_file(data);
+  let file = layout::active_instructions_file_in(dir);
   if let Some(parent) = file.parent() {
     std::fs::create_dir_all(parent)?;
   }
@@ -513,7 +531,7 @@ pub fn activate_with(data: &Path, slug: &str, skills: &dyn SkillSource) -> Resul
   // `servers` are references only (see [`ServerRef`]).
   let json =
     serde_json::json!({ "version": 1, "agent": slug, "skills": active, "servers": servers });
-  write_atomic(&layout::active_plugins_file(data), &serde_json::to_string_pretty(&json)?)
+  write_atomic(&layout::active_plugins_file_in(dir), &serde_json::to_string_pretty(&json)?)
 }
 
 /// Writes the folders attached to the chat about to answer where `aion-prompt` reads them: a JSON
@@ -524,6 +542,14 @@ pub fn write_attached_folders(
   data: &Path,
   perms: &crate::permissions::ChatPermissions,
 ) -> Result<()> {
+  write_attached_folders_in(&layout::pi_aion_dir(data), perms)
+}
+
+/// [`write_attached_folders`] targeting `dir` (the shared folder or a per-run one).
+pub fn write_attached_folders_in(
+  dir: &Path,
+  perms: &crate::permissions::ChatPermissions,
+) -> Result<()> {
   let folders: Vec<&str> = perms
     .grants
     .iter()
@@ -532,7 +558,7 @@ pub fn write_attached_folders(
       _ => None,
     })
     .collect();
-  let file = layout::attached_folders_file(data);
+  let file = layout::attached_folders_file_in(dir);
   if let Some(parent) = file.parent() {
     std::fs::create_dir_all(parent)?;
   }
