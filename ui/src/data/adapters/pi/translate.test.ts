@@ -170,6 +170,34 @@ describe('extension approvals', () => {
     expect(card.options.map((o) => o.label)).toEqual(['once', 'chat_command', 'deny'].map((o) => t(`desktop.permissions.choices.${o}`)))
   })
 
+  /** Scenario: a request to install Python packages becomes a card listing them, offering only "once" and "deny". */
+  it('turns a package installation into a card with the packages', () => {
+    const { state } = run([ask({ kind: 'packages', tool: 'sandbox_install', packages: ['seaborn', 'reportlab>=4'], warnings: ['network'], options: ['once', 'deny'] })])
+    const card = state.segments.find((s) => s.kind === 'elicitation')
+    if (!card || card.kind !== 'elicitation') throw new Error('no card')
+    expect(card.permission).toMatchObject({ kind: 'packages', packages: ['seaborn', 'reportlab>=4'] })
+    expect(card.options.map((o) => o.value)).toEqual(['ALLOW:select:once', 'DENY:select:deny'])
+  })
+
+  /** Scenario: `apply_file` becomes a card whose "once" button says it replaces the file with a backup. */
+  it('turns a document replacement into a card with replace / copy / refuse', () => {
+    const request = { kind: 'apply', tool: 'apply_file', access: 'write', path: 'C:/Users/me/Offerta.docx', source: 'out.docx', summary: 'Prezzi', warnings: [], options: ['once', 'copy', 'deny'] }
+    const { state } = run([ask(request)])
+    const card = state.segments.find((s) => s.kind === 'elicitation')
+    if (!card || card.kind !== 'elicitation') throw new Error('no card')
+    expect(card.permission).toMatchObject({ kind: 'apply', source: 'out.docx', summary: 'Prezzi' })
+    expect(card.options.map((o) => o.label)).toEqual(['replace', 'copy', 'deny'].map((o) => t(`desktop.permissions.choices.${o}`)))
+    expect(card.options.map((o) => o.value)).toEqual(['ALLOW:select:once', 'ALLOW:select:copy', 'DENY:select:deny'])
+  })
+
+  /** Scenario: a file open in Word becomes a card offering retry, copy and refuse. */
+  it('turns a locked document into a retry card', () => {
+    const { state } = run([ask({ kind: 'locked', tool: 'apply_file', path: 'C:/Users/me/Offerta.docx', warnings: [], options: ['retry', 'copy', 'deny'] })])
+    const card = state.segments.find((s) => s.kind === 'elicitation')
+    if (!card || card.kind !== 'elicitation') throw new Error('no card')
+    expect(card.options.map((o) => o.value)).toEqual(['ALLOW:select:retry', 'ALLOW:select:copy', 'DENY:select:deny'])
+  })
+
   /** Scenario: the button that enables a folder names it, for paths of every system. */
   it.each(['/Users/me/Progetti', 'C:\\Users\\me\\Progetti'])('names the folder %s in its button', (folder) => {
     const { state } = run([ask({ kind: 'path', tool: 'read', access: 'read', path: `${folder}/a.txt`, folder, options: ['once', 'chat_file', 'chat_folder', 'deny'] })])
@@ -182,6 +210,9 @@ describe('extension approvals', () => {
     ['broken JSON', { ...ask({ kind: 'command', options: ['once'] }), title: 'aion-permission:{oops' }],
     ['unknown kind', ask({ kind: 'other', tool: 'x', options: ['once', 'deny'] })],
     ['missing command', ask({ kind: 'command', tool: 'bash', options: ['once', 'deny'] })],
+    ['no packages', ask({ kind: 'packages', tool: 'sandbox_install', packages: [], options: ['once', 'deny'] })],
+    ['packages that are not text', ask({ kind: 'packages', tool: 'sandbox_install', packages: [1], options: ['once', 'deny'] })],
+    ['a replacement without its source', ask({ kind: 'apply', tool: 'apply_file', path: '/u/a.docx', warnings: [], options: ['once', 'deny'] })],
     ['unknown choice', ask({ kind: 'command', tool: 'bash', command: 'ls', options: ['forever', 'deny'] })],
     ['options that differ from the described ones', ask({ kind: 'command', tool: 'bash', command: 'ls', options: ['once', 'deny'] }, ['chat_command', 'deny'])],
   ])('refuses a permission question with %s', (_case, request) => {

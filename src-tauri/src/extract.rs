@@ -10,8 +10,10 @@
 //! through `uv` (`uv run --with pymupdf4llm==… --with pymupdf==…`, which keeps the packages in uv's
 //! cache) and falls back to a `python3` that already has the packages. The uv used is, in order:
 //! the one bundled with the app (`<resources>/uv/`), `AION_UV_BIN`, any `uv` found in the usual
-//! install folders ([`crate::exec_path`]). uv's cache and its managed Python live under the app
-//! data folder, so the first extraction downloads them once and later ones are offline.
+//! install folders ([`crate::python::uv_candidates`]). uv's cache and its managed Python live in
+//! `<app data>/python/`, shared with the agent's environments, so they are downloaded once.
+//! pymupdf stays out of the agent's shared environment on purpose: `uv run --with` keeps it
+//! confined to this one allowed use (CLAUDE.md, licences).
 //! When nothing works the upload still succeeds and the caller just gets no sidecar: extraction
 //! is an enhancement of the upload, never a reason to lose the file.
 //!
@@ -22,6 +24,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::exec_path;
+use crate::python;
 
 /// The extractor, compiled in so it needs no resource bundling.
 const SCRIPT: &str = include_str!("../../python/aion_extract/extract_pdf.py");
@@ -48,7 +51,7 @@ const FIRST_USE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// File written in the work folder after the first successful uv run: from then on uv's cache
 /// is warm and the short [`TIMEOUT`] applies.
-const READY_MARKER: &str = ".pdf-deps-ready";
+pub const READY_MARKER: &str = ".pdf-deps-ready";
 
 /// Why no text came out, in words the UI can show.
 #[derive(Debug, PartialEq)]
@@ -89,23 +92,9 @@ fn script_path(dir: &Path) -> std::io::Result<PathBuf> {
   Ok(path)
 }
 
-/// The uv bundled with the app, if this installation has one: `<resource dir>/uv/uv[.exe]`
-/// (staged by `build/fetch-sidecars.mjs`). Absent in debug builds, which use the system uv.
+/// The uv bundled with the app, if this installation has one (see [`crate::python::bundled_uv`]).
 pub fn bundled_uv(resource_dir: &Path) -> Option<PathBuf> {
-  let path = resource_dir.join("uv").join(if cfg!(windows) { "uv.exe" } else { "uv" });
-  path.is_file().then_some(path)
-}
-
-/// The uv executables to try, best first: the bundled one (version known and tested), then
-/// `AION_UV_BIN` or a uv found in `dirs` (a GUI app has a reduced `PATH`, see `exec_path`).
-fn uv_candidates(bundled: Option<PathBuf>, dirs: &[PathBuf]) -> Vec<PathBuf> {
-  let mut found: Vec<PathBuf> = bundled.into_iter().collect();
-  if let Some(system) = exec_path::find_executable("AION_UV_BIN", "uv", dirs)
-    && !found.contains(&system)
-  {
-    found.push(system);
-  }
-  found
+  python::bundled_uv(resource_dir)
 }
 
 /// A command to try, and whether it goes through uv (which decides its timeout).
@@ -114,8 +103,9 @@ struct Attempt {
   via_uv: bool,
 }
 
-/// Builds the `uv run` command for one uv executable. uv's cache and managed Python are kept in
-/// the app data folder (`work`), not in the user's home, so the app owns what it downloads.
+/// Builds the `uv run` command for one uv executable. uv's cache and managed Python are the app's
+/// own, shared with the agent's environments (`<data>/python/`, see [`python::apply_uv_state`]):
+/// `work` is `<data>/extract`, so its parent is the app data folder.
 fn uv_command(uv: &Path, work: &Path, script: &Path, src: &Path, dst: &Path) -> Command {
   let mut cmd = Command::new(uv);
   exec_path::prepare_child(&mut cmd);
@@ -123,8 +113,7 @@ fn uv_command(uv: &Path, work: &Path, script: &Path, src: &Path, dst: &Path) -> 
   cmd.args(["run", "--quiet", "--no-project", "--native-tls"]);
   cmd.args(["--with", PYMUPDF4LLM_SPEC, "--with", PYMUPDF_SPEC, "python"]);
   cmd.arg(script).arg(src).arg(dst);
-  cmd.env("UV_CACHE_DIR", work.join("uv-cache"));
-  cmd.env("UV_PYTHON_INSTALL_DIR", work.join("uv-python"));
+  python::apply_uv_state(&mut cmd, work.parent().unwrap_or(work));
   cmd.current_dir(work);
   cmd
 }
@@ -177,7 +166,7 @@ pub fn pdf_to_markdown(
   dst: &Path,
 ) -> Result<(), ExtractError> {
   let script = script_path(work_dir).map_err(|e| ExtractError::Other(e.to_string()))?;
-  let uvs = uv_candidates(bundled_uv, &exec_path::search_dirs());
+  let uvs = python::uv_candidates(bundled_uv, &exec_path::search_dirs());
   let deps_ready = work_dir.join(READY_MARKER).is_file();
   let mut last = ExtractError::NoRuntime;
   for attempt in candidates(&uvs, work_dir, &script, src, dst) {
@@ -217,60 +206,6 @@ mod tests {
     let _ = std::fs::remove_dir_all(&dir);
   }
 
-  /// A scratch folder holding fake executables, one per name given.
-  fn fake_bin_dir(tag: &str, names: &[&str]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("aion-extract-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for n in names {
-      std::fs::write(dir.join(n), "").unwrap();
-    }
-    dir
-  }
-
-  fn uv_name() -> &'static str {
-    if cfg!(windows) { "uv.exe" } else { "uv" }
-  }
-
-  /// Scenario: when the app ships a uv it is tried first, ahead of one found on the machine, but
-  /// the system uv stays available as a second attempt.
-  #[test]
-  fn bundled_uv_is_tried_first() {
-    let res = fake_bin_dir("res", &[]);
-    std::fs::create_dir_all(res.join("uv")).unwrap();
-    std::fs::write(res.join("uv").join(uv_name()), "").unwrap();
-    let system = fake_bin_dir("sys", &[uv_name()]);
-    let bundled = bundled_uv(&res).expect("bundled uv is found");
-    let list = uv_candidates(Some(bundled.clone()), std::slice::from_ref(&system));
-    assert_eq!(list, vec![bundled, system.join(uv_name())]);
-    let _ = std::fs::remove_dir_all(&res);
-    let _ = std::fs::remove_dir_all(&system);
-  }
-
-  /// Scenario: no bundled uv (a debug build, or a damaged install): a uv from the usual install
-  /// folders is used; with none anywhere the list is empty and only Python remains.
-  #[test]
-  fn falls_back_to_a_system_uv_then_to_nothing() {
-    let res = fake_bin_dir("nores", &[]);
-    assert_eq!(bundled_uv(&res), None, "an empty resource folder has no uv");
-    let system = fake_bin_dir("sys2", &[uv_name()]);
-    assert_eq!(uv_candidates(None, std::slice::from_ref(&system)), vec![system.join(uv_name())]);
-    let empty = fake_bin_dir("empty", &[]);
-    assert!(uv_candidates(None, std::slice::from_ref(&empty)).is_empty());
-    for d in [&res, &system, &empty] {
-      let _ = std::fs::remove_dir_all(d);
-    }
-  }
-
-  /// Scenario: the same uv found twice (bundled and on the search path) is not tried twice.
-  #[test]
-  fn the_same_uv_is_not_listed_twice() {
-    let system = fake_bin_dir("dup", &[uv_name()]);
-    let path = system.join(uv_name());
-    assert_eq!(uv_candidates(Some(path.clone()), std::slice::from_ref(&system)), vec![path]);
-    let _ = std::fs::remove_dir_all(&system);
-  }
-
   /// Scenario: the uv command line pins both packages to exact versions, never mentions
   /// `pymupdf_layout`, keeps uv's state in the app data folder, and Python comes last.
   #[test]
@@ -293,8 +228,9 @@ mod tests {
     assert!(args.iter().all(|a| !a.contains("layout")), "{args:?}");
     let env =
       |k: &str| uv.get_envs().find(|(name, _)| *name == k).and_then(|(_, v)| v.map(PathBuf::from));
-    assert_eq!(env("UV_CACHE_DIR"), Some(work.join("uv-cache")));
-    assert_eq!(env("UV_PYTHON_INSTALL_DIR"), Some(work.join("uv-python")));
+    // Shared with the agent's environments: `<data>/python/`, next to `<data>/extract`.
+    assert_eq!(env("UV_CACHE_DIR"), Some(PathBuf::from("/data/python/uv-cache")));
+    assert_eq!(env("UV_PYTHON_INSTALL_DIR"), Some(PathBuf::from("/data/python/uv-python")));
   }
 
   /// Scenario: only a uv run whose cache is cold gets the long first-use allowance.

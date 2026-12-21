@@ -683,6 +683,16 @@ mod tests {
     fn add_grant(&self, _: &str, _: GrantKind) -> std::result::Result<(), String> {
       Ok(())
     }
+    // The runner tests never call `apply_file`, so its records are simply dropped.
+    fn record_backup(&self, _: &crate::documents::Backup) -> std::result::Result<(), String> {
+      Ok(())
+    }
+    fn record_applied(
+      &self,
+      _: &crate::documents::AppliedDocument,
+    ) -> std::result::Result<(), String> {
+      Ok(())
+    }
   }
 
   /// Temporary data folder with an open index; removed on drop.

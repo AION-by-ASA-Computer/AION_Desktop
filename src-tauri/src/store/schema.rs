@@ -110,7 +110,51 @@ const MIGRATIONS: &[&str] = &[
   CREATE INDEX conversations_project ON conversations(project_id, updated_at DESC);
   CREATE INDEX folders_project ON folders(project_id, position);
   ",
-  // v4: automations (scheduled prompts) and their run history (docs/architettura.md, § Automazioni).
+  // v4: snapshots of the user's files taken by `apply_file` before replacing them
+  // (docs/piano-sandbox-agente.md, Fase 2; `documents/`).
+  //
+  // - `backup_file` is the name of the copy inside `sessions/<session_dir>/.backups/`: the copy
+  //   lives in the chat folder, so deleting the chat deletes it too (a known limit of the plan).
+  // - No foreign key to `conversations`: the first turn of a chat can run before its row exists,
+  //   and a backup must never be lost to a failed constraint. Rows of a deleted chat are dropped by
+  //   `conversations::delete`; a stale row only points to a file that is gone, which restore reports.
+  // - `original_path` is the canonical path that was replaced, where a restore writes back.
+  // - `restored_at` is set once the user clicked "Ripristina originale".
+  "
+  CREATE TABLE file_backups (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    session_dir     TEXT NOT NULL,
+    original_path   TEXT NOT NULL,
+    backup_file     TEXT NOT NULL,
+    size            INTEGER NOT NULL,
+    summary         TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL,
+    restored_at     TEXT
+  );
+  CREATE INDEX file_backups_conversation ON file_backups(conversation_id, created_at);
+  ",
+  // v5: every document `apply_file` wrote (created, replaced or saved as a copy), for the card at
+  // the end of the turn that lets the user download it (`documents/commands.rs`). The WebView may
+  // only save a copy of a file listed here, never of an arbitrary path.
+  //
+  // - `id` is the one the tool result carries (`Document id:`); for a replacement it is also the id
+  //   of its row in `file_backups`.
+  // - `path` is the canonical file written; `mode` is `created`, `replaced` or `copy`.
+  // - Same deletion rule as `file_backups`: dropped by `conversations::delete`.
+  "
+  CREATE TABLE applied_documents (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    session_dir     TEXT NOT NULL,
+    path            TEXT NOT NULL,
+    mode            TEXT NOT NULL,
+    summary         TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL
+  );
+  CREATE INDEX applied_documents_conversation ON applied_documents(conversation_id, created_at);
+  ",
+  // v6: automations (scheduled prompts) and their run history (docs/architettura.md, § Automazioni).
   //
   // - `automations` is the desktop port of AION Agents' `scheduled_jobs`; there is no tenant or
   //   user column because the desktop has a single user.
@@ -278,10 +322,37 @@ mod tests {
     assert_eq!(left, 1);
   }
 
-  /// Scenario: v4 adds automations and runs; deleting a project cascades to its automations and
+  /// Scenario: v4 adds the backup table, which accepts a row for a chat not stored yet.
+  #[test]
+  fn v4_adds_file_backups() {
+    let conn = super::super::open_in_memory().unwrap();
+    conn
+      .execute(
+        "INSERT INTO file_backups (id, conversation_id, session_dir, original_path, backup_file, size, created_at) VALUES ('b1','not-stored','c1','/x/a.docx','b1.docx',3,'t')",
+        [],
+      )
+      .unwrap();
+    let restored: Option<String> =
+      conn.query_row("SELECT restored_at FROM file_backups", [], |r| r.get(0)).unwrap();
+    assert_eq!(restored, None);
+  }
+
+  /// Scenario: v5 adds the record of the documents `apply_file` wrote.
+  #[test]
+  fn v5_adds_applied_documents() {
+    let conn = super::super::open_in_memory().unwrap();
+    conn
+      .execute(
+        "INSERT INTO applied_documents (id, conversation_id, session_dir, path, mode, created_at) VALUES ('d1','c1','c1','/x/a.docx','created','t')",
+        [],
+      )
+      .unwrap();
+  }
+
+  /// Scenario: v6 adds automations and runs; deleting a project cascades to its automations and
   /// their runs, deleting an automation cascades to its runs, and enum columns reject bad values.
   #[test]
-  fn v4_adds_automations_with_cascades() {
+  fn v6_adds_automations_with_cascades() {
     let conn = super::super::open_in_memory().unwrap();
     conn
       .execute_batch(

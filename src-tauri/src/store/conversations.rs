@@ -233,6 +233,12 @@ pub fn delete(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
     dirs.insert(dir);
   }
   tx.execute("DELETE FROM conversations WHERE id = ?1", [id])?;
+  // The backups and applied documents of the deleted chats (`apply_file`) have no foreign key (see
+  // schema v4, v5): drop their rows here; backup files go with the chat folder when it is orphaned.
+  for cid in &outcome.ids {
+    tx.execute("DELETE FROM file_backups WHERE conversation_id = ?1", [cid])?;
+    tx.execute("DELETE FROM applied_documents WHERE conversation_id = ?1", [cid])?;
+  }
   // A chat folder is orphaned only if no surviving conversation shares it: deleting a branch keeps
   // the folder (its root still uses it), deleting a root removes it together with its branches.
   for dir in dirs {

@@ -1,4 +1,4 @@
-//! Automations and their run history in `index.db` (schema v4).
+//! Automations and their run history in `index.db` (schema v6).
 //!
 //! Role: the SQL half of the automations feature. Rules follow AION Agents' `scheduled_jobs`
 //! (`src/runtime/cron_*.py`, `src/projects/automations.py`): a bounded number of automations,

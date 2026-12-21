@@ -112,6 +112,10 @@ pub enum Choice {
   ChatFile,
   ChatFolder,
   ChatCommand,
+  /// `apply_file`: write the result next to the original (`Name (1).ext`) instead of replacing it.
+  Copy,
+  /// `apply_file` found the file open in another program: try again (the user closed it).
+  Retry,
   Deny,
 }
 
@@ -120,8 +124,9 @@ pub enum Choice {
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Details {
-  /// `path`, `command` or `tool` (something this version does not know, including an MCP tool that
-  /// is not one of the agent's).
+  /// `path`, `command`, `packages` (`sandbox_install`), `apply` (`apply_file`), `locked` (the file
+  /// `apply_file` wants to replace is open elsewhere, asked by the gate after the call) or `tool`
+  /// (something this version does not know, including an MCP tool that is not one of the agent's).
   pub kind: &'static str,
   pub tool: String,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,6 +143,15 @@ pub struct Details {
   /// Arguments of an unknown tool.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub input: Option<Value>,
+  /// `apply_file`: the generated file that would replace `path`, as the agent named it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub source: Option<String>,
+  /// `apply_file`: what the agent says it changed, shown on the card.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub summary: Option<String>,
+  /// Python packages `sandbox_install` would add to the chat's environment (kind `packages`).
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub packages: Option<Vec<String>>,
   /// `network` or the name of a [`paths::Risk`].
   pub warnings: Vec<&'static str>,
   /// The answers offered, in order.
@@ -193,6 +207,13 @@ const ALWAYS_ALLOWED: [&str; 6] = [
 ///
 /// Callers: [`gate`], for every tool call of pi, including those made inside `codemode`.
 pub fn decide(ctx: &Context, perms: &ChatPermissions, req: &Request) -> Decision {
+  // Checked before full access: a malformed or licence-blocked package request is refused in
+  // every mode (the shell checks it again when it installs, see `gate.rs`).
+  if req.tool == INSTALL_TOOL
+    && let Err(reason) = crate::python::packages::validate(&req.input["packages"])
+  {
+    return Decision::Deny(reason);
+  }
   // Full access means no questions and no interference with what the model asked for.
   if perms.mode == Mode::Full || ALWAYS_ALLOWED.contains(&req.tool.as_str()) {
     return Decision::Allow { path: None };
@@ -201,9 +222,76 @@ pub fn decide(ctx: &Context, perms: &ChatPermissions, req: &Request) -> Decision
     "read" | "ls" | "find" | "grep" => decide_path(ctx, perms, req, Access::Read),
     "write" | "edit" => decide_path(ctx, perms, req, Access::Write),
     "bash" => decide_command(ctx, perms, req),
+    INSTALL_TOOL => ask_install(req),
+    APPLY_TOOL => decide_apply(ctx, perms, req),
     tool if tool.starts_with("mcp__") => decide_mcp(ctx, req),
     _ => ask_unknown(req),
   }
+}
+
+/// Tool of the `aion-permissions` extension that installs Python packages into the chat's `.venv`
+/// (`python/packages.rs`).
+pub const INSTALL_TOOL: &str = "sandbox_install";
+
+/// `sandbox_install`: asks in Ask and in Auto, like any command that is not known to only read
+/// (it downloads and installs code), and passes in full access. One call at a time: there is no
+/// "in this chat" answer, every list of packages is a new decision. Called after [`decide`] has
+/// validated the list.
+fn ask_install(req: &Request) -> Decision {
+  let packages = crate::python::packages::validate(&req.input["packages"]).unwrap_or_default();
+  let details = Details {
+    kind: "packages",
+    tool: req.tool.clone(),
+    packages: Some(packages),
+    warnings: vec!["network"],
+    ..Details::default()
+  };
+  Decision::Ask(Ask::new(details, Vec::new()))
+}
+
+/// Tool of the `aion-permissions` extension that puts a document generated in the working folder in
+/// place of a file of the user, with a backup (`documents/apply.rs`).
+pub const APPLY_TOOL: &str = "apply_file";
+
+/// Longest summary shown on the card; the rest is cut (the agent writes it, the user reads it).
+const MAX_SUMMARY: usize = 500;
+
+/// `apply_file`: judged as a WRITE of the destination, with the rules of `write`/`edit`: it passes
+/// in Auto inside the working folder or an attached folder, otherwise the card shows the file, the
+/// agent's summary and three answers: replace (with backup), save as a copy, refuse. There is no
+/// "in this chat" answer: every replacement of a user's file is its own decision. A protected place
+/// (`.env`, app data...) offers no copy, only once or refuse, like any protected write.
+fn decide_apply(ctx: &Context, perms: &ChatPermissions, req: &Request) -> Decision {
+  let (Some(source), Some(raw)) = (req.input["source"].as_str(), req.input["destination"].as_str())
+  else {
+    return Decision::Deny("`source` and `destination` are required".into());
+  };
+  let target = match paths::resolve_for_pi(raw, &ctx.places.workspace, &ctx.places.home) {
+    Ok(target) => target,
+    Err(reason) => return Decision::Deny(reason),
+  };
+  let risk = paths::risk(&ctx.places, &target, true);
+  if risk.is_none() && is_granted(ctx, perms, &target, Access::Write) {
+    return Decision::Allow { path: None };
+  }
+  let summary = req.input["summary"].as_str().map(|s| s.chars().take(MAX_SUMMARY).collect());
+  let options = if risk.is_none() {
+    vec![Choice::Once, Choice::Copy, Choice::Deny]
+  } else {
+    vec![Choice::Once, Choice::Deny]
+  };
+  let details = Details {
+    kind: "apply",
+    tool: req.tool.clone(),
+    access: Some(Access::Write),
+    path: Some(target.path.to_string_lossy().into_owned()),
+    source: Some(source.to_string()),
+    summary,
+    warnings: risk.map(paths::Risk::name).into_iter().collect(),
+    options,
+    ..Details::default()
+  };
+  Decision::Ask(Box::new(Ask { details, grants: Vec::new(), rewrite: None }))
 }
 
 /// A tool this version does not know: the user decides, one call at a time.
@@ -498,6 +586,17 @@ pub(crate) mod tests {
       // Plan Mode's step tool only moves the progress bar: no permission card at every step.
       (request("plan_step_done", json!({ "step": 1 })), [true, true, true]),
       (request("something_new", json!({})), [false, false, true]),
+      // Applying a generated document is a write: free in Auto inside the workspace, asked outside.
+      (
+        request("apply_file", json!({ "source": "out.txt", "destination": "a.txt" })),
+        [false, true, true],
+      ),
+      (
+        request("apply_file", json!({ "source": "out.txt", "destination": &outside })),
+        [false, false, true],
+      ),
+      // Installing Python packages asks unless the chat has full access.
+      (request("sandbox_install", json!({ "packages": ["seaborn"] })), [false, false, true]),
     ];
     for (req, expected) in &table {
       for (mode, pass) in [Mode::Ask, Mode::Auto, Mode::Full].into_iter().zip(expected) {
@@ -682,6 +781,58 @@ pub(crate) mod tests {
     ] {
       assert!(matches!(decide(&ctx, &p, &bad), Decision::Deny(_)), "{bad:?}");
     }
+  }
+
+  /// Scenario: `sandbox_install` shows the packages with the network warning and offers only
+  /// "once"; a blocked or malformed list is refused in every mode, full access included.
+  #[test]
+  fn package_installs_ask_and_blocked_ones_are_refused() {
+    let d = Tmp::new("perm-install");
+    let ctx = context(&d);
+    let asked = ask(
+      &ctx,
+      &perms(Mode::Auto, &[]),
+      &request("sandbox_install", json!({ "packages": [" seaborn "] })),
+    );
+    let json = serde_json::to_value(&asked.details).unwrap();
+    assert_eq!(
+      json,
+      json!({ "kind": "packages", "tool": "sandbox_install", "packages": ["seaborn"],
+        "warnings": ["network"], "options": ["once", "deny"] })
+    );
+    for bad in
+      [json!({ "packages": ["PyMuPDF"] }), json!({ "packages": ["--index-url=x"] }), json!({})]
+    {
+      for mode in [Mode::Ask, Mode::Auto, Mode::Full] {
+        let verdict = decide(&ctx, &perms(mode, &[]), &request("sandbox_install", bad.clone()));
+        assert!(matches!(verdict, Decision::Deny(_)), "{mode:?} {bad}");
+      }
+    }
+  }
+
+  /// Scenario: `apply_file` outside the workspace shows the real destination, the source and the
+  /// summary, offering replace / copy / refuse; a protected destination offers no copy; a call
+  /// without its paths is refused.
+  #[test]
+  fn applying_a_document_asks_with_its_answers() {
+    let d = Tmp::new("perm-apply");
+    let ctx = context(&d);
+    let dest = site_dir(&ctx).join("index.html");
+    let input = json!({ "source": "out.html", "destination": dest, "summary": "Nuovo titolo" });
+    let asked = ask(&ctx, &perms(Mode::Auto, &[]), &request("apply_file", input));
+    let json = serde_json::to_value(&asked.details).unwrap();
+    assert_eq!(
+      json,
+      json!({ "kind": "apply", "tool": "apply_file", "access": "write", "path": dest.display().to_string(),
+        "source": "out.html", "summary": "Nuovo titolo", "warnings": [], "options": ["once", "copy", "deny"] })
+    );
+    let env = json!({ "source": "out", "destination": ".env" });
+    write(&ctx.places.workspace, ".env", "K=1");
+    let protected = ask(&ctx, &perms(Mode::Auto, &[]), &request("apply_file", env));
+    assert_eq!(protected.details.options, [Choice::Once, Choice::Deny]);
+    let missing =
+      decide(&ctx, &perms(Mode::Ask, &[]), &request("apply_file", json!({ "source": "x" })));
+    assert!(matches!(missing, Decision::Deny(_)));
   }
 
   /// Scenario: a server whose name contains `__` still resolves, and a name that only looks like
