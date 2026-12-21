@@ -589,7 +589,10 @@ pub(crate) mod tests {
       // Plan Mode's step tool only moves the progress bar: no permission card at every step.
       (request("plan_step_done", json!({ "step": 1 })), [true, true, true]),
       // The inline chart tool only draws data the model passes: no permission card per chart.
-      (request("render_chart", json!({ "title": "t", "chart_kind": "bar", "data": [] })), [true, true, true]),
+      (
+        request("render_chart", json!({ "title": "t", "chart_kind": "bar", "data": [] })),
+        [true, true, true],
+      ),
       (request("something_new", json!({})), [false, false, true]),
       // Applying a generated document is a write: free in Auto inside the workspace, asked outside.
       (

@@ -52,8 +52,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// `sandbox_install` and `apply_file` are registered by the `aion-permissions` extension (Python
 /// packages for the chat, `python/packages.rs`; documents of the user, `documents/`): pi 1.10
 /// declares an extension's tool only when `--tools` names it.
-const PI_TOOLS: &str =
-  "read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,plan_step_done,render_chart,mcp__*";
+const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,plan_step_done,render_chart,mcp__*";
 
 /// Source of the `aion-prompt` extension, which adds the instructions of the chat's agent to the system
 /// prompt. Embedded in the binary and written to disk at every start, so the extension always matches
@@ -671,8 +670,14 @@ pub(crate) fn rpc_command_in(
   provider_env: &[(String, String)],
   aion_dir: &Path,
 ) -> std::io::Result<Command> {
-  let [prompt_extension, plugins_extension, mcp_extension, plan_extension, charts_extension, permissions_extension] =
-    install_extensions(data_dir, aion_dir)?;
+  let [
+    prompt_extension,
+    plugins_extension,
+    mcp_extension,
+    plan_extension,
+    charts_extension,
+    permissions_extension,
+  ] = install_extensions(data_dir, aion_dir)?;
 
   let mut cmd = Command::new(bin);
   pi_environment(&mut cmd, data_dir, provider_env)?;
@@ -1032,10 +1037,7 @@ pub(crate) mod tests {
       "plan_step_done must be in PI_TOOLS"
     );
     // The chart tool must be in the `--tools` selection or the model never sees it.
-    assert!(
-      PI_TOOLS.split(',').any(|t| t == "render_chart"),
-      "render_chart must be in PI_TOOLS"
-    );
+    assert!(PI_TOOLS.split(',').any(|t| t == "render_chart"), "render_chart must be in PI_TOOLS");
     let [prompt, plugins, mcp, plan, charts, permissions] = extensions[..] else {
       panic!("six --extension flags expected")
     };
