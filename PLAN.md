@@ -11,7 +11,7 @@ Esito atteso: albero `ui/src/` autonomo (nessun alias verso il vendor, nessun fe
 ## Decisioni già prese (dall'utente)
 
 - **Dock destro, v1**: solo ciò che pi supporta: Artifacts/file, anteprima file/PDF, Sub-agent, Side thread, Piano (da verificare, vedi Rischi). Fuori: Memoria, Query/Navigation memory, Deep Research, Prompt debug.
-- **Sidebar sinistra**: come la web, **inclusi progetti e automazioni** (componenti copiati, dati dietro feature flag: sezioni nascoste/vuote finché non esistono le fasi 4 del roadmap).
+- **Sidebar sinistra**: come la web, **inclusi progetti e automazioni** (componenti copiati, dati dietro feature flag: sezioni nascoste/vuote finché non esistono le fasi 4 del roadmap). **Automazioni realizzate** (`features.schedules` attivo, dati reali dalla shell): pagina `/schedules` e tab del progetto, vedi `docs/piano-automazioni.md`.
 - Fuori per sempre (già da architettura): WhatsApp/Telegram, admin UI. Fuori dal porting: login/auth pages, `BrandingSync`, API keys, integrazioni.
 
 ## Architettura target
@@ -81,7 +81,7 @@ Derivata da `ChatWorkspace`, `ThreadSidebar`, `lib/shell/*` e dai pannelli del d
 
 **Fase 3 – Frame e sidebar sinistra**
 - `AppShell` + `ShellProvider` (copia pota: solo header/dock/sidebar-open/dock-width; via tunings panel se non serve), `ChatHeader`, `VersionTag`.
-- Sidebar: spezzare `ThreadSidebar`; copiare `use-conversation-threads`, `use-chat-folders`, `use-collapsed-sections`, `branch-tree`, `stream-activity`, `date-groups`; `use-sidebar-projects` + `ProjectTree` con dati dietro flag `features.projects/schedules` (vuoti ora); `ExportChatDialog`; `SidebarProfileMenu` ridotto (lingua, tema, impostazioni; niente account/branding/logout).
+- Sidebar: spezzare `ThreadSidebar`; copiare `use-conversation-threads`, `use-chat-folders`, `use-collapsed-sections`, `branch-tree`, `stream-activity`, `date-groups`; `use-sidebar-projects` + `ProjectTree` con dati dietro flag `features.projects/schedules` (vuoti allora; oggi entrambi attivi, per le automazioni vedi `docs/piano-automazioni.md`); `ExportChatDialog`; `SidebarProfileMenu` ridotto (lingua, tema, impostazioni; niente account/branding/logout).
 - `DesktopNavBar` integrata (Modelli, Impostazioni, Debug).
 - Gate: confronto fianco a fianco con la baseline; lista per data, preferiti, ricerca, rinomina, elimina, cartelle e drag&drop, collasso a rail, drawer mobile.
 

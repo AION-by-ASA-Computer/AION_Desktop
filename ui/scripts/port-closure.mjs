@@ -180,6 +180,30 @@ out.push('', '## File', '', '| File | Righe | Disposizione | Motivo | Raggiunto 
 for (const r of rows) out.push(`| \`${r.rel}\` | ${r.lines} | ${r.rule.d} | ${r.rule.why} | \`${r.via}\` |`)
 out.push('')
 
+// Static appendix: the schedules screens are NOT in the import closure above (the closure starts
+// from the chat shell), they were ported later by hand for the Automazioni feature
+// (docs/piano-automazioni.md). Kept here, not in the generated file only, so regenerating the
+// manifest does not erase their disposition. Line counts: vendor -> desktop copy.
+out.push('## Porting delle automazioni (fuori dal grafo, a mano)', '')
+out.push(
+  'Schermate di `components/schedules/` e builder cron portati col piano `docs/piano-automazioni.md` (stesso commit sorgente). Righe: vendor → desktop.',
+  '',
+  '| File sorgente | Righe | Disposizione | Destinazione | Cambi desktop |',
+  '| --- | ---: | --- | --- | --- |',
+  '| `components/schedules/CronScheduleBuilder.tsx` | 309 → 302 | prune | `ui/src/screens/schedules/CronScheduleBuilder.tsx` | import `@/lib/api` e `next/*` sostituiti |',
+  '| `components/schedules/DeleteScheduleDialog.tsx` | 129 → 108 | prune | `ui/src/screens/schedules/DeleteScheduleDialog.tsx` | usa la porta `schedules` |',
+  '| `components/schedules/ScheduleJobCard.tsx` | 262 → 263 | prune | `ui/src/screens/schedules/ScheduleJobCard.tsx` | chip modalità permessi e progetto; motivi di pausa `profile_missing`, `project_access_lost` |',
+  '| `components/schedules/ScheduleJobDialog.tsx` | 562 → 542 | prune | `ui/src/screens/schedules/ScheduleJobDialog.tsx` | campo modalità permessi (ask/auto/full); progetto fisso nel tab progetto |',
+  '| `components/schedules/ScheduleStatsBar.tsx` | 58 → 63 | prune | `ui/src/screens/schedules/ScheduleStatsBar.tsx` | tipi dalla porta |',
+  '| `components/schedules/SchedulesEmptyState.tsx` | 86 → 91 | prune | `ui/src/screens/schedules/SchedulesEmptyState.tsx` | testi it/en desktop |',
+  '| `components/schedules/SchedulesPanel.tsx` | 424 → 309 | prune | `ui/src/screens/schedules/SchedulesPanel.tsx` | tolti polling HTTP e dipendenze Next; dati da `useAutomations`; avviso ciclo di vita e switch avvio automatico |',
+  '| `lib/cron/schedule-builder.ts` | 188 → 193 | prune | `ui/src/lib/cron/schedule-builder.ts` | corretta la lettura delle liste (`1,15`) |',
+  '| `components/projects/AutomationsSection.tsx` | 216 → 111 | prune | `ui/src/screens/projects/AutomationsSection.tsx` | tab Automazioni del progetto, filtrato per `project_id` |',
+  '',
+  'Nuovi, senza controparte nel vendor: `ui/src/data/schedules.ts` (porta), `ui/src/data/adapters/{shell,store}/schedules.ts` (adapter shell e memory), `screens/schedules/schedules-logic.ts`, `screens/schedules/useAutomations.ts`.',
+  '',
+)
+
 if (process.argv.includes('--stdout')) process.stdout.write(out.join('\n'))
 else {
   fs.writeFileSync(manifestPath, out.join('\n'))
