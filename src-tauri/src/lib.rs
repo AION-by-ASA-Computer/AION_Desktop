@@ -7,6 +7,7 @@
 //! See `docs/architettura.md`, section "Shell Tauri".
 
 mod agent_writer;
+mod automations;
 mod exec_path;
 mod extract;
 // Agent browser (docs/piano-browser-integrato.md): launcher, CDP client, screen stream and the

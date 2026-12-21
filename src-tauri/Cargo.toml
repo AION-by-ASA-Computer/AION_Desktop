@@ -66,6 +66,9 @@ uuid = { version = "1.29.3", features = ["v4"] }
 saphyr = { version = "0.4.1", default-features = false }
 # Agent screen: decodes the base64 JPEG frames of the CDP screencast (MIT/Apache-2.0, already in the tree).
 base64 = "0.22"
+croner = "5.1.0"
+chrono = "0.4.46"
+chrono-tz = "0.10.4"
 
 # Agent browser (src/browser): Win32 calls the standard library does not expose, i.e. passing
 # the CDP pipe handles as fds 3/4 (`STARTUPINFOW.lpReserved2`), the kill-on-close Job Object and
