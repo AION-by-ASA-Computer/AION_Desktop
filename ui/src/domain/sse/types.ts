@@ -254,7 +254,8 @@ export type ChartPayload = {
   message_id?: string;
   query?: string;
   data?: Array<Record<string, unknown>>;
-  chart_kind?: "line" | "area" | "bar";
+  // pie/scatter are desktop additions (the `render_chart` pi tool); AION Agents only has line/area/bar.
+  chart_kind?: "line" | "area" | "bar" | "pie" | "scatter";
   x_key?: string;
   series_keys?: string[];
   stacked?: boolean;
