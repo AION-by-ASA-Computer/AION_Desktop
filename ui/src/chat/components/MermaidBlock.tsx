@@ -74,7 +74,9 @@ export const MermaidBlock = memo(function MermaidBlock({ code, isStreaming = fal
           themeVariables: {
             fontFamily: "Arial, sans-serif",
           },
-          flowchart: { htmlLabels: true, useMaxWidth: false },
+          // mermaid >= 13 removed every `htmlLabels` option (HTML labels are
+          // now always on), so only `useMaxWidth` remains configurable here.
+          flowchart: { useMaxWidth: false },
           sequence: { useMaxWidth: false },
           gantt: { useMaxWidth: false },
           journey: { useMaxWidth: false },
