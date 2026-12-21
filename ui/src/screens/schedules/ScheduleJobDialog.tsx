@@ -6,23 +6,17 @@
  * instead of the HTTP client (no user id, token or feature gate); the agent menu is the desktop
  * `ProfileSelectorDropdown` fed by the `profiles` port (the star sets the default agent of new chats);
  * a permission-mode selector (Ask / Auto / Full) was added; the frame is the shared `ModalShell`;
- * errors of the shell are translated per code; and the history shows the trigger, the new
+ * errors of the shell are translated per code; sections are filled surfaces without outline, the
+ * time zone sits in the builder's "Advanced" tab, sections keep their icons and the prompt has "Improve with AI" (agent writer, `automation` kind)
+ * instead of quick templates; and the history shows the trigger, the new
  * `skipped` / `needs_confirmation` statuses and refreshes itself on the port's events instead of polling.
  *
  * `projectSlug` creates the automation inside that project (its runs become chats of the project, with
  * its instructions, documents and memory); the project of an existing automation never changes, so it
  * is only sent on create. Used by `SchedulesPanel` (personal page) and `AutomationsSection` (project tab).
  */
-import { useCallback, useEffect, useState } from "react";
-import {
-  CalendarClock,
-  ChevronDown,
-  ChevronUp,
-  Clock,
-  MessageSquare,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { useCallback, useEffect, useId, useState } from "react";
+import { CalendarClock, ChevronDown, ChevronUp, Clock, MessageSquare, ShieldCheck, Sparkles, Square, User } from "lucide-react";
 
 import { ComposerOptionRow } from "@/chat/components/ComposerOptionRow";
 import { ProfileSelectorDropdown } from "@/chat/components/ProfileSelectorDropdown";
@@ -30,6 +24,7 @@ import { rememberDefaultAgent, resolveDefaultAgent } from "@/chat/lib/default-ag
 import { Select } from "@/components/ui/Select";
 import { ModalShell, primaryBtn, secondaryBtn } from "@/components/ui/ModalShell";
 import { useData } from "@/data/data-context";
+import { useInstructionsWriter, writerErrorText } from "@/screens/agents/useInstructionsWriter";
 import type {
   Automation,
   AutomationPermissionMode,
@@ -59,7 +54,49 @@ const COMMON_TIMEZONES = [
   "Asia/Tokyo",
 ];
 
-const PROMPT_TEMPLATES = ["briefing", "inbox", "weekly", "research"] as const;
+/**
+ * One section of the form: a filled surface (white in light mode, no outline), a heading, an optional hint, an optional action on the
+ * right of the heading and the controls below. `group` renders a labelled radio-like group (`role="group"`).
+ */
+function Field({
+  label,
+  hint,
+  icon,
+  htmlFor,
+  action,
+  group,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  /** Small leading icon of the heading, so sections are easy to tell apart. */
+  icon?: React.ReactNode;
+  htmlFor?: string;
+  action?: React.ReactNode;
+  group?: boolean;
+  children: React.ReactNode;
+}) {
+  const headingId = useId();
+  return (
+    <section
+      role={group ? "group" : undefined}
+      aria-labelledby={group ? headingId : undefined}
+      className="rounded-2xl bg-card dark:bg-zinc-900/70 p-4 sm:p-5 shadow-xs"
+    >
+      <div className="mb-2.5 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <label id={headingId} htmlFor={htmlFor} className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            {icon ? <span className="text-muted-foreground">{icon}</span> : null}
+            {label}
+          </label>
+          {hint ? <p className={cn("mt-0.5 text-xs text-muted-foreground", icon && "pl-6")}>{hint}</p> : null}
+        </div>
+        {action}
+      </div>
+      <div className={group ? "space-y-2" : undefined}>{children}</div>
+    </section>
+  );
+}
 
 /**
  * Floating label input component with smooth transition animation.
@@ -99,7 +136,7 @@ function FloatingInput({
         required={required}
         placeholder={isFloating ? placeholder : ""}
         className={cn(
-          "peer w-full rounded-2xl border border-border/80 dark:border-white/15 bg-background dark:bg-black/50 transition-all duration-200 outline-none text-foreground hover:border-border dark:hover:border-white/25",
+          "peer w-full rounded-2xl border border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70 transition-all duration-200 outline-none text-foreground hover:border-border dark:hover:border-white/25",
           isTitle
             ? "px-4 pt-6 pb-2.5 text-base sm:text-lg font-semibold tracking-tight"
             : "px-4 pt-5 pb-2 text-sm",
@@ -166,6 +203,11 @@ export function ScheduleJobDialog({
   const [sessionMode, setSessionMode] = useState<AutomationSessionMode>(job?.session_mode ?? "fixed");
   const [permission, setPermission] = useState<AutomationPermissionMode>(job?.permission_mode ?? "auto");
   const [timezone, setTimezone] = useState(job?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "Europe/Rome");
+  // "Improve with AI" for the prompt: same writer as the agent editor, in its automation flavour.
+  const writer = useInstructionsWriter(true, setPrompt, "automation");
+  const writing = writer.state.phase === "writing";
+  // While the model writes, show what arrived (the draft stays visible until the first word).
+  const shownPrompt = writer.state.phase === "writing" && writer.state.text ? writer.state.text : prompt;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -252,40 +294,29 @@ export function ScheduleJobDialog({
         </>
       }
     >
-      <form id="schedule-form" onSubmit={(e) => void save(e)} className="space-y-6">
-        {/* 1. Name */}
-        <div>
-          <FloatingInput
-            id="schedule-name"
-            label={t("schedulesPage.field_name")}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t("schedulesPage.name_placeholder")}
-            isTitle
-            required
-          />
-        </div>
+      <form id="schedule-form" onSubmit={(e) => void save(e)} className="space-y-7">
+        {/* Name */}
+        <FloatingInput
+          id="schedule-name"
+          label={t("schedulesPage.field_name")}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={t("schedulesPage.name_placeholder")}
+          isTitle
+          required
+        />
 
-            {/* 2. Schedule and frequency */}
-            <div className="rounded-2xl border border-border/80 dark:border-white/10 bg-card/90 dark:bg-zinc-900/70 p-4 sm:p-5 space-y-4 shadow-xs">
-              <div className="flex items-center gap-2 border-b border-border/60 dark:border-white/10 pb-2.5">
-                <Clock className="h-4 w-4 text-muted-foreground dark:text-zinc-400" />
-                <span className="text-xs font-semibold uppercase tracking-wide text-foreground">
-                  {t("schedulesPage.schedule_label")}
-                </span>
-              </div>
-
+        {/* When: a filled section; the time zone is rarely
+            changed, so it lives in the builder's "Advanced" tab. */}
+        <Field label={t("schedulesPage.schedule_label")} icon={<Clock className="h-4 w-4" aria-hidden />}>
+          <CronScheduleBuilder
+            key={job?.id ?? "new"}
+            initialValue={job?.cron_expression ?? cron}
+            onChange={setCron}
+            timezone={timezone}
+            advancedExtra={
               <div>
-                <CronScheduleBuilder
-                  key={job?.id ?? "new"}
-                  initialValue={job?.cron_expression ?? cron}
-                  onChange={setCron}
-                  timezone={timezone}
-                />
-              </div>
-
-              <div className="pt-2 border-t border-border/60 dark:border-white/10">
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <label className="mb-1 block text-sm font-medium text-foreground">
                   {t("schedulesPage.field_timezone")}
                 </label>
                 <Select
@@ -293,112 +324,132 @@ export function ScheduleJobDialog({
                   onChange={setTimezone}
                   options={tzItems}
                   ariaLabel={t("schedulesPage.field_timezone")}
-                  className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-black/50"
+                  className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70"
                 />
               </div>
-            </div>
+            }
+          />
+        </Field>
 
-            {/* 3. Agent */}
-            {agents.length > 0 && profile ? (
-              <div>
-                <ProfileSelectorDropdown
-                  agents={agents}
-                  value={profile}
-                  defaultSlug={defaultSlug}
-                  onChange={setProfile}
-                  onSetDefault={(slug) => {
-                    rememberDefaultAgent(slug);
-                    setDefaultSlug(slug);
-                    setProfile(slug);
-                  }}
-                />
-              </div>
-            ) : null}
-
-            {/* Prompt (4. Prompt */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between pb-1">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-amber-500 dark:text-amber-400" />
-                  <span className="text-xs font-semibold uppercase tracking-wide text-foreground">
-                    {t("schedulesPage.field_prompt")}
-                  </span>
-                </div>
-                <span className="text-[11px] text-muted-foreground font-medium">
-                  {t("schedulesPage.prompt_templates")}
+        {/* Agent: a labelled row, so it is clear this picks who runs the automation */}
+        {agents.length > 0 && profile ? (
+          <div className="flex items-center justify-between gap-4 rounded-2xl bg-card dark:bg-zinc-900/70 p-4 sm:p-5 shadow-xs">
+            <div className="min-w-0">
+              <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <span className="text-muted-foreground" aria-hidden>
+                  <User className="h-4 w-4" />
                 </span>
-              </div>
-
-              {/* Quick templates */}
-              <div className="flex flex-wrap gap-1.5">
-                {PROMPT_TEMPLATES.map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => {
-                      setPrompt(t(`schedulesPage.templates.${key}.prompt`));
-                      if (!name.trim()) setName(t(`schedulesPage.templates.${key}.name`));
-                    }}
-                    className="rounded-full border border-border/80 dark:border-white/10 bg-background/90 dark:bg-zinc-800/80 px-3 py-1 text-xs font-medium text-muted-foreground transition hover:border-foreground/30 hover:bg-muted dark:hover:bg-zinc-700/60 hover:text-foreground cursor-pointer shadow-2xs"
-                  >
-                    {t(`schedulesPage.templates.${key}.name`)}
-                  </button>
-                ))}
-              </div>
-
-              <textarea
-                id="schedule-prompt"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                required
-                rows={4}
-                placeholder={t("schedulesPage.prompt_placeholder")}
-                className="w-full rounded-2xl border border-border/80 dark:border-white/15 bg-background dark:bg-black/50 p-3.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground/60 transition-all duration-200 outline-none resize-y hover:border-border dark:hover:border-white/25 focus:border-zinc-400 dark:focus:border-zinc-500 focus:ring-2 focus:ring-zinc-400/20 dark:focus:ring-zinc-400/20"
-              />
+                {t("schedulesPage.field_profile")}
+              </p>
+              <p className="mt-0.5 pl-6 text-xs text-muted-foreground">{t("schedulesPage.agent_hint")}</p>
             </div>
+            <ProfileSelectorDropdown
+              agents={agents}
+              value={profile}
+              defaultSlug={defaultSlug}
+              onChange={setProfile}
+              onSetDefault={(slug) => {
+                rememberDefaultAgent(slug);
+                setDefaultSlug(slug);
+                setProfile(slug);
+              }}
+            />
+          </div>
+        ) : null}
 
-            {/* 4. Conversation */}
-            <fieldset className="space-y-2 rounded-2xl border border-border/80 dark:border-white/10 bg-card/90 dark:bg-zinc-900/70 p-4 shadow-xs">
-              <legend className="flex items-center gap-1.5 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                <MessageSquare className="h-3.5 w-3.5 text-muted-foreground dark:text-zinc-400" />
-                <span>{t("schedulesPage.session_legend")}</span>
-              </legend>
-              <ComposerOptionRow
-                label={t("schedulesPage.session_fixed")}
-                description={t("schedulesPage.session_fixed_desc")}
-                selected={sessionMode === "fixed"}
-                onClick={() => setSessionMode("fixed")}
-              />
-              <ComposerOptionRow
-                label={t("schedulesPage.session_new")}
-                description={t("schedulesPage.session_new_desc")}
-                selected={sessionMode === "new"}
-                onClick={() => setSessionMode("new")}
-              />
-            </fieldset>
-
-            {/* 5. Permission mode: what an unattended run may do */}
-            <fieldset className="space-y-2 rounded-2xl border border-border/80 dark:border-white/10 bg-card/90 dark:bg-zinc-900/70 p-4 shadow-xs">
-              <legend className="flex items-center gap-1.5 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground dark:text-zinc-400" aria-hidden />
-                <span>{t("schedulesPage.field_permission")}</span>
-              </legend>
-              {PERMISSION_MODES.map((m) => (
-                <ComposerOptionRow
-                  key={m}
-                  label={t(`schedulesPage.perm.${m}`)}
-                  description={t(`schedulesPage.perm_desc.${m}`)}
-                  selected={permission === m}
-                  onClick={() => setPermission(m)}
-                />
-              ))}
-            </fieldset>
-
-            {error ? (
-              <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-semibold text-red-500">
-                {error}
-              </div>
+        {/* Prompt, with "Improve with AI" like the agent editor (the quick templates live in the empty state) */}
+        <Field
+          label={t("schedulesPage.field_prompt")}
+          icon={<Sparkles className="h-4 w-4 text-amber-500 dark:text-amber-400" aria-hidden />}
+          htmlFor="schedule-prompt"
+          action={
+            <button
+              type="button"
+              disabled={!writing && (!writer.model || prompt.trim() === "")}
+              title={!writing && writer.model ? t("desktop.agents.improveWith", { model: writer.model.display_name }) : undefined}
+              onClick={(e) => {
+                // The second click of a double click would stop the writing the first one started.
+                if (e.detail > 1) return;
+                if (writing) writer.stop();
+                else void writer.improve({ name, description: "", instructions: prompt });
+              }}
+              className="focus-ring inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border/80 px-2.5 text-xs font-semibold text-foreground transition hover:bg-foreground/5 disabled:cursor-default disabled:opacity-50 dark:border-white/15"
+            >
+              {writing ? <Square className="h-3.5 w-3.5" aria-hidden /> : <Sparkles className="h-3.5 w-3.5" aria-hidden />}
+              {writing ? t("desktop.agents.improveStop") : t("desktop.agents.improve")}
+            </button>
+          }
+        >
+          <textarea
+            id="schedule-prompt"
+            value={shownPrompt}
+            onChange={(e) => {
+              setPrompt(e.target.value);
+              if (writer.state.phase !== "idle") writer.reset();
+            }}
+            readOnly={writing}
+            aria-busy={writing}
+            required
+            rows={5}
+            placeholder={t("schedulesPage.prompt_placeholder")}
+            className="w-full resize-y rounded-2xl border border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70 p-3.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground/60 transition-all duration-200 outline-none hover:border-border dark:hover:border-white/25 focus:border-zinc-400 dark:focus:border-zinc-500 focus:ring-2 focus:ring-zinc-400/20"
+          />
+          {/* Always mounted: screen readers only announce changes of a live region that was already there. */}
+          <div role="status" className="mt-1.5 min-h-4 text-xs text-muted-foreground">
+            {writing ? t("desktop.agents.improving") : null}
+            {writer.state.phase === "done" ? (
+              <>
+                {t("schedulesPage.prompt_improved")}{" "}
+                <button
+                  type="button"
+                  className="focus-ring cursor-pointer rounded font-medium underline underline-offset-2 hover:text-foreground"
+                  onClick={() => writer.undo()}
+                >
+                  {t("desktop.agents.improveUndo")}
+                </button>
+              </>
             ) : null}
+            {writer.state.phase === "failed" ? (
+              <span className="text-destructive">{writerErrorText(writer.state.error, t)}</span>
+            ) : null}
+            {writer.state.phase === "idle" && writer.model === null ? t("desktop.agents.improveNoModel") : null}
+          </div>
+        </Field>
+
+        {/* Conversation */}
+        <Field label={t("schedulesPage.session_legend")} hint={t("schedulesPage.session_hint")} icon={<MessageSquare className="h-4 w-4" aria-hidden />} group>
+          <ComposerOptionRow
+            label={t("schedulesPage.session_fixed")}
+            description={t("schedulesPage.session_fixed_desc")}
+            selected={sessionMode === "fixed"}
+            onClick={() => setSessionMode("fixed")}
+          />
+          <ComposerOptionRow
+            label={t("schedulesPage.session_new")}
+            description={t("schedulesPage.session_new_desc")}
+            selected={sessionMode === "new"}
+            onClick={() => setSessionMode("new")}
+          />
+        </Field>
+
+        {/* Permission mode: what an unattended run may do */}
+        <Field label={t("schedulesPage.field_permission")} hint={t("schedulesPage.permission_hint")} icon={<ShieldCheck className="h-4 w-4" aria-hidden />} group>
+          {PERMISSION_MODES.map((m) => (
+            <ComposerOptionRow
+              key={m}
+              label={t(`schedulesPage.perm.${m}`)}
+              description={t(`schedulesPage.perm_desc.${m}`)}
+              selected={permission === m}
+              onClick={() => setPermission(m)}
+            />
+          ))}
+        </Field>
+
+        {error ? (
+          <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-semibold text-red-500">
+            {error}
+          </div>
+        ) : null}
       </form>
     </ModalShell>
   );

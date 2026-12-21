@@ -43,6 +43,7 @@ export function ScheduleJobCard({
   onDelete,
   runsSlot,
   projectName,
+  agentName,
 }: {
   job: Automation;
   onEdit: () => void;
@@ -52,6 +53,8 @@ export function ScheduleJobCard({
   runsSlot?: React.ReactNode;
   /** Display name of the project the automation belongs to; omitted for personal ones or inside the project tab. */
   projectName?: string;
+  /** Display name of the agent; falls back to the slug (e.g. a deleted agent or names not loaded yet). */
+  agentName?: string;
 }) {
   const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -213,7 +216,7 @@ export function ScheduleJobCard({
           {/* Profilo utilizzato */}
           <div className="inline-flex items-center gap-1.5 rounded-xl border border-border/80 dark:border-white/10 bg-muted/40 dark:bg-zinc-800/60 px-3 py-1.5 text-xs font-medium text-foreground dark:text-zinc-200 shadow-2xs">
             <Bot className="h-3.5 w-3.5 text-muted-foreground dark:text-zinc-400 shrink-0" />
-            <span className="font-semibold">{job.profile_slug}</span>
+            <span className="font-semibold">{agentName || job.profile_slug}</span>
           </div>
 
           {/* Permission mode: what a run may do without asking */}

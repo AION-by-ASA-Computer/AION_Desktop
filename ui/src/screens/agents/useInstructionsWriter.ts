@@ -15,6 +15,9 @@ import { useData } from '@/data/data-context'
 import type { AgentProfileInput, ModelOption } from '@/domain/entities'
 import type { useT } from '@/i18n/use-t'
 
+/** What the writer needs from a form: the draft plus the name and description it is written for. */
+export type WriterDraft = Pick<AgentProfileInput, 'name' | 'description' | 'instructions'>
+
 /** Where the writer is. */
 export type WriterState =
   | { phase: 'idle' }
@@ -30,7 +33,7 @@ export interface InstructionsWriter {
   /** Model that will write; `null` when none is ready, `undefined` while the list is loading. */
   model: ModelOption | null | undefined
   /** Rewrite the instructions of `form`. Does nothing without a model or while another text is being written. */
-  improve: (form: AgentProfileInput) => Promise<void>
+  improve: (form: WriterDraft) => Promise<void>
   /** Stop the writing; the draft stays as it was. */
   stop: () => void
   /** Bring back the draft from before the last rewrite. */
@@ -61,9 +64,15 @@ export function writerErrorText(err: unknown, t: ReturnType<typeof useT>): strin
 /**
  * @param visible true while the Comportamento step is shown: the model list is read every time it opens, because pi
  *   may still be starting when the dialog does
+ * @param kind what is written: an agent's instructions (default) or the prompt of an automation, whose dialog
+ *   passes its prompt as `instructions`
  * @param onText replaces the instructions of the draft (called with the finished text, and with the old one on undo)
  */
-export function useInstructionsWriter(visible: boolean, onText: (instructions: string) => void): InstructionsWriter {
+export function useInstructionsWriter(
+  visible: boolean,
+  onText: (instructions: string) => void,
+  kind: 'agent' | 'automation' = 'agent',
+): InstructionsWriter {
   const { agentWriter, models } = useData()
   const [state, setState] = useState<WriterState>({ phase: 'idle' })
   const [model, setModel] = useState<ModelOption | null | undefined>(undefined)
@@ -91,7 +100,7 @@ export function useInstructionsWriter(visible: boolean, onText: (instructions: s
   // Closing the dialog stops the model: nobody is left to read the text.
   useEffect(() => () => running.current?.abort(), [])
 
-  const improve = async (form: AgentProfileInput) => {
+  const improve = async (form: WriterDraft) => {
     if (!model || running.current) return
     const controller = new AbortController()
     running.current = controller
@@ -99,7 +108,7 @@ export function useInstructionsWriter(visible: boolean, onText: (instructions: s
     let next: WriterState
     try {
       const text = await agentWriter.improve(
-        { model: model.slug, name: form.name, description: form.description, instructions: form.instructions },
+        { kind, model: model.slug, name: form.name, description: form.description, instructions: form.instructions },
         { signal: controller.signal, onText: (text) => running.current === controller && setState({ phase: 'writing', text }) },
       )
       // "Stop" can cross the end of the writing: the user's choice wins.

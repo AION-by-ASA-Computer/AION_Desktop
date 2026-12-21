@@ -27,7 +27,7 @@ import type { Project } from '@/data/projects'
 /** The tab for `project`. */
 export function AutomationsSection({ project }: { project: Project }) {
   const t = useT()
-  const { jobs, error, toggle, runNow, remove } = useAutomations(project.slug)
+  const { jobs, agentNames, error, toggle, runNow, remove } = useAutomations(project.slug)
   const [dialog, setDialog] = useState<{ mode: 'create' | 'edit'; job: Automation | null } | null>(null)
   const [deleting, setDeleting] = useState<Automation | null>(null)
   const [busyDelete, setBusyDelete] = useState(false)
@@ -69,6 +69,7 @@ export function AutomationsSection({ project }: { project: Project }) {
             <ScheduleJobCard
               key={job.id}
               job={job}
+              agentName={agentNames.get(job.profile_slug)}
               onEdit={() => setDialog({ mode: 'edit', job })}
               onToggle={() => void toggle(job)}
               onRunNow={() => void runNow(job)}

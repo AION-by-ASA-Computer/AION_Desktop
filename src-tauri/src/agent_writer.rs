@@ -31,6 +31,9 @@ use crate::store::{Result, StoreError};
 /// System prompt of the writer: how to turn a draft into good instructions.
 const WRITER_PROMPT: &str = include_str!("agent_writer_prompt.md");
 
+/// System prompt for the prompt of a scheduled automation (unattended run, no questions possible).
+const AUTOMATION_WRITER_PROMPT: &str = include_str!("automation_writer_prompt.md");
+
 /// Longest a request may take. Generous because a local model on a slow computer writes a few words per
 /// second; the user can stop earlier from the editor.
 const TIME_LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -38,9 +41,31 @@ const TIME_LIMIT: Duration = Duration::from_secs(5 * 60);
 /// How long pi gets to exit by itself after closing its output, before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
 
+/// What is being written: the instructions of an agent (default) or the prompt of an automation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriterKind {
+  #[default]
+  Agent,
+  Automation,
+}
+
+impl WriterKind {
+  /// Writing guide handed to the model as system prompt.
+  fn system_prompt(self) -> &'static str {
+    match self {
+      WriterKind::Agent => WRITER_PROMPT,
+      WriterKind::Automation => AUTOMATION_WRITER_PROMPT,
+    }
+  }
+}
+
 /// What the editor sends: the draft, plus name and description as context for the model.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WriterInput {
+  /// Absent in requests of the agent editor, which predates the automation dialog.
+  #[serde(default)]
+  pub kind: WriterKind,
   /// Model slug `provider/modelId`, as listed by the `models` port.
   pub model: String,
   pub name: String,
@@ -211,11 +236,19 @@ fn user_message(input: &WriterInput) -> Result<String> {
     return Err(invalid("there is no text to improve"));
   }
   let mut message = String::new();
-  for (tag, text, max) in [
-    ("agent_name", &input.name, NAME_MAX),
-    ("agent_description", &input.description, DESCRIPTION_MAX),
-    ("draft", &input.instructions, INSTRUCTIONS_MAX),
-  ] {
+  // Same sections for both kinds, with the limits of the thing being written.
+  let fields: Vec<(&str, &String, usize)> = match input.kind {
+    WriterKind::Agent => vec![
+      ("agent_name", &input.name, NAME_MAX),
+      ("agent_description", &input.description, DESCRIPTION_MAX),
+      ("draft", &input.instructions, INSTRUCTIONS_MAX),
+    ],
+    WriterKind::Automation => vec![
+      ("automation_name", &input.name, crate::automations::store::NAME_MAX),
+      ("draft", &input.instructions, crate::automations::store::PROMPT_MAX),
+    ],
+  };
+  for (tag, text, max) in fields {
     if text.chars().count() > max {
       return Err(invalid(format!("{tag} over {max} characters")));
     }
@@ -233,6 +266,7 @@ fn writer_command(
   data_dir: &Path,
   provider_env: &[(String, String)],
   model: &str,
+  kind: WriterKind,
 ) -> Result<Command> {
   let (provider, id) = split_model(model)?;
   let mut cmd = Command::new(bin);
@@ -247,7 +281,7 @@ fn writer_command(
     // Provider and id apart: pi then looks only among that provider's models and takes the exact id first.
     .args(["--provider", provider, "--model", id])
     // A short reflection is enough for a rewrite; pi ignores the level for models without reasoning.
-    .args(["--thinking", "low", "--system-prompt", WRITER_PROMPT]);
+    .args(["--thinking", "low", "--system-prompt", kind.system_prompt()]);
   // No console window on Windows: `pi::pi_environment` already did `exec_path::prepare_child`.
   Ok(cmd)
 }
@@ -390,7 +424,7 @@ pub async fn agent_improve_instructions(
   let outcome = tauri::async_runtime::spawn_blocking(move || {
     let bin = pi::resolve_binary(&app).map_err(failed)?;
     let data_dir = app.path().app_data_dir().map_err(|e| failed(e.to_string()))?;
-    let cmd = writer_command(&bin, &data_dir, &pi::provider_env(&app), &input.model)?;
+    let cmd = writer_command(&bin, &data_dir, &pi::provider_env(&app), &input.model, input.kind)?;
     // A send fails only when the window is gone; the request then ends by itself or at app exit.
     run(&job, cmd, &message, TIME_LIMIT, &|event| {
       let _ = on_event.send(event);
@@ -417,6 +451,7 @@ mod tests {
 
   fn input(instructions: &str) -> WriterInput {
     WriterInput {
+      kind: WriterKind::Agent,
       model: "fake/m".into(),
       name: "Mail helper".into(),
       description: "Writes emails".into(),
@@ -446,6 +481,17 @@ mod tests {
     assert!(full.contains("<draft>\nbe kind\n</draft>"));
     let bare = WriterInput { name: " ".into(), description: String::new(), ..input("be kind") };
     assert!(!user_message(&bare).unwrap().contains("<agent_"));
+  }
+
+  /// Scenario: an automation draft uses its own sections and the limits of automations.
+  #[test]
+  fn automation_message_uses_automation_sections() {
+    let auto = WriterInput { kind: WriterKind::Automation, ..input("check the inbox") };
+    let msg = user_message(&auto).unwrap();
+    assert!(msg.contains("<automation_name>\nMail helper\n</automation_name>"));
+    assert!(!msg.contains("agent_description"));
+    let long = WriterInput { instructions: "a".repeat(crate::automations::store::PROMPT_MAX + 1), ..auto };
+    assert_eq!(user_message(&long).unwrap_err().code, "writer_invalid");
   }
 
   /// Scenario: an empty draft and one over the limit of the instructions are refused before pi starts.
@@ -567,7 +613,7 @@ mod tests {
     let (seen_tx, seen) = mpsc::channel();
     let sandbox = Sandbox::new("ok", pi::tests::fake_model_server(seen_tx));
     for id in ["m", "llama3:8b", "org/mod:high"] {
-      let cmd = writer_command(&bin, &sandbox.0, &[], &format!("fake/{id}")).unwrap();
+      let cmd = writer_command(&bin, &sandbox.0, &[], &format!("fake/{id}"), WriterKind::Agent).unwrap();
       assert!(!cmd.get_args().any(|a| a.to_string_lossy().contains("DRAFT-MARKER")));
       let events = Mutex::new(Vec::new());
       let message = user_message(&input("/DRAFT-MARKER be kind")).unwrap();
@@ -595,7 +641,7 @@ mod tests {
     let Some(bin) = pi_bin() else { return };
     let head = "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: 34\r\nconnection: close\r\n\r\n{\"error\":{\"message\":\"bad api key\"}}";
     let sandbox = Sandbox::new("error", raw_server(head, false));
-    let cmd = writer_command(&bin, &sandbox.0, &[], "fake/m").unwrap();
+    let cmd = writer_command(&bin, &sandbox.0, &[], "fake/m", WriterKind::Agent).unwrap();
     let err = run(&Job::new("a"), cmd, "x", Duration::from_secs(30), &|_| {}).unwrap_err();
     assert_eq!(err.code, "writer_failed");
     assert!(err.message.contains("401"), "{}", err.message);
@@ -607,7 +653,7 @@ mod tests {
   fn cancel_kills_a_running_request() {
     let Some(bin) = pi_bin() else { return };
     let sandbox = Sandbox::new("cancel", raw_server(FIRST_WORD, true));
-    let cmd = writer_command(&bin, &sandbox.0, &[], "fake/m").unwrap();
+    let cmd = writer_command(&bin, &sandbox.0, &[], "fake/m", WriterKind::Agent).unwrap();
     let job = Job::new("a");
     let started = Instant::now();
     let err = run(&job, cmd, "x", Duration::from_secs(60), &|_| job.stop(Stop::Cancelled));
@@ -621,7 +667,7 @@ mod tests {
   fn silent_model_times_out() {
     let Some(bin) = pi_bin() else { return };
     let sandbox = Sandbox::new("timeout", raw_server(FIRST_WORD, true));
-    let cmd = writer_command(&bin, &sandbox.0, &[], "fake/m").unwrap();
+    let cmd = writer_command(&bin, &sandbox.0, &[], "fake/m", WriterKind::Agent).unwrap();
     let err = run(&Job::new("a"), cmd, "x", Duration::from_secs(3), &|_| {}).unwrap_err();
     assert_eq!(err.code, "writer_timeout");
   }

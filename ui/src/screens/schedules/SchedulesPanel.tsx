@@ -32,7 +32,7 @@ import { useAutomations } from './useAutomations'
 export function SchedulesPanel() {
   const t = useT()
   const { schedules } = useData()
-  const { jobs, projectNames, error, toggle, runNow, remove } = useAutomations()
+  const { jobs, projectNames, agentNames, error, toggle, runNow, remove } = useAutomations()
   const [dialog, setDialog] = useState<{ mode: 'create' | 'edit'; job: Automation | null } | null>(null)
   const [dialogSeed, setDialogSeed] = useState<{ name?: string; prompt?: string }>({})
   const [query, setQuery] = useState('')
@@ -103,6 +103,7 @@ export function SchedulesPanel() {
     <ScheduleJobCard
       key={job.id}
       job={job}
+      agentName={agentNames.get(job.profile_slug)}
       projectName={job.project_id ? projectNames.get(job.project_id) : undefined}
       onEdit={() => setDialog({ mode: 'edit', job })}
       onToggle={() => void toggle(job)}

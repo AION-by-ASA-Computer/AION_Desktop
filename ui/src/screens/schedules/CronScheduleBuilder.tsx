@@ -25,17 +25,19 @@ import {
 import { useT } from "@/i18n/use-t";
 
 const inputClass =
-  "focus-ring w-full rounded-xl border border-border/80 dark:border-white/15 bg-background dark:bg-black/50 px-3.5 py-2 text-sm text-foreground";
+  "focus-ring w-full rounded-xl border border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70 px-3.5 py-2 text-sm text-foreground";
 
 type Props = {
   /** Initial cron when the dialog opens; reset parent `key` to re-mount. */
   initialValue: string;
   onChange: (cronExpression: string) => void;
   timezone?: string;
+  /** Extra controls shown in the "Advanced" tab under the cron expression (the dialog puts the time zone here). */
+  advancedExtra?: React.ReactNode;
   className?: string;
 };
 
-export function CronScheduleBuilder({ initialValue, onChange, timezone, className }: Props) {
+export function CronScheduleBuilder({ initialValue, onChange, timezone, advancedExtra, className }: Props) {
   const t = useT();
   const onChangeRef = useRef(onChange);
   // Keep the latest callback for the effect below without re-running it when the parent re-renders.
@@ -81,6 +83,8 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
     dom: state.dayOfMonth,
     n: state.everyNMinutes,
     minute: state.minute,
+    // Used by the "custom" summary ("Custom (cron: {{expr}})"); without it the placeholder showed up raw.
+    expr: expression,
   };
   const summary = t(summaryKey, summaryVars);
 
@@ -161,7 +165,7 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
       </div>
 
       {mode === "simple" ? (
-        <div className="space-y-4 rounded-2xl border border-border/70 dark:border-white/10 bg-muted/20 dark:bg-zinc-950/40 p-4">
+        <div className="space-y-4">
           <div>
             <label className="mb-1 block text-sm font-medium text-foreground">
               {t("schedulesPage.cron.freq_label")}
@@ -170,7 +174,7 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
               value={effectiveFrequency}
               onChange={(v) => setFrequency(v as ScheduleFrequency)}
               options={frequencyItems}
-              className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-black/50"
+              className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70"
               ariaLabel={t("schedulesPage.cron.freq_label")}
             />
           </div>
@@ -188,7 +192,7 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
                   value={String(clampHour(state.hour))}
                   onChange={(v) => patch({ hour: clampHour(Number(v)) })}
                   options={hourItems}
-                  className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-black/50"
+                  className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70"
                 />
               </div>
               <div>
@@ -199,7 +203,7 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
                   value={String(clampMinute(state.minute))}
                   onChange={(v) => patch({ minute: clampMinute(Number(v)) })}
                   options={minuteItems}
-                  className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-black/50"
+                  className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70"
                 />
               </div>
             </div>
@@ -214,7 +218,7 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
                 value={String(state.dayOfWeek)}
                 onChange={(v) => patch({ dayOfWeek: Number(v) })}
                 options={weekdayItems}
-                className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-black/50"
+                className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70"
               />
             </div>
           )}
@@ -228,7 +232,7 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
                 value={String(clampDayOfMonth(state.dayOfMonth))}
                 onChange={(v) => patch({ dayOfMonth: clampDayOfMonth(Number(v)) })}
                 options={domItems}
-                className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-black/50"
+                className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70"
               />
             </div>
           )}
@@ -242,7 +246,7 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
                 value={String(clampMinute(state.minute))}
                 onChange={(v) => patch({ minute: clampMinute(Number(v)) })}
                 options={minuteItems}
-                className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-black/50"
+                className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70"
               />
             </div>
           )}
@@ -256,7 +260,7 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
                 value={String(clampEveryNMinutes(state.everyNMinutes))}
                 onChange={(v) => patch({ everyNMinutes: clampEveryNMinutes(Number(v)) })}
                 options={everyNItems}
-                className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-black/50"
+                className="w-full max-w-none border-border/80 dark:border-white/15 bg-background dark:bg-zinc-800/70"
               />
             </div>
           )}
@@ -276,6 +280,7 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
             spellCheck={false}
           />
           <p className="text-xs text-muted-foreground">{t("schedulesPage.cron.advanced_hint")}</p>
+          {advancedExtra ? <div className="pt-2">{advancedExtra}</div> : null}
         </div>
       )}
 
@@ -283,7 +288,7 @@ export function CronScheduleBuilder({ initialValue, onChange, timezone, classNam
         className={cn(
           "rounded-xl border px-3.5 py-2.5 text-sm",
           valid
-            ? "border-border/80 dark:border-white/10 bg-background/90 dark:bg-black/40"
+            ? "border-border/80 dark:border-white/10 bg-background/90 dark:bg-zinc-800/70"
             : "border-destructive/40 bg-destructive/10",
         )}
       >

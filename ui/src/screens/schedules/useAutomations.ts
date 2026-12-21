@@ -21,6 +21,8 @@ export interface UseAutomations {
   jobs: Automation[] | null
   /** Project names by project id, to label the personal page's cards that belong to a project. */
   projectNames: ReadonlyMap<string, string>
+  /** Agent display names by profile slug, so cards show the name the user gave, not the stable slug. */
+  agentNames: ReadonlyMap<string, string>
   /** Last failure ready to show; null when there is none. */
   error: string | null
   reload: () => Promise<void>
@@ -34,9 +36,10 @@ export interface UseAutomations {
  */
 export function useAutomations(projectSlug?: string): UseAutomations {
   const t = useT()
-  const { schedules, projects } = useData()
+  const { schedules, projects, profiles } = useData()
   const [jobs, setJobs] = useState<Automation[] | null>(null)
   const [projectNames, setProjectNames] = useState<ReadonlyMap<string, string>>(new Map())
+  const [agentNames, setAgentNames] = useState<ReadonlyMap<string, string>>(new Map())
   const [error, setError] = useState<string | null>(null)
 
   /** Translated text of a failure, whatever was thrown. */
@@ -54,6 +57,11 @@ export function useAutomations(projectSlug?: string): UseAutomations {
       const list = await schedules.list(projectSlug)
       setJobs(list)
       setError(null)
+      // Agent display names: the automation only stores the slug; a failure just falls back to the slug.
+      void profiles
+        .list()
+        .then((all) => setAgentNames(new Map(all.map((a) => [a.slug, a.name]))))
+        .catch(() => undefined)
       // Project names are only needed to label cards outside a project tab.
       if (!projectSlug && list.some((j) => j.project_id)) {
         const all = await projects.list()
@@ -63,7 +71,7 @@ export function useAutomations(projectSlug?: string): UseAutomations {
       setJobs((prev) => prev ?? [])
       setError(describe(err))
     }
-  }, [schedules, projects, projectSlug, describe])
+  }, [schedules, projects, profiles, projectSlug, describe])
 
   // Load on mount and on every change announced by the shell.
   useEffect(() => {
@@ -114,5 +122,5 @@ export function useAutomations(projectSlug?: string): UseAutomations {
     [schedules, describe, reload],
   )
 
-  return { jobs, projectNames, error, reload, toggle, runNow, remove }
+  return { jobs, projectNames, agentNames, error, reload, toggle, runNow, remove }
 }

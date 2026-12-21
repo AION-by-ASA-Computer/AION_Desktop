@@ -79,7 +79,7 @@ describe('improve with AI', () => {
   it('writes into the field and can be undone', async () => {
     await open()
     await click(L('improve'))
-    expect(request!.input).toEqual({ model: 'p/m', name: 'Mail', description: 'Writes mail', instructions: 'help me' })
+    expect(request!.input).toEqual({ kind: 'agent', model: 'p/m', name: 'Mail', description: 'Writes mail', instructions: 'help me' })
     // Nothing written yet: the draft stays in sight, read-only.
     expect(field().value).toBe('help me')
     expect(field().readOnly).toBe(true)
