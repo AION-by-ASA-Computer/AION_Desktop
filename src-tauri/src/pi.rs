@@ -336,7 +336,10 @@ impl PiProcess {
         chats,
         // Managed by `lib.rs` before the shared pi starts (the chats' Python environments,
         // `python/`). A dedicated automation pi has no `AppHandle`, so its `bash` runs without them.
-        app.as_ref().and_then(|a| a.try_state::<Arc<crate::python::PythonEnvs>>()).map(|s| s.inner().clone()),
+        app
+          .as_ref()
+          .and_then(|a| a.try_state::<Arc<crate::python::PythonEnvs>>())
+          .map(|s| s.inner().clone()),
       )
       .for_run(plugins_file.clone(), interactive),
     );

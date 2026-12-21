@@ -490,7 +490,8 @@ mod tests {
     let msg = user_message(&auto).unwrap();
     assert!(msg.contains("<automation_name>\nMail helper\n</automation_name>"));
     assert!(!msg.contains("agent_description"));
-    let long = WriterInput { instructions: "a".repeat(crate::automations::store::PROMPT_MAX + 1), ..auto };
+    let long =
+      WriterInput { instructions: "a".repeat(crate::automations::store::PROMPT_MAX + 1), ..auto };
     assert_eq!(user_message(&long).unwrap_err().code, "writer_invalid");
   }
 
@@ -613,7 +614,8 @@ mod tests {
     let (seen_tx, seen) = mpsc::channel();
     let sandbox = Sandbox::new("ok", pi::tests::fake_model_server(seen_tx));
     for id in ["m", "llama3:8b", "org/mod:high"] {
-      let cmd = writer_command(&bin, &sandbox.0, &[], &format!("fake/{id}"), WriterKind::Agent).unwrap();
+      let cmd =
+        writer_command(&bin, &sandbox.0, &[], &format!("fake/{id}"), WriterKind::Agent).unwrap();
       assert!(!cmd.get_args().any(|a| a.to_string_lossy().contains("DRAFT-MARKER")));
       let events = Mutex::new(Vec::new());
       let message = user_message(&input("/DRAFT-MARKER be kind")).unwrap();
