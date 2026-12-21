@@ -51,7 +51,7 @@ tauri-plugin-updater = { version = "2", default-features = false, features = ["n
 sysinfo = { version = "0.38", default-features = false, features = ["system", "disk"] }
 # reqwest: Hugging Face downloads. default-tls = the OS certificate store (SChannel / Security.framework),
 # so corporate proxies with TLS inspection work, as for the Python environment (docs: "Proxy aziendali").
-reqwest = { version = "0.12", default-features = false, features = ["default-tls", "stream", "json", "http2", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["default-tls", "stream", "json", "http2", "system-proxy"] }
 flate2 = "1"
 tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
