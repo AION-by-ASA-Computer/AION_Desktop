@@ -453,3 +453,25 @@ describe('aion-plan widget (Plan Mode)', () => {
     expect(chunks).toEqual([])
   })
 })
+
+/** Scenario: the `render_chart` tool result becomes a `chart` event the reducer turns into an inline chart segment. */
+describe('render_chart tool (inline charts)', () => {
+  const chart = { query: 'Sales', chart_kind: 'bar', x_key: 'q', stacked: false, legend_off: false, data: [{ q: 'Q1', v: 3 }] }
+  const end = (isError: boolean): PiRecord => ({
+    type: 'tool_execution_end',
+    toolCallId: 'ch1',
+    toolName: 'render_chart',
+    isError,
+    result: { content: [{ type: 'text', text: 'shown' }], details: isError ? {} : { chart } },
+  })
+
+  it('emits a chart segment after a successful call', () => {
+    const { state } = run([{ type: 'tool_execution_start', toolCallId: 'ch1', toolName: 'render_chart', args: {} }, end(false)])
+    expect(state.segments.find((s) => s.kind === 'chart')).toMatchObject({ id: 'ch1', chart })
+  })
+
+  it('emits no chart when the call failed', () => {
+    const { state } = run([{ type: 'tool_execution_start', toolCallId: 'ch1', toolName: 'render_chart', args: {} }, end(true)])
+    expect(state.segments.some((s) => s.kind === 'chart')).toBe(false)
+  })
+})

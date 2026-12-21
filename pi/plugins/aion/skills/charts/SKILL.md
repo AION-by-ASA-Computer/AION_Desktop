@@ -5,7 +5,13 @@ description: Draw a chart (bar, line, pie, scatter) from data the user gives or 
 
 # Charts
 
-Produce the chart as a file in the chat's workspace folder, then tell the user its name.
+**Chart to look at in the chat** (the usual request): call the `render_chart` tool with `title`, `chart_kind`
+(`line`/`area` trend, `bar` categories, `pie` share of a total with few parts, `scatter` two numbers), `data` (flat rows,
+already aggregated, e.g. `[{"month":"Jan","sales":10}]`), `x_key`, and optionally `series_keys`, `y_label`, `stacked`.
+It draws an interactive chart inline; do not repeat the numbers afterwards, comment on them in a sentence or two.
+If the data is in a file, read it first and aggregate it (bash/python) before calling the tool.
+
+**Chart as a file** (the user wants an image to keep, or to put in a Word, Excel or PowerPoint file): produce it as a file in the chat's workspace folder, then tell the user its name.
 
 1. **Get the data.** If it is in a file, `read` the first lines to learn the columns. If the user typed it, put it in a small CSV file first so the work can be repeated.
 2. **Choose the form.** Trend over time: line. Comparison between categories: bar. Share of a total with few parts: pie. Relation of two numbers: scatter. Say which one you chose and why in one sentence.

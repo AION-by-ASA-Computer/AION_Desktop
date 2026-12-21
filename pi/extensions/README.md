@@ -38,6 +38,10 @@ Stato: esistono `aion-permissions`, `aion-prompt`, `aion-plugins` e `aion-mcp`.
   l'esecuzione l'agente lo chiama dopo ogni passo e la barra del dock avanza (i tag `[DONE:n]` nel testo restano come
   fallback). Il tool è in `PI_TOOLS` (`pi.rs`) e in `ALWAYS_ALLOWED` del gate dei permessi.
 
+- `aion-charts` registra il tool `render_chart` (grafici inline nella chat: line, area, bar, pie, scatter). Valida e
+  normalizza i dati (`aion-charts-utils.ts`, testato in `ui/src/pi-extensions/`) e li restituisce in `details.chart`;
+  `translate.ts` li trasforma nell'evento `chart` e `ChartBlock` li disegna. Il tool è in `PI_TOOLS` e in `ALWAYS_ALLOWED`.
+
 Le altre sono previste.
 
 pi non si modifica: tutto ciò che serve si fa qui o con la configurazione.
