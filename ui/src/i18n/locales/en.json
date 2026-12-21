@@ -1900,7 +1900,20 @@
       "page_number": "Page number",
       "zoom_in": "Zoom in (Ctrl +)",
       "zoom_out": "Zoom out (Ctrl −)",
-      "zoom_reset": "Reset zoom (Ctrl 0)"
+      "zoom_reset": "Reset zoom (Ctrl 0)",
+      "open_external": "Open with system app",
+      "open_external_failed": "This file could not be opened with an external app.",
+      "save_failed": "The file could not be saved.",
+      "too_large": "File too large to preview (over {{mb}} MB): download it or open it with the system app.",
+      "unsupported": "Preview not available for this file type: download it or open it with the system app.",
+      "approximate_preview": "Approximate preview: open with the system app for full fidelity.",
+      "sheet_truncated": "Large sheet: showing at most {{rows}} rows and {{cols}} columns.",
+      "sheet_empty": "This sheet is empty.",
+      "view_rendered": "Preview",
+      "view_source": "Source",
+      "fit_width": "Fit to width",
+      "actual_size": "Actual size",
+      "open_preview": "Open preview"
     },
     "tab_plan": "Plan"
   },

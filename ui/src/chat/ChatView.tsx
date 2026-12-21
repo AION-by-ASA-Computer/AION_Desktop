@@ -20,7 +20,7 @@ import { ChatDragDrop } from '@/chat/components/ChatDragDrop'
 import { ChatEmptyState } from '@/chat/components/ChatEmptyState'
 import { Composer } from '@/chat/components/Composer'
 import { MessageList } from '@/chat/components/MessageList'
-import { setSessionDownloadUrlResolver } from '@/chat/api-shim'
+import { setSessionDownloadUrlResolver, setSessionSaveCopyHandler } from '@/chat/api-shim'
 import type { ChatMessage } from '@/chat/lib/chat-message'
 import { thinkingLevelFor } from '@/chat/lib/composer-settings'
 import { useChatTurn } from '@/chat/useChatTurn'
@@ -32,6 +32,7 @@ import { useChatPermissions } from '@/chat/useChatPermissions'
 import { useComposerSettings } from '@/chat/useComposerSettings'
 import { useConversation } from '@/chat/useConversation'
 import { buildFeed } from '@/chat/lib/build-feed'
+import { attachTurnOutputFiles } from '@/chat/lib/turn-output-files'
 import { takePendingFirstAttachments, takePendingFirstMessage } from '@/chat/pending-first-message'
 import { getTurnMeta } from '@/chat/turn-store'
 import { useData } from '@/data/data-context'
@@ -83,9 +84,17 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const planApi = usePlanState(conversationId, convo.conversation, convo.loading)
   // Right dock state machine (Phase 5, Traccia A): tabs, file preview, auto-open gate, file list.
   const dockState = useDockState(conversationId, planApi.plan !== null)
-  const { notifyArtifactActivity, closeDock } = dockState
+  const { notifyArtifactActivity, closeDock, refreshFiles, sessionFiles } = dockState
   // Artifact rows derive from the same timelines the transcript renders (single source of truth).
   const dockArtifacts = useMemo(() => dockArtifactItems(feed.messages, feed.live), [feed])
+  // Output files a turn produced through scripts (no write tool names them) get a card under that
+  // answer, matched by modification time (chat/lib/turn-output-files.ts).
+  const feedMessages = useMemo(() => attachTurnOutputFiles(feed.messages, sessionFiles), [feed.messages, sessionFiles])
+  // Re-list the chat files when a turn ends, so the files it just made show up as cards. Deferred
+  // to a microtask: refreshFiles sets loading state (react-hooks/set-state-in-effect).
+  useEffect(() => {
+    if (!streaming) void Promise.resolve().then(() => refreshFiles())
+  }, [streaming, refreshFiles])
 
   // Leaving the chat (or switching conversation, since ChatView is keyed by id): drop the panel and
   // the handlers so the shell header falls back to its default.
@@ -103,7 +112,12 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   // render without a download link).
   useEffect(() => {
     setSessionDownloadUrlResolver((convId, relPath) => files.downloadUrl(convId, relPath))
-    return () => setSessionDownloadUrlResolver(null)
+    // "Scarica" in the chat saves through the native dialog (the WebView ignores download links).
+    setSessionSaveCopyHandler(files.saveCopy)
+    return () => {
+      setSessionDownloadUrlResolver(null)
+      setSessionSaveCopyHandler(null)
+    }
   }, [files])
 
   /**
@@ -345,7 +359,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
             ) : null}
             <MessageList
               conversationId={conversationId}
-              messages={feed.messages}
+              messages={feedMessages}
               turn={feed.live}
               streaming={streaming}
               toolsView={settings.toolsView}

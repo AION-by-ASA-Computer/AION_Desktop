@@ -5,8 +5,9 @@
  * docs/ui-port-manifest.md, Apache-2.0). Removed vs the web: the `token`/`projectSection`/
  * `agentSection`/`toolLedgerEntries` props (their sections and the orphan ToolResultsPanel are
  * dropped, see the manifest RULES — no caller in the kept copy ever used them). Added: `onOpenFile`
- * — clicking a file row that has no artifact in the chat opens it in the dock file tab
- * (docs/piano-fase-5-dock.md T4). Used by: `dock/DockShell.tsx`.
+ * — clicking a file row opens it in the dock file tab (docs/piano-fase-5-dock.md T4), except code
+ * files that have an artifact card in the chat, which scroll to that card instead.
+ * Used by: `dock/DockShell.tsx`.
  */
 import React, { useState } from "react";
 import { cn } from "@/lib/cn";
@@ -20,7 +21,6 @@ import {
   FileVideo,
   FileAudio,
   FileArchive,
-  DownloadIcon,
   Folder,
   FolderOpen,
   ChevronRight,
@@ -30,8 +30,14 @@ import {
 import { useT } from "@/i18n/use-t";
 import { StreamingContentPreview } from "@/dock/StreamingContentPreview";
 import { filterUserVisibleSessionFiles, sessionFileKind } from "@/lib/session-file-paths";
+import { isRenderedDocument } from "@/dock/preview/file-kind";
 import { sessionDownloadUrl } from "@/chat/api-shim";
+import { FileActionButtons } from "@/dock/FileActionButtons";
 import type { SessionFileRow } from "@/domain/entities";
+
+/** Row action buttons (open / download): shown on hover so the list stays quiet. */
+const ROW_ACTION_BUTTON =
+  "focus-ring opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0";
 
 export type DockArtifactItem = {
   key: string;
@@ -217,8 +223,9 @@ export function ArtifactsPanel({
   onRefreshFiles?: () => void;
   conversationId?: string;
   /**
-   * Opens a listed file in the dock file tab (docs/piano-fase-5-dock.md T4). Called when a file
-   * row has no matching artifact to scroll to; rows without a preview target stay inert.
+   * Opens a listed file in the dock file tab (docs/piano-fase-5-dock.md T4). Called for rendered
+   * documents (PDF, images, Office, Markdown) and for any file without an artifact card to scroll
+   * to; without it rows with no artifact stay inert.
    */
   onOpenFile?: (conversationId: string, relativePath: string) => void;
 }) {
@@ -388,15 +395,21 @@ export function ArtifactsPanel({
                   typeLabel: file.mime || "file",
                 });
 
-                // A file the agent wrote in this chat: clicking it scrolls to its
-                // artifact in the conversation (the artifact has no row of its own).
+                // A file the agent wrote in this chat may have an artifact card in the
+                // conversation (the artifact has no row of its own).
                 const artifact = artifactByPath.get(normPath(relPath));
-                // No artifact to scroll to → open the file in the dock preview tab (Phase 5 T4).
                 const openPreview =
-                  !artifact && conversationId && onOpenFile && relPath
+                  conversationId && onOpenFile && relPath
                     ? () => onOpenFile(conversationId, relPath)
                     : undefined;
-                const activate = artifact ? () => handleItemClick(artifact.id) : openPreview;
+                // Documents (PDF, images, Office, Markdown) always open rendered in the dock file
+                // tab: that is what the user wants to look at. Code with an artifact scrolls to its
+                // card (diff/history); anything else falls back to the preview (Phase 5 T4).
+                const preferPreview = isRenderedDocument(relPath, file.mime);
+                const activate =
+                  artifact && !(preferPreview && openPreview)
+                    ? () => handleItemClick(artifact.id)
+                    : openPreview;
 
                 return (
                   <div
@@ -432,16 +445,18 @@ export function ArtifactsPanel({
                       </div>
                     </div>
 
-                    {downloadUrl ? (
-                      <a
-                        href={downloadUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="focus-ring opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <DownloadIcon size={13} />
-                      </a>
+                    {/* Open with the system app + save a copy (native dialog: `<a download>` does nothing in the WebView). */}
+                    {conversationId && relPath ? (
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <FileActionButtons
+                          conversationId={conversationId}
+                          relativePath={relPath}
+                          name={displayName}
+                          fallbackUrl={downloadUrl}
+                          buttonClassName={ROW_ACTION_BUTTON}
+                          iconSize={13}
+                        />
+                      </div>
                     ) : null}
                   </div>
                 );
@@ -515,17 +530,18 @@ export function ArtifactsPanel({
                     </span>
                   </div>
                 </div>
-                {item.downloadUrl ? (
-                  <a
-                    href={item.downloadUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="focus-ring shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100"
-                    onClick={(e) => e.stopPropagation()}
-                    aria-label={t("artifacts.download")}
-                  >
-                    <DownloadIcon size={13} />
-                  </a>
+                {/* Same actions as the session-file rows, once the artifact is saved in the chat folder. */}
+                {item.downloadUrl && item.savedPath && conversationId ? (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <FileActionButtons
+                      conversationId={conversationId}
+                      relativePath={item.savedPath}
+                      name={name}
+                      fallbackUrl={item.downloadUrl}
+                      buttonClassName={ROW_ACTION_BUTTON}
+                      iconSize={13}
+                    />
+                  </div>
                 ) : null}
               </div>
               {item.streaming ? (

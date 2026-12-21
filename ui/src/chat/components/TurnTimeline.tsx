@@ -25,7 +25,7 @@ import { GeneratedFileCard } from "@/chat/components/GeneratedFileCard";
 import { isUserFacingGeneratedFile } from "@/lib/session-file-paths";
 import { artifactLanguage } from "@/lib/artifacts";
 import { isScriptLikeTitle } from "@/domain/sse/filePreviewTools";
-import { sessionDownloadUrl } from "@/chat/api-shim";
+import { sessionDownloadUrl, sessionSaveCopy } from "@/chat/api-shim";
 import { markdownCodeComponents } from "@/chat/markdown/markdownCodeComponents";
 import { SafeErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { ChartBlock } from "@/chat/components/SessionCharts";
@@ -133,6 +133,11 @@ export function TurnTimeline({
                   (seg.savedPath && conversationId
                     ? sessionDownloadUrl(conversationId, seg.savedPath)
                     : undefined) ?? undefined
+                }
+                onSave={
+                  seg.savedPath && conversationId
+                    ? sessionSaveCopy(conversationId, seg.savedPath) ?? undefined
+                    : undefined
                 }
                 execution={seg.execution}
                 defaultOpen={!planCheck && !seg.savedPath}
@@ -369,6 +374,11 @@ export function TurnTimeline({
                 (seg.savedPath && conversationId
                   ? sessionDownloadUrl(conversationId, seg.savedPath)
                   : undefined) ?? undefined
+              }
+              onSave={
+                seg.savedPath && conversationId
+                  ? sessionSaveCopy(conversationId, seg.savedPath) ?? undefined
+                  : undefined
               }
               execution={seg.execution}
               defaultOpen={!planCheck && !seg.savedPath}

@@ -326,6 +326,11 @@ export interface SessionFileRow {
   name?: string
   mime?: string
   size_bytes?: number
+  /**
+   * Last modification time (ms since the Unix epoch); only the disk listing of the shell sets it.
+   * Used to attach a file to the chat turn that produced it (`chat/lib/turn-output-files.ts`).
+   */
+  modified_ms?: number
 }
 
 /** One tool call of the chat's tool ledger (what the agent read/wrote), shown in the dock. */

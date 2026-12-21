@@ -42,6 +42,21 @@ export interface FilesPort {
    */
   readBytes(conversationId: string, relativePath: string): Promise<Uint8Array | null>
   /**
+   * Open a document of the chat with the OS default application (dock preview "Open with system
+   * app"), so a read-only preview can be edited in Word/Excel/PowerPoint/Preview.
+   * Null when the adapter cannot open files (memory fallback: nothing on disk), so the UI hides
+   * the action. The shell refuses executables/scripts (src-tauri/src/files.rs `OPEN_EXTERNAL_EXT`).
+   */
+  openExternal: ((conversationId: string, relativePath: string) => Promise<void>) | null
+  /**
+   * Save a copy of a file of the chat where the user picks (native save dialog, dock "Scarica").
+   * Needed because the desktop WebView ignores `<a download>` links. Resolves to the chosen path,
+   * or null when the user closed the dialog.
+   * Null when the adapter has no native dialog (memory fallback / browser preview): the UI then
+   * falls back to a plain `<a download>` link on `downloadUrl`, which a real browser honours.
+   */
+  saveCopy: ((conversationId: string, relativePath: string) => Promise<string | null>) | null
+  /**
    * What the agent read/wrote during the chat, oldest first. Derived from the persisted timeline
    * tool segments (no server table on the desktop). The memory adapter also builds
    * `listFiles('workspace/')` from it; the dock panel consumes it (docs/piano-fase-5-dock.md T2).

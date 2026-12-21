@@ -47,3 +47,27 @@ export function setSessionDownloadUrlResolver(resolver: DownloadUrlResolver | nu
 export function sessionDownloadUrl(sessionId: string, relativePath: string, _token?: string | null): string | null {
   return downloadUrlResolver?.(sessionId, relativePath) ?? null
 }
+
+/** Native "save a copy" installed by the chat view from `FilesPort.saveCopy` (null = not available). */
+type SaveCopyHandler = (conversationId: string, relativePath: string) => Promise<string | null>
+
+let saveCopyHandler: SaveCopyHandler | null = null
+
+/**
+ * Install (or clear) the native save used by the "Scarica" buttons of the chat (code artifact
+ * blocks). Desktop addition: the WebView ignores `<a download>` / `target="_blank"` on file URLs,
+ * so those buttons do nothing unless they go through the shell's save dialog.
+ */
+export function setSessionSaveCopyHandler(handler: SaveCopyHandler | null): void {
+  saveCopyHandler = handler
+}
+
+/**
+ * Save handler for one file of a conversation, or null when there is no native save (browser
+ * preview: callers keep their plain link). Errors are swallowed: the dialog is the only feedback.
+ */
+export function sessionSaveCopy(conversationId: string, relativePath: string): (() => void) | null {
+  const handler = saveCopyHandler
+  if (!handler) return null
+  return () => void handler(conversationId, relativePath).catch(() => {})
+}

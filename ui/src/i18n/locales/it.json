@@ -1900,7 +1900,20 @@
       "page_number": "Numero pagina",
       "zoom_in": "Aumenta zoom (Ctrl +)",
       "zoom_out": "Riduci zoom (Ctrl −)",
-      "zoom_reset": "Reimposta zoom (Ctrl 0)"
+      "zoom_reset": "Reimposta zoom (Ctrl 0)",
+      "open_external": "Apri con app di sistema",
+      "open_external_failed": "Impossibile aprire questo file con un'app esterna.",
+      "save_failed": "Impossibile salvare il file.",
+      "too_large": "File troppo grande per l'anteprima (oltre {{mb}} MB): scaricalo o aprilo con l'app di sistema.",
+      "unsupported": "Anteprima non disponibile per questo tipo di file: scaricalo o aprilo con l'app di sistema.",
+      "approximate_preview": "Anteprima approssimata: apri con l'app di sistema per la resa completa.",
+      "sheet_truncated": "Foglio grande: mostrate al massimo {{rows}} righe e {{cols}} colonne.",
+      "sheet_empty": "Questo foglio è vuoto.",
+      "view_rendered": "Anteprima",
+      "view_source": "Sorgente",
+      "fit_width": "Adatta alla larghezza",
+      "actual_size": "Dimensione reale",
+      "open_preview": "Apri anteprima"
     },
     "tab_plan": "Piano"
   },

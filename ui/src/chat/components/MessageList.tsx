@@ -104,6 +104,7 @@ export function MessageList({
                   onCancelEdit={onCancelEdit}
                   onSaveEdit={onSaveEdit}
                   onNavigateBranch={onNavigateBranch}
+                  onOpenAttachment={(rp) => onOpenFile(conversationId, rp)}
                 />
               ) : (
                 <AssistantMessage

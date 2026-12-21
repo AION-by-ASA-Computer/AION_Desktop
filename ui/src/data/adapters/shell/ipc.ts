@@ -255,6 +255,14 @@ export async function filesRead(conversationId: string, relativePath: string): P
   return data instanceof Uint8Array ? data : new Uint8Array(data)
 }
 
+/** Open one document of the chat with the OS default app (`files_open_external`, documents/images only). */
+export const filesOpenExternal = (conversationId: string, relativePath: string) =>
+  call<void>('files_open_external', { conversationId, relativePath })
+
+/** Save a copy of one file of the chat through a native save dialog; null = dialog closed. */
+export const filesSaveCopy = (conversationId: string, relativePath: string) =>
+  call<string | null>('files_save_copy', { conversationId, relativePath })
+
 /** App data folder, used to build asset-protocol URLs. */
 export const appPaths = () => call<{ data_dir: string }>('app_paths')
 

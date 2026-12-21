@@ -101,6 +101,12 @@ export function createShellFiles(deps: ShellFilesDeps): FilesPort {
       }
     },
 
+    // The shell resolves and checks the path itself (same boundary as `files_read`).
+    openExternal: (conversationId, relativePath) => ipc.filesOpenExternal(conversationId, relativePath),
+
+    // Native save dialog: the WebView ignores `<a download>` (same path checks as `files_read`).
+    saveCopy: (conversationId, relativePath) => ipc.filesSaveCopy(conversationId, relativePath),
+
     async toolLedger(conversationId) {
       return buildToolLedger(await deps.conversations.history(conversationId))
     },

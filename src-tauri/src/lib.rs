@@ -324,6 +324,8 @@ pub fn run() {
       files::files_upload,
       files::files_list,
       files::files_read,
+      files::files_open_external,
+      files::files_save_copy,
       files::app_paths,
       projects::commands::project_list,
       projects::commands::project_get,

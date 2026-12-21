@@ -35,6 +35,8 @@ use tauri::{
 
 use crate::layout::{self, UPLOADS_DIR, WORKSPACE_DIR};
 use crate::store::{IndexState, Result, StoreError, is_safe_id};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
 /// Folders without a conversation younger than this are kept: an upload may happen in a chat that
 /// has not sent its first message yet (so the index has no row for it).
@@ -66,6 +68,11 @@ pub struct SessionFileRow {
   pub name: String,
   pub mime: String,
   pub size_bytes: u64,
+  /// Last modification time (ms since the Unix epoch), when the OS reports one. The chat uses it to
+  /// attach a file to the turn that produced it (files made by scripts have no tool call naming
+  /// them), see `ui/src/chat/lib/turn-output-files.ts`.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub modified_ms: Option<u64>,
 }
 
 /// Paths the UI needs to build asset-protocol URLs (`convertFileSrc`).
@@ -240,6 +247,18 @@ fn read_file_in(
   relative: &str,
   project_root: Option<&Path>,
 ) -> Result<Vec<u8>> {
+  Ok(fs::read(resolve_file_in(data, session_dir, relative, project_root)?)?)
+}
+
+/// Resolves a chat-relative path to the real (canonical) file on disk, with every check of
+/// [`read_file_in`]: allow-listed area, no `..`, links cannot escape the area or the project.
+/// Shared by the read command and [`files_open_external`], so both enforce the same boundary.
+fn resolve_file_in(
+  data: &Path,
+  session_dir: &str,
+  relative: &str,
+  project_root: Option<&Path>,
+) -> Result<PathBuf> {
   let root = layout::session_root(data, session_dir)?;
   let rel = validate_relative(relative)?;
   if let Some(project) = project_root
@@ -252,7 +271,7 @@ fn read_file_in(
     if !real.is_file() {
       return Err(StoreError::new("not_found", "not a file"));
     }
-    return Ok(fs::read(real)?);
+    return Ok(real);
   }
   // First component decides the area; allow-list instead of a deny-list so new folders stay private.
   let area = match rel.components().next() {
@@ -274,7 +293,25 @@ fn read_file_in(
   if !real.is_file() {
     return Err(StoreError::new("not_found", "not a file"));
   }
-  Ok(fs::read(real)?)
+  Ok(real)
+}
+
+/// Extensions the "open with system app" action accepts: documents and images only.
+///
+/// Security: files in `workspace/` are written by the agent (and so by whatever content steered
+/// it), and the OS "open" on a `.command`, `.sh`, `.exe`, `.bat`, `.app`, `.html`, `.lnk`, … would
+/// *run* it. An allow-list (not a deny-list) keeps any new executable type closed by default.
+const OPEN_EXTERNAL_EXT: &[&str] = &[
+  "pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "heic", "tif", "tiff", "docx", "doc",
+  "odt", "rtf", "pptx", "ppt", "odp", "xlsx", "xls", "xlsm", "ods", "csv", "tsv", "txt", "md",
+];
+
+/// True when [`files_open_external`] may hand `path` to the OS (see [`OPEN_EXTERNAL_EXT`]).
+fn can_open_external(path: &Path) -> bool {
+  path
+    .extension()
+    .and_then(|e| e.to_str())
+    .is_some_and(|e| OPEN_EXTERNAL_EXT.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Lists the files of the chat for `subdir`: `uploads` = the upload tree, `workspace` = the agent's
@@ -341,6 +378,11 @@ fn walk(dir: &Path, prefix: &str, hide_dots: bool, depth: usize, rows: &mut Vec<
         name,
         relative_path: rel,
         size_bytes: meta.len(),
+        modified_ms: meta
+          .modified()
+          .ok()
+          .and_then(|m| m.duration_since(SystemTime::UNIX_EPOCH).ok())
+          .and_then(|d| u64::try_from(d.as_millis()).ok()),
       });
     }
   }
@@ -564,6 +606,79 @@ pub async fn files_read(
   )?))
 }
 
+/// "Open with system app" from the dock file preview: hands one document of the chat to the OS
+/// default application (Word, Preview, Excel, …), so a file shown read-only can be edited.
+///
+/// The path goes through [`resolve_file_in`] (same boundary as `files_read`) and only document
+/// and image extensions are accepted ([`OPEN_EXTERNAL_EXT`]); the extension is checked on the
+/// *resolved* file, so a `report.pdf` link to a script is refused too.
+#[tauri::command]
+pub async fn files_open_external(
+  app: AppHandle,
+  index: State<'_, IndexState>,
+  conversation_id: String,
+  relative_path: String,
+) -> Result<()> {
+  let session_dir = lookup_session_dir(&index, &conversation_id)?;
+  let project = lookup_project_root(&index, &conversation_id)?;
+  let real = resolve_file_in(&data_dir(&app)?, &session_dir, &relative_path, project.as_deref())?;
+  if !can_open_external(&real) {
+    return Err(invalid("file type cannot be opened with an external app"));
+  }
+  app
+    .opener()
+    .open_path(real.to_string_lossy(), None::<&str>)
+    .map_err(|e| StoreError::new("internal", e.to_string()))
+}
+
+/// "Scarica" in the dock (file preview header, artifacts panel rows): asks where to save a copy of
+/// one file of the chat and copies it there.
+///
+/// Why a command: the WebView (WKWebView on macOS, WebView2 on Windows) ignores `<a download>` on
+/// asset-protocol and blob URLs, so a plain download link does nothing in the desktop app.
+/// The source goes through [`resolve_file_in`] (same boundary as `files_read`), so the WebView can
+/// only copy files of this chat out, never pick an arbitrary file of the computer.
+///
+/// Returns the path chosen, or `None` when the user closed the dialog. Errors: `not_found`,
+/// `invalid_input` (path outside the chat area), `save_failed` (copy failed, e.g. no permission).
+#[tauri::command]
+pub async fn files_save_copy(
+  app: AppHandle,
+  index: State<'_, IndexState>,
+  conversation_id: String,
+  relative_path: String,
+) -> Result<Option<String>> {
+  let session_dir = lookup_session_dir(&index, &conversation_id)?;
+  let project = lookup_project_root(&index, &conversation_id)?;
+  let source = resolve_file_in(&data_dir(&app)?, &session_dir, &relative_path, project.as_deref())?;
+  // Suggest the name shown in the chat (the requested path), not the target of a link.
+  let name = Path::new(&relative_path)
+    .file_name()
+    .map(|n| n.to_string_lossy().into_owned())
+    .unwrap_or_default();
+  let handle = app.clone();
+  // The dialog blocks its thread until the user answers: run it off the async runtime, modal over AION.
+  let picked = tauri::async_runtime::spawn_blocking(move || {
+    let mut dialog = handle.dialog().file().set_file_name(name);
+    if let Ok(dir) = handle.path().download_dir() {
+      dialog = dialog.set_directory(dir);
+    }
+    if let Some(window) = handle.get_webview_window("main") {
+      dialog = dialog.set_parent(&window);
+    }
+    dialog.blocking_save_file()
+  })
+  .await
+  .map_err(|e| StoreError::new("internal", e.to_string()))?;
+  let Some(picked) = picked else { return Ok(None) };
+  let target = picked.into_path().map_err(|e| StoreError::new("invalid_input", e.to_string()))?;
+  // Saving over the source itself: nothing to copy (fs::copy would truncate it first).
+  if fs::canonicalize(&target).ok().as_deref() != Some(source.as_path()) {
+    fs::copy(&source, &target).map_err(|e| StoreError::new("save_failed", e.to_string()))?;
+  }
+  Ok(Some(target.display().to_string()))
+}
+
 /// App data folder, so the UI can build `convertFileSrc(<data>/sessions/<dir>/<rel>)` URLs.
 #[tauri::command]
 pub async fn app_paths(app: AppHandle) -> Result<AppPaths> {
@@ -574,6 +689,18 @@ pub async fn app_paths(app: AppHandle) -> Result<AppPaths> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// "Open with system app" accepts documents/images only, case-insensitively, and never
+  /// executables or scripts the agent may have written (they would run when opened).
+  #[test]
+  fn open_external_allow_list() {
+    for ok in ["a.pdf", "b.DOCX", "c.pptx", "d.xlsx", "e.png", "f.md"] {
+      assert!(can_open_external(Path::new(ok)), "{ok}");
+    }
+    for bad in ["a.sh", "b.command", "c.exe", "d.bat", "e.app", "f.html", "g.lnk", "noext", "h.pdf.sh"] {
+      assert!(!can_open_external(Path::new(bad)), "{bad}");
+    }
+  }
 
   /// Fresh empty temp folder acting as the app data folder (chats live in `<it>/sessions/`); unique per test name and process.
   fn root(name: &str) -> PathBuf {
