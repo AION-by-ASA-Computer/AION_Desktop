@@ -11,7 +11,7 @@
 import { t } from '@/i18n/i18n-store'
 import { visibleText } from '@/chat/lib/visible-text'
 import { PERMISSION_CHOICES, type PermissionRequest } from '@/domain/permissions'
-import type { ChatChunk } from '@/domain/sse/types'
+import type { ChatChunk, PlanExecutionState } from '@/domain/sse/types'
 import type { PiCommand, PiRecord } from './client'
 
 /** What one pi record produced. */
@@ -327,10 +327,73 @@ export function createTranslator(): Translator {
   }
 }
 
+/** Widget key under which the `aion-plan` pi extension publishes the Plan Mode snapshot. */
+export const PLAN_WIDGET_KEY = 'aion-plan'
+
+/** Stable plan id used for the `orchestration_plan_pending` chunk (pi holds one plan per session). */
+export const PI_PLAN_ID = 'pi-plan'
+
+/**
+ * Translate the `aion-plan` widget (contract v1, see `pi/extensions/aion-plan.ts`) into chunks.
+ *
+ * - `widgetLines` missing/empty: the extension cleared the plan, so a `plan_execution` with
+ *   `status: "none"` is emitted (consumers drop their plan state).
+ * - `status: "review"`: an `orchestration_plan_pending` chunk (the shape the vendored reducer and
+ *   plan dock already handle) precedes the `plan_execution` chunk.
+ * - Any other status: only `plan_execution` (progress of the running plan, or the final `done`).
+ * - Invalid JSON or an unknown contract: warns and yields no chunks, leaving the previous state.
+ *
+ * @param record the raw `extension_ui_request` with `method: "setWidget"`
+ * @returns the chunks to apply, in order
+ */
+export function translatePlanWidget(record: PiRecord): ChatChunk[] {
+  const lines = Array.isArray(record.widgetLines) ? (record.widgetLines as unknown[]) : []
+  if (lines.length === 0) {
+    return [{ type: 'plan_execution', mode: 'normal', status: 'none', steps: [], revision: 0 }]
+  }
+  let payload: Record<string, unknown>
+  try {
+    payload = JSON.parse(String(lines[0])) as Record<string, unknown>
+  } catch {
+    console.warn('[pi] aion-plan widget is not valid JSON; ignored')
+    return []
+  }
+  const mode = payload?.mode
+  const status = payload?.status
+  const validMode = mode === 'plan' || mode === 'execute' || mode === 'normal'
+  const validStatus = status === 'review' || status === 'executing' || status === 'done'
+  if (!payload || payload.v !== 1 || !validMode || !validStatus || !Array.isArray(payload.steps)) {
+    console.warn('[pi] aion-plan widget has an unexpected shape; ignored')
+    return []
+  }
+  const steps = (payload.steps as Record<string, unknown>[]).map((s, i) => ({
+    step: typeof s?.step === 'number' ? s.step : i + 1,
+    text: String(s?.text ?? ''),
+    completed: s?.completed === true,
+  }))
+  const revision = typeof payload.revision === 'number' ? payload.revision : 0
+  const snapshot: PlanExecutionState = { mode, status, steps, revision }
+  const chunks: ChatChunk[] = []
+  if (status === 'review') {
+    chunks.push({
+      type: 'orchestration_plan_pending',
+      plan_id: PI_PLAN_ID,
+      goal: '',
+      plan: { goal: '', tasks: steps.map((s) => ({ id: `step-${s.step}`, title: s.text })) },
+      plan_markdown: typeof payload.markdown === 'string' ? payload.markdown : '',
+      todos: steps,
+      revision,
+    })
+  }
+  chunks.push({ type: 'plan_execution', ...snapshot })
+  return chunks
+}
+
 /**
  * Map an `extension_ui_request` to an approval card (confirm/select), a status line (notify) or
- * an automatic cancel (input/editor, which the phase 0 UI cannot show). Other methods
- * (setStatus, setWidget, ...) are fire-and-forget and ignored.
+ * an automatic cancel (input/editor, which the phase 0 UI cannot show). `setWidget` with the `aion-plan` key becomes
+ * Plan Mode chunks ({@link translatePlanWidget}). Other methods (setStatus, other widgets, ...)
+ * are fire-and-forget and ignored.
  */
 function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: Set<string>): void {
   const id = String(record.id ?? '')
@@ -394,6 +457,8 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
         expires_at: timeoutMs ? Math.floor(Date.now() / 1000 + timeoutMs / 1000) : undefined,
       },
     })
+  } else if (method === 'setWidget') {
+    if (record.widgetKey === PLAN_WIDGET_KEY) out.chunks.push(...translatePlanWidget(record))
   } else if (method === 'notify') {
     if (typeof record.message === 'string') out.chunks.push({ type: 'turn_status', message: record.message })
   } else if (method === 'input' || method === 'editor') {

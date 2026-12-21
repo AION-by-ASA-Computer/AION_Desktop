@@ -39,6 +39,9 @@ html[data-theme="dark"],
   --ring: 0 72% 50%; /* Ring matches brand primary */
   --success: 160 60% 45%;
   --warning: 30 80% 55%;
+  /* Plan Mode accent (orange): fills, nodes and buttons of the plan UI; --plan-foreground is the text on it. */
+  --plan: 24 95% 55%;
+  --plan-foreground: 240 6% 9%;
   /* Categorical chart palette (fixed order, series N -> slot N). Same 8 hues in
      both themes, stepped per surface; order validated for adjacent-pair CVD
      separation (dataviz validate_palette, light #fff / dark #161618). */
@@ -90,6 +93,9 @@ html[data-theme="light"] {
   --ring: 0 72% 46%;
   --success: 160 75% 27%;
   --warning: 30 90% 36%;
+  /* Plan Mode accent (orange); white text on it reaches >= 4.5:1. */
+  --plan: 24 95% 39%;
+  --plan-foreground: 0 0% 100%;
   /* Categorical chart palette (fixed order, series N -> slot N). Same 8 hues in
      both themes, stepped per surface; order validated for adjacent-pair CVD
      separation (dataviz validate_palette, light #fff / dark #161618). */

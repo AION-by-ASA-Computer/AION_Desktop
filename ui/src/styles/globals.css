@@ -40,6 +40,8 @@
   --color-ring: hsl(var(--ring));
   --color-success: hsl(var(--success));
   --color-warning: hsl(var(--warning));
+  --color-plan: hsl(var(--plan));
+  --color-plan-foreground: hsl(var(--plan-foreground));
 
   --color-sidebar: hsl(var(--sidebar-background));
   --color-sidebar-foreground: hsl(var(--sidebar-foreground));
@@ -356,6 +358,16 @@ html[data-theme="light"] .agent-shimmer-text {
     color: hsl(var(--muted-foreground));
     background: none;
   }
+}
+
+/* Plan Mode: pulsing halo on the node of the step being executed (PlanDockPanel). Disabled for reduced motion. */
+@keyframes plan-node-pulse {
+  from { box-shadow: 0 0 0 0 hsl(var(--plan) / 0.5); }
+  to { box-shadow: 0 0 0 9px hsl(var(--plan) / 0); }
+}
+.plan-node-active { animation: plan-node-pulse 1.6s infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .plan-node-active { animation: none; }
 }
 
 /* OpenWebUI-compatible alias */

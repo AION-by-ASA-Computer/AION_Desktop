@@ -43,7 +43,7 @@ describe('thinkingLevelFor', () => {
 describe('resolveComposerSettings', () => {
   /** Scenario: nothing stored anywhere → defaults (thinking on, medium, compact). */
   it('returns the defaults for a fresh install', () => {
-    expect(resolveComposerSettings(undefined)).toEqual({ model: null, thinkingEnabled: true, effort: 'medium', toolsView: 'compact' })
+    expect(resolveComposerSettings(undefined)).toEqual({ model: null, thinkingEnabled: true, effort: 'medium', toolsView: 'compact', agentMode: 'normal' })
   })
   /** Scenario: the chat's own metadata beats the last global choice. */
   it('prefers conversation metadata over the last choice', () => {

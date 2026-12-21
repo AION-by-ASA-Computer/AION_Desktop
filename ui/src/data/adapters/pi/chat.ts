@@ -15,7 +15,7 @@
  */
 import { newTurn, reduceChunk, segmentsForPersist } from '@/domain/sse/reducer'
 import type { ChatChunk, TurnSegment, TurnState } from '@/domain/sse/types'
-import type { ChatPort, ElicitationAnswer, RunTurnInput } from '@/data/chat'
+import type { ChatPort, ElicitationAnswer, PlanCommand, RunTurnInput } from '@/data/chat'
 import type { ConversationsPort } from '@/data/conversations'
 import type { MemoryFilesAdapter } from '@/data/adapters/store/files'
 import type { ModelsPort } from '@/data/models'
@@ -225,6 +225,19 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
   async function applyRuntimeSettings(input: RunTurnInput): Promise<void> {
     if (input.model && input.model !== DEFAULT_MODEL_SLUG) await models.select(input.model).catch(() => {})
     if (input.thinking) await models.setThinkingLevel(input.thinking).catch(() => {})
+    // Plan Mode: `execute` (approved steps) wins over a plain mode switch. The extension answers
+    // these prompts as "handled" (no run), so they can safely precede the real prompt. JSON.stringify
+    // emits no newline, so the argument stays on one line.
+    if (input.planExecute?.length) {
+      await sendPlanPrompt(`/aion-plan execute ${JSON.stringify(input.planExecute.map((s) => ({ text: s.text })))}`)
+    } else if (input.agentMode) {
+      await sendPlanPrompt(`/aion-plan mode ${input.agentMode}`)
+    }
+  }
+
+  /** Send an `/aion-plan` command as a prompt; failures are ignored like the other runtime settings. */
+  async function sendPlanPrompt(message: string): Promise<void> {
+    await client.request({ type: 'prompt', message }).catch(() => {})
   }
 
   return {
@@ -410,6 +423,32 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
         const resolved = active.translator.answer(elicitationId, answer.choice)
         if (resolved) active.emit(resolved)
       }
+    },
+
+    async planCommand(conversationId: string, cmd: PlanCommand): Promise<ChatChunk[]> {
+      // Refused, not queued: a command during a run would race the extension's state.
+      if (active) throw new Error('plan_busy')
+      // Put pi on this conversation first, as runTurn does (the plan lives in the pi session).
+      if (session) {
+        // No prompt follows, so the "current user message" id is a placeholder that matches nothing.
+        await session.ensureSession(conversationId, '__plan-command__')
+      } else if (piConversationId !== conversationId) {
+        await client.request({ type: 'new_session' })
+        piConversationId = conversationId
+      }
+      // The widget record arrives as an event around the command's response: collect it meanwhile.
+      const translator = createTranslator()
+      const collected: ChatChunk[] = []
+      const unsubscribe = client.subscribe((record: PiRecord) => {
+        collected.push(...translator.push(record).chunks)
+      })
+      try {
+        const message = cmd.type === 'discard' ? '/aion-plan discard' : `/aion-plan update ${JSON.stringify(cmd.steps)}`
+        await client.request({ type: 'prompt', message })
+      } finally {
+        unsubscribe()
+      }
+      return collected.filter((c) => c.type === 'plan_execution' || c.type === 'orchestration_plan_pending')
     },
 
     isStreaming: (conversationId) => active?.conversationId === conversationId,
