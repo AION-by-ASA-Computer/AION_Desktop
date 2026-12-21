@@ -18,6 +18,7 @@ mod browser;
 mod files;
 mod git_bash;
 mod layout;
+mod lifecycle;
 mod log_redact;
 mod mcp_bridge;
 mod models;
@@ -105,17 +106,23 @@ pub fn run() {
     // else starts. Two copies would run two pi processes on the same `index.db`. The second copy
     // exits right after this callback runs in the first one, which brings its window forward.
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-      if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-      }
+      // The window may be hidden in the tray: show it again.
+      lifecycle::show_main_window(app);
     }))
     // Registered before the rest so that everything that follows, startup included, is logged.
     .plugin(log_plugin())
     .plugin(tauri_plugin_dialog::init())
     // Lets the UI open links in the system browser; the capability restricts it to Git's site.
     .plugin(tauri_plugin_opener::init())
+    // Native notification at the end of an automation run (automations/notify.rs).
+    .plugin(tauri_plugin_notification::init())
+    // Launch at login; `--background` starts the app with its window hidden (lifecycle.rs).
+    .plugin(tauri_plugin_autostart::init(
+      tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+      Some(vec![lifecycle::BACKGROUND_FLAG]),
+    ))
+    // Closing the window hides it to the tray while automations are enabled (lifecycle.rs).
+    .on_window_event(lifecycle::on_window_event)
     .setup(|app| {
       // Local models: catalog, hardware cache and downloads (see `models/`). Managed BEFORE pi so
       // pi's startup can read the runtime state (see `pi.rs`, `provider_env`).
@@ -169,6 +176,8 @@ pub fn run() {
       // After the orphan cleanup above, so a leftover `running` row can never look like a live run.
       app.manage(automations::scheduler::SchedulerState::default());
       automations::scheduler::start(app.handle());
+      // Tray, close-to-tray state, background start and the login entry (needs the index above).
+      lifecycle::setup(app.handle());
 
       // The index was just reset to the per-chat layout: delete what the old layout left behind.
       if app.state::<store::IndexState>().legacy_layout_reset() {
@@ -269,6 +278,8 @@ pub fn run() {
       automations::commands::automation_run_now,
       automations::commands::automation_runs,
       automations::scheduler::automation_status,
+      lifecycle::autostart_status,
+      lifecycle::autostart_set,
       permissions::commands::permissions_get,
       permissions::commands::permissions_set_mode,
       permissions::commands::permissions_attach_folder,
@@ -336,8 +347,12 @@ pub fn run() {
     .expect("error while building tauri application")
     .run(|app, event| {
       // Stop pi and the other children before the shell exits so no orphan process is left behind.
-      if let tauri::RunEvent::Exit = event {
-        stop_background_processes(app);
+      match event {
+        tauri::RunEvent::Exit => stop_background_processes(app),
+        // macOS: a Dock click or re-launch while the window is hidden in the tray.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => lifecycle::show_main_window(app),
+        _ => {}
       }
     });
 }

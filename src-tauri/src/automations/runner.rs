@@ -142,7 +142,10 @@ pub fn execute_as(
     model: None,
     emit: &emit,
   };
-  run_with(&ctx, automation_id, trigger, run_id)
+  let run = run_with(&ctx, automation_id, trigger, run_id)?;
+  // After the run is recorded: tell the user (the app may be hidden in the tray).
+  super::notify::notify_run(app, &run);
+  Ok(run)
 }
 
 /// The body of [`execute`], with its dependencies explicit. `run_id` names the run row and its

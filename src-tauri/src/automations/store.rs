@@ -591,11 +591,13 @@ mod tests {
     let c = update(
       &conn,
       "a1",
-      &AutomationPatch { cron_expression: Some("*/5 * * * *".into()), ..Default::default() },
+      &AutomationPatch { cron_expression: Some("30 3 1 1 *".into()), ..Default::default() },
     )
     .unwrap();
+    // Jan 1st 03:30 can never coincide with the daily 09:00 of `new_auto` (a `*/5` schedule could,
+    // right before 09:00), so the comparison does not depend on when the test runs.
     assert_ne!(c.next_run_at, a.next_run_at);
-    assert_eq!(c.cron_expression, "*/5 * * * *");
+    assert_eq!(c.cron_expression, "30 3 1 1 *");
     let err = update(&conn, "nope", &AutomationPatch::default()).unwrap_err();
     assert_eq!(err.code, "not_found");
   }
