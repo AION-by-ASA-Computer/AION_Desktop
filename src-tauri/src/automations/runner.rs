@@ -52,6 +52,11 @@ const MANUAL_PREFIX: &str = "[Manual trigger]\n";
 /// run, "run now" during a scheduled run) is recorded as `skipped`.
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
+/// Number of runs executing right now (scheduled, catch-up or manual), for `automation_status`.
+pub fn running_count() -> usize {
+  RUNNING.lock().unwrap_or_else(|e| e.into_inner()).len()
+}
+
 /// Holds the "this automation is running" mark; releases it on drop, also when the run panics.
 struct JobLock(String);
 
@@ -682,7 +687,6 @@ mod tests {
     dir: PathBuf,
     index: IndexState,
     queue: ExtractQueue,
-    events: Mutex<Vec<(String, Value)>>,
   }
 
   impl Bench {
@@ -696,7 +700,7 @@ mod tests {
       let _ = std::fs::remove_dir_all(&dir);
       std::fs::create_dir_all(&dir).unwrap();
       let index = IndexState::open(&dir.join("index.db"));
-      Self { dir, index, queue: ExtractQueue::default(), events: Mutex::default() }
+      Self { dir, index, queue: ExtractQueue::default() }
     }
 
     /// Context with a pi that does not exist: fine for runs that end before pi is started.

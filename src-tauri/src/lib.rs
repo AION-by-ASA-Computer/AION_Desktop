@@ -74,6 +74,10 @@ fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 /// replacement, and `AppHandle::restart` does not go through `RunEvent::Exit`. Safe to call more
 /// than once (each `shutdown` is a no-op on an already stopped process).
 pub(crate) fn stop_background_processes(app: &tauri::AppHandle) {
+  // First: no scheduled run may start while the processes below are being stopped.
+  if let Some(scheduler) = app.try_state::<automations::scheduler::SchedulerState>() {
+    automations::scheduler::shutdown(&scheduler);
+  }
   if let Some(state) = app.try_state::<pi::PiState>() {
     state.shutdown();
   }
@@ -160,6 +164,11 @@ pub fn run() {
       {
         log::warn!("cannot close the interrupted automation runs: {}", err.message);
       }
+
+      // Fire automations from now on (catch-up of slots missed while the app was closed included).
+      // After the orphan cleanup above, so a leftover `running` row can never look like a live run.
+      app.manage(automations::scheduler::SchedulerState::default());
+      automations::scheduler::start(app.handle());
 
       // The index was just reset to the per-chat layout: delete what the old layout left behind.
       if app.state::<store::IndexState>().legacy_layout_reset() {
@@ -259,6 +268,7 @@ pub fn run() {
       automations::commands::automation_resume,
       automations::commands::automation_run_now,
       automations::commands::automation_runs,
+      automations::scheduler::automation_status,
       permissions::commands::permissions_get,
       permissions::commands::permissions_set_mode,
       permissions::commands::permissions_attach_folder,
