@@ -18,6 +18,7 @@ import type { PermissionsPort } from './permissions'
 import type { PluginsPort } from './plugins'
 import type { ProfilesPort } from './profiles'
 import type { ProjectsPort } from './projects'
+import type { SchedulesPort } from './schedules'
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemoryStore } from './adapters/store/memory'
 import { createMemoryFiles } from './adapters/store/files'
@@ -27,6 +28,7 @@ import { createMemoryPermissions } from './adapters/store/permissions'
 import { createUnavailableAgentWriter } from './adapters/store/agent-writer'
 import { createLocalIdentity } from './adapters/store/identity'
 import { createMemoryProjects } from './adapters/store/projects'
+import { createMemorySchedules } from './adapters/store/schedules'
 import { createShellConversations } from './adapters/shell/conversations'
 import { createShellFolders } from './adapters/shell/folders'
 import { createShellFiles } from './adapters/shell/files'
@@ -35,6 +37,7 @@ import { createShellPlugins } from './adapters/shell/plugins'
 import { createShellPermissions } from './adapters/shell/permissions'
 import { createShellAgentWriter } from './adapters/shell/agent-writer'
 import { createShellProjects } from './adapters/shell/projects'
+import { createShellSchedules } from './adapters/shell/schedules'
 import { createWriteQueue } from './adapters/shell/write-queue'
 import { piClient } from './adapters/pi/client'
 import { createPiModels } from './adapters/pi/models'
@@ -61,6 +64,8 @@ export interface AppData {
   files: FilesPort
   /** Project workspaces, each backed by a real folder on the user's computer. */
   projects: ProjectsPort
+  /** Automations (scheduled prompts run by the shell with no window open). */
+  schedules: SchedulesPort
 }
 
 /**
@@ -88,6 +93,7 @@ export function createAppData(): AppData {
       models,
       files: createShellFiles({ conversations }),
       projects: createShellProjects(queue),
+      schedules: createShellSchedules(),
       // No `files` dep: upload bytes are already on disk, nothing to mirror for the dock.
       // `session`: one pi session file per chat, switched and realigned before every prompt.
       chat: createPiChat({ client: pi, conversations, models, session: createSessionSync({ client: pi, store: createShellSessionStore() }) }),
@@ -95,6 +101,7 @@ export function createAppData(): AppData {
   }
   const store = createMemoryStore()
   const files = createMemoryFiles({ conversations: store.conversations })
+  const projects = createMemoryProjects({ conversations: store.conversations })
   return {
     conversations: store.conversations,
     folders: store.folders,
@@ -105,7 +112,8 @@ export function createAppData(): AppData {
     identity: createLocalIdentity(),
     models,
     files,
-    projects: createMemoryProjects({ conversations: store.conversations }),
+    projects,
+    schedules: createMemorySchedules({ projects, conversations: store.conversations }),
     // The chat adapter persists both sides of every turn through the conversations port, applies
     // the chosen model/thinking level through the models port and mirrors the turn's upload bytes
     // into the memory files adapter so the dock can list/preview them.

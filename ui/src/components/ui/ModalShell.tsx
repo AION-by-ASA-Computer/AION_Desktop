@@ -87,7 +87,9 @@ export function ModalShell({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className={cn("min-h-0 flex-1 bg-muted/10 dark:bg-zinc-950/40", bodyClassName ?? "overflow-y-auto p-5 sm:p-6")}>
+        {/* `data-menu-bounds`: menus opened from inside the body (e.g. the agent picker) are placed within it,
+            because its scroll container clips whatever overflows (see `placeMenu`). */}
+        <div data-menu-bounds className={cn("min-h-0 flex-1 bg-muted/10 dark:bg-zinc-950/40", bodyClassName ?? "overflow-y-auto p-5 sm:p-6")}>
           {children}
         </div>
         <div className="flex shrink-0 items-center justify-end gap-3 border-t border-border/70 dark:border-white/10 bg-muted/25 p-4 dark:bg-zinc-900/60 sm:px-6">

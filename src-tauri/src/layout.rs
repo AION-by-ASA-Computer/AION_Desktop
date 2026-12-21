@@ -269,29 +269,56 @@ pub fn pi_aion_dir(data: &Path) -> PathBuf {
   pi_dir(data).join("aion")
 }
 
-/// `<data>/pi/aion/active-instructions.md`: instructions of the agent answering the current turn,
-/// written by `profiles.rs` and read by the `aion-prompt` extension.
+/// `<data>/pi/aion-runs/<run_id>`: private copy of the four `active-*` files for ONE automation run.
+/// A run has its own pi next to the shared one, so it must not touch the global files (see
+/// `automations/runner.rs`). Removed when the run ends.
+pub fn aion_run_dir(data: &Path, run_id: &str) -> PathBuf {
+  pi_dir(data).join("aion-runs").join(run_id)
+}
+
+/// `<dir>/active-instructions.md`: instructions of the agent answering the current turn,
+/// written by `profiles.rs` and read by the `aion-prompt` extension. `dir` is the shared
+/// `pi/aion` folder or a per-run folder.
+pub fn active_instructions_file_in(dir: &Path) -> PathBuf {
+  dir.join("active-instructions.md")
+}
+
+/// `<dir>/attached-folders.json`: JSON list of the folders attached to the chat answering the
+/// current turn, read by `aion-prompt`.
+pub fn attached_folders_file_in(dir: &Path) -> PathBuf {
+  dir.join("attached-folders.json")
+}
+
+/// `<dir>/active-plugins.json`: skills and MCP servers of the agent answering the current turn,
+/// read by `aion-plugins`, `aion-mcp` and the permission gate.
+pub fn active_plugins_file_in(dir: &Path) -> PathBuf {
+  dir.join("active-plugins.json")
+}
+
+/// `<dir>/active-project.json`: project of the chat about to answer (`null` outside projects),
+/// read by `aion-prompt`, see `crate::projects::active`.
+pub fn active_project_file_in(dir: &Path) -> PathBuf {
+  dir.join("active-project.json")
+}
+
+/// Shared-pi version of [`active_instructions_file_in`].
 pub fn active_instructions_file(data: &Path) -> PathBuf {
-  pi_aion_dir(data).join("active-instructions.md")
+  active_instructions_file_in(&pi_aion_dir(data))
 }
 
-/// `<data>/pi/aion/attached-folders.json`: JSON list of the folders the user attached to the chat
-/// answering the current turn, written by `profiles.rs` and read by the `aion-prompt` extension.
+/// Shared-pi version of [`attached_folders_file_in`].
 pub fn attached_folders_file(data: &Path) -> PathBuf {
-  pi_aion_dir(data).join("attached-folders.json")
+  attached_folders_file_in(&pi_aion_dir(data))
 }
 
-/// `<data>/pi/aion/active-plugins.json`: skills enabled for the agent answering the current turn,
-/// written by `profiles.rs` and read by the `aion-plugins` extension.
+/// Shared-pi version of [`active_plugins_file_in`].
 pub fn active_plugins_file(data: &Path) -> PathBuf {
-  pi_aion_dir(data).join("active-plugins.json")
+  active_plugins_file_in(&pi_aion_dir(data))
 }
 
-/// Project of the chat about to answer, read by the `aion-prompt` extension (section "project"):
-/// name, folder, instructions and document list, rewritten before EVERY prompt (`null` for a chat
-/// outside any project), see `crate::projects::active`.
+/// Shared-pi version of [`active_project_file_in`].
 pub fn active_project_file(data: &Path) -> PathBuf {
-  pi_aion_dir(data).join("active-project.json")
+  active_project_file_in(&pi_aion_dir(data))
 }
 
 /// Lexical containment: `path` starts with `root` and has no `..` component.

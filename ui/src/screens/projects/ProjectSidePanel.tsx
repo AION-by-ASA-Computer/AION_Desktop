@@ -1,10 +1,10 @@
 /**
  * Side panel of the project workspace (`/projects/<slug>`): the "Documenti" tab (the files of the
- * project folder, {@link DocumentsSection}) and the "Istruzioni" tab (`.aion/SOUL.md`, edited in
- * {@link SoulEditorDialog}).
+ * project folder, {@link DocumentsSection}), the "Istruzioni" tab (`.aion/SOUL.md`, edited in
+ * {@link SoulEditorDialog}) and the "Automazioni" tab ({@link AutomationsSection}).
  *
  * Ported from AION_Agents chat-ui (`components/projects/ProjectSidePanel.tsx`, commit c860fcd,
- * Apache-2.0); see docs/ui-port-manifest.md. Pruned: the memory, members and automations tabs (out of
+ * Apache-2.0); see docs/ui-port-manifest.md. Pruned: the memory and members tabs (out of
  * scope for the desktop: one local user, no project memory yet). The vendor panel lives in the shell
  * dock; here {@link ProjectWorkspace} renders it inline as an aside column, so it owns its close button.
  */
@@ -16,11 +16,12 @@ import type { Project, ProjectInstructions } from '@/data/projects'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 import { SkillMarkdown } from '@/screens/plugins/SkillMarkdown'
+import { AutomationsSection } from './AutomationsSection'
 import { DocumentsSection } from './DocumentsSection'
 import { errorBannerCls, iconBtn, projectErrorText, secondaryBtn } from './project-ui'
 import { SoulEditorDialog } from './SoulEditorDialog'
 
-type PanelTab = 'docs' | 'instructions'
+type PanelTab = 'docs' | 'instructions' | 'automations'
 
 /**
  * The panel for `project`. `onClose` hides it (the workspace keeps the open/closed state);
@@ -50,6 +51,7 @@ export function ProjectSidePanel({
             [
               ['docs', t('projects_ws.tab_docs')],
               ['instructions', t('projects_ws.tab_instructions')],
+              ['automations', t('projects_ws.tab_automations')],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -77,6 +79,8 @@ export function ProjectSidePanel({
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {tab === 'docs' ? (
           <DocumentsSection project={project} />
+        ) : tab === 'automations' ? (
+          <AutomationsSection project={project} />
         ) : (
           <InstructionsTab slug={project.slug} onSaved={onInstructionsSaved} />
         )}

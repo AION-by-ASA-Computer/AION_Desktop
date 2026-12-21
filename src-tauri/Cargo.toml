@@ -22,8 +22,9 @@ tauri-build = { version = "2.8.1", features = [] }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
+# tray-icon: the tray icon that keeps the app alive for automations (lifecycle.rs).
 # protocol-asset: lets the WebView preview chat files via convertFileSrc (scope in tauri.conf.json).
-tauri = { version = "2.13.1", features = ["protocol-asset"] }
+tauri = { version = "2.13.1", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-log = "2"
 # OS keychain for provider API keys (MIT/Apache-2.0). The platform features are mandatory:
 # without one, keyring falls back to a non-persistent mock store.
@@ -34,6 +35,11 @@ tauri-plugin-single-instance = "2"
 # Opens a link in the system browser (the "download Git for Windows" notice). The WebView ignores
 # target="_blank"; the capability allows only the Git for Windows URLs. MIT/Apache-2.0, official.
 tauri-plugin-opener = "2"
+# Native notification at the end of an automation run (automations/notify.rs) and launch at login
+# (lifecycle.rs). Both are used from Rust only, so no WebView permission is granted for them.
+# MIT/Apache-2.0, official Tauri plugins.
+tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
 # In-app updates (src/updater.rs): checks the signed `latest.json` of the GitHub Release, verifies the
 # minisign signature and replaces the installed app. MIT/Apache-2.0, official Tauri plugin.
 # default-features off: the default `rustls-tls` would bring a second TLS stack; `native-tls` keeps the
@@ -66,6 +72,9 @@ uuid = { version = "1.29.3", features = ["v4"] }
 saphyr = { version = "0.4.1", default-features = false }
 # Agent screen: decodes the base64 JPEG frames of the CDP screencast (MIT/Apache-2.0, already in the tree).
 base64 = "0.22"
+croner = "5.1.0"
+chrono = "0.4.46"
+chrono-tz = "0.10.4"
 
 # Agent browser (src/browser): Win32 calls the standard library does not expose, i.e. passing
 # the CDP pipe handles as fds 3/4 (`STARTUPINFOW.lpReserved2`), the kill-on-close Job Object and

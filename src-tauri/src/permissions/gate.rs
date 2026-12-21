@@ -59,6 +59,18 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ASKS: usize = 64;
 /// Output files remembered at once; the oldest are forgotten first.
 const MAX_OUTPUTS: usize = 500;
+/// Refused confirmations remembered per non-interactive gate (a run only needs to know there was one).
+const MAX_DENIED_ASKS: usize = 20;
+
+/// A tool call a non-interactive gate refused because it would have needed the user's
+/// confirmation. The automation runner turns a non-empty list into the run state
+/// `needs_confirmation` and shows these in the run's message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeniedAsk {
+  pub tool: String,
+  /// The question the user would have seen (what, where, why it is risky).
+  pub details: Value,
+}
 /// Approved installations waiting for the tool to run. One per approved call; a safety limit.
 const MAX_INSTALLS: usize = 16;
 
@@ -203,6 +215,12 @@ pub struct Gate {
   state: Mutex<State>,
   /// Wakes [`Gate::wait_ready`].
   said_hello: Condvar,
+  /// File with the active agent's skills and servers (see [`Gate::activate`]).
+  plugins_file: PathBuf,
+  /// False for an automation run: nobody is there to answer, so a question becomes a refusal.
+  interactive: bool,
+  /// Questions refused while `interactive` is false.
+  denied_asks: Mutex<Vec<DeniedAsk>>,
 }
 
 fn deny(reason: impl Into<String>) -> Value {
@@ -225,7 +243,35 @@ impl Gate {
     python: Option<Arc<PythonEnvs>>,
   ) -> Self {
     let (state, said_hello) = (Mutex::default(), Condvar::new());
-    Gate { nonce, data, home, hidden_env, write, chats, python, state, said_hello }
+    let plugins_file = layout::active_plugins_file(&data);
+    Gate {
+      nonce,
+      data,
+      home,
+      hidden_env,
+      write,
+      chats,
+      python,
+      state,
+      said_hello,
+      plugins_file,
+      interactive: true,
+      denied_asks: Mutex::default(),
+    }
+  }
+
+  /// Configures this gate for one automation run: plugin choices come from the run's own file and,
+  /// when `interactive` is false, every `Decision::Ask` is refused and recorded (see
+  /// [`Gate::take_denied_asks`]) instead of opening a card nobody would answer.
+  pub fn for_run(mut self, plugins_file: PathBuf, interactive: bool) -> Self {
+    self.plugins_file = plugins_file;
+    self.interactive = interactive;
+    self
+  }
+
+  /// Hands over (and forgets) the confirmations refused so far. Empty for an interactive gate.
+  pub fn take_denied_asks(&self) -> Vec<DeniedAsk> {
+    self.denied_asks.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default()
   }
 
   /// Takes the record if it is a request of this channel and serves it on its own thread.
@@ -245,7 +291,7 @@ impl Gate {
   /// `session_dir` is the chat's folder below `sessions/`; `project_root` the project folder of a
   /// project chat (its working folder, see [`chat_places`]).
   pub fn activate(&self, chat: &str, session_dir: &str, project_root: Option<&Path>) -> Result<()> {
-    let text = std::fs::read_to_string(layout::active_plugins_file(&self.data))?;
+    let text = std::fs::read_to_string(&self.plugins_file)?;
     let file: ActiveFile = serde_json::from_str(&text)?;
     let skills =
       file.skills.iter().filter_map(|s| s.file_path.parent().map(Path::to_path_buf)).collect();
@@ -352,6 +398,22 @@ impl Gate {
     Ok(match self.judge(&active, &request)? {
       Decision::Allow { path } => self.allowed(&active, &request, path, None)?,
       Decision::Deny(reason) => deny(reason),
+      // Unattended run: no card can be answered. Refuse, and remember what was refused so the run
+      // ends as `needs_confirmation` and the user can continue the chat by hand. Never creates a
+      // `Pending`, so nothing can be approved later by mistake.
+      Decision::Ask(ask) if !self.interactive => {
+        let details = serde_json::to_value(&ask.details)?;
+        if let Ok(mut denied) = self.denied_asks.lock() {
+          let entry = DeniedAsk { tool: request.tool.clone(), details };
+          // The extension asks twice per call (`show` false, then true): keep one entry per question.
+          if denied.len() < MAX_DENIED_ASKS && !denied.contains(&entry) {
+            denied.push(entry);
+          }
+        }
+        deny(
+          "needs confirmation: this action asks the user, and nobody is present during an automation run",
+        )
+      }
       Decision::Ask(_) if req["show"] != true => json!({ "ok": true, "decision": "ask" }),
       Decision::Ask(ask) => {
         let id = uuid::Uuid::new_v4().simple().to_string();
@@ -739,6 +801,55 @@ pub(crate) mod tests {
       assert_eq!(asked["decision"], "ask", "{asked}");
       self.gate.handle(&json!({ "op": "answer", "askId": asked["askId"], "choice": choice }))
     }
+  }
+
+  /// Scenario: a non-interactive gate (automation run) refuses what would ask, records it once
+  /// even though the extension asks twice, creates no pending question, and still allows what the
+  /// mode lets through; the interactive gate is unchanged.
+  #[test]
+  fn a_non_interactive_gate_refuses_and_records_questions() {
+    let d = Tmp::new("gate-noninteractive");
+    let mut b = Bench::new(&d);
+    let plugins = d.0.join("home/appdata/pi/aion/active-plugins.json");
+    // Same stores as the bench, but unattended.
+    let gate = Gate::new(
+      "n".into(),
+      d.0.join("home/appdata"),
+      d.0.join("home"),
+      Vec::new(),
+      Arc::new(|_| Ok(())),
+      b.chats.clone(),
+      None,
+    );
+    b.gate = gate.for_run(plugins, false);
+    b.gate.activate("c1", "c1", None).unwrap();
+    let file = json!({ "path": "new.txt", "content": "x" });
+    // Ask mode: a write asks, so it is refused and recorded, in both phases.
+    for show in [false, true] {
+      let out = b.authorize("write", file.clone(), show);
+      assert_eq!(out["decision"], "deny", "{out}");
+      assert!(out["reason"].as_str().unwrap().contains("needs confirmation"));
+    }
+    let denied = b.gate.take_denied_asks();
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(denied[0].tool, "write");
+    assert!(denied[0].details.is_object());
+    assert!(b.gate.take_denied_asks().is_empty(), "taking empties the list");
+    assert!(b.gate.lock().unwrap().pending.is_empty());
+    // Full: nothing asks, so a command passes and nothing is recorded.
+    b.chats.set_mode("c1", Mode::Full);
+    assert_eq!(b.authorize("bash", json!({ "command": "rm x" }), true)["decision"], "allow");
+    assert!(b.gate.take_denied_asks().is_empty());
+  }
+
+  /// Scenario: the interactive gate still asks (and records nothing).
+  #[test]
+  fn an_interactive_gate_still_asks() {
+    let d = Tmp::new("gate-interactive");
+    let b = Bench::new(&d);
+    let out = b.authorize("write", json!({ "path": "new.txt", "content": "x" }), true);
+    assert_eq!(out["decision"], "ask");
+    assert!(b.gate.take_denied_asks().is_empty());
   }
 
   /// Scenario: an answer allows the call once, saves a grant for the chat, or refuses; the next

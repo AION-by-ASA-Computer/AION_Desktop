@@ -25,6 +25,16 @@ import { PermissionError, type PermissionErrorCode } from '@/data/permissions'
 import { PluginError, type PluginErrorCode } from '@/data/plugins'
 import { ProfileError, type ProfileErrorCode } from '@/data/profiles'
 import { ProjectError, type ProjectErrorCode, type Project, type ProjectInstructions, type ProjectScan } from '@/data/projects'
+import {
+  AutomationError,
+  type Automation,
+  type AutomationErrorCode,
+  type AutomationInput,
+  type AutomationPatch,
+  type AutomationRun,
+  type AutomationStatus,
+  type AutostartStatus,
+} from '@/data/schedules'
 import { UpdateError, type UpdateCheck, type UpdateErrorCode, type UpdateEvent } from '@/data/updater'
 
 /** Codes the shell uses for folder failures (mirror of {@link FolderErrorCode}). */
@@ -79,6 +89,21 @@ const PROJECT_CODES: readonly string[] = [
   'conversation_not_in_project',
 ]
 
+/** Codes the shell uses for automation failures (mirror of {@link AutomationErrorCode}). */
+const AUTOMATION_CODES: readonly string[] = [
+  'invalid_cron',
+  'invalid_timezone',
+  'invalid_input',
+  'profile_missing',
+  'project_access_lost',
+  'project_not_found',
+  'session_project_mismatch',
+  'not_found',
+  'automation_name_required',
+  'automation_prompt_too_long',
+  'automation_limit_reached',
+]
+
 /** Codes the shell uses for update failures (mirror of {@link UpdateErrorCode}). */
 const UPDATE_CODES: readonly string[] = [
   'update_check_failed',
@@ -107,7 +132,7 @@ export class ShellCommandError extends Error {
 }
 
 /** Turn whatever `invoke` rejected with into a typed error (see module header). */
-function mapError(err: unknown): Error {
+function mapError(err: unknown, cmd = ''): Error {
   const e = (typeof err === 'object' && err !== null ? err : {}) as ShellError
   if (e.code && FOLDER_CODES.includes(e.code)) return new FolderError(e.code as FolderErrorCode)
   if (e.code && PROFILE_CODES.includes(e.code)) return new ProfileError(e.code as ProfileErrorCode)
@@ -115,6 +140,9 @@ function mapError(err: unknown): Error {
   if (e.code && PLUGIN_CODES.includes(e.code)) return new PluginError(e.code as PluginErrorCode, e.message)
   if (e.code && PERMISSION_CODES.includes(e.code)) return new PermissionError(e.code as PermissionErrorCode)
   if (e.code && PROJECT_CODES.includes(e.code)) return new ProjectError(e.code as ProjectErrorCode, e.message)
+  // Automation codes include generic ones (`not_found`, `invalid_input`) that other domains also emit,
+  // so they only apply to the automation commands.
+  if (cmd.startsWith('automation_') && e.code && AUTOMATION_CODES.includes(e.code)) return new AutomationError(e.code as AutomationErrorCode, e.message)
   if (e.code && UPDATE_CODES.includes(e.code)) return new UpdateError(e.code as UpdateErrorCode, e.message)
   if (err instanceof Error) return err
   return new ShellCommandError(e.code ?? 'unknown', e.message ?? (typeof err === 'string' ? err : 'shell command failed'))
@@ -125,7 +153,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>, options?: { 
   try {
     return await invoke<T>(cmd, args, options)
   } catch (err) {
-    throw mapError(err)
+    throw mapError(err, cmd)
   }
 }
 
@@ -270,6 +298,22 @@ export async function projectFilesUpload(slug: string, name: string, bytes: Uint
   const out = await call<{ path: string }>('project_files_upload', bytes as unknown as Record<string, unknown>, { headers })
   return out.path
 }
+
+// --- automations -------------------------------------------------------------------------------
+// Commands live in `src-tauri/src/automations/` and `lifecycle.rs`; the port is `@/data/schedules`.
+
+export const automationList = (projectSlug: string | null) => call<Automation[]>('automation_list', { projectSlug })
+export const automationCreate = (input: AutomationInput) => call<Automation>('automation_create', { input })
+export const automationUpdate = (id: string, patch: AutomationPatch) => call<Automation>('automation_update', { id, patch })
+export const automationDelete = (id: string) => call<void>('automation_delete', { id })
+export const automationPause = (id: string) => call<Automation>('automation_pause', { id })
+export const automationResume = (id: string) => call<Automation>('automation_resume', { id })
+/** Starts a run in the background; resolves with the run id. */
+export const automationRunNow = (id: string) => call<string>('automation_run_now', { id })
+export const automationRuns = (id: string, limit: number | null) => call<AutomationRun[]>('automation_runs', { id, limit })
+export const automationStatus = () => call<AutomationStatus>('automation_status')
+export const autostartStatus = () => call<AutostartStatus>('autostart_status')
+export const autostartSet = (enabled: boolean) => call<AutostartStatus>('autostart_set', { enabled })
 
 // --- documents of the user (apply_file) -------------------------------------------------------
 

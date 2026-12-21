@@ -154,6 +154,56 @@ const MIGRATIONS: &[&str] = &[
   );
   CREATE INDEX applied_documents_conversation ON applied_documents(conversation_id, created_at);
   ",
+  // v6: automations (scheduled prompts) and their run history (docs/architettura.md, § Automazioni).
+  //
+  // - `automations` is the desktop port of AION Agents' `scheduled_jobs`; there is no tenant or
+  //   user column because the desktop has a single user.
+  // - `cron_expression` is a 5-field cron evaluated in the IANA zone `timezone`; `next_run_at` is
+  //   the next fire time as ISO-8601 UTC text, so `due` is a plain text comparison
+  //   (`enabled = 1 AND next_run_at <= now`), served by the `(enabled, next_run_at)` index.
+  // - `session_mode = 'fixed'` reuses one chat (`session_id`, created on the first run); `'new'`
+  //   opens a chat per run. `session_id` is deliberately NOT a foreign key: the chat may be deleted
+  //   by the user and the runner then simply starts a new one.
+  // - `project_id` is fixed at creation, like for chats. CASCADE: deleting a project deletes its
+  //   automations (and, through the second table, their run history).
+  // - `pause_reason` is NULL for an active or manually paused automation and names why the shell
+  //   paused it otherwise (`profile_missing`, `project_access_lost`, ...).
+  // - `automation_runs.conversation_id` is not a foreign key either: the history outlives the chat.
+  //   `assistant_preview` is the first characters of the reply, for the history list.
+  "
+  CREATE TABLE automations (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    description     TEXT NOT NULL DEFAULT '',
+    cron_expression TEXT NOT NULL,
+    timezone        TEXT NOT NULL,
+    profile_slug    TEXT NOT NULL,
+    prompt          TEXT NOT NULL,
+    session_mode    TEXT NOT NULL DEFAULT 'fixed' CHECK (session_mode IN ('fixed', 'new')),
+    session_id      TEXT,
+    project_id      TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    permission_mode TEXT NOT NULL DEFAULT 'auto' CHECK (permission_mode IN ('ask', 'auto', 'full')),
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    pause_reason    TEXT,
+    next_run_at     TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+  );
+  CREATE INDEX automations_due ON automations(enabled, next_run_at);
+  CREATE INDEX automations_project ON automations(project_id);
+  CREATE TABLE automation_runs (
+    id                TEXT PRIMARY KEY,
+    automation_id     TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    trigger           TEXT NOT NULL CHECK (trigger IN ('scheduler', 'manual', 'catchup')),
+    started_at        TEXT NOT NULL,
+    finished_at       TEXT,
+    status            TEXT NOT NULL CHECK (status IN ('running', 'success', 'error', 'skipped', 'needs_confirmation')),
+    conversation_id   TEXT,
+    error_message     TEXT,
+    assistant_preview TEXT
+  );
+  CREATE INDEX automation_runs_history ON automation_runs(automation_id, started_at DESC);
+  ",
 ];
 
 /// First schema version whose layout is `sessions/<session_dir>/...`. A database that was opened at
@@ -297,6 +347,39 @@ mod tests {
         [],
       )
       .unwrap();
+  }
+
+  /// Scenario: v6 adds automations and runs; deleting a project cascades to its automations and
+  /// their runs, deleting an automation cascades to its runs, and enum columns reject bad values.
+  #[test]
+  fn v6_adds_automations_with_cascades() {
+    let conn = super::super::open_in_memory().unwrap();
+    conn
+      .execute_batch(
+        "INSERT INTO projects (id, slug, name, root_path, created_at, updated_at) VALUES ('p1','demo','Demo','/tmp/demo','t','t');
+         INSERT INTO automations (id, name, cron_expression, timezone, profile_slug, prompt, project_id, created_at, updated_at)
+           VALUES ('a1','Daily','0 9 * * *','UTC','aion_std','hi','p1','t','t'),
+                  ('a2','Personal','0 9 * * *','UTC','aion_std','hi',NULL,'t','t');
+         INSERT INTO automation_runs (id, automation_id, trigger, started_at, status) VALUES
+           ('r1','a1','scheduler','t','running'), ('r2','a2','manual','t','success');",
+      )
+      .unwrap();
+    let count = |table: &str| -> i64 {
+      conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+    };
+    // Project -> its automation -> that automation's run; the personal automation is untouched.
+    conn.execute("DELETE FROM projects WHERE id = 'p1'", []).unwrap();
+    assert_eq!((count("automations"), count("automation_runs")), (1, 1));
+    // Automation -> runs.
+    conn.execute("DELETE FROM automations WHERE id = 'a2'", []).unwrap();
+    assert_eq!((count("automations"), count("automation_runs")), (0, 0));
+    // CHECK constraints guard the enum-like columns.
+    let bad = conn.execute(
+      "INSERT INTO automations (id, name, cron_expression, timezone, profile_slug, prompt, permission_mode, created_at, updated_at)
+       VALUES ('a3','x','* * * * *','UTC','p','x','root','t','t')",
+      [],
+    );
+    assert!(bad.is_err());
   }
 
   /// Scenario: a brand-new file reports version 0, which still counts as "layout reset".

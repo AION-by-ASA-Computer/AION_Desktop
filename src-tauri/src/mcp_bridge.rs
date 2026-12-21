@@ -65,6 +65,9 @@ pub type SharedStore = Arc<dyn KeyStore + Send + Sync>;
 pub struct Env<'a> {
   /// App data folder.
   pub data: &'a Path,
+  /// The `active-plugins.json` this pi process reads: the shared one, or the private copy of an
+  /// automation run.
+  pub active_file: &'a Path,
   /// Environment variables blanked in local servers (provider keys, see [`blank_env`]).
   pub blank_env: &'a [String],
   /// Keychain store of the values users entered for plugins.
@@ -93,8 +96,8 @@ struct ActiveFile {
 
 /// Reads the active file. A missing or damaged file means "no servers": a chat must not fail
 /// because of it.
-fn read_active(data: &Path) -> ActiveFile {
-  std::fs::read_to_string(crate::layout::active_plugins_file(data))
+fn read_active(file: &Path) -> ActiveFile {
+  std::fs::read_to_string(file)
     .ok()
     .and_then(|text| serde_json::from_str(&text).ok())
     .unwrap_or_default()
@@ -175,7 +178,7 @@ fn have_of(req: &Value) -> Vec<&str> {
 pub fn handle(env: &Env, req: &Value) -> Value {
   match req["op"].as_str().unwrap_or_default() {
     "active" => {
-      let active = read_active(env.data);
+      let active = read_active(env.active_file);
       let resolved = store::resolve_refs(
         env.data,
         &active.servers,
@@ -229,6 +232,8 @@ pub fn handle(env: &Env, req: &Value) -> Value {
 pub struct Bridge {
   nonce: String,
   data: std::path::PathBuf,
+  /// Where the active agent's plugin choices are read from (see [`Env::active_file`]).
+  active_file: std::path::PathBuf,
   blank_env: Vec<String>,
   write: Writer,
   /// Keychain stores of plugin values and of MCP sign-in state.
@@ -254,7 +259,24 @@ impl Bridge {
     secrets: SharedStore,
     oauth: SharedStore,
   ) -> Self {
-    Bridge { nonce, data, blank_env, write, secrets, oauth, pending: Mutex::new(HashMap::new()) }
+    let active_file = crate::layout::active_plugins_file(&data);
+    Bridge {
+      nonce,
+      data,
+      active_file,
+      blank_env,
+      write,
+      secrets,
+      oauth,
+      pending: Mutex::new(HashMap::new()),
+    }
+  }
+
+  /// Reads the active agent's plugin choices from `file` instead of the shared one. Used by the
+  /// dedicated pi of an automation run, whose files live in its own folder.
+  pub fn with_active_file(mut self, file: std::path::PathBuf) -> Self {
+    self.active_file = file;
+    self
   }
 
   /// Takes the record if it is a valid request of the channel and serves it on its own thread.
@@ -284,6 +306,7 @@ impl Bridge {
     handle(
       &Env {
         data: &self.data,
+        active_file: &self.active_file,
         blank_env: &self.blank_env,
         secrets: &*self.secrets,
         oauth: &*self.oauth,
@@ -461,7 +484,13 @@ pub(crate) mod tests {
   }
 
   fn env<'a>(d: &'a Tmp, blank: &'a [String], s: &'a Fake, o: &'a Fake) -> Env<'a> {
-    Env { data: &d.0, blank_env: blank, secrets: s, oauth: o }
+    Env {
+      data: &d.0,
+      active_file: Box::leak(Box::new(crate::layout::active_plugins_file(&d.0))),
+      blank_env: blank,
+      secrets: s,
+      oauth: o,
+    }
   }
 
   /// Scenario: `active` returns only the servers of the active agent, with the keys of the providers
