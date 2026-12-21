@@ -516,7 +516,10 @@
     "load_error": "Impossibile caricare le automazioni",
     "save_error": "Impossibile salvare l'automazione",
     "feature_disabled": "Le automazioni sono disabilitate sul server (imposta AION_CRON_ENABLED=1 nel .env del backend e riavvia l'API).",
-    "prompt_templates": "Modelli rapidi",
+    "agent_hint": "Chi esegue l'automazione a ogni run.",
+    "prompt_improved": "Prompt migliorato.",
+    "permission_hint": "Le esecuzioni partono senza di te: scegli cosa possono fare da sole.",
+    "session_hint": "Dove arrivano i risultati di ogni esecuzione.",
     "profile_none": "Nessun agente disponibile",
     "session_fixed_desc": "Riutilizza la stessa conversazione — l'agente ricorda le esecuzioni precedenti.",
     "session_new_desc": "Nuova chat ogni volta — ideale per report isolati.",
@@ -593,10 +596,64 @@
     "pause_reason": {
       "project_access_lost": "In pausa: non hai più accesso al progetto di questa automazione (sei uscito, sei stato rimosso o hai perso il permesso Progetti).",
       "schedules_not_allowed": "In pausa: non hai più il permesso Job pianificati.",
-      "other": "In pausa automaticamente."
+      "other": "In pausa automaticamente.",
+      "profile_missing": "In pausa: l'agente di questa automazione non esiste più. Modificala e scegli un altro agente."
     },
     "prompt_placeholder": "Descrivi cosa deve fare l'agente a ogni esecuzione: domanda, report o query da eseguire…",
-    "name_placeholder": "Es. Briefing mattutino"
+    "name_placeholder": "Es. Briefing mattutino",
+    "filter_all": "Tutte",
+    "filter_active": "Attive",
+    "filter_paused": "Ferme",
+    "search_placeholder": "Cerca per nome o agente…",
+    "search_clear": "Cancella ricerca",
+    "no_results": "Nessuna automazione trovata per i filtri selezionati.",
+    "section_active_title": "Automazioni attive",
+    "section_paused_title": "Automazioni in pausa",
+    "options": "Opzioni automazione",
+    "deleting": "Eliminazione…",
+    "delete_field_name": "Nome automazione:",
+    "delete_field_schedule": "Pianificazione:",
+    "delete_field_agent": "Agente:",
+    "field_permission": "Cosa può fare un'esecuzione?",
+    "perm": {
+      "ask": "Chiedi",
+      "auto": "Auto",
+      "full": "Completo"
+    },
+    "perm_desc": {
+      "ask": "Le azioni che richiedono la tua conferma vengono negate; l'esecuzione lo segnala e aspetta te.",
+      "auto": "Le azioni sicure partono da sole; quelle rischiose richiedono la tua conferma.",
+      "full": "Tutto è permesso senza chiedere. Usalo solo per prompt di cui ti fidi."
+    },
+    "run_status": {
+      "running": "In corso",
+      "success": "Completata",
+      "error": "Errore",
+      "skipped": "Saltata",
+      "needs_confirmation": "Serve conferma"
+    },
+    "run_trigger": {
+      "scheduler": "Pianificata",
+      "manual": "Eseguita ora",
+      "catchup": "Recupero"
+    },
+    "run_skipped_note": "Persa perché l'app non era in esecuzione.",
+    "run_needs_confirmation_note": "L'esecuzione si è fermata davanti a un'azione che richiede la tua conferma. Apri la chat per continuare.",
+    "runs_show_less": "Mostra solo l'ultima",
+    "runs_show_more": "Altre esecuzioni",
+    "error": {
+      "invalid_cron": "La pianificazione non è valida.",
+      "invalid_timezone": "Il fuso orario non è valido.",
+      "invalid_input": "Alcuni campi non sono validi.",
+      "profile_missing": "L'agente scelto non esiste più.",
+      "project_access_lost": "Il progetto di questa automazione non è più disponibile.",
+      "project_not_found": "Progetto non trovato.",
+      "session_project_mismatch": "La chat appartiene a un altro progetto.",
+      "not_found": "L'automazione non esiste più.",
+      "automation_name_required": "Il nome è obbligatorio.",
+      "automation_prompt_too_long": "Il prompt è troppo lungo (massimo 20.000 caratteri).",
+      "automation_limit_reached": "Hai raggiunto il limite di 50 automazioni. Eliminane una per crearne un'altra."
+    }
   },
   "features": {
     "not_allowed": "Questa funzione non è abilitata per il tuo account. Chiedi a un amministratore.",
@@ -727,7 +784,6 @@
     "pat_hint": "Incolla qui un token di accesso personale (PAT) se il servizio non supporta OAuth.",
     "pat_placeholder": "Incolla qui il token…",
     "field_error": "Campi obbligatori mancanti",
-    "advanced_settings": "Impostazioni avanzate",
     "save_error": "Impossibile salvare",
     "org_managed": "Gestito dall'organizzazione — non serve configurazione personale.",
     "per_user_hint": "Inserisci le tue credenziali personali per questa integrazione.",
@@ -774,6 +830,29 @@
     "admin_setup_required": "Alcune integrazioni non sono ancora disponibili. Chiedi all'amministratore di configurare correttamente client ID e client secret in MCP Hub."
   },
   "browser": {
+    "tools": {
+      "navigate": "Apri pagina",
+      "read": "Leggi pagina",
+      "snapshot": "Guarda la pagina",
+      "screenshot": "Fotografa la pagina",
+      "tabs": "Schede aperte",
+      "click": "Clic",
+      "type": "Scrivi",
+      "select": "Scegli opzione",
+      "press": "Premi tasto",
+      "scroll": "Scorri",
+      "wait": "Attendi",
+      "dialog": "Rispondi al dialogo",
+      "handoff": "Passa il controllo a te"
+    },
+    "downloads": "Download del browser",
+    "download_done": "Salvato in Download",
+    "download_canceled": "Annullato",
+    "download_running": "In corso…",
+    "download_percent": "{{percent}}%",
+    "download_reveal": "Mostra nella cartella",
+    "download_hide": "Nascondi",
+    "disabled_by_policy": "Il browser dell'agente è disattivato dalla tua organizzazione su questo computer.",
     "button": "Browser",
     "open_panel": "Apri il browser dell'agente",
     "back": "Indietro",
@@ -821,6 +900,9 @@
     "wait_user_title": "Hai il controllo del browser",
     "wait_user_hint": "AION è in pausa: riprende quando gli restituisci il browser.",
     "wait_show": "Mostra il browser",
+    "confirm_title": "AION vuole agire nel browser",
+    "confirm_allow": "Consenti",
+    "confirm_deny": "Non consentire",
     "screen_label": "Schermo del browser dell'agente"
   },
   "chat_export": {
@@ -953,8 +1035,9 @@
       "beta": "Beta",
       "normal": "Normale",
       "normal_desc": "Chat standard — tool e memoria come configurati.",
-      "plan": "Piano / Task Plan",
+      "plan": "Piano",
       "plan_desc": "Scompone il lavoro in passi prima di eseguire.",
+      "exit_plan": "Esci dalla modalità Piano",
       "deep_research": "Deep Research",
       "deep_research_desc": "Ricerca web autonoma avanzata.",
       "ask": "Chiedi",
@@ -1483,6 +1566,47 @@
       "remove_task": "Rimuovi",
       "export_md": "Esporta markdown",
       "preview_md": "Anteprima markdown"
+    },
+    "panel": {
+      "review_title": "Piano da approvare",
+      "review_hint": "Modifica i passi a mano o chiedi all'agente in chat di cambiarli.",
+      "step_placeholder": "Descrivi il passo…",
+      "step_label": "Passo {{n}}",
+      "move_up": "Sposta su",
+      "move_down": "Sposta giù",
+      "delete_step": "Elimina passo",
+      "add_step": "Aggiungi passo",
+      "save": "Salva modifiche",
+      "execute": "Esegui piano",
+      "continue": "Continua a pianificare",
+      "discard": "Scarta",
+      "conflict": "L'agente ha pubblicato la revisione {{rev}} mentre avevi modifiche non salvate.",
+      "keep_mine": "Tieni le mie",
+      "take_agent": "Usa quella dell'agente",
+      "busy_hint": "L'agente sta lavorando: le modifiche sono disabilitate.",
+      "busy_error": "L'agente sta lavorando, riprova a fine risposta.",
+      "error": "Operazione non riuscita.",
+      "executing_title": "Esecuzione in corso",
+      "done_title": "Piano completato",
+      "done_summary": "Tutti i passi sono stati eseguiti.",
+      "progress": "{{done}} di {{total}} passi",
+      "step_done": "Completato",
+      "in_progress": "In corso",
+      "steps_label": "passi",
+      "close": "Chiudi",
+      "stop": "Interrompi",
+      "stop_hint": "Interrompe il piano; il lavoro già fatto resta"
+    },
+    "card": {
+      "proposed": "Piano proposto",
+      "count": "{{total}} passi",
+      "review": "Rivedi piano",
+      "open": "Apri piano",
+      "step": "Passo {{n}} di {{total}}"
+    },
+    "execute_prompt": "Esegui il piano.",
+    "tool": {
+      "step_done": "Piano · Passo completato"
     }
   },
   "theme": {
@@ -1764,7 +1888,7 @@
     "empty": "Nessun documento selezionato."
   },
   "dock": {
-    "none_hint": "Seleziona una tab (Artifacts, Browser, File).",
+    "none_hint": "Seleziona una tab (Artifacts, Browser, File, Piano).",
     "tab_artifacts": "Artifacts",
     "tab_browser": "Browser",
     "tab_file": "File",
@@ -1777,7 +1901,8 @@
       "zoom_in": "Aumenta zoom (Ctrl +)",
       "zoom_out": "Riduci zoom (Ctrl −)",
       "zoom_reset": "Reimposta zoom (Ctrl 0)"
-    }
+    },
+    "tab_plan": "Piano"
   },
   "prompt_debug": {
     "title": "Prompt",
@@ -1875,7 +2000,7 @@
   "desktop": {
     "nav": {
       "newChat": "Nuova chat",
-      "providers": "Chiavi dei provider",
+      "providers": "Modelli remoti",
       "models": "Modelli",
       "agents": "Agenti",
       "language": "Lingua",
@@ -1892,6 +2017,7 @@
       "restarting": "Riavvio…",
       "sendFailed": "Impossibile inviare il messaggio: {{error}}",
       "busy": "Una risposta è già in corso.",
+      "imageRejected": "Probabilmente il modello non accetta immagini: disattiva «Accetta immagini» nella connessione del modello o usa un modello con visione.",
       "agentSearch": "Cerca agente…",
       "agentNoMatch": "Nessun agente trovato",
       "agentChangeFailed": "Impossibile cambiare agente: {{error}}",
@@ -1900,8 +2026,6 @@
     },
     "models": {
       "title": "Modelli",
-      "intro": "I modelli che AION può usare adesso, in base ai provider con una chiave configurata.",
-      "manageKeys": "Gestisci le chiavi",
       "back": "Chat",
       "loading": "Caricamento dei modelli…",
       "error": "Impossibile leggere i modelli: {{error}}",
@@ -1909,10 +2033,9 @@
       "tab": {
         "ready": "Pronti",
         "discover": "Scopri",
-        "cloud": "Cloud",
         "engines": "Motori",
         "api": "API",
-        "onprem": "On-Premise"
+        "remote": "Remoti"
       },
       "ready": {
         "emptyTitle": "Nessun modello locale scaricato",
@@ -2309,45 +2432,75 @@
         },
         "keychain": "Impossibile leggere il portachiavi: {{error}}"
       },
-      "onprem": {
-        "title": "Modello On-Premise",
-        "help": "Collega un server di modelli della tua rete (vLLM o un altro servizio compatibile OpenAI) e usa i suoi modelli in chat. La chiave resta nel portachiavi del sistema.",
-        "url": "Indirizzo del server",
-        "key": "Chiave API",
-        "keyPlaceholder": "Qualsiasi valore se il server non la richiede",
-        "keyStored": "Chiave salvata: lascia vuoto per tenerla",
-        "keyHelp": "Richiesta sempre. Se il server non usa chiavi, scrivi un valore qualsiasi.",
-        "test": "Prova connessione",
-        "update": "Aggiorna",
-        "notConnected": "Non collegato",
-        "connectedTo": "Collegato a {{url}}",
-        "found": "Modelli trovati ({{n}})",
-        "none": "Il server non elenca modelli di chat.",
-        "context": "contesto {{n}}",
+      "remote": {
+        "title": "Modelli remoti",
+        "help": "Collega un modello che gira altrove: OpenAI, Claude, Gemini o qualunque server compatibile OpenAI. Ogni connessione è un modello. Le chiavi restano nel portachiavi di sistema e non vengono mai più mostrate.",
+        "add": "Aggiungi connessione",
+        "emptyTitle": "Nessun modello remoto collegato",
+        "emptyHelp": "Aggiungi una connessione per usare in chat un modello cloud o della rete aziendale.",
+        "enabled": "Attivo",
+        "disabled": "Disattivato",
+        "edit": "Modifica",
+        "delete": "Elimina",
+        "confirmDelete": "Eliminare “{{name}}”? La sua chiave viene rimossa dal portachiavi.",
+        "confirmYes": "Elimina",
+        "cancel": "Annulla",
+        "close": "Chiudi",
+        "noKey": "Chiave mancante",
+        "defaultUrl": "Indirizzo predefinito",
+        "legacy": {
+          "title": "Chiave {{kind}} salvata",
+          "help": "Avevi già salvato questa chiave. Scegli il modello da usare con essa.",
+          "choose": "Scegli il modello",
+          "remove": "Rimuovi la chiave"
+        },
+        "dialog": {
+          "addTitle": "Nuova connessione",
+          "editTitle": "Modifica connessione",
+          "type": "Tipo",
+          "key": "Chiave API",
+          "keyPlaceholder": "Incolla la chiave API",
+          "keyOptionalPlaceholder": "Qualsiasi valore se il server non ne richiede",
+          "keyStored": "Chiave salvata: lascia vuoto per mantenerla",
+          "keyHelp": "Salvata nel portachiavi di sistema; non torna mai in questa finestra.",
+          "url": "Indirizzo del server",
+          "urlOptional": "Indirizzo (facoltativo)",
+          "urlHelp": "Lascia vuoto per usare l'indirizzo ufficiale.",
+          "test": "Testa la connessione",
+          "testOk": "Connesso in {{ms}} ms · {{n}} modelli",
+          "testNeeded": "Testa la connessione per elencare i modelli.",
+          "model": "Modello",
+          "modelPick": "Scegli un modello…",
+          "modelManual": "Id del modello",
+          "modelManualHelp": "Il provider non ha elencato modelli: scrivi il suo id.",
+          "name": "Nome visualizzato",
+          "nameHelp": "Come appare nel selettore dei modelli della chat.",
+          "advanced": "Avanzate",
+          "context": "Finestra di contesto (token)",
+          "maxOutput": "Output massimo (token)",
+          "reasoning": "Modello con ragionamento",
+          "vision": "Accetta immagini",
+          "active": "Disponibile in chat",
+          "activeOn": "Abilitato: il modello compare nel selettore dei modelli della chat e puoi usarlo nelle conversazioni.",
+          "activeOff": "Disabilitato: la connessione resta salvata, ma il modello non è disponibile nella chat.",
+          "save": "Salva",
+          "saving": "Salvataggio…",
+          "advancedAuto": "compilate in automatico dal modello"
+        },
+        "context": "{{n}} di contesto",
         "reasoning": "ragionamento",
         "vision": "immagini",
         "err": {
           "invalid_url": "Indirizzo non valido: usa http:// o https://.",
           "unreachable": "Server non raggiungibile. Controlla indirizzo, porta e rete. ({{detail}})",
-          "unauthorized": "Il server ha rifiutato la chiave API.",
-          "not_openai": "L'indirizzo risponde ma non è un'API compatibile OpenAI. Controlla il percorso (di solito finisce con /v1). ({{detail}})",
-          "no_models": "Il server non elenca modelli di chat.",
-          "missing_key": "Inserisci una chiave API (un valore qualsiasi se il server non la richiede)."
+          "unauthorized": "Il provider ha rifiutato la chiave API.",
+          "bad_response": "L'indirizzo risponde ma non è l'API attesa. Controlla il percorso (di solito finisce con /v1). ({{detail}})",
+          "no_models": "Il provider non elenca modelli di chat.",
+          "missing_key": "Inserisci la chiave API (qualsiasi valore se il server non ne richiede).",
+          "invalid_key": "La chiave contiene caratteri non validi.",
+          "invalid_input": "Controlla il modulo: {{detail}}"
         }
       }
-    },
-    "providers": {
-      "title": "Chiavi dei provider",
-      "intro": "Le chiavi restano nel portachiavi del sistema operativo. Non vengono mai mostrate né scritte su file.",
-      "configured": "Configurata",
-      "notConfigured": "Non configurata",
-      "keyPlaceholder": "Incolla la chiave API",
-      "save": "Salva",
-      "delete": "Elimina",
-      "savedRestarted": "Chiave salvata. pi è stato riavviato.",
-      "savedPending": "Chiave salvata. Si applicherà al prossimo riavvio, perché c'è una risposta in corso.",
-      "deleted": "Chiave eliminata.",
-      "error": "Errore: {{error}}"
     },
     "agents": {
       "title": "I tuoi agenti",
@@ -2718,6 +2871,9 @@
         "chat_file": "Questo file, in questa chat",
         "chat_folder": "Cartella «{{folder}}», in questa chat",
         "chat_command": "Questo comando, in questa chat",
+        "replace": "Sostituisci (con backup)",
+        "copy": "Salva come copia",
+        "retry": "Riprova (dopo aver chiuso il file)",
         "deny": "Nega"
       },
       "card": {
@@ -2725,10 +2881,15 @@
         "read": "L'agente vuole leggere",
         "write": "L'agente vuole scrivere",
         "tool": "L'agente vuole usare uno strumento che AION non conosce",
+        "packages": "L'agente vuole installare pacchetti Python nell'ambiente di questa chat",
         "toolLabel": "Strumento",
         "content": "Dettagli della richiesta",
         "long": "Testo lungo: scorri per leggerlo tutto.",
-        "hint": "L'agente aspetta la tua risposta. Puoi rivedere i permessi dal menu accanto all'agente."
+        "hint": "L'agente aspetta la tua risposta. Puoi rivedere i permessi dal menu accanto all'agente.",
+        "apply": "L'agente vuole sostituire un tuo documento",
+        "locked": "Il documento è aperto in un altro programma",
+        "from": "con il file generato: {{source}}",
+        "lockedHint": "Chiudilo (ad esempio in Word o Excel) e riprova, oppure salva il risultato come copia accanto all'originale."
       },
       "warnings": {
         "network": "Usa la rete.",
@@ -2736,7 +2897,8 @@
         "secrets": "Contiene credenziali, come chiavi o password.",
         "env_file": "Può contenere password e chiavi (file .env).",
         "git_internals": "Modifica i file interni di Git, che possono far eseguire altri comandi.",
-        "unverifiable": "Non è stato possibile verificare quale file verrebbe aperto."
+        "unverifiable": "Non è stato possibile verificare quale file verrebbe aperto.",
+        "project_meta": "Sono i dati del progetto (istruzioni e testo estratto): si modificano dall'app."
       },
       "errors": {
         "protected_path": "Questa cartella è protetta (credenziali, dati di AION…): non si può allegare e l'agente dovrà sempre chiedere.",
@@ -2776,6 +2938,98 @@
         "update_download_failed": "Download non riuscito. Verifica la connessione e riprova.",
         "update_install_failed": "Non è stato possibile installare l'aggiornamento. Nulla è stato modificato; riprova più tardi."
       }
+    },
+    "settingsIntro": "Collega OpenAI, Claude, Gemini o un tuo server.",
+    "projects": {
+      "subtitle": "Ogni progetto è una cartella sul tuo computer: le chat del progetto lavorano lì dentro, con le sue istruzioni e i suoi documenti.",
+      "empty_body": "Crea un progetto per raccogliere in una cartella documenti, istruzioni e chat su uno stesso argomento. I file che l'agente crea restano nella cartella e li vedi nel Finder o in Esplora risorse.",
+      "new_subtitle": "Una cartella di lavoro per l'agente",
+      "folder": "Cartella",
+      "folder_use_default": "Usa la cartella predefinita",
+      "folder_choose": "Scegli…",
+      "folder_hint_default": "Verrà creata una nuova cartella in Documenti/AION. Puoi anche sceglierne una esistente: i file che contiene restano dove sono.",
+      "folder_hint_picked": "I file già presenti nella cartella restano dove sono e diventano documenti del progetto.",
+      "folder_missing": "La cartella del progetto non si trova più: forse è stata spostata, rinominata o eliminata. Ricollegala per continuare a usare il progetto.",
+      "folder_missing_short": "Cartella non trovata",
+      "relink": "Ricollega…",
+      "relink_hint": "Se sposti o rinomini la cartella, ricollegala qui. Rinominare il progetto non rinomina la cartella.",
+      "open_folder": "Apri la cartella",
+      "card_chats": "Chat",
+      "card_files": "File",
+      "chats": "Chat del progetto",
+      "chats_empty_body": "Le chat aperte qui lavorano nella cartella del progetto e seguono le sue istruzioni.",
+      "refresh": "Aggiorna",
+      "reveal_file": "Mostra nella cartella",
+      "docs_in_folder": "File nella cartella del progetto",
+      "docs_add": "Aggiungi file",
+      "docs_expand_all": "Espandi tutto",
+      "docs_collapse_all": "Comprimi tutto",
+      "docs_drop_overlay": "Rilascia i file per aggiungerli alla cartella del progetto",
+      "docs_drop_hint": "Vengono copiati nella cartella del progetto",
+      "docs_empty": "La cartella è vuota. Aggiungi file qui o copiali nella cartella dal Finder o da Esplora risorse.",
+      "docs_truncated": "Sono elencati i primi {{count}} file della cartella.",
+      "delete_hint": "Elimina il progetto, le sue chat e le istruzioni. La cartella e i tuoi file restano sul computer.",
+      "delete_body": "Verranno eliminate le chat del progetto, le istruzioni e il testo estratto dai documenti (la cartella .aion). La cartella del progetto e tutti i tuoi file restano dove sono.",
+      "doc_status": {
+        "direct": "Letto direttamente",
+        "ready": "Testo estratto",
+        "pending": "In attesa di estrazione",
+        "processing": "Estrazione in corso…",
+        "failed": "Estrazione non riuscita",
+        "unsupported": "Non estratto"
+      },
+      "doc_error": {
+        "unreadable": "File non leggibile",
+        "no_text": "Nessun testo trovato",
+        "no_runtime": "Estrattore PDF non disponibile",
+        "timeout": "Estrazione troppo lunga, interrotta",
+        "failed": "Estrazione non riuscita"
+      },
+      "errors": {
+        "project_not_found": "Questo progetto non esiste più.",
+        "project_name_required": "Dai un nome al progetto.",
+        "project_name_too_long": "Il nome è troppo lungo.",
+        "project_description_too_long": "La descrizione è troppo lunga.",
+        "project_soul_too_long": "Le istruzioni sono troppo lunghe.",
+        "project_folder_missing": "La cartella del progetto non si trova. Ricollegala dalle impostazioni del progetto.",
+        "project_folder_in_use": "Questa cartella è già usata da un altro progetto.",
+        "project_folder_not_allowed": "Questa cartella non può essere usata per un progetto: scegline una più specifica (non la cartella home, la radice del disco o i dati di AION).",
+        "conversation_not_in_project": "Questa chat non appartiene al progetto.",
+        "projects_unavailable": "I progetti non sono disponibili in questa versione."
+      }
+    },
+    "schedules": {
+      "subtitle": "Prompt che l'agente esegue per te a orari fissi, senza finestre aperte: personali e dei tuoi progetti.",
+      "only_while_open": "Le automazioni girano solo mentre AION è aperto o nella barra di sistema.",
+      "notice_title": "Quando girano le automazioni?",
+      "notice_body": "Girano su questo computer, solo mentre AION è aperto o ridotto nella barra di sistema (chiudere la finestra lo lascia lì). Se AION non girava all'orario previsto, l'esecuzione viene recuperata una volta alla ripartenza, purché abbia meno di 6 ore di ritardo; altrimenti compare come “saltata” nella cronologia.",
+      "autostart_label": "Avvia AION all'accesso",
+      "autostart_auto": "Attivato in automatico perché hai automazioni attive.",
+      "autostart_manual": "Hai scelto tu questa impostazione: le automazioni non la modificano più.",
+      "autostart_failed": "Impossibile modificare l'impostazione.",
+      "next_run": "Prossima esecuzione: {{when}}.",
+      "running_now": "{{n}} in corso."
+    },
+    "documents": {
+      "copy": "Copia salvata",
+      "restore": "Ripristina originale",
+      "restoring": "Ripristino…",
+      "restored": "Originale ripristinato",
+      "errors": {
+        "file_locked": "Il file è aperto in un altro programma: chiudilo e riprova.",
+        "backup_missing": "La copia dell'originale non esiste più.",
+        "generic": "Non è stato possibile ripristinare l'originale.",
+        "file_missing": "Il documento è stato spostato o eliminato.",
+        "save_failed": "Non è stato possibile salvare la copia.",
+        "download": "Non è stato possibile scaricare il documento."
+      },
+      "created": "Nuovo documento",
+      "replaced": "Documento aggiornato",
+      "download": "Scarica",
+      "downloading": "Salvataggio…",
+      "saved": "Salvato in {{path}}",
+      "noDownload": "Non scaricabile da qui: il documento è stato creato con una versione precedente.",
+      "in": "In {{folder}}"
     }
   }
 }

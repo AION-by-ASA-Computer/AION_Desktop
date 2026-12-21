@@ -516,7 +516,10 @@
     "load_error": "Could not load automations",
     "save_error": "Could not save automation",
     "feature_disabled": "Automations are disabled on the server (set AION_CRON_ENABLED=1 in backend .env and restart the API).",
-    "prompt_templates": "Quick templates",
+    "agent_hint": "Who carries out the automation on every run.",
+    "prompt_improved": "Prompt improved.",
+    "permission_hint": "Runs start without you: choose what they may do on their own.",
+    "session_hint": "Where the results of each run go.",
     "profile_none": "No agents available",
     "session_fixed_desc": "Reuse one thread so the agent remembers prior runs.",
     "session_new_desc": "Start fresh each time — best for isolated reports.",
@@ -593,10 +596,64 @@
     "pause_reason": {
       "project_access_lost": "Paused: you no longer have access to this automation's project (you left, were removed or lost the Projects permission).",
       "schedules_not_allowed": "Paused: you no longer have the Scheduled jobs permission.",
-      "other": "Paused automatically."
+      "other": "Paused automatically.",
+      "profile_missing": "Paused: the agent of this automation no longer exists. Edit it and choose another agent."
     },
     "prompt_placeholder": "Describe what the agent should do on each run: a question, a report or a query to run…",
-    "name_placeholder": "E.g. Morning briefing"
+    "name_placeholder": "E.g. Morning briefing",
+    "filter_all": "All",
+    "filter_active": "Active",
+    "filter_paused": "Paused",
+    "search_placeholder": "Search by name or agent…",
+    "search_clear": "Clear search",
+    "no_results": "No automations match the selected filters.",
+    "section_active_title": "Active automations",
+    "section_paused_title": "Paused automations",
+    "options": "Automation options",
+    "deleting": "Deleting…",
+    "delete_field_name": "Automation name:",
+    "delete_field_schedule": "Schedule:",
+    "delete_field_agent": "Agent:",
+    "field_permission": "What can a run do?",
+    "perm": {
+      "ask": "Ask",
+      "auto": "Auto",
+      "full": "Full"
+    },
+    "perm_desc": {
+      "ask": "Actions that need your confirmation are denied; the run notes it and waits for you.",
+      "auto": "Safe actions run on their own; risky ones need your confirmation.",
+      "full": "Everything is allowed without asking. Use it only for prompts you trust."
+    },
+    "run_status": {
+      "running": "Running",
+      "success": "Completed",
+      "error": "Error",
+      "skipped": "Skipped",
+      "needs_confirmation": "Needs confirmation"
+    },
+    "run_trigger": {
+      "scheduler": "Scheduled",
+      "manual": "Run now",
+      "catchup": "Catch-up"
+    },
+    "run_skipped_note": "Missed while the app was not running.",
+    "run_needs_confirmation_note": "The run stopped at an action that needs your confirmation. Open the chat to continue.",
+    "runs_show_less": "Show only the latest",
+    "runs_show_more": "More runs",
+    "error": {
+      "invalid_cron": "The schedule is not valid.",
+      "invalid_timezone": "The timezone is not valid.",
+      "invalid_input": "Some fields are not valid.",
+      "profile_missing": "The chosen agent no longer exists.",
+      "project_access_lost": "The project of this automation is no longer available.",
+      "project_not_found": "The project was not found.",
+      "session_project_mismatch": "The chat belongs to another project.",
+      "not_found": "The automation no longer exists.",
+      "automation_name_required": "The name is required.",
+      "automation_prompt_too_long": "The prompt is too long (20,000 characters at most).",
+      "automation_limit_reached": "You reached the limit of 50 automations. Delete one to create another."
+    }
   },
   "features": {
     "not_allowed": "This function is not enabled for your account. Ask an administrator.",
@@ -727,7 +784,6 @@
     "pat_hint": "Paste a personal access token (PAT) here if the service does not support OAuth.",
     "pat_placeholder": "Paste your token here…",
     "field_error": "Missing required fields",
-    "advanced_settings": "Advanced settings",
     "save_error": "Could not save",
     "org_managed": "Managed by your organization — no personal setup required.",
     "per_user_hint": "Enter your personal credentials for this integration.",
@@ -774,6 +830,29 @@
     "admin_setup_required": "Some integrations are not available yet. Ask your administrator to configure the client ID and client secret correctly in MCP Hub."
   },
   "browser": {
+    "tools": {
+      "navigate": "Open page",
+      "read": "Read page",
+      "snapshot": "Look at the page",
+      "screenshot": "Take a screenshot",
+      "tabs": "Open tabs",
+      "click": "Click",
+      "type": "Type",
+      "select": "Pick an option",
+      "press": "Press a key",
+      "scroll": "Scroll",
+      "wait": "Wait",
+      "dialog": "Answer a dialog",
+      "handoff": "Hand control to you"
+    },
+    "downloads": "Browser downloads",
+    "download_done": "Saved to Downloads",
+    "download_canceled": "Canceled",
+    "download_running": "Downloading…",
+    "download_percent": "{{percent}}%",
+    "download_reveal": "Show in folder",
+    "download_hide": "Hide",
+    "disabled_by_policy": "Your organization turned the agent browser off on this computer.",
     "button": "Browser",
     "open_panel": "Open the agent browser",
     "back": "Back",
@@ -821,6 +900,9 @@
     "wait_user_title": "You are in control of the browser",
     "wait_user_hint": "AION is paused: it resumes when you give the browser back.",
     "wait_show": "Show the browser",
+    "confirm_title": "AION wants to act in the browser",
+    "confirm_allow": "Allow",
+    "confirm_deny": "Don't allow",
     "screen_label": "Agent browser screen"
   },
   "chat_export": {
@@ -953,8 +1035,9 @@
       "beta": "Beta",
       "normal": "Normal",
       "normal_desc": "Standard chat — tools and memory as configured.",
-      "plan": "Plan / Task Plan",
+      "plan": "Plan",
       "plan_desc": "Break work into steps before executing.",
+      "exit_plan": "Exit Plan mode",
       "deep_research": "Deep Research",
       "deep_research_desc": "Autonomous web research with dedicated panel.",
       "ask": "Ask",
@@ -1483,6 +1566,47 @@
       "remove_task": "Remove",
       "export_md": "Export markdown",
       "preview_md": "Preview markdown"
+    },
+    "panel": {
+      "review_title": "Plan to review",
+      "review_hint": "Edit the steps by hand or ask the agent in chat to change them.",
+      "step_placeholder": "Describe the step…",
+      "step_label": "Step {{n}}",
+      "move_up": "Move up",
+      "move_down": "Move down",
+      "delete_step": "Delete step",
+      "add_step": "Add step",
+      "save": "Save changes",
+      "execute": "Run plan",
+      "continue": "Keep planning",
+      "discard": "Discard",
+      "conflict": "The agent published revision {{rev}} while you had unsaved edits.",
+      "keep_mine": "Keep mine",
+      "take_agent": "Use the agent's",
+      "busy_hint": "The agent is working: editing is disabled.",
+      "busy_error": "The agent is working, try again when it finishes.",
+      "error": "Operation failed.",
+      "executing_title": "Running",
+      "done_title": "Plan completed",
+      "done_summary": "All steps have been executed.",
+      "progress": "{{done}} of {{total}} steps",
+      "step_done": "Done",
+      "in_progress": "In progress",
+      "steps_label": "steps",
+      "close": "Close",
+      "stop": "Stop",
+      "stop_hint": "Stops the plan; work already done is kept"
+    },
+    "card": {
+      "proposed": "Plan proposed",
+      "count": "{{total}} steps",
+      "review": "Review plan",
+      "open": "Open plan",
+      "step": "Step {{n}} of {{total}}"
+    },
+    "execute_prompt": "Run the plan.",
+    "tool": {
+      "step_done": "Plan · Step completed"
     }
   },
   "theme": {
@@ -1764,7 +1888,7 @@
     "empty": "No document selected."
   },
   "dock": {
-    "none_hint": "Select a tab (Artifacts, Browser, File).",
+    "none_hint": "Select a tab (Artifacts, Browser, File, Plan).",
     "tab_artifacts": "Artifacts",
     "tab_browser": "Browser",
     "tab_file": "File",
@@ -1777,7 +1901,8 @@
       "zoom_in": "Zoom in (Ctrl +)",
       "zoom_out": "Zoom out (Ctrl −)",
       "zoom_reset": "Reset zoom (Ctrl 0)"
-    }
+    },
+    "tab_plan": "Plan"
   },
   "prompt_debug": {
     "title": "Prompt",
@@ -1875,7 +2000,7 @@
   "desktop": {
     "nav": {
       "newChat": "New chat",
-      "providers": "Provider keys",
+      "providers": "Remote models",
       "models": "Models",
       "agents": "Agents",
       "language": "Language",
@@ -1892,6 +2017,7 @@
       "restarting": "Restarting…",
       "sendFailed": "Could not send the message: {{error}}",
       "busy": "A reply is already in progress.",
+      "imageRejected": "The model most likely does not accept images: turn off \"Accepts images\" in the model connection or use a model with vision.",
       "agentSearch": "Search agents…",
       "agentNoMatch": "No agent found",
       "agentChangeFailed": "Could not change the agent: {{error}}",
@@ -1900,8 +2026,6 @@
     },
     "models": {
       "title": "Models",
-      "intro": "The models AION can use right now, based on the providers that have a key configured.",
-      "manageKeys": "Manage keys",
       "back": "Chat",
       "loading": "Loading models…",
       "error": "Could not read the models: {{error}}",
@@ -1909,10 +2033,9 @@
       "tab": {
         "ready": "Ready",
         "discover": "Discover",
-        "cloud": "Cloud",
         "engines": "Engines",
         "api": "API",
-        "onprem": "On-Premise"
+        "remote": "Remote"
       },
       "ready": {
         "emptyTitle": "No local model downloaded yet",
@@ -2309,45 +2432,75 @@
         },
         "keychain": "The keychain could not be read: {{error}}"
       },
-      "onprem": {
-        "title": "On-Premise model",
-        "help": "Connect a model server on your network (vLLM or another OpenAI-compatible service) and use its models in the chat. The key stays in the system keychain.",
-        "url": "Server address",
-        "key": "API key",
-        "keyPlaceholder": "Any value if the server needs none",
-        "keyStored": "Key saved: leave empty to keep it",
-        "keyHelp": "Always required. If the server uses no keys, type any value.",
-        "test": "Test connection",
-        "update": "Update",
-        "notConnected": "Not connected",
-        "connectedTo": "Connected to {{url}}",
-        "found": "Models found ({{n}})",
-        "none": "The server lists no chat model.",
+      "remote": {
+        "title": "Remote models",
+        "help": "Connect a model that runs elsewhere: OpenAI, Claude, Gemini or any OpenAI-compatible server. Each connection is one model. Keys stay in the system keychain and are never shown again.",
+        "add": "Add connection",
+        "emptyTitle": "No remote model connected",
+        "emptyHelp": "Add a connection to use a cloud or company-network model in the chat.",
+        "enabled": "Active",
+        "disabled": "Disabled",
+        "edit": "Edit",
+        "delete": "Delete",
+        "confirmDelete": "Delete “{{name}}”? Its key is removed from the keychain.",
+        "confirmYes": "Delete",
+        "cancel": "Cancel",
+        "close": "Close",
+        "noKey": "Key missing",
+        "defaultUrl": "Default address",
+        "legacy": {
+          "title": "Saved {{kind}} key",
+          "help": "You saved this key before. Choose the model to use with it.",
+          "choose": "Choose model",
+          "remove": "Remove key"
+        },
+        "dialog": {
+          "addTitle": "New connection",
+          "editTitle": "Edit connection",
+          "type": "Type",
+          "key": "API key",
+          "keyPlaceholder": "Paste the API key",
+          "keyOptionalPlaceholder": "Any value if the server needs none",
+          "keyStored": "Key saved: leave empty to keep it",
+          "keyHelp": "Stored in the system keychain; it never comes back to this window.",
+          "url": "Server address",
+          "urlOptional": "Address (optional)",
+          "urlHelp": "Leave empty to use the official address.",
+          "test": "Test connection",
+          "testOk": "Connected in {{ms}} ms · {{n}} models",
+          "testNeeded": "Test the connection to list the models.",
+          "model": "Model",
+          "modelPick": "Choose a model…",
+          "modelManual": "Model id",
+          "modelManualHelp": "The provider listed no model: type its id.",
+          "name": "Display name",
+          "nameHelp": "How it appears in the chat's model picker.",
+          "advanced": "Advanced",
+          "context": "Context window (tokens)",
+          "maxOutput": "Max output (tokens)",
+          "reasoning": "Reasoning model",
+          "vision": "Accepts images",
+          "active": "Available in chat",
+          "activeOn": "Enabled: the model appears in the chat model picker and can be used in conversations.",
+          "activeOff": "Disabled: the connection stays saved, but the model is not available in the chat.",
+          "save": "Save",
+          "saving": "Saving…",
+          "advancedAuto": "filled automatically from the model"
+        },
         "context": "{{n}} context",
         "reasoning": "reasoning",
         "vision": "images",
         "err": {
           "invalid_url": "Invalid address: use http:// or https://.",
           "unreachable": "Server unreachable. Check the address, port and network. ({{detail}})",
-          "unauthorized": "The server refused the API key.",
-          "not_openai": "The address answers but is not an OpenAI-compatible API. Check the path (it usually ends with /v1). ({{detail}})",
-          "no_models": "The server lists no chat model.",
-          "missing_key": "Enter an API key (any value if the server needs none)."
+          "unauthorized": "The provider refused the API key.",
+          "bad_response": "The address answers but is not the expected API. Check the path (it usually ends with /v1). ({{detail}})",
+          "no_models": "The provider lists no chat model.",
+          "missing_key": "Enter the API key (any value if the server needs none).",
+          "invalid_key": "The key contains invalid characters.",
+          "invalid_input": "Check the form: {{detail}}"
         }
       }
-    },
-    "providers": {
-      "title": "Provider keys",
-      "intro": "Keys stay in the operating system keychain. They are never shown or written to files.",
-      "configured": "Configured",
-      "notConfigured": "Not configured",
-      "keyPlaceholder": "Paste the API key",
-      "save": "Save",
-      "delete": "Delete",
-      "savedRestarted": "Key saved. pi was restarted.",
-      "savedPending": "Key saved. It applies at the next restart, because a reply is in progress.",
-      "deleted": "Key deleted.",
-      "error": "Error: {{error}}"
     },
     "agents": {
       "title": "Your agents",
@@ -2718,6 +2871,9 @@
         "chat_file": "This file, in this chat",
         "chat_folder": "Folder “{{folder}}”, in this chat",
         "chat_command": "This command, in this chat",
+        "replace": "Replace (with backup)",
+        "copy": "Save as a copy",
+        "retry": "Retry (after closing the file)",
         "deny": "Deny"
       },
       "card": {
@@ -2725,10 +2881,15 @@
         "read": "The agent wants to read",
         "write": "The agent wants to write",
         "tool": "The agent wants to use a tool AION does not know",
+        "packages": "The agent wants to install Python packages in this chat's environment",
         "toolLabel": "Tool",
         "content": "Details of the request",
         "long": "Long text: scroll to read all of it.",
-        "hint": "The agent is waiting for your answer. You can review permissions from the menu next to the agent."
+        "hint": "The agent is waiting for your answer. You can review permissions from the menu next to the agent.",
+        "apply": "The agent wants to replace one of your documents",
+        "locked": "The document is open in another program",
+        "from": "with the generated file: {{source}}",
+        "lockedHint": "Close it (for example in Word or Excel) and retry, or save the result as a copy next to the original."
       },
       "warnings": {
         "network": "It uses the network.",
@@ -2736,7 +2897,8 @@
         "secrets": "It holds credentials, such as keys or passwords.",
         "env_file": "It may hold passwords and keys (.env file).",
         "git_internals": "It changes Git's internal files, which can make other commands run.",
-        "unverifiable": "The file that would be opened could not be verified."
+        "unverifiable": "The file that would be opened could not be verified.",
+        "project_meta": "This is the project's data (instructions and extracted text): change it from the app."
       },
       "errors": {
         "protected_path": "This folder is protected (credentials, AION data…): it cannot be attached and the agent will always have to ask.",
@@ -2776,6 +2938,98 @@
         "update_download_failed": "The download failed. Check your connection and try again.",
         "update_install_failed": "The update could not be installed. Nothing was changed; try again later."
       }
+    },
+    "settingsIntro": "Connect OpenAI, Claude, Gemini or your own server.",
+    "projects": {
+      "subtitle": "Each project is a folder on your computer: the project's chats work inside it, with its instructions and documents.",
+      "empty_body": "Create a project to keep documents, instructions and chats about one topic in a folder. Files the agent creates stay in the folder, where you see them in Finder or File Explorer.",
+      "new_subtitle": "A working folder for the agent",
+      "folder": "Folder",
+      "folder_use_default": "Use the default folder",
+      "folder_choose": "Choose…",
+      "folder_hint_default": "A new folder will be created in Documents/AION. You can also choose an existing one: the files it holds stay where they are.",
+      "folder_hint_picked": "Files already in the folder stay where they are and become project documents.",
+      "folder_missing": "The project folder can no longer be found: it may have been moved, renamed or deleted. Relink it to keep using the project.",
+      "folder_missing_short": "Folder not found",
+      "relink": "Relink…",
+      "relink_hint": "If you move or rename the folder, relink it here. Renaming the project does not rename the folder.",
+      "open_folder": "Open folder",
+      "card_chats": "Chats",
+      "card_files": "Files",
+      "chats": "Project chats",
+      "chats_empty_body": "Chats opened here work in the project folder and follow its instructions.",
+      "refresh": "Refresh",
+      "reveal_file": "Show in folder",
+      "docs_in_folder": "Files in the project folder",
+      "docs_add": "Add files",
+      "docs_expand_all": "Expand all",
+      "docs_collapse_all": "Collapse all",
+      "docs_drop_overlay": "Drop files to add them to the project folder",
+      "docs_drop_hint": "They are copied into the project folder",
+      "docs_empty": "The folder is empty. Add files here or copy them into the folder from Finder or File Explorer.",
+      "docs_truncated": "Showing the first {{count}} files of the folder.",
+      "delete_hint": "Deletes the project, its chats and its instructions. The folder and your files stay on your computer.",
+      "delete_body": "The project's chats, its instructions and the text extracted from its documents (the .aion folder) will be deleted. The project folder and all your files stay where they are.",
+      "doc_status": {
+        "direct": "Read directly",
+        "ready": "Text extracted",
+        "pending": "Waiting for extraction",
+        "processing": "Extracting…",
+        "failed": "Extraction failed",
+        "unsupported": "Not extracted"
+      },
+      "doc_error": {
+        "unreadable": "File cannot be read",
+        "no_text": "No text found",
+        "no_runtime": "PDF extractor not available",
+        "timeout": "Extraction took too long and was stopped",
+        "failed": "Extraction failed"
+      },
+      "errors": {
+        "project_not_found": "This project no longer exists.",
+        "project_name_required": "Give the project a name.",
+        "project_name_too_long": "The name is too long.",
+        "project_description_too_long": "The description is too long.",
+        "project_soul_too_long": "The instructions are too long.",
+        "project_folder_missing": "The project folder cannot be found. Relink it from the project settings.",
+        "project_folder_in_use": "This folder is already used by another project.",
+        "project_folder_not_allowed": "This folder cannot be used for a project: choose a more specific one (not your home folder, the disk root or AION's data).",
+        "conversation_not_in_project": "This chat does not belong to the project.",
+        "projects_unavailable": "Projects are not available in this version."
+      }
+    },
+    "schedules": {
+      "subtitle": "Prompts the agent runs for you on a schedule, with no window open: personal ones and those of your projects.",
+      "only_while_open": "Automations only run while AION is open or in the system tray.",
+      "notice_title": "When do automations run?",
+      "notice_body": "They run on this computer, only while AION is open or minimized to the tray (closing the window keeps it there). If AION was not running at the scheduled time, the run is recovered once when it starts again, provided it is less than 6 hours late; otherwise it shows as “skipped” in the history.",
+      "autostart_label": "Launch AION at login",
+      "autostart_auto": "Turned on automatically because you have active automations.",
+      "autostart_manual": "You chose this setting: automations no longer change it.",
+      "autostart_failed": "Could not change the setting.",
+      "next_run": "Next run: {{when}}.",
+      "running_now": "{{n}} running now."
+    },
+    "documents": {
+      "copy": "Copy saved",
+      "restore": "Restore original",
+      "restoring": "Restoring…",
+      "restored": "Original restored",
+      "errors": {
+        "file_locked": "The file is open in another program: close it and try again.",
+        "backup_missing": "The copy of the original no longer exists.",
+        "generic": "The original could not be restored.",
+        "file_missing": "The document was moved or deleted.",
+        "save_failed": "The copy could not be saved.",
+        "download": "The document could not be downloaded."
+      },
+      "created": "New document",
+      "replaced": "Document updated",
+      "download": "Download",
+      "downloading": "Saving…",
+      "saved": "Saved to {{path}}",
+      "noDownload": "Not downloadable from here: the document was made by an earlier version.",
+      "in": "In {{folder}}"
     }
   }
 }

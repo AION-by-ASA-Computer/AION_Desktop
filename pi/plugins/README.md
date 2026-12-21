@@ -1,8 +1,16 @@
 # pi/plugins
 
 Plugins included in the app, in the Claude plugin format: `.claude-plugin/plugin.json` plus
-`skills/<name>/SKILL.md` (and later `.mcp.json`). Today there is one, `aion/`, with a few skills
-suited to the desktop app (long documents, charts, searching files).
+`skills/<name>/SKILL.md` and `.mcp.json`. Today there is one, `aion/`, with a few skills suited to the
+desktop app (long documents, charts, searching files, the agent browser) and one MCP server, `browser`.
+
+`browser` is the agent browser. Its tools are served by the shell itself over MCP (HTTP on
+`127.0.0.1`, `src-tauri/src/browser/mcp.rs`): the URL in `.mcp.json` is a placeholder that the shell
+replaces with the real port and a per-run token when pi asks for the agent's servers. `exposure:
+direct` declares the tools to the model like built-in ones (`mcp__browser__<tool>`: built-in servers keep their bare name, while installed plugins get
+`mcp__plugin_<plugin>_<server>__<tool>`, as in Claude Code);
+`timeout` (ms) is long because a sign-in handed to the user keeps the call open. The skill
+`skills/browser/` teaches the model how to use them.
 
 Rules (they replace the old `pi/skills/README.md`):
 

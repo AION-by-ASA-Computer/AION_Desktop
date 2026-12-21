@@ -79,6 +79,131 @@ const MIGRATIONS: &[&str] = &[
   DELETE FROM conversations;
   ALTER TABLE conversations RENAME COLUMN files_dir TO session_dir;
   ",
+  // v3: projects, whose folder is a real folder of the user (docs/architettura.md, § Progetti).
+  //
+  // - `projects.root_path` is the canonical absolute path of the project folder, chosen by the user
+  //   or created under Documents/AION. It is NOT unique in SQL: two spellings of one folder (case on
+  //   macOS, verbatim prefixes on Windows) would slip past a text constraint, so `projects::store`
+  //   compares canonical paths in code before inserting or relinking.
+  // - `slug` is the URL id of the page (`/projects/<slug>`); `id` (a UUID) is also written to
+  //   `<folder>/.aion/project.json`, so a moved or re-adopted folder is recognised.
+  // - `conversations.project_id` is set when a chat is created in a project and never changes;
+  //   branches inherit it (`store::branches::fork`). CASCADE is only a backstop: deleting a project
+  //   deletes its chats through `conversations::delete` first, which also reports the files to remove.
+  // - `folders.project_id`: chat folders inside a project (sidebar tree of the project). The v1
+  //   column constraint `name_key UNIQUE` cannot be relaxed without rebuilding `folders` (a rebuild
+  //   would SET NULL every `conversations.folder_id` through the foreign key), so project folders
+  //   namespace their key instead: `<project id>\u{1f}<lower-case name>` (see `store::folders`).
+  "
+  CREATE TABLE projects (
+    id             TEXT PRIMARY KEY,
+    slug           TEXT NOT NULL UNIQUE,
+    name           TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    root_path      TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    last_opened_at TEXT
+  );
+  ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE CASCADE;
+  ALTER TABLE folders ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE CASCADE;
+  CREATE INDEX conversations_project ON conversations(project_id, updated_at DESC);
+  CREATE INDEX folders_project ON folders(project_id, position);
+  ",
+  // v4: snapshots of the user's files taken by `apply_file` before replacing them
+  // (docs/piano-sandbox-agente.md, Fase 2; `documents/`).
+  //
+  // - `backup_file` is the name of the copy inside `sessions/<session_dir>/.backups/`: the copy
+  //   lives in the chat folder, so deleting the chat deletes it too (a known limit of the plan).
+  // - No foreign key to `conversations`: the first turn of a chat can run before its row exists,
+  //   and a backup must never be lost to a failed constraint. Rows of a deleted chat are dropped by
+  //   `conversations::delete`; a stale row only points to a file that is gone, which restore reports.
+  // - `original_path` is the canonical path that was replaced, where a restore writes back.
+  // - `restored_at` is set once the user clicked "Ripristina originale".
+  "
+  CREATE TABLE file_backups (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    session_dir     TEXT NOT NULL,
+    original_path   TEXT NOT NULL,
+    backup_file     TEXT NOT NULL,
+    size            INTEGER NOT NULL,
+    summary         TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL,
+    restored_at     TEXT
+  );
+  CREATE INDEX file_backups_conversation ON file_backups(conversation_id, created_at);
+  ",
+  // v5: every document `apply_file` wrote (created, replaced or saved as a copy), for the card at
+  // the end of the turn that lets the user download it (`documents/commands.rs`). The WebView may
+  // only save a copy of a file listed here, never of an arbitrary path.
+  //
+  // - `id` is the one the tool result carries (`Document id:`); for a replacement it is also the id
+  //   of its row in `file_backups`.
+  // - `path` is the canonical file written; `mode` is `created`, `replaced` or `copy`.
+  // - Same deletion rule as `file_backups`: dropped by `conversations::delete`.
+  "
+  CREATE TABLE applied_documents (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    session_dir     TEXT NOT NULL,
+    path            TEXT NOT NULL,
+    mode            TEXT NOT NULL,
+    summary         TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL
+  );
+  CREATE INDEX applied_documents_conversation ON applied_documents(conversation_id, created_at);
+  ",
+  // v6: automations (scheduled prompts) and their run history (docs/architettura.md, § Automazioni).
+  //
+  // - `automations` is the desktop port of AION Agents' `scheduled_jobs`; there is no tenant or
+  //   user column because the desktop has a single user.
+  // - `cron_expression` is a 5-field cron evaluated in the IANA zone `timezone`; `next_run_at` is
+  //   the next fire time as ISO-8601 UTC text, so `due` is a plain text comparison
+  //   (`enabled = 1 AND next_run_at <= now`), served by the `(enabled, next_run_at)` index.
+  // - `session_mode = 'fixed'` reuses one chat (`session_id`, created on the first run); `'new'`
+  //   opens a chat per run. `session_id` is deliberately NOT a foreign key: the chat may be deleted
+  //   by the user and the runner then simply starts a new one.
+  // - `project_id` is fixed at creation, like for chats. CASCADE: deleting a project deletes its
+  //   automations (and, through the second table, their run history).
+  // - `pause_reason` is NULL for an active or manually paused automation and names why the shell
+  //   paused it otherwise (`profile_missing`, `project_access_lost`, ...).
+  // - `automation_runs.conversation_id` is not a foreign key either: the history outlives the chat.
+  //   `assistant_preview` is the first characters of the reply, for the history list.
+  "
+  CREATE TABLE automations (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    description     TEXT NOT NULL DEFAULT '',
+    cron_expression TEXT NOT NULL,
+    timezone        TEXT NOT NULL,
+    profile_slug    TEXT NOT NULL,
+    prompt          TEXT NOT NULL,
+    session_mode    TEXT NOT NULL DEFAULT 'fixed' CHECK (session_mode IN ('fixed', 'new')),
+    session_id      TEXT,
+    project_id      TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    permission_mode TEXT NOT NULL DEFAULT 'auto' CHECK (permission_mode IN ('ask', 'auto', 'full')),
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    pause_reason    TEXT,
+    next_run_at     TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+  );
+  CREATE INDEX automations_due ON automations(enabled, next_run_at);
+  CREATE INDEX automations_project ON automations(project_id);
+  CREATE TABLE automation_runs (
+    id                TEXT PRIMARY KEY,
+    automation_id     TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    trigger           TEXT NOT NULL CHECK (trigger IN ('scheduler', 'manual', 'catchup')),
+    started_at        TEXT NOT NULL,
+    finished_at       TEXT,
+    status            TEXT NOT NULL CHECK (status IN ('running', 'success', 'error', 'skipped', 'needs_confirmation')),
+    conversation_id   TEXT,
+    error_message     TEXT,
+    assistant_preview TEXT
+  );
+  CREATE INDEX automation_runs_history ON automation_runs(automation_id, started_at DESC);
+  ",
 ];
 
 /// First schema version whose layout is `sessions/<session_dir>/...`. A database that was opened at
@@ -170,6 +295,91 @@ mod tests {
     // A second run must report the latest version and keep the new data.
     assert_eq!(migrate(&conn).unwrap(), latest_version());
     assert_eq!(count("conversations"), 1);
+  }
+
+  /// Scenario: v3 adds the projects table and the project columns, and a project chat and a project
+  /// folder whose name equals a classic folder's can coexist (namespaced key).
+  #[test]
+  fn v3_adds_projects() {
+    let conn = super::super::open_in_memory().unwrap();
+    conn
+      .execute_batch(
+        "INSERT INTO projects (id, slug, name, root_path, created_at, updated_at) VALUES ('p1','demo','Demo','/tmp/demo','t','t');
+         INSERT INTO conversations (id, profile_slug, created_at, updated_at, session_dir, project_id) VALUES ('c1','p','t','t','c1','p1');
+         INSERT INTO folders (id, name, name_key, position, created_at, updated_at) VALUES ('f1','Work','work',0,'t','t');
+         INSERT INTO folders (id, name, name_key, position, created_at, updated_at, project_id) VALUES ('f2','Work','p1\u{1f}work',0,'t','t','p1');",
+      )
+      .unwrap();
+    // Deleting the project row cascades to its chats and folders (backstop of `projects::store::delete`).
+    conn.execute("DELETE FROM projects WHERE id = 'p1'", []).unwrap();
+    let left: i64 = conn
+      .query_row(
+        "SELECT (SELECT count(*) FROM conversations) + (SELECT count(*) FROM folders)",
+        [],
+        |r| r.get(0),
+      )
+      .unwrap();
+    assert_eq!(left, 1);
+  }
+
+  /// Scenario: v4 adds the backup table, which accepts a row for a chat not stored yet.
+  #[test]
+  fn v4_adds_file_backups() {
+    let conn = super::super::open_in_memory().unwrap();
+    conn
+      .execute(
+        "INSERT INTO file_backups (id, conversation_id, session_dir, original_path, backup_file, size, created_at) VALUES ('b1','not-stored','c1','/x/a.docx','b1.docx',3,'t')",
+        [],
+      )
+      .unwrap();
+    let restored: Option<String> =
+      conn.query_row("SELECT restored_at FROM file_backups", [], |r| r.get(0)).unwrap();
+    assert_eq!(restored, None);
+  }
+
+  /// Scenario: v5 adds the record of the documents `apply_file` wrote.
+  #[test]
+  fn v5_adds_applied_documents() {
+    let conn = super::super::open_in_memory().unwrap();
+    conn
+      .execute(
+        "INSERT INTO applied_documents (id, conversation_id, session_dir, path, mode, created_at) VALUES ('d1','c1','c1','/x/a.docx','created','t')",
+        [],
+      )
+      .unwrap();
+  }
+
+  /// Scenario: v6 adds automations and runs; deleting a project cascades to its automations and
+  /// their runs, deleting an automation cascades to its runs, and enum columns reject bad values.
+  #[test]
+  fn v6_adds_automations_with_cascades() {
+    let conn = super::super::open_in_memory().unwrap();
+    conn
+      .execute_batch(
+        "INSERT INTO projects (id, slug, name, root_path, created_at, updated_at) VALUES ('p1','demo','Demo','/tmp/demo','t','t');
+         INSERT INTO automations (id, name, cron_expression, timezone, profile_slug, prompt, project_id, created_at, updated_at)
+           VALUES ('a1','Daily','0 9 * * *','UTC','aion_std','hi','p1','t','t'),
+                  ('a2','Personal','0 9 * * *','UTC','aion_std','hi',NULL,'t','t');
+         INSERT INTO automation_runs (id, automation_id, trigger, started_at, status) VALUES
+           ('r1','a1','scheduler','t','running'), ('r2','a2','manual','t','success');",
+      )
+      .unwrap();
+    let count = |table: &str| -> i64 {
+      conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+    };
+    // Project -> its automation -> that automation's run; the personal automation is untouched.
+    conn.execute("DELETE FROM projects WHERE id = 'p1'", []).unwrap();
+    assert_eq!((count("automations"), count("automation_runs")), (1, 1));
+    // Automation -> runs.
+    conn.execute("DELETE FROM automations WHERE id = 'a2'", []).unwrap();
+    assert_eq!((count("automations"), count("automation_runs")), (0, 0));
+    // CHECK constraints guard the enum-like columns.
+    let bad = conn.execute(
+      "INSERT INTO automations (id, name, cron_expression, timezone, profile_slug, prompt, permission_mode, created_at, updated_at)
+       VALUES ('a3','x','* * * * *','UTC','p','x','root','t','t')",
+      [],
+    );
+    assert!(bad.is_err());
   }
 
   /// Scenario: a brand-new file reports version 0, which still counts as "layout reset".

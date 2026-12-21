@@ -15,7 +15,8 @@
 //! - **no confirmation** for what only moves around or narrows what is shown: links to other pages,
 //!   search, filters, sorting, menus, tabs, filling a field, ticking a box, choosing an option;
 //! - password fields are never typed into by the agent: logins go through the user (hand-off) or,
-//!   later, the credential vault.
+//!   later, the credential vault;
+//! - the company's IT can add read-only and blocked sites, or allow only some ([`super::managed`]).
 //!
 //! The classification reads the element the model targets ([`ElementInfo`], gathered by
 //! `tab.rs` with a fixed script) and its visible label, in Italian and English. It is a heuristic:
@@ -360,6 +361,17 @@ fn contains_any(words: &[String], phrases: &[&[&str]]) -> bool {
 
 /// Why activating an element with this label needs confirmation, if it does.
 pub fn dangerous_label(text: &str) -> Option<&'static str> {
+  // `tab.rs` joins two different names of one element with " / " (screen-reader name and shown
+  // text). Each is judged alone: a page must not cancel "Elimina account" by naming the same
+  // button "Filtra" (prompt injection), since a neutral word vetoes the label it is in.
+  text.split(NAME_SEPARATOR).find_map(dangerous_name)
+}
+
+/// Separator of the two names of an element in [`ElementInfo::text`] (see `ELEMENT_INFO_JS`).
+const NAME_SEPARATOR: &str = " / ";
+
+/// [`dangerous_label`] for a single name.
+fn dangerous_name(text: &str) -> Option<&'static str> {
   let words = words(text);
   if contains_any(&words, NEUTRAL) {
     return None;
@@ -413,7 +425,8 @@ fn click_risk(el: &ElementInfo) -> Option<String> {
   }
   // A submit button with a neutral or empty label still sends a form that changes data (POST);
   // a GET form only asks for a page (search, filters).
-  if el.submits && el.form_method == "post" && !contains_any(&words(&el.text), NEUTRAL) {
+  let neutral = el.text.split(NAME_SEPARATOR).all(|name| contains_any(&words(name), NEUTRAL));
+  if el.submits && el.form_method == "post" && !neutral {
     return Some(format!("Clic su {} (invia un modulo)", describe(el)));
   }
   None
@@ -440,14 +453,44 @@ fn enter_risk(el: &ElementInfo) -> Option<String> {
   Some(format!("Invio nel campo {} (può inviare il modulo o un messaggio)", describe(el)))
 }
 
-/// Decides whether an action of the model may run on a page of `host`.
+/// Message for a site the company policy blocks (never opened or read by the agent).
+pub fn managed_blocked(host: &str) -> String {
+  format!(
+    "your organization does not allow AION to open {host}. Do not try other addresses for it: \
+     tell the user they can open it themselves."
+  )
+}
+
+/// Decides whether an action of the model may run on a page of `host`, under the company policy
+/// in force ([`super::managed::current`]).
 ///
 /// `target` is the element the action is about: the referenced element for click, type and select,
 /// the focused element for a key press; `None` for scroll and wait.
 pub fn decide(action: &Action<'_>, target: Option<&ElementInfo>, host: &str) -> Decision {
+  decide_with(action, target, host, super::managed::current())
+}
+
+/// [`decide`] under an explicit company policy (tests use their own).
+pub fn decide_with(
+  action: &Action<'_>,
+  target: Option<&ElementInfo>,
+  host: &str,
+  managed: &super::managed::ManagedPolicy,
+) -> Decision {
+  use super::managed::ManagedSite;
   // Scrolling and waiting change nothing, even on read-only sites.
   if matches!(action, Action::Scroll | Action::Wait) {
     return Decision::Allow;
+  }
+  match managed.site(host) {
+    ManagedSite::Blocked => return Decision::Refuse(managed_blocked(host)),
+    ManagedSite::ReadOnly => {
+      return Decision::Refuse(format!(
+        "your organization made {host} read-only for AION: it may read it but never act on it. \
+         Tell the user what to do there and let them do it themselves."
+      ));
+    }
+    ManagedSite::Open => {}
   }
   if let Some(category) = blocked_category(host) {
     return Decision::Refuse(format!(
@@ -463,7 +506,7 @@ pub fn decide(action: &Action<'_>, target: Option<&ElementInfo>, host: &str) -> 
     Action::Type { submit } => {
       if el.password {
         return Decision::Refuse(
-          "AION never types passwords: call browser_handoff with kind \"login\" so the user signs \
+          "AION never types passwords: call the handoff tool with kind \"login\" so the user signs \
            in themselves; the tool returns once they are done."
             .into(),
         );
@@ -511,6 +554,42 @@ mod tests {
     assert_eq!(host_of("https://www.Shop.it:8443/cart?x=1"), "www.shop.it");
     assert_eq!(host_of("http://user:pw@intranet/x"), "intranet");
     assert_eq!(host_of("about:blank"), "");
+  }
+
+  /// Scenario: the company policy adds read-only and blocked sites on top of the built-in ones.
+  #[test]
+  fn company_policy_sites() {
+    use super::super::managed::ManagedPolicy;
+    let managed = ManagedPolicy {
+      blocked: vec!["facebook.com".into()],
+      read_only: vec!["sharepoint.com".into()],
+      ..ManagedPolicy::default()
+    };
+    let click = |host| decide_with(&Action::Click, Some(&button("Filtra")), host, &managed);
+    assert!(
+      matches!(click("www.facebook.com"), Decision::Refuse(why) if why.contains("organization"))
+    );
+    assert!(
+      matches!(click("aion.sharepoint.com"), Decision::Refuse(why) if why.contains("read-only"))
+    );
+    assert_eq!(click("www.google.com"), Decision::Allow);
+    let scroll = decide_with(&Action::Scroll, None, "aion.sharepoint.com", &managed);
+    assert_eq!(scroll, Decision::Allow, "scrolling changes nothing");
+  }
+
+  /// Scenario (prompt injection): a neutral screen-reader name cannot hide a dangerous shown text.
+  #[test]
+  fn two_names_are_judged_apart() {
+    assert!(dangerous_label("Filtra / Elimina account").is_some());
+    assert!(dangerous_label("Elimina account / Filtra").is_some());
+    assert!(dangerous_label("Filtra / Mostra tutti").is_none());
+    let post = ElementInfo {
+      submits: true,
+      form_method: "post".into(),
+      in_form: true,
+      ..button("Filtra / Avanti")
+    };
+    assert!(matches!(decide(&Action::Click, Some(&post), "shop.it"), Decision::Confirm(_)));
   }
 
   /// On read-only sites nothing acts on the page, but scrolling and waiting are fine.

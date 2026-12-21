@@ -1,0 +1,4 @@
+# Files the app embeds verbatim (`include_str!` in src-tauri/src/plugins_builtin.rs) and installs
+# for pi: they must keep LF line endings in every checkout, including Windows machines and CI
+# runners with `core.autocrlf=true`, or a Windows build ships skills with CRLF frontmatter.
+pi/plugins/** text eol=lf

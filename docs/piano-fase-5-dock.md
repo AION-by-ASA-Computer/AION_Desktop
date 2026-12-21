@@ -39,7 +39,7 @@ Da sapere:
 | --- | --- | --- |
 | `artifacts` | **PORTARE** (core) | Cuore del dock. Dati: file della chat (adapter nuovo) + artifact live sintetizzati da `translate.ts` (T3). |
 | `khub_file` (anteprima file/PDF) | **PORTARE** come `file` | `KhubPdfViewer` → `dock/FilePreview.tsx`; worker pdfjs bundle locale, **mai** `unpkg.com` (app desktop offline; v. vincoli `CLAUDE.md`). Riusa chiavi `khub_file.*`. |
-| `plan` | **FUORI v1** | `docs/ui-dock-feasibility.md`: pi non emette `orchestration_plan_pending`/`plan_*`; "non si portano stub" (`PLAN.md` §Rischi). Niente `PlanDockPanel`, `TaskPlanManagerV4`, `use-plan-dock-state`. |
+| `plan` | **PORTATO (desktop)** | Aggiunto dopo la v1: `dock/PlanDockPanel.tsx` + `usePlanState.ts`, alimentati dall'estensione pi `aion-plan` (v. `docs/ui-dock-feasibility.md`). Non si porta `TaskPlanManagerV4` del vendor. Il tab compare solo se la chat ha un piano. |
 | `subagent` | **FUORI v1** | Stessa fonte: nessun `subagent_*`; il `SubagentPanel` del vendor dipende da `fetchConversationHistory` + `SubagentCard`. Non portati `SubagentPanel`, `SubagentCard`, `lib/subagent/panel-context`. |
 | `thread` (side thread) | **CONDIZIONATO** (Traccia B, §6) | Fattibile senza modifiche a pi (feasibility doc) ma richiede adapter `sideThreads`, hooks `lib/side-thread/*` e l'accettazione del lock single-turn: decision point D-B. |
 | `memory` / `query_memory` / `navigation_memory` / `research` / `prompt_debug` | **FUORI** (già `drop` nel manifest) | Funzionalità server-only. |

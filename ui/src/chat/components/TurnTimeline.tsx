@@ -31,6 +31,7 @@ import { SafeErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { ChartBlock } from "@/chat/components/SessionCharts";
 import { AgentStepLabel, agentStepLabelPositions } from "@/chat/components/AgentStepLabel";
 import { ElicitationCard } from "@/chat/components/ElicitationCard";
+import { AppliedDocuments } from "@/chat/components/AppliedDocuments";
 import { resolveTurnOutcomeMessage } from "@/domain/sse/turnOutcomeMessage";
 
 type Props = {
@@ -163,6 +164,9 @@ export function TurnTimeline({
           return null;
         })}
 
+        {/* Documents of the user replaced in this turn, with "Ripristina originale". */}
+        <AppliedDocuments segments={displaySegments} conversationId={conversationId} />
+
         {streaming &&
           prepSegments.length === 0 &&
           (!lastSeg || lastSeg.kind !== "text" || !lastSeg.content) ? (
@@ -191,6 +195,8 @@ export function TurnTimeline({
           </Fragment>
         );
       })}
+      {/* Documents of the user replaced in this turn, with "Ripristina originale". */}
+      <AppliedDocuments segments={displaySegments} conversationId={conversationId} />
       {streaming &&
         displaySegments.length > 0 &&
         (!lastSeg || lastSeg.kind !== "text" || !lastSeg.content) ? (

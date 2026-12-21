@@ -8,7 +8,7 @@
  * calls it only when `__TAURI_INTERNALS__` is absent.
  */
 import type {
-  ApiKeyInfo, BrowsePage, CatalogEntry, Engine, EngineStatus, ExternalEngine, HfAssessment, OnPremModel, OnPremStatus, HfCard, InstallProgress, DownloadProgress, HfRepo, LiveResources, QuantAssessment, ReadyModel, ResourceCheck, RuntimeStatus,
+  ApiKeyInfo, BrowsePage, CatalogEntry, Engine, EngineStatus, ExternalEngine, HfAssessment, RemoteConnection, RemoteModel, RemoteSaveInput, RemoteStatus, HfCard, InstallProgress, DownloadProgress, HfRepo, LiveResources, QuantAssessment, ReadyModel, ResourceCheck, RuntimeStatus,
 } from './api'
 
 const G = 1024 ** 3
@@ -61,8 +61,8 @@ function fakeInstall() {
 }
 
 /** On-premise endpoint state for UI development: any address containing "fail" is unreachable. */
-let onprem: OnPremStatus = { base_url: '', connected: false, models: [], key_configured: false }
-const onpremModels: OnPremModel[] = [{ id: 'AION-Qwen4-35B-A3B-TF', context_window: 262144, max_output_tokens: 32768, reasoning: true, vision: false }]
+let remote: RemoteStatus = { connections: [], legacy_keys: ['openai'] }
+const remoteModels: RemoteModel[] = [{ id: 'AION-Qwen4-35B-A3B-TF', display_name: null, context_window: 262144, max_output_tokens: 32768, reasoning: true, vision: false }]
 
 let external: ExternalEngine[] = [
   { kind: 'ollama', name: 'Ollama', base_url: 'http://127.0.0.1:11434', installed: true, running: true, connected: false, models: [{ id: 'qwen3:8b', size_bytes: 5.2 * G }, { id: 'llama3.2:3b', size_bytes: 2 * G }] },
@@ -209,12 +209,17 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case 'models_engine_install': fakeInstall(); return undefined
     case 'models_engine_install_status': return installProgress
     case 'models_external_status': return external
-    case 'models_onprem_status': return onprem
-    case 'models_onprem_test':
-      if (String(args.baseUrl).includes('fail')) throw new Error('unreachable: connection refused')
-      return { base_url: String(args.baseUrl), models: onpremModels }
-    case 'models_onprem_connect': onprem = { base_url: String(args.baseUrl), connected: true, models: onpremModels, key_configured: true }; return onprem
-    case 'models_onprem_disconnect': onprem = { ...onprem, connected: false, key_configured: false }; return onprem
+    case 'models_remote_list': return remote
+    case 'models_remote_test': return { base_url: String(args.baseUrl ?? ''), latency_ms: 42, models: remoteModels }
+    case 'models_remote_save': {
+      const i = args.input as RemoteSaveInput
+      const c: RemoteConnection = { ...i, id: i.id ?? Math.random().toString(36).slice(2, 10), key_configured: true }
+      const rest = remote.connections.filter((x) => x.id !== c.id)
+      remote = { ...remote, connections: [...rest, c] }
+      return remote
+    }
+    case 'models_remote_delete': remote = { ...remote, connections: remote.connections.filter((x) => x.id !== args.id) }; return remote
+    case 'models_remote_legacy_remove': remote = { ...remote, legacy_keys: remote.legacy_keys.filter((k) => k !== args.kind) }; return remote
     case 'models_external_connect': external = external.map((e) => (e.kind === args.kind ? { ...e, connected: Boolean(args.connect) } : e)); return external
     case 'models_hf_browse': return browse(args.cursor ? 1 : 0, String(args.listing ?? 'gguf'))
     case 'models_hf_assess': return assessment(String(args.repo ?? ''))

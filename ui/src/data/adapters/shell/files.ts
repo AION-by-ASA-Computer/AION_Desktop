@@ -13,6 +13,11 @@
  * from the index (`conv_get`) and cached; async methods prime the cache, so by the time the UI
  * calls the synchronous `downloadUrl` (after listing the files) the folder is known. The data dir
  * is read once from `app_paths` at the same moment.
+ *
+ * Project chats: their `workspace/` is the project folder on the user's disk (`project_root` of
+ * the summary, cached with the session folder), so `workspace/<rest>` previews point at
+ * `<project_root>/<rest>`. The shell adds each project folder to the asset-protocol scope at
+ * runtime (`projects::commands::allow_preview`), never its `.aion/` metadata.
  */
 import { convertFileSrc } from '@tauri-apps/api/core'
 import type { AttachmentRef } from '@/domain/entities'
@@ -31,6 +36,8 @@ export interface ShellFilesDeps {
 export function createShellFiles(deps: ShellFilesDeps): FilesPort {
   let dataDir: string | null = null
   const sessionDirs = new Map<string, string>()
+  /** Project folder of a chat of a project (absent for ordinary chats). */
+  const projectRoots = new Map<string, string>()
 
   /** Load (once) the data dir and the `session_dir` of the conversation so `downloadUrl` can work. */
   async function prime(conversationId: string): Promise<void> {
@@ -39,6 +46,7 @@ export function createShellFiles(deps: ShellFilesDeps): FilesPort {
       const summary = await ipc.convGet(conversationId)
       // A chat with no row yet (upload before the first message) uses its own id, as the shell does.
       sessionDirs.set(conversationId, summary?.root_conversation_id ?? conversationId)
+      if (summary?.project_root) projectRoots.set(conversationId, summary.project_root)
     }
   }
 
@@ -71,6 +79,11 @@ export function createShellFiles(deps: ShellFilesDeps): FilesPort {
       const dir = sessionDirs.get(conversationId)
       // Not primed yet (nothing listed/uploaded for this chat in this session): disable the action.
       if (dataDir === null || !dir) return null
+      // A project chat's files written by the agent live in the project folder, not in `sessions/`.
+      const projectRoot = projectRoots.get(conversationId)
+      if (projectRoot && relativePath.startsWith('workspace/')) {
+        return convertFileSrc(`${projectRoot}/${relativePath.slice('workspace/'.length)}`)
+      }
       return convertFileSrc(`${dataDir}/sessions/${dir}/${relativePath}`)
     },
 

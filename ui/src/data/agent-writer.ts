@@ -9,6 +9,8 @@
 
 /** What the model gets: the draft, plus name and description of the agent as context. */
 export interface AgentWriterInput {
+  /** What is written: an agent's instructions (default) or the prompt of an automation. */
+  kind?: 'agent' | 'automation'
   /** Model slug `provider/modelId`, as listed by the `models` port. */
   model: string
   name: string

@@ -34,15 +34,3 @@ export const piStatus = (): Promise<PiStatus> => invoke<PiStatus>('pi_status')
 
 /** Stop pi and start it again (picks up the keys now in the keychain). */
 export const piRestart = (): Promise<void> => invoke<void>('pi_restart')
-
-/** List the known providers with their configured flag. */
-export const providerKeysStatus = (): Promise<ProviderKeyStatus[]> =>
-  invoke<ProviderKeyStatus[]>('provider_keys_status')
-
-/** Store a provider key in the keychain; pi restarts if idle. */
-export const providerKeySet = (provider: string, key: string): Promise<KeyChange> =>
-  invoke<KeyChange>('provider_key_set', { provider, key })
-
-/** Delete a provider key from the keychain; pi restarts if idle. */
-export const providerKeyDelete = (provider: string): Promise<KeyChange> =>
-  invoke<KeyChange>('provider_key_delete', { provider })

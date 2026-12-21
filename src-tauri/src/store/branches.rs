@@ -90,7 +90,8 @@ pub fn branch_info(conn: &Connection, id: &str, seq: i64) -> Result<Option<Value
 /// Creates a branch of `conversation_id` that diverges at `source_message_id`, whose content is
 /// replaced by `new_content`. Returns the UI's `ForkResult`.
 ///
-/// The branch copies title, profile, metadata and folder of the source and starts without a pi
+/// The branch copies title, profile, metadata, folder and project of the source (a branch of a
+/// project chat works in the same project folder) and starts without a pi
 /// session or `pi_entry_id`s: pi's own `fork` creates the session the first time the branch runs.
 pub fn fork(
   conn: &Connection,
@@ -101,9 +102,9 @@ pub fn fork(
   let tx = conn.unchecked_transaction()?;
   let source = tx
     .query_row(
-      "SELECT title, profile_slug, metadata, folder_id, root_id, session_dir FROM conversations WHERE id = ?1",
+      "SELECT title, profile_slug, metadata, folder_id, root_id, session_dir, project_id FROM conversations WHERE id = ?1",
       [conversation_id],
-      |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?)),
+      |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?, r.get::<_, Option<String>>(6)?)),
     )
     .optional()?;
   let at = tx
@@ -113,8 +114,10 @@ pub fn fork(
       |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
     )
     .optional()?;
-  let (Some((title, profile, metadata, folder, root, session_dir)), Some((at_seq, role, body))) =
-    (source, at)
+  let (
+    Some((title, profile, metadata, folder, root, session_dir, project)),
+    Some((at_seq, role, body)),
+  ) = (source, at)
   else {
     return Err(StoreError::new(
       "not_found",
@@ -127,9 +130,9 @@ pub fn fork(
   let stamp = now(&tx)?;
   let root_id = root.unwrap_or_else(|| conversation_id.to_string());
   tx.execute(
-    "INSERT INTO conversations (id, title, profile_slug, metadata, folder_id, created_at, updated_at, forked_from_id, root_id, fork_seq, session_dir)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
-    params![branch_id, title, profile, metadata, folder, stamp, conversation_id, root_id, at_seq, session_dir],
+    "INSERT INTO conversations (id, title, profile_slug, metadata, folder_id, created_at, updated_at, forked_from_id, root_id, fork_seq, session_dir, project_id)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10, ?11)",
+    params![branch_id, title, profile, metadata, folder, stamp, conversation_id, root_id, at_seq, session_dir, project],
   )?;
   // Everything before the edited message is shared history; `pi_entry_id` is deliberately not copied.
   tx.execute(

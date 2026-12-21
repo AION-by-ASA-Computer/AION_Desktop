@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<!--
+  Plan Mode — 3 design proposals (static, interactive mockup).
+
+  Purpose: let the owner compare three redesigns of the Plan Mode surfaces BEFORE any change to
+  `ui/src/dock/PlanDockPanel.tsx`. Nothing here ships: it is a throwaway comparison page.
+  Surfaces covered (same data the real panel has: step text, completed flag, status, revision):
+    - chat side: the plan card shown in the conversation (proposed / executing / done)
+    - dock side: the "Piano" tab in 420px (review = editable, executing, done)
+  Concepts:  A "Quaderno" (document)  ·  B "Percorso" (rail/timeline)  ·  C "Regia" (now / next).
+  Tokens: copied from `ui/src/styles/theme-tokens.css` so the mockup matches the real app in both themes.
+  "Esegui piano" in the mockup simulates execution (a step completes every ~2.4s).
+-->
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AION · Plan Mode — 3 proposte</title>
+<style>
+  /* ---- Tokens (mirror of theme-tokens.css, HSL channels) ---- */
+  :root{--radius:.875rem;--font-sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+    --ease:cubic-bezier(.16,1,.3,1)}
+  html[data-theme=dark]{color-scheme:dark;--background:240 6% 9%;--foreground:0 0% 98%;--card:240 5% 12.5%;--popover:240 5% 15%;
+    --primary:0 72% 50%;--primary-foreground:0 0% 100%;--secondary:240 4% 17%;--muted:240 4% 16%;--muted-foreground:240 5% 65%;
+    --accent:240 4% 18%;--destructive:0 65% 58%;--border:240 4% 20%;--success:160 60% 45%;--warning:30 80% 55%;--sidebar:240 8% 6.5%}
+  html[data-theme=light]{color-scheme:light;--background:0 0% 100%;--foreground:0 0% 9%;--card:0 0% 99%;--popover:0 0% 100%;
+    --primary:0 72% 46%;--primary-foreground:0 0% 100%;--secondary:0 0% 96%;--muted:0 0% 94%;--muted-foreground:0 0% 38%;
+    --accent:0 0% 93%;--destructive:0 65% 42%;--border:0 0% 88%;--success:160 75% 27%;--warning:30 90% 36%;--sidebar:0 0% 98%}
+  *{box-sizing:border-box;margin:0}
+  body{font:14px/1.45 var(--font-sans);background:hsl(var(--sidebar));color:hsl(var(--foreground));min-height:100vh;-webkit-font-smoothing:antialiased}
+  button,input,textarea{font:inherit;color:inherit}
+  button{cursor:pointer;background:none;border:0}
+  svg{display:block;flex:none}
+  ::selection{background:hsl(var(--primary)/.28)}
+  :focus-visible{outline:2px solid hsl(var(--primary));outline-offset:2px;border-radius:6px}
+  .num{font-variant-numeric:tabular-nums}
+
+  /* ---- Showcase chrome ---- */
+  .bar{position:sticky;top:0;z-index:10;display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;padding:12px 24px;
+    background:hsl(var(--background)/.92);backdrop-filter:blur(8px);border-bottom:1px solid hsl(var(--border))}
+  .bar h1{font-size:13px;font-weight:600;margin-right:auto}
+  .seg{display:flex;gap:2px;padding:3px;border-radius:10px;background:hsl(var(--muted))}
+  .seg button{padding:5px 12px;border-radius:7px;font-size:12.5px;font-weight:500;color:hsl(var(--muted-foreground));transition:background .2s,color .2s}
+  .seg button:hover{color:hsl(var(--foreground))}
+  .seg button[aria-pressed=true]{background:hsl(var(--background));color:hsl(var(--foreground));box-shadow:0 1px 2px hsl(0 0% 0%/.18)}
+  .pitch{max-width:1000px;margin:20px auto 0;padding:0 24px;font-size:13px;color:hsl(var(--muted-foreground))}
+  .pitch b{color:hsl(var(--foreground));font-weight:600}
+  .stage{display:flex;gap:28px;justify-content:center;align-items:flex-start;padding:20px 24px 56px;flex-wrap:wrap}
+  .col-label{font-size:11.5px;color:hsl(var(--muted-foreground));margin:0 0 8px 4px}
+
+  /* ---- Chat stub (left) ---- */
+  .chat{width:480px;height:760px;display:flex;flex-direction:column;border-radius:16px;background:hsl(var(--background));border:1px solid hsl(var(--border));overflow:hidden}
+  .chat-body{flex:1;overflow:auto;padding:22px 22px 8px;display:flex;flex-direction:column;gap:16px}
+  .u-msg{align-self:flex-end;max-width:84%;padding:9px 14px;border-radius:16px 16px 4px 16px;background:hsl(var(--secondary));font-size:13.5px}
+  .a-msg{font-size:13.5px;color:hsl(var(--foreground)/.92);max-width:92%}
+  .composer{margin:0 16px 16px;border:1px solid hsl(var(--border));border-radius:14px;background:hsl(var(--card));padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+  .composer .ph{font-size:13px;color:hsl(var(--muted-foreground))}
+  .composer .row{display:flex;align-items:center;gap:8px;font-size:12px;color:hsl(var(--muted-foreground))}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:hsl(var(--primary)/.14);color:hsl(var(--primary));font-weight:600;font-size:11.5px}
+  :root[data-theme=dark] .chip{color:hsl(0 90% 72%)}
+
+  /* ---- Dock (right) ---- */
+  .dock{width:420px;height:760px;display:flex;flex-direction:column;border-radius:16px;background:hsl(var(--card));border:1px solid hsl(var(--border));overflow:hidden}
+  .dock-tabs{display:flex;gap:4px;padding:8px 10px;border-bottom:1px solid hsl(var(--border));font-size:12.5px}
+  .dock-tabs span{padding:5px 11px;border-radius:8px;color:hsl(var(--muted-foreground))}
+  .dock-tabs span.on{background:hsl(var(--muted));color:hsl(var(--foreground));font-weight:600}
+  .dock-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+  .foot{border-top:1px solid hsl(var(--border));padding:12px 16px;display:flex;flex-direction:column;gap:8px;background:hsl(var(--card))}
+
+  /* ---- Shared controls ---- */
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:8px 14px;border-radius:10px;font-size:13px;font-weight:600;transition:background .15s,transform .15s var(--ease),opacity .15s}
+  .btn:active{transform:scale(.98)}
+  .btn.pri{background:hsl(var(--primary));color:hsl(var(--primary-foreground))}
+  .btn.pri:hover{background:hsl(var(--primary)/.88)}
+  .btn.sec{background:hsl(var(--secondary));font-weight:500}
+  .btn.sec:hover{background:hsl(var(--accent))}
+  .btn.ghost{font-weight:500;color:hsl(var(--muted-foreground));padding:8px 10px}
+  .btn.ghost:hover{background:hsl(var(--muted));color:hsl(var(--foreground))}
+  .btn.danger{color:hsl(var(--destructive))}
+  .btn.danger:hover{background:hsl(var(--destructive)/.12);color:hsl(var(--destructive))}
+  .btn:disabled{opacity:.4;pointer-events:none}
+  .ib{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:hsl(var(--muted-foreground));transition:background .15s,color .15s}
+  .ib:hover{background:hsl(var(--muted));color:hsl(var(--foreground))}
+  .ib:disabled{opacity:.3;pointer-events:none}
+  .field{width:100%;resize:none;border:0;background:transparent;outline:0;font-size:13.5px;line-height:1.45;padding:0;overflow:hidden}
+  .field::placeholder{color:hsl(var(--muted-foreground))}
+  .muted{color:hsl(var(--muted-foreground))}
+  .tick{animation:pop .45s var(--ease)}
+  @keyframes pop{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 hsl(var(--primary)/.5)}100%{box-shadow:0 0 0 9px hsl(var(--primary)/0)}}
+  @keyframes dots{0%,20%{opacity:.25}50%{opacity:1}100%{opacity:.25}}
+  .live-dot{width:7px;height:7px;border-radius:50%;background:hsl(var(--primary));animation:pulse 1.6s infinite}
+  .ellipsis i{display:inline-block;width:3px;height:3px;border-radius:50%;background:currentColor;margin-left:3px;animation:dots 1.2s infinite}
+  .ellipsis i:nth-child(2){animation-delay:.2s}.ellipsis i:nth-child(3){animation-delay:.4s}
+  .conflict{margin:0 16px 12px;padding:10px 12px;border-radius:12px;border:1px solid hsl(var(--warning)/.5);background:hsl(var(--warning)/.1);font-size:12.5px}
+
+  /* =====================================================================
+     CONCEPT A — "Quaderno": the plan reads like a short document.
+     ===================================================================== */
+  .A .head{padding:22px 24px 6px}
+  .A .head h2{font-size:19px;font-weight:650;letter-spacing:-.015em;text-wrap:balance}
+  .A .head p{margin-top:4px;font-size:12.5px;color:hsl(var(--muted-foreground))}
+  .A .meta{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:12px;color:hsl(var(--muted-foreground))}
+  .A .meta .rev{padding:2px 8px;border-radius:999px;background:hsl(var(--muted))}
+  .A ol{list-style:none;padding:8px 12px 16px;display:flex;flex-direction:column}
+  .A li{display:grid;grid-template-columns:34px 1fr;gap:6px;align-items:start;padding:11px 12px;border-radius:12px;transition:background .2s;position:relative}
+  .A li + li::before{content:"";position:absolute;left:52px;right:12px;top:0;height:1px;background:hsl(var(--border)/.7)}
+  .A li:hover,.A li:focus-within{background:hsl(var(--muted)/.55)}
+  .A li:hover::before,.A li:focus-within::before,.A li:hover + li::before,.A li:focus-within + li::before{opacity:0}
+  .A .n{font-size:17px;font-weight:600;color:hsl(var(--muted-foreground)/.7);line-height:1.3;text-align:center}
+  /* Tools float over the row's right edge so the text keeps the full width (they appear on hover/focus). */
+  .A .tools{display:flex;opacity:0;transition:opacity .15s;position:absolute;right:8px;top:6px;padding-left:24px;background:linear-gradient(90deg,transparent,hsl(var(--muted)) 24px);border-radius:8px}
+  .A li:hover .tools,.A li:focus-within .tools{opacity:1}
+  .A li.done .n{color:hsl(var(--success))}
+  .A li.done .txt{color:hsl(var(--muted-foreground));text-decoration:line-through;text-decoration-color:hsl(var(--muted-foreground)/.4)}
+  .A li.active{background:hsl(var(--primary)/.1);box-shadow:inset 0 0 0 1px hsl(var(--primary)/.35)}
+  .A li.active::before,.A li.active + li::before{opacity:0}
+  .A li.active .n{color:hsl(var(--primary))}
+  :root[data-theme=dark] .A li.active .n{color:hsl(0 90% 72%)}
+  .A .txt{font-size:13.5px;padding-top:2px}
+  .A .add{margin:0 12px 0 46px}
+  .A .bar-top{height:3px;background:hsl(var(--muted))}
+  .A .bar-top i{display:block;height:100%;background:hsl(var(--primary));transition:width .6s var(--ease)}
+
+  /* =====================================================================
+     CONCEPT B — "Percorso": a vertical rail, steps are stations.
+     ===================================================================== */
+  .B .head{padding:20px 20px 8px;display:flex;align-items:flex-start;gap:12px}
+  .B .head h2{font-size:15px;font-weight:650}
+  .B .head p{font-size:12.5px;color:hsl(var(--muted-foreground));margin-top:2px}
+  .B .count{margin-left:auto;text-align:right;font-size:12px;color:hsl(var(--muted-foreground))}
+  .B .count b{display:block;font-size:22px;line-height:1;color:hsl(var(--foreground));font-weight:650;letter-spacing:-.02em}
+  .B .rail{list-style:none;padding:12px 20px 18px;position:relative}
+  .B .st{position:relative;display:grid;grid-template-columns:28px 1fr;gap:12px;padding-bottom:12px}
+  .B .st:last-child{padding-bottom:0}
+  /* connector between two nodes: grey base + primary fill when the previous station is done */
+  .B .st::before{content:"";position:absolute;left:13px;top:28px;bottom:-0px;width:2px;background:hsl(var(--border));border-radius:2px}
+  .B .st:last-child::before{display:none}
+  .B .st.done::before{background:hsl(var(--success))}
+  .B .node{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:650;background:hsl(var(--muted));color:hsl(var(--muted-foreground));border:2px solid hsl(var(--card));position:relative;z-index:1}
+  .B .st.done .node{background:hsl(var(--success));color:hsl(var(--card))}
+  .B .st.active .node{background:hsl(var(--primary));color:hsl(var(--primary-foreground));animation:pulse 1.6s infinite}
+  .B .card{border:1px solid hsl(var(--border));border-radius:12px;padding:9px 12px 9px 12px;display:flex;gap:8px;align-items:center;background:hsl(var(--background));transition:border-color .15s,box-shadow .2s}
+  .B .card:hover,.B .card:focus-within{border-color:hsl(var(--muted-foreground)/.5)}
+  .B .grip{color:hsl(var(--muted-foreground)/.6);cursor:grab}
+  .B .st.done .card{background:transparent;border-color:transparent;padding-top:5px;padding-bottom:5px}
+  .B .st.done .txt{color:hsl(var(--muted-foreground))}
+  .B .st.active .card{border-color:hsl(var(--primary)/.55);box-shadow:0 6px 18px -8px hsl(var(--primary)/.45)}
+  .B .st.todo.ro .card{background:transparent}
+  .B .state{font-size:11.5px;font-weight:600;color:hsl(var(--primary));display:flex;align-items:center;gap:6px;margin-bottom:2px}
+  :root[data-theme=dark] .B .state{color:hsl(0 90% 72%)}
+  .B .txt{font-size:13.5px;flex:1;min-width:0}
+  /* Row tools float over the card's right edge so the step text keeps the full width. */
+  .B .card{position:relative}
+  .B .mini{display:flex;opacity:0;transition:opacity .15s;position:absolute;right:6px;top:50%;transform:translateY(-50%);padding-left:22px;background:linear-gradient(90deg,transparent,hsl(var(--background)) 22px)}
+  .B .card:hover .mini,.B .card:focus-within .mini{opacity:1}
+  .B .ins{margin-left:40px;padding:0 20px;height:0}
+  .B .addrow{padding:0 20px 18px 60px}
+
+  /* =====================================================================
+     CONCEPT C — "Regia": what is happening now, what is next.
+     ===================================================================== */
+  .C .head{padding:20px 20px 4px;display:flex;align-items:baseline;gap:10px}
+  .C .head h2{font-size:15px;font-weight:650}
+  .C .head .rev{font-size:11.5px;color:hsl(var(--muted-foreground))}
+  .C .segs{display:flex;gap:4px;padding:12px 20px 4px}
+  .C .segs i{flex:1;height:6px;border-radius:3px;background:hsl(var(--muted));transition:background .4s var(--ease)}
+  .C .segs i.d{background:hsl(var(--success))}
+  .C .segs i.a{background:hsl(var(--primary));animation:dots 1.6s infinite}
+  .C .segcap{display:flex;justify-content:space-between;padding:4px 20px 12px;font-size:12px;color:hsl(var(--muted-foreground))}
+  .C .now{margin:4px 16px 12px;padding:16px;border-radius:16px;background:hsl(var(--primary)/.1);border:1px solid hsl(var(--primary)/.3)}
+  .C .now .lab{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:650;color:hsl(var(--primary))}
+  :root[data-theme=dark] .C .now .lab{color:hsl(0 90% 72%)}
+  .C .now h3{font-size:16px;line-height:1.35;font-weight:600;margin-top:8px;letter-spacing:-.01em;text-wrap:balance}
+  .C .now.fin{background:hsl(var(--success)/.12);border-color:hsl(var(--success)/.35)}
+  .C .now.fin .lab{color:hsl(var(--success))}
+  .C .grp{padding:0 16px 8px}
+  .C .grp > button.gh{display:flex;align-items:center;gap:6px;width:100%;padding:8px 4px;font-size:12px;font-weight:600;color:hsl(var(--muted-foreground))}
+  .C .grp > button.gh svg{transition:transform .2s var(--ease)}
+  .C .grp.closed > button.gh svg{transform:rotate(-90deg)}
+  .C .grp.closed .items{display:none}
+  .C .row{display:flex;align-items:center;gap:10px;padding:8px 6px 8px 8px;border-radius:10px;font-size:13.5px}
+  .C .row:hover{background:hsl(var(--muted)/.55)}
+  .C .row .k{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:11.5px;font-weight:650;background:hsl(var(--muted));color:hsl(var(--muted-foreground));flex:none}
+  .C .row.d .k{background:hsl(var(--success)/.18);color:hsl(var(--success))}
+  .C .row.d .txt{color:hsl(var(--muted-foreground))}
+  /* Tools float over the row's right edge so step text keeps the full width. */
+  .C .row{position:relative}
+  .C .row .tools{display:flex;opacity:0;transition:opacity .15s;position:absolute;right:6px;top:50%;transform:translateY(-50%);padding-left:22px;background:linear-gradient(90deg,transparent,hsl(var(--background)) 22px)}
+  .C .row:hover .tools,.C .row:focus-within .tools{opacity:1}
+  .C .rv-table{margin:4px 16px 8px;border:1px solid hsl(var(--border));border-radius:14px;background:hsl(var(--background));overflow:hidden}
+  .C .rv-table .row{border-radius:0;padding:9px 8px 9px 10px}
+  .C .rv-table .row + .row{border-top:1px solid hsl(var(--border)/.7)}
+  .C .runbtn{width:100%;padding:12px;font-size:14px;border-radius:12px}
+  .C .sub{display:flex;gap:4px;justify-content:space-between}
+
+  /* ---- Chat-side plan cards (one per concept) ---- */
+  .pc{border:1px solid hsl(var(--border));border-radius:14px;background:hsl(var(--card));overflow:hidden;max-width:94%}
+  .pc .pc-h{display:flex;align-items:center;gap:10px;padding:12px 14px}
+  .pc .pc-h b{font-size:13.5px;font-weight:650}
+  .pc .pc-h small{font-size:12px;color:hsl(var(--muted-foreground))}
+  .pc .pc-h .btn{margin-left:auto;padding:6px 12px;font-size:12.5px}
+  .pc ol{list-style:none;padding:0 14px 12px;display:flex;flex-direction:column;gap:5px;font-size:12.5px}
+  .pc ol li{display:flex;gap:9px;align-items:baseline;color:hsl(var(--foreground)/.85)}
+  .pc ol li .n{width:16px;text-align:right;color:hsl(var(--muted-foreground));font-weight:600;flex:none}
+  .pc ol li.d{color:hsl(var(--muted-foreground))}
+  .pc ol li.d .t{text-decoration:line-through;text-decoration-color:hsl(var(--muted-foreground)/.4)}
+  .pc ol li.a{color:hsl(var(--foreground));font-weight:600}
+  .pc ol li.a .n{color:hsl(var(--primary))}
+  .pc .more{font-size:12px;color:hsl(var(--muted-foreground));padding:0 14px 12px 39px}
+  .pc .pc-bar{height:3px;background:hsl(var(--muted))}
+  .pc .pc-bar i{display:block;height:100%;background:hsl(var(--primary));transition:width .6s var(--ease)}
+  .pc .dots{display:flex;gap:5px;align-items:center}
+  .pc .dots i{width:8px;height:8px;border-radius:50%;background:hsl(var(--muted-foreground)/.35)}
+  .pc .dots i.d{background:hsl(var(--success))}.pc .dots i.a{background:hsl(var(--primary));animation:pulse 1.6s infinite}
+  .pc .segs{display:flex;gap:3px;flex:1}
+  .pc .segs i{flex:1;height:5px;border-radius:3px;background:hsl(var(--muted))}
+  .pc .segs i.d{background:hsl(var(--success))}.pc .segs i.a{background:hsl(var(--primary));animation:dots 1.6s infinite}
+  .pc.strip .pc-h{padding:10px 14px}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>AION · Plan Mode — 3 proposte di design</h1>
+  <div class="seg" role="group" aria-label="Proposta" id="seg-concept"></div>
+  <div class="seg" role="group" aria-label="Stato del piano" id="seg-mode"></div>
+  <div class="seg" role="group" aria-label="Tema" id="seg-theme"></div>
+</div>
+<p class="pitch" id="pitch"></p>
+<div class="stage">
+  <div><p class="col-label">Chat — il piano nella conversazione</p><div class="chat" id="chat"></div></div>
+  <div><p class="col-label">Dock — tab «Piano»</p><div class="dock" id="dock"></div></div>
+</div>
+
+<script>
+/* ---------------------------------------------------------------------------
+   Mock state. `mode` mirrors PlanExecutionState.status (review | executing | done);
+   steps mirror its `steps[]` ({text, completed}). `active` is derived: the first
+   uncompleted step while executing (the real extension has no "current" flag yet).
+   --------------------------------------------------------------------------- */
+const SEED = [
+  'Analizzare la struttura del progetto e i test esistenti',
+  'Definire lo schema della tabella ordini',
+  'Implementare l’endpoint di esportazione CSV',
+  'Aggiungere i test di integrazione',
+  'Aggiornare la documentazione in docs/',
+  'Eseguire la suite completa e correggere i fallimenti'
+];
+const S = { concept: 'A', mode: 'review', theme: 'dark', steps: [], timer: null, closed: { C: false }, uid: 0 };
+const mk = (text, done = false) => ({ id: ++S.uid, text, done });
+const reset = (mode) => {
+  clearInterval(S.timer);
+  S.mode = mode;
+  S.steps = SEED.map((t, i) => mk(t, mode === 'done' || (mode === 'executing' && i < 2)));
+  if (mode === 'executing') simulate();
+};
+
+/* Simulated execution: completes the active step every ~2.4s, then flips to `done`. */
+function simulate() {
+  clearInterval(S.timer);
+  S.timer = setInterval(() => {
+    const a = S.steps.find((s) => !s.done);
+    if (!a) return;
+    a.done = true;
+    if (S.steps.every((s) => s.done)) { S.mode = 'done'; clearInterval(S.timer); }
+    render(true);
+  }, 2400);
+}
+
+/* Icons: lucide-style strokes, one weight (1.75) */
+const I = (d, s = 15) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ic = {
+  up: I('<path d="m18 15-6-6-6 6"/>'), down: I('<path d="m6 9 6 6 6-6"/>'), trash: I('<path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/>'),
+  plus: I('<path d="M12 5v14M5 12h14"/>'), check: I('<path d="M20 6 9 17l-5-5"/>', 14), play: I('<path d="m7 4 13 8-13 8z"/>', 14),
+  grip: I('<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>'),
+  chev: I('<path d="m6 9 6 6 6-6"/>', 14), stop: I('<rect x="6" y="6" width="12" height="12" rx="2"/>', 14), list: I('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>', 14),
+  sparkle: I('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>', 14)
+};
+
+/* ---- derived helpers ---- */
+const total = () => S.steps.length;
+const doneN = () => S.steps.filter((s) => s.done).length;
+const activeIdx = () => (S.mode === 'executing' ? S.steps.findIndex((s) => !s.done) : -1);
+const pct = () => (total() ? Math.round((doneN() / total()) * 100) : 0);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const filled = () => S.steps.filter((s) => s.text.trim()).length;
+
+/* ---- step mutations (review mode only) ---- */
+function move(i, by) { const j = i + by; if (j < 0 || j >= total()) return; [S.steps[i], S.steps[j]] = [S.steps[j], S.steps[i]]; render(); }
+function del(i) { S.steps.splice(i, 1); render(); }
+function add(at = total()) { S.steps.splice(at, 0, mk('')); render(); const el = document.querySelector(`[data-id="${S.steps[at].id}"]`); el && el.focus(); }
+function run() { S.steps = S.steps.filter((s) => s.text.trim()); S.mode = 'executing'; S.steps.forEach((s) => (s.done = false)); simulate(); render(); }
+function stop() { clearInterval(S.timer); S.mode = 'review'; S.steps.forEach((s) => (s.done = false)); render(); }
+const bind = (root) => {
+  root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => {
+    const [a, i] = b.dataset.act.split(':'); const n = +i;
+    ({ up: () => move(n, -1), down: () => move(n, 1), del: () => del(n), add: () => add(), run, stop,
+       reopen: () => reset('review'), toggle: () => { S.closed.C = !S.closed.C; render(true); } })[a]?.();
+  }));
+  root.querySelectorAll('textarea.field').forEach((t) => {
+    const fit = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
+    fit(); t.addEventListener('input', () => { S.steps.find((s) => s.id == t.dataset.id).text = t.value; fit(); });
+    t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const i = S.steps.findIndex((s) => s.id == t.dataset.id); add(i + 1); } });
+  });
+};
+const field = (s, i, ro) => ro ? `<span class="txt">${esc(s.text)}</span>`
+  : `<textarea class="field txt" rows="1" data-id="${s.id}" placeholder="Descrivi il passo" aria-label="Passo ${i + 1}">${esc(s.text)}</textarea>`;
+const tools = (i) => `<span class="tools"><button class="ib" data-act="up:${i}" ${i === 0 ? 'disabled' : ''} aria-label="Sposta su">${ic.up}</button>
+  <button class="ib" data-act="down:${i}" ${i === total() - 1 ? 'disabled' : ''} aria-label="Sposta giù">${ic.down}</button>
+  <button class="ib" data-act="del:${i}" aria-label="Elimina passo">${ic.trash}</button></span>`;
+const footReview = (primaryLabel = 'Esegui piano') => `<div class="foot">
+  <button class="btn pri" data-act="run" ${filled() ? '' : 'disabled'}>${ic.play} ${primaryLabel} · ${filled()} passi</button>
+  <div class="sub"><button class="btn ghost">Continua a pianificare</button><button class="btn ghost danger">Scarta</button></div></div>`;
+const footExec = `<div class="foot"><div class="sub" style="align-items:center"><span class="muted" style="font-size:12px">Il piano si ferma da solo se interrompi.</span>
+  <button class="btn sec danger" data-act="stop">${ic.stop} Interrompi</button></div></div>`;
+const footDone = `<div class="foot"><div class="sub"><button class="btn sec" data-act="reopen">Riapri come bozza</button><button class="btn ghost">Chiudi</button></div></div>`;
+const foot = (p) => (S.mode === 'review' ? footReview(p) : S.mode === 'executing' ? footExec : footDone);
+
+/* ================= CONCEPT A: Quaderno ================= */
+function dockA() {
+  const ro = S.mode !== 'review', a = activeIdx();
+  const title = { review: 'Il piano è pronto da rivedere', executing: 'Piano in esecuzione', done: 'Piano completato' }[S.mode];
+  const sub = { review: 'Modifica, riordina o aggiungi passi. L’agente non parte finché non premi Esegui.', executing: `Passo ${Math.min(a + 1, total())} di ${total()} — i passi si completano uno alla volta.`, done: `Tutti i ${total()} passi sono stati eseguiti.` }[S.mode];
+  return `<div class="A" style="display:flex;flex-direction:column;flex:1;min-height:0">
+    ${ro ? `<div class="bar-top" role="progressbar" aria-valuenow="${pct()}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct()}%"></i></div>` : ''}
+    <div class="dock-body"><div class="head"><h2>${title}</h2><p>${sub}</p>
+      <div class="meta"><span class="rev num">rev 3</span><span class="num">${ro ? `${doneN()}/${total()} completati` : `${total()} passi`}</span></div></div>
+    <ol>${S.steps.map((s, i) => `<li class="${s.done ? 'done' : ''} ${i === a ? 'active' : ''}" ${i === a ? 'aria-current="step"' : ''}>
+      <span class="n num">${s.done ? `<span class="tick" style="display:inline-block">${ic.check}</span>` : i + 1}</span>${field(s, i, ro)}${ro ? '' : tools(i)}</li>`).join('')}</ol>
+    ${ro ? '' : `<button class="btn ghost add" style="margin-bottom:16px" data-act="add">${ic.plus} Aggiungi passo</button>`}</div>${foot()}</div>`;
+}
+function chatA() {
+  const a = activeIdx();
+  const list = S.steps.slice(0, 4).map((s, i) => `<li class="${s.done ? 'd' : ''} ${i === a ? 'a' : ''}"><span class="n num">${i + 1}</span><span class="t">${esc(s.text)}</span></li>`).join('');
+  const hd = { review: `<b>Piano proposto</b><small>${total()} passi</small><button class="btn sec" data-act="noop">Rivedi</button>`,
+    executing: `<b>In esecuzione</b><small class="num">${doneN()}/${total()}</small>`, done: `<b>Piano completato</b><small>${total()} passi</small>` }[S.mode];
+  return `<div class="pc"><div class="pc-h">${hd}</div>${S.mode !== 'review' ? `<div class="pc-bar"><i style="width:${pct()}%"></i></div><div style="height:12px"></div>` : ''}
+    <ol>${list}</ol>${total() > 4 ? `<div class="more num">+ altri ${total() - 4} passi</div>` : ''}</div>`;
+}
+
+/* ================= CONCEPT B: Percorso ================= */
+function dockB() {
+  const ro = S.mode !== 'review', a = activeIdx();
+  const lab = { review: 'Bozza del piano', executing: 'In esecuzione', done: 'Completato' }[S.mode];
+  const sub = { review: 'Trascina o usa le frecce per riordinare.', executing: 'L’agente lavora un passo alla volta.', done: 'Percorso concluso senza interruzioni.' }[S.mode];
+  return `<div class="B" style="display:flex;flex-direction:column;flex:1;min-height:0"><div class="dock-body">
+    <div class="head"><div><h2>${lab}</h2><p>${sub}</p></div><div class="count num"><b>${ro ? `${doneN()}/${total()}` : total()}</b>${ro ? 'passi fatti' : 'passi'}</div></div>
+    <ol class="rail">${S.steps.map((s, i) => `<li class="st ${s.done ? 'done' : i === a ? 'active' : 'todo'} ${ro ? 'ro' : ''}" ${i === a ? 'aria-current="step"' : ''}>
+      <span class="node num">${s.done ? `<span class="tick">${ic.check}</span>` : i + 1}</span>
+      <div class="card">${ro ? '' : `<span class="grip">${ic.grip}</span>`}
+        <div style="flex:1;min-width:0">${i === a ? `<div class="state"><span class="live-dot"></span>In corso<span class="ellipsis"><i></i><i></i><i></i></span></div>` : ''}${field(s, i, ro)}</div>
+        ${ro ? '' : `<span class="mini">${tools(i).replace('class="tools"', 'class="tools" style="opacity:1"')}</span>`}</div></li>`).join('')}</ol>
+    ${ro ? '' : `<div class="addrow"><button class="btn ghost" data-act="add">${ic.plus} Aggiungi passo</button></div>`}</div>${foot('Avvia')}</div>`;
+}
+function chatB() {
+  const a = activeIdx();
+  const dots = S.steps.map((s, i) => `<i class="${s.done ? 'd' : i === a ? 'a' : ''}"></i>`).join('');
+  const cur = a >= 0 ? S.steps[a].text : '';
+  const hd = { review: `<b>Piano proposto</b><small>${total()} passi</small><button class="btn pri" data-act="noop">Rivedi piano</button>`,
+    executing: `<span class="dots">${dots}</span><small class="num" style="margin-left:4px">Passo ${a + 1} di ${total()}</small>`, done: `<span class="dots">${dots}</span><b style="margin-left:4px">Completato</b>` }[S.mode];
+  return `<div class="pc"><div class="pc-h">${hd}</div>${S.mode === 'executing' ? `<div class="more" style="padding-left:14px;color:hsl(var(--foreground))">${esc(cur)}</div>` : ''}
+    ${S.mode === 'review' ? `<ol>${S.steps.slice(0, 3).map((s, i) => `<li><span class="n num">${i + 1}</span><span class="t">${esc(s.text)}</span></li>`).join('')}</ol><div class="more num">+ altri ${total() - 3} passi</div>` : ''}</div>`;
+}
+
+/* ================= CONCEPT C: Regia ================= */
+function dockC() {
+  const ro = S.mode !== 'review', a = activeIdx();
+  const segs = `<div class="segs" role="progressbar" aria-valuenow="${pct()}" aria-valuemin="0" aria-valuemax="100">${S.steps.map((s, i) => `<i class="${s.done ? 'd' : i === a ? 'a' : ''}"></i>`).join('')}</div>`;
+  const row = (s, i, o = {}) => `<div class="row ${s.done ? 'd' : ''}"><span class="k num">${s.done ? ic.check : i + 1}</span><div style="flex:1;min-width:0">${field(s, i, o.ro)}</div>${o.ro ? '' : tools(i)}</div>`;
+  let body = '';
+  if (S.mode === 'review') {
+    body = `<div class="rv-table">${S.steps.map((s, i) => row(s, i)).join('')}</div>
+      <div style="padding:0 20px 14px"><button class="btn ghost" data-act="add">${ic.plus} Aggiungi passo</button></div>`;
+  } else {
+    const doneL = S.steps.map((s, i) => [s, i]).filter(([s]) => s.done), todoL = S.steps.map((s, i) => [s, i]).filter(([s, i]) => !s.done && i !== a);
+    const hero = S.mode === 'done'
+      ? `<div class="now fin"><div class="lab">${ic.check} Tutto fatto</div><h3>${total()} passi completati. Il piano è chiuso.</h3></div>`
+      : `<div class="now" aria-current="step"><div class="lab"><span class="live-dot"></span>Adesso · passo ${a + 1}<span class="ellipsis"><i></i><i></i><i></i></span></div><h3>${esc(S.steps[a].text)}</h3></div>`;
+    body = `${hero}${todoL.length ? `<div class="grp"><div class="muted" style="font-size:12px;font-weight:600;padding:4px 4px">Poi · ${todoL.length}</div>${todoL.map(([s, i]) => row(s, i, { ro: 1 })).join('')}</div>` : ''}
+      ${doneL.length ? `<div class="grp ${S.closed.C ? 'closed' : ''}"><button class="gh" data-act="toggle">${ic.chev} Fatti · ${doneL.length}</button><div class="items">${doneL.map(([s, i]) => row(s, i, { ro: 1 })).join('')}</div></div>` : ''}`;
+  }
+  return `<div class="C" style="display:flex;flex-direction:column;flex:1;min-height:0"><div class="dock-body">
+    <div class="head"><h2>${{ review: 'Rivedi il piano', executing: 'Esecuzione', done: 'Completato' }[S.mode]}</h2><span class="rev num">rev 3</span></div>
+    ${segs}<div class="segcap num"><span>${ro ? `${doneN()} di ${total()}` : `${total()} passi`}</span><span>${ro ? pct() + '%' : 'non ancora avviato'}</span></div>${body}</div>
+    ${S.mode === 'review' ? `<div class="foot"><button class="btn pri runbtn" data-act="run" ${filled() ? '' : 'disabled'}>${ic.play} Esegui piano</button>
+      <div class="sub"><button class="btn ghost">Continua a pianificare</button><button class="btn ghost danger">Scarta</button></div></div>` : S.mode === 'executing' ? footExec : footDone}</div>`;
+}
+function chatC() {
+  const a = activeIdx();
+  const segs = `<span class="segs">${S.steps.map((s, i) => `<i class="${s.done ? 'd' : i === a ? 'a' : ''}"></i>`).join('')}</span>`;
+  const hd = { review: `<b>Piano pronto</b><small>${total()} passi</small><button class="btn pri" data-act="noop">${ic.list} Rivedi</button>`,
+    executing: `${segs}<small class="num">${doneN()}/${total()}</small>`, done: `${segs}<b>Fatto</b>` }[S.mode];
+  return `<div class="pc strip"><div class="pc-h">${hd}</div>${S.mode === 'executing' ? `<div class="more" style="padding:0 14px 12px;color:hsl(var(--foreground))"><span class="muted">Adesso: </span>${esc(S.steps[a].text)}</div>` : ''}</div>`;
+}
+
+/* ================= Shell ================= */
+const CONCEPTS = {
+  A: { name: 'A · Quaderno', pitch: '<b>Il piano come documento.</b> Un titolo che dice cosa sta succedendo, numeri grandi, testo leggibile; i controlli compaiono solo al passaggio del mouse. Quando parte l’esecuzione la stessa pagina diventa una checklist con il passo attivo evidenziato. La più calma e la più vicina a ciò che c’è oggi.', dock: dockA, chat: chatA },
+  B: { name: 'B · Percorso', pitch: '<b>Il piano come tragitto.</b> Una linea verticale collega i passi come stazioni: si vede a colpo d’occhio da dove si parte, dove si è e quanto manca. Il passo in corso ha un nodo pulsante e una card in rilievo. In chat il piano diventa una fila di punti.', dock: dockB, chat: chatB },
+  C: { name: 'C · Regia', pitch: '<b>Il piano come cabina di regia.</b> Durante l’esecuzione conta solo una cosa: cosa sta facendo l’agente adesso. Un blocco grande per il passo corrente, «Poi» sotto, «Fatti» ripiegati. La barra a segmenti mostra l’avanzamento anche in chat.', dock: dockC, chat: chatC }
+};
+const A_MSG = 'Ho esaminato il progetto. Prima di toccare il codice ti propongo questo piano; puoi modificarlo e poi darmi il via.';
+const MODES = { review: 'Proposto', executing: 'In esecuzione', done: 'Completato' };
+
+function render(keepFocus) {
+  const c = CONCEPTS[S.concept];
+  document.documentElement.dataset.theme = S.theme;
+  document.getElementById('pitch').innerHTML = c.pitch;
+  const seg = (id, items, cur, on) => {
+    const el = document.getElementById(id);
+    el.innerHTML = Object.entries(items).map(([k, v]) => `<button aria-pressed="${k === cur}" data-k="${k}">${v}</button>`).join('');
+    el.querySelectorAll('button').forEach((b) => (b.onclick = () => on(b.dataset.k)));
+  };
+  seg('seg-concept', Object.fromEntries(Object.entries(CONCEPTS).map(([k, v]) => [k, v.name])), S.concept, (k) => { S.concept = k; render(); });
+  seg('seg-mode', MODES, S.mode, (k) => { reset(k); render(); });
+  seg('seg-theme', { dark: 'Scuro', light: 'Chiaro' }, S.theme, (k) => { S.theme = k; render(); });
+
+  const chat = document.getElementById('chat'), dock = document.getElementById('dock');
+  const sy = dock.querySelector('.dock-body')?.scrollTop || 0;
+  chat.innerHTML = `<div class="chat-body"><div class="u-msg">Aggiungi l’esportazione CSV degli ordini</div><div class="a-msg">${A_MSG}</div>${c.chat()}
+    ${S.mode === 'executing' ? '<div class="a-msg muted ellipsis">Sto lavorando al piano<i></i><i></i><i></i></div>' : ''}</div>
+    <div class="composer"><span class="ph">Scrivi un messaggio…</span><div class="row"><span class="chip">${ic.list} Piano</span><span>Claude Sonnet</span></div></div>`;
+  dock.innerHTML = `<div class="dock-tabs"><span>Artefatti</span><span class="on">Piano</span><span>Browser</span></div>${c.dock()}`;
+  bind(chat); bind(dock);
+  dock.querySelector('.dock-body').scrollTop = sy;
+}
+reset('review'); render();
+</script>
+</body>
+</html>

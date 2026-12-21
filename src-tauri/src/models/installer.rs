@@ -681,7 +681,9 @@ mod tests {
     h.set_size(script.len() as u64);
     h.set_mode(0o755);
     h.set_cksum();
-    tar.append_data(&mut h, "llama-b1/llama-server", &script[..]).unwrap();
+    // Named like the real binary of this platform (`llama-server.exe` on Windows), which is what
+    // `find_binary` looks for.
+    tar.append_data(&mut h, format!("llama-b1/{BINARY}"), &script[..]).unwrap();
     tar.into_inner().unwrap().finish().unwrap();
     path
   }
@@ -721,6 +723,8 @@ mod tests {
   }
 
   /// Serves `routes` (path -> body) over HTTP on a free local port until the process ends.
+  /// Only the unix-only download tests below use it (they download a `.tar.gz` llama.cpp build).
+  #[cfg(unix)]
   fn serve(routes: Vec<(String, Vec<u8>)>) -> String {
     use std::io::Write;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -751,6 +755,8 @@ mod tests {
     format!("http://127.0.0.1:{port}")
   }
 
+  /// GitHub release JSON with one asset, for the unix-only download tests.
+  #[cfg(unix)]
   fn release_json(base: &str, name: &str, bytes: &[u8], digest: &str) -> Vec<u8> {
     serde_json::json!({"assets":[{"name":name,"size":bytes.len(),"digest":format!("sha256:{digest}"),"browser_download_url":format!("{base}/dl/{name}")}]}).to_string().into_bytes()
   }

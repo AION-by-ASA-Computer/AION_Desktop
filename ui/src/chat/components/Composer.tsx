@@ -6,7 +6,8 @@
  * pill that grows into a multi-line box, Enter sends / Shift+Enter newline). Differences, all
  * because of what pi offers: attachments are images only (base64 in the prompt), the model is
  * picked with the ported `ModelSelectChip` (the web "+" menu submenu is replaced by the chip because
- * on the desktop the model is the main per-turn choice) and there is no agent-mode / web-restrict /
+ * on the desktop the model is the main per-turn choice). The "+" menu's mode entry offers Normale / Piano (Plan
+ * Mode, run by the `aion-plan` pi extension; the choice is `settings.agentMode`); there is no web-restrict /
  * PII / voice control. The agent menu is always there, as in the web chat. The desktop's own permission
  * choice (`PermissionModeChoices`, because here the agent works on the user's computer) is an entry of the "+" menu. Attaching a folder
  * from the "+" menu points the agent at the original (no copy) and is what enables it: it shows as a chip
@@ -14,7 +15,7 @@
  * The component owns the draft text; everything else is controlled by `ChatView`.
  * Used by: `ChatView`.
  */
-import { Brain, Check, ChevronRight, Folder, Paperclip, Plus, Send, Sparkles, Square, Wrench } from 'lucide-react'
+import { Brain, Check, ChevronRight, Folder, ListChecks, MessageSquare, Paperclip, Plus, Send, Sparkles, Square, Wrench, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { CircularUploadProgress } from '@/chat/components/CircularUploadProgress'
@@ -56,6 +57,13 @@ type Props = {
   /** Send the text (with the ready attachments, read from `attachments.forTurn()` by the parent). */
   onSend: (text: string) => void
   onStop: () => void
+  /** Hides the "AION can make mistakes" footer under the box (default: shown). */
+  hideFooterHint?: boolean
+  /**
+   * Minimum height of the text area in lines (default 1 = the single-line pill that grows with the text).
+   * Above 1 the composer always uses the tall box layout, e.g. the project page's starter composer.
+   */
+  minLines?: number
 }
 
 /** One entry of the "+" menu that opens a submenu on hover/click. */
@@ -93,7 +101,8 @@ function MenuEntry({
             : 'text-muted-foreground hover:bg-primary/10 hover:text-foreground dark:hover:bg-white/10',
         )}
       >
-        <div className="flex items-center gap-2.5">
+        {/* min-w-0 lets a long label truncate instead of pushing the chevron out of the row. */}
+        <div className="flex min-w-0 items-center gap-2.5">
           {icon}
           <span className="truncate">{label}</span>
         </div>
@@ -189,6 +198,9 @@ const TOOLS_VIEW_LABELS: { mode: ToolsViewMode; label: string; desc?: string }[]
   { mode: 'hidden', label: 'chat.tools.hide' },
 ]
 
+/** Line height of the textarea (`leading-[24px]`), used to size `minLines`. */
+const LINE_HEIGHT_PX = 24
+
 /** Composer bar. */
 export function Composer({
   streaming,
@@ -205,18 +217,22 @@ export function Composer({
   attachments,
   onSend,
   onStop,
+  hideFooterHint = false,
+  minLines = 1,
 }: Props) {
   const t = useT()
   const [input, setInput] = useState('')
-  const [isMultiLine, setIsMultiLine] = useState(false)
+  const [autoMultiLine, setIsMultiLine] = useState(false)
+  // A minimum of several lines forces the tall layout even for an empty draft.
+  const isMultiLine = autoMultiLine || minLines > 1
   const [plusOpen, setPlusOpen] = useState(false)
-  const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | 'permissions' | null>(null)
+  const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | 'permissions' | 'mode' | null>(null)
   const [budgetOpen, setBudgetOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const plusRef = useRef<HTMLDivElement>(null)
 
-  useAutoResizeTextarea(textareaRef, input, { minHeight: 28, maxHeight: 220, onMultiLineChange: setIsMultiLine })
+  useAutoResizeTextarea(textareaRef, input, { minHeight: Math.max(28, minLines * LINE_HEIGHT_PX + 8), maxHeight: 220, onMultiLineChange: setIsMultiLine })
 
   // Close the "+" menu when clicking elsewhere.
   useEffect(() => {
@@ -249,12 +265,21 @@ export function Composer({
   }
   const setEffort = (effort: ReasoningEffort) => onSettingsChange({ thinkingEnabled: true, effort })
 
-  /** Apply a picked model; a stopped local model is started first and may take a while. */
-  const selectModel = async (slug: string | null) => {
+  /**
+   * Apply a picked model; a stopped local model is started first and may take a while.
+   * Resolves to false when the model could not be started: the caller then keeps the menu open so the
+   * error (`modelError`, rendered inside the model submenu) stays visible instead of vanishing with it.
+   */
+  const selectModel = async (slug: string | null): Promise<boolean> => {
     const option = slug ? models.find((m) => m.slug === slug) : undefined
-    if (!option) return onSettingsChange({ model: slug })
+    if (!option) {
+      onSettingsChange({ model: slug })
+      return true
+    }
     const resolved = await onChooseModel(option)
-    if (resolved) onSettingsChange({ model: resolved })
+    if (!resolved) return false
+    onSettingsChange({ model: resolved })
+    return true
   }
   const { local: localModels, cloud: cloudModels } = groupByWhere(models)
   /** Rows of one group inside the "+" menu's model submenu. */
@@ -278,13 +303,31 @@ export function Composer({
         }
         disabled={!m.enabled || startingModelSlug !== null}
         onClick={() => {
-          void selectModel(m.slug)
-          closeMenus()
+          // Close only on success; on failure the error is shown in this still-open submenu.
+          void selectModel(m.slug).then((ok) => {
+            if (ok) closeMenus()
+          })
         }}
       />
     ))
   /** Icon of the chat's current permission mode (the default one until the permissions are read). */
   const PermissionIcon = PERMISSION_MODE_ICON[permissions.permissions?.mode ?? 'ask']
+  /** Plan Mode is on: a removable orange chip next to the "+" says so while the menu is closed. */
+  const planActive = settings.agentMode === 'plan'
+  /** Chip shown only in Plan Mode: names the mode and exits it with one click (back to Normal). */
+  const planChip = planActive ? (
+    <button
+      type="button"
+      onClick={() => onSettingsChange({ agentMode: 'normal' })}
+      title={t('chat.agent_mode.exit_plan')}
+      aria-label={t('chat.agent_mode.exit_plan')}
+      className="focus-ring group inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-plan/40 bg-plan/12 pl-3 pr-2 text-xs font-semibold text-plan transition-colors hover:bg-plan/20 sm:h-9.5"
+    >
+      <ListChecks size={14} aria-hidden />
+      {t('chat.agent_mode.plan')}
+      <X size={13} className="opacity-60 transition-opacity group-hover:opacity-100" aria-hidden />
+    </button>
+  ) : null
   const plusMenu = (
     <div ref={plusRef} className="relative shrink-0">
       <button
@@ -294,7 +337,7 @@ export function Composer({
           setSubMenu(null)
         }}
         className={cn(
-          'focus-ring inline-flex size-9 sm:size-9.5 items-center justify-center rounded-full border shadow-2xs backdrop-blur-md transition-all duration-200 active:scale-95',
+          'focus-ring relative inline-flex size-9 sm:size-9.5 items-center justify-center rounded-full border shadow-2xs backdrop-blur-md transition-all duration-200 active:scale-95',
           // Full access is the one mode that must stay visible while the menu is closed.
           permissions.permissions?.mode === 'full'
             ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:text-amber-300'
@@ -333,6 +376,44 @@ export function Composer({
             <span>{t('desktop.permissions.attachFolder')}</span>
           </button>
           <div className="my-1 border-t border-border/45" />
+          {/* Agent mode (Normale / Piano): the choice lives here, not in a pill in the composer. Only the plan
+              state machine (dock) sets it back to Normale. */}
+          <MenuEntry
+            icon={
+              planActive ? (
+                <ListChecks size={14} className="shrink-0 text-plan" aria-hidden />
+              ) : (
+                <MessageSquare size={14} className="shrink-0 opacity-80" aria-hidden />
+              )
+            }
+            label={`${t('chat.agent_mode.label')}: ${t(planActive ? 'chat.agent_mode.plan' : 'chat.agent_mode.normal')}`}
+            wide
+            open={subMenu === 'mode'}
+            onToggle={() => setSubMenu((s) => (s === 'mode' ? null : 'mode'))}
+          >
+            <div className="px-2.5 py-1 text-[0.714em] font-semibold text-muted-foreground border-b border-border/45 mb-1">
+              {t('chat.agent_mode.select')}
+            </div>
+            <div className="space-y-0.5">
+              {(
+                [
+                  ['normal', 'chat.agent_mode.normal', 'chat.agent_mode.normal_desc'],
+                  ['plan', 'chat.agent_mode.plan', 'chat.agent_mode.plan_desc'],
+                ] as const
+              ).map(([agentMode, label, desc]) => (
+                <Choice
+                  key={agentMode}
+                  selected={(planActive ? 'plan' : 'normal') === agentMode}
+                  label={t(label)}
+                  description={t(desc)}
+                  onClick={() => {
+                    onSettingsChange({ agentMode })
+                    closeMenus()
+                  }}
+                />
+              ))}
+            </div>
+          </MenuEntry>
           {/* Also shown while the list is still loading, so the entry does not pop in later. */}
           {models.length > 0 || modelsLoading ? (
             <MenuEntry
@@ -504,6 +585,7 @@ export function Composer({
   const leftControls = (
     <div className="flex items-center gap-1.5">
       {plusMenu}
+      {planChip}
       {profileSelector}
     </div>
   )
@@ -660,6 +742,7 @@ export function Composer({
                   : 'h-[32px] min-h-[32px] max-h-[32px] px-2 py-0.5 leading-[24px] overflow-hidden whitespace-nowrap',
               )}
               rows={1}
+              style={minLines > 1 ? { minHeight: minLines * LINE_HEIGHT_PX + 8 } : undefined}
             />
           </div>
           {!isMultiLine ? <div className="shrink-0 animate-in fade-in duration-150">{sendButton}</div> : null}
@@ -671,7 +754,9 @@ export function Composer({
           ) : null}
         </div>
       </div>
-      <div className="mt-3 text-center text-[0.857em] font-medium text-muted-foreground">{t('chat.footer_hint')}</div>
+      {hideFooterHint ? null : (
+        <div className="mt-3 text-center text-[0.857em] font-medium text-muted-foreground">{t('chat.footer_hint')}</div>
+      )}
     </div>
   )
 }

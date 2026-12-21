@@ -174,7 +174,7 @@ pub async fn folder_move(
 /// (or the `_pi/` staging folder) AFTER resolving symlinks in their parent folder; folder names go
 /// through `layout::session_root` (safe id, never the reserved `_pi`) and a symlink in
 /// place of a folder is unlinked, never followed.
-fn remove_artifacts(data_dir: &Path, outcome: &DeleteOutcome) {
+pub(crate) fn remove_artifacts(data_dir: &Path, outcome: &DeleteOutcome) {
   let sessions_root = layout::sessions_root(data_dir);
   // Nothing was ever written (no chat ran a turn): nothing to remove, and nothing to compare against.
   let Ok(real_root) = sessions_root.canonicalize() else { return };

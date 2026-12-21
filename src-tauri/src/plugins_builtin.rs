@@ -1,4 +1,5 @@
 //! The plugin bundled with the app ("aion"), embedded in the binary and written to disk at startup.
+//! It brings skills and the `browser` MCP server of the agent browser (served by the shell).
 //!
 //! Role: the source of the plugin lives in the repository (`pi/plugins/aion/`, Claude plugin
 //! format). The app embeds each file with `include_str!` and [`write_builtin`] copies them into
@@ -21,6 +22,9 @@ pub const BUILTIN_PLUGIN_ID: &str = "aion";
 /// to or removed from `pi/plugins/aion/` without updating this table.
 pub const BUILTIN_FILES: &[(&str, &str)] = &[
   (".claude-plugin/plugin.json", include_str!("../../pi/plugins/aion/.claude-plugin/plugin.json")),
+  // The agent browser's MCP server, served by the shell itself (`browser/mcp.rs`).
+  (".mcp.json", include_str!("../../pi/plugins/aion/.mcp.json")),
+  ("skills/browser/SKILL.md", include_str!("../../pi/plugins/aion/skills/browser/SKILL.md")),
   ("skills/charts/SKILL.md", include_str!("../../pi/plugins/aion/skills/charts/SKILL.md")),
   (
     "skills/file-search/SKILL.md",
@@ -29,6 +33,10 @@ pub const BUILTIN_FILES: &[(&str, &str)] = &[
   (
     "skills/long-documents/SKILL.md",
     include_str!("../../pi/plugins/aion/skills/long-documents/SKILL.md"),
+  ),
+  (
+    "skills/office-documents/SKILL.md",
+    include_str!("../../pi/plugins/aion/skills/office-documents/SKILL.md"),
   ),
 ];
 

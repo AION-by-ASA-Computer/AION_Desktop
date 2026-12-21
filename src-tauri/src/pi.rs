@@ -26,7 +26,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::mcp_bridge::{self, Bridge};
-use crate::permissions::gate::{self, Gate, IndexStore};
+use crate::permissions::gate::{self, ChatStore, Gate, IndexStore};
 use crate::{exec_path, layout, secrets};
 
 /// Event carrying one stdout record of pi (response, session event or extension UI request).
@@ -41,10 +41,19 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// Tools declared to the model: every built-in tool of pi (file access `read`/`edit`/`write`,
 /// search `grep`/`find`/`ls`, shell `bash`) plus `codemode` (QuickJS sandbox). Enabled wholesale
 /// for now by explicit product decision; the plan is to narrow this per profile later
-/// (architecture doc, "Tool attivi"). `--tools` is an allowlist for extension tools too
-/// (`cli.md`), so the browser tools of the `aion-browser` extension are named here; MCP tools are
-/// kept regardless.
-const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode,browser_navigate,browser_read,browser_snapshot,browser_tabs,browser_click,browser_type,browser_select,browser_press,browser_scroll,browser_wait,browser_handoff";
+/// (architecture doc, "Tool attivi").
+///
+/// `mcp__*` keeps the tools of the plugins' MCP servers, including the agent browser (the `browser`
+/// server of the built-in plugin). It is required: `mcp.md` says `--tools` leaves MCP tools alone,
+/// but pi 1.10 drops the tools of servers an extension registers at run time (`aion-mcp` does, on
+/// every message) when no entry starts with `mcp__`; the model then never sees them (checked with
+/// the real pi and `aion-mcp`). Which MCP tools may run is still decided by `aion-permissions`.
+///
+/// `sandbox_install` and `apply_file` are registered by the `aion-permissions` extension (Python
+/// packages for the chat, `python/packages.rs`; documents of the user, `documents/`): pi 1.10
+/// declares an extension's tool only when `--tools` names it.
+const PI_TOOLS: &str =
+  "read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,plan_step_done,mcp__*";
 
 /// Source of the `aion-prompt` extension, which adds the instructions of the chat's agent to the system
 /// prompt. Embedded in the binary and written to disk at every start, so the extension always matches
@@ -56,6 +65,10 @@ const AGENT_PROMPT_FILE_ENV: &str = "AION_AGENT_PROMPT_FILE";
 
 /// Variable telling `aion-prompt` which file lists the folders attached to the chat about to answer.
 const ATTACHED_FOLDERS_FILE_ENV: &str = "AION_ATTACHED_FOLDERS_FILE";
+
+/// Variable telling `aion-prompt` which file describes the project of the chat about to answer
+/// (`null` for a chat outside projects; written by `projects::active::write_active_project`).
+const ACTIVE_PROJECT_FILE_ENV: &str = "AION_ACTIVE_PROJECT_FILE";
 
 /// Source of the `aion-plugins` extension, embedded like [`AION_PROMPT_EXTENSION`]: it replaces the
 /// skills pi puts in the prompt with the ones enabled for the chat's agent.
@@ -70,6 +83,14 @@ const AION_MCP_EXTENSION: &str = include_str!("../../pi/extensions/aion-mcp.ts")
 /// `permissions/gate.rs`. Embedded like the other extensions.
 const AION_PERMISSIONS_EXTENSION: &str = include_str!("../../pi/extensions/aion-permissions.ts");
 
+/// Source of the `aion-plan` extension (Plan Mode: read-only planning, plan widget, execution
+/// progress). Embedded like the other extensions.
+const AION_PLAN_EXTENSION: &str = include_str!("../../pi/extensions/aion-plan.ts");
+
+/// Pure helpers of `aion-plan`, imported by it as `./aion-plan-utils.ts`: it must be written next
+/// to the extension under exactly that name. It is not an extension, so no `--extension` flag.
+const AION_PLAN_UTILS: &str = include_str!("../../pi/extensions/aion-plan-utils.ts");
+
 /// Environment variable through which `aion-plugins` finds the JSON file of the active skills.
 const ACTIVE_PLUGINS_FILE_ENV: &str = "AION_ACTIVE_PLUGINS_FILE";
 
@@ -77,6 +98,7 @@ const ACTIVE_PLUGINS_FILE_ENV: &str = "AION_ACTIVE_PLUGINS_FILE";
 const NO_ACTIVE_SKILLS: &str = r#"{"version":1,"skills":[]}"#;
 
 /// `<data>/pi/aion/active-plugins.json`: skills enabled for the agent answering the current turn.
+#[cfg(test)]
 fn active_plugins_file(data_dir: &Path) -> PathBuf {
   layout::pi_aion_dir(data_dir).join("active-plugins.json")
 }
@@ -217,31 +239,78 @@ impl PiState {
   }
 }
 
+/// Receiver of the records of a dedicated pi (an automation run): called from the stdout reader
+/// thread, in order, for every record the private channels did not take. It owns whatever it needs
+/// (typically an `mpsc::Sender`); when pi's stdout closes the reader drops it, so a disconnected
+/// channel tells the runner that pi is gone.
+pub(crate) type Sink = Box<dyn FnMut(Value) + Send>;
+
+/// How a pi process differs from the shared one of the chats. An automation run starts its own pi
+/// (see `automations/runner.rs`): its files live in a private folder, nobody answers permission
+/// questions, and its records must never reach the UI stream or they would corrupt the open chat.
+pub(crate) struct RunOptions {
+  /// Folder holding this process's four `active-*` files (instead of the shared `pi/aion`).
+  pub aion_dir: PathBuf,
+  /// False: a permission question is refused (see [`Gate::for_run`]).
+  pub interactive: bool,
+  /// Where the records go instead of [`RECORD_EVENT`].
+  pub sink: Sink,
+}
+
 impl PiProcess {
-  /// Spawns pi and starts the threads that read its stdout and stderr.
+  /// Spawns the shared pi of the app (records go to the UI) and starts the threads that read its
+  /// stdout and stderr.
   fn start(app: &AppHandle) -> Result<Self, String> {
     let bin = resolve_binary(app)?;
     let data_dir =
       app.path().app_data_dir().map_err(|e| format!("cannot resolve the app data folder: {e}"))?;
+    let home = app.path().home_dir().map_err(|e| format!("cannot resolve the home folder: {e}"))?;
+    Self::spawn(
+      &bin,
+      &data_dir,
+      &home,
+      &provider_env(app),
+      Arc::new(IndexStore(app.clone())),
+      None,
+      Some(app.clone()),
+    )
+  }
 
-    let mut provider_env = provider_env(app);
-    // Agent browser: the endpoint and token of the shell's tool bridge (`browser/bridge.rs`), read
-    // by the `aion-browser` extension. Like the provider keys, they exist only in pi's environment
-    // (and are added to `provider_env` so `blank_env` also hides them from local MCP servers and bash).
-    let mut extensions = Vec::new();
-    if let Some(browser_bridge) = app.try_state::<crate::browser::bridge::BridgeState>() {
-      provider_env.extend(browser_bridge.pi_env());
-      extensions.extend(crate::browser::bridge::extension_dir());
-    }
+  /// Spawns a dedicated pi for one automation run. Same binary, environment and keys as the shared
+  /// one, but with the private folder, sink and permission behaviour of `options`. No `AppHandle`
+  /// is needed, which keeps the runner testable against the real pi.
+  pub(crate) fn start_run(
+    bin: &Path,
+    data_dir: &Path,
+    home: &Path,
+    provider_env: &[(String, String)],
+    chats: Arc<dyn ChatStore>,
+    options: RunOptions,
+  ) -> Result<Self, String> {
+    Self::spawn(bin, data_dir, home, provider_env, chats, Some(options), None)
+  }
+
+  /// The common start. `run` is `None` for the shared pi (global files, interactive, `app` receives
+  /// the records) and `Some` for a run (private files, sink).
+  fn spawn(
+    bin: &Path,
+    data_dir: &Path,
+    home: &Path,
+    provider_env: &[(String, String)],
+    chats: Arc<dyn ChatStore>,
+    run: Option<RunOptions>,
+    app: Option<AppHandle>,
+  ) -> Result<Self, String> {
+    let shared_dir = layout::pi_aion_dir(data_dir);
+    let aion_dir = run.as_ref().map_or(&shared_dir, |r| &r.aion_dir).clone();
     // The nonce of the private MCP channel is valid for this process only. Local MCP servers must
     // not inherit the provider keys pi holds, so the bridge also learns which variables to blank.
     let nonce = mcp_bridge::new_nonce();
-    let mut command = rpc_command(&bin, &data_dir, &provider_env, &extensions)
+    let mut command = rpc_command_in(bin, data_dir, provider_env, &aion_dir)
       .map_err(|e| format!("cannot prepare pi folders in {}: {e}", data_dir.display()))?;
     command.env(mcp_bridge::NONCE_ENV, &nonce);
     let gate_nonce = mcp_bridge::new_nonce();
     command.env(gate::NONCE_ENV, &gate_nonce);
-    let home = app.path().home_dir().map_err(|e| format!("cannot resolve the home folder: {e}"))?;
     let mut child = command.spawn().map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
 
     // All three streams are piped by `rpc_command`, so they are always present here.
@@ -254,25 +323,53 @@ impl PiProcess {
     let retired = Arc::new(AtomicBool::new(false));
     let writer_stdin = stdin.clone();
     let write: mcp_bridge::Writer = Arc::new(move |record| write_record(&writer_stdin, record));
-    let hidden_env = mcp_bridge::blank_env(&provider_env);
-    let gate = Arc::new(Gate::new(
-      gate_nonce,
-      data_dir.clone(),
-      home,
-      hidden_env.clone(),
-      write.clone(),
-      Arc::new(IndexStore(app.clone())),
-    ));
-    let bridge = Arc::new(Bridge::new(
-      nonce,
-      data_dir.clone(),
-      hidden_env,
-      write,
-      Arc::new(crate::plugins::secrets_store()),
-      Arc::new(crate::plugins::oauth_store()),
-    ));
+    let hidden_env = mcp_bridge::blank_env(provider_env);
+    let plugins_file = layout::active_plugins_file_in(&aion_dir);
+    let interactive = run.as_ref().is_none_or(|r| r.interactive);
+    let gate = Arc::new(
+      Gate::new(
+        gate_nonce,
+        data_dir.to_path_buf(),
+        home.to_path_buf(),
+        hidden_env.clone(),
+        write.clone(),
+        chats,
+        // Managed by `lib.rs` before the shared pi starts (the chats' Python environments,
+        // `python/`). A dedicated automation pi has no `AppHandle`, so its `bash` runs without them.
+        app
+          .as_ref()
+          .and_then(|a| a.try_state::<Arc<crate::python::PythonEnvs>>())
+          .map(|s| s.inner().clone()),
+      )
+      .for_run(plugins_file.clone(), interactive),
+    );
+    let bridge = Arc::new(
+      Bridge::new(
+        nonce,
+        data_dir.to_path_buf(),
+        hidden_env,
+        write,
+        Arc::new(crate::plugins::secrets_store()),
+        Arc::new(crate::plugins::oauth_store()),
+      )
+      .with_active_file(plugins_file),
+    );
+    // Where the records go: the UI for the shared pi, the run's sink otherwise.
+    let emit: Sink = match (run, &app) {
+      (Some(run), _) => run.sink,
+      (None, Some(app)) => {
+        let app = app.clone();
+        Box::new(move |record| {
+          if let Err(err) = app.emit(RECORD_EVENT, record) {
+            log::warn!("cannot forward pi record to the UI: {err}");
+          }
+        })
+      }
+      (None, None) => Box::new(|_| {}),
+    };
     spawn_stdout_reader(
-      app.clone(),
+      app,
+      emit,
       stdout,
       child.clone(),
       busy.clone(),
@@ -286,8 +383,27 @@ impl PiProcess {
     Ok(Self { child, stdin, bridge, gate, busy, retired })
   }
 
+  /// The permission gate of this process (the runner activates the chat on it and collects the
+  /// refused confirmations from it).
+  pub(crate) fn gate(&self) -> &Arc<Gate> {
+    &self.gate
+  }
+
+  /// Kills the process at once (a run that exceeded its time limit) and reaps it. Marks the stop
+  /// as planned first, like [`PiProcess::shutdown`].
+  pub(crate) fn kill(&self) {
+    self.retired.store(true, Ordering::SeqCst);
+    if let Ok(mut stdin) = self.stdin.lock() {
+      stdin.take();
+    }
+    if let Ok(mut child) = self.child.lock() {
+      let _ = child.kill();
+      let _ = child.wait();
+    }
+  }
+
   /// True while the OS process is alive (it has not been reaped yet).
-  fn is_running(&self) -> bool {
+  pub(crate) fn is_running(&self) -> bool {
     match self.child.lock() {
       Ok(mut child) => matches!(child.try_wait(), Ok(None)),
       Err(_) => false,
@@ -298,13 +414,13 @@ impl PiProcess {
   ///
   /// Only the write is checked here: pi answers asynchronously with a `response` record
   /// (matched by the command's `id`) that arrives through [`RECORD_EVENT`].
-  fn send(&self, command: &Value) -> Result<(), String> {
+  pub(crate) fn send(&self, command: &Value) -> Result<(), String> {
     write_record(&self.stdin, command)
   }
 
   /// Asks pi to exit by closing its stdin, then kills it if it is still alive after
   /// [`SHUTDOWN_GRACE`]. Blocks the caller for at most that long.
-  fn shutdown(&self) {
+  pub(crate) fn shutdown(&self) {
     // Mark the stop as planned before anything else, so the reader thread does not report it.
     self.retired.store(true, Ordering::SeqCst);
     // Closing stdin requests an orderly shutdown (rpc.md "Shutdown").
@@ -350,11 +466,18 @@ fn write_record(stdin: &Mutex<Option<ChildStdin>>, command: &Value) -> Result<()
 
 /// Environment variables that let pi reach the model providers.
 ///
-/// Provider keys come from the OS keychain and reach pi only as environment variables. While a local
+/// The keys of the enabled remote connections come from the OS keychain and reach pi only as environment variables. While a local
 /// model is ready, its session key is added too (it comes from memory, never from a file). Read at
 /// every spawn, so each process gets the keys saved at that moment.
 pub(crate) fn provider_env(app: &AppHandle) -> Vec<(String, String)> {
-  let mut env = secrets::load_env(&secrets::Keychain);
+  // Called before every pi spawn (chat and agent writer): the picker must offer only Hub models
+  // and AION remote connections, so drop leftovers (foreign providers, default model, credentials)
+  // pi would otherwise list. Best effort, never blocks pi. Not in `pi_environment`: the
+  // integration tests there deliberately use a fake provider.
+  if let Ok(dir) = app.path().app_data_dir() {
+    let _ = crate::models::pi_config::sanitize(&dir.join("pi"));
+  }
+  let mut env = secrets::load_env(&secrets::Keychain, &crate::models::remote::active_ids(app));
   if let Some(models) = app.try_state::<crate::models::ModelsState>() {
     env.extend(models.runtime.pi_env());
   }
@@ -425,12 +548,12 @@ fn locate_binary(
   }
 }
 
-/// Writes the four AION extensions and, if missing, the files they read.
+/// Writes the five AION extensions (plus the helper module `aion-plan-utils.ts`) and, if missing, the files they read.
 ///
 /// Returns the extension paths for `--extension`. The files are created here because
 /// `aion-prompt` treats a missing instructions file as an error; existing ones are kept, since pi can
 /// be restarted between the activation of an agent and its prompt (a provider key was saved).
-fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 4]> {
+fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[PathBuf; 5]> {
   let dir = layout::pi_aion_dir(data_dir);
   std::fs::create_dir_all(&dir)?;
   let prompt = dir.join("aion-prompt.ts");
@@ -441,19 +564,31 @@ fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 4]> {
   std::fs::write(&mcp, AION_MCP_EXTENSION)?;
   let permissions = dir.join("aion-permissions.ts");
   std::fs::write(&permissions, AION_PERMISSIONS_EXTENSION)?;
-  let instructions = layout::active_instructions_file(data_dir);
+  let plan = dir.join("aion-plan.ts");
+  std::fs::write(&plan, AION_PLAN_EXTENSION)?;
+  // Helper module imported by `aion-plan.ts` via `./aion-plan-utils.ts`; not passed to pi.
+  std::fs::write(dir.join("aion-plan-utils.ts"), AION_PLAN_UTILS)?;
+  // The extensions are identical for every pi and stay in the shared folder; only the four files
+  // they read live in `aion_dir`, which is private for an automation run.
+  std::fs::create_dir_all(aion_dir)?;
+  let instructions = layout::active_instructions_file_in(aion_dir);
   if !instructions.exists() {
     std::fs::write(&instructions, "")?;
   }
-  let folders = layout::attached_folders_file(data_dir);
+  let folders = layout::attached_folders_file_in(aion_dir);
   if !folders.exists() {
     std::fs::write(&folders, "[]")?;
   }
-  let skills = active_plugins_file(data_dir);
+  // `null` = no project: until the first turn of a project chat, nothing is added to the prompt.
+  let project = layout::active_project_file_in(aion_dir);
+  if !project.exists() {
+    std::fs::write(&project, "null")?;
+  }
+  let skills = layout::active_plugins_file_in(aion_dir);
   if !skills.exists() {
     std::fs::write(&skills, NO_ACTIVE_SKILLS)?;
   }
-  Ok([prompt, plugins, mcp, permissions])
+  Ok([prompt, plugins, mcp, plan, permissions])
 }
 
 /// Applies to `cmd` what every pi process of the app needs, whatever its mode: folders (created here),
@@ -463,9 +598,9 @@ fn install_extensions(data_dir: &Path) -> std::io::Result<[PathBuf; 4]> {
 /// under it, so pi never reads or writes the user's own `~/.pi`. The chat folders themselves
 /// (`sessions/<chat>/{uploads,workspace,.pi}`) are created per chat by `session.rs`, not here;
 /// pi's process only needs the staging folder of `layout.rs`. The parent environment is
-/// inherited on purpose, so a provider key exported in the terminal reaches pi during
-/// development. `provider_env` holds the keys read from the OS keychain; they are applied last
-/// so a key saved in the app wins over one exported in the terminal.
+/// inherited, except the provider API-key variables (`pi_config::PROVIDER_ENV_VARS`): models come
+/// only from the Hub and the app's remote connections. `provider_env` holds AION's own keys
+/// (keychain, local engine), applied after that removal.
 pub(crate) fn pi_environment(
   cmd: &mut Command,
   data_dir: &Path,
@@ -484,6 +619,11 @@ pub(crate) fn pi_environment(
   for dir in [&agent_dir, &session_dir] {
     std::fs::create_dir_all(dir)?;
   }
+  // Provider keys inherited from the user's shell would unlock pi's built-in providers; remove
+  // them BEFORE `provider_env` below, which carries AION's own keys.
+  for var in crate::models::pi_config::PROVIDER_ENV_VARS {
+    cmd.env_remove(var);
+  }
   cmd
     // Startup cwd only: `switch_session` moves pi to `sessions/<chat>/workspace/` before a chat's
     // first prompt. The staging folder is used so pi never starts in the folder the app was launched from.
@@ -501,16 +641,26 @@ pub(crate) fn pi_environment(
 
 /// Builds the command that starts pi in RPC mode, creating the folders and files it needs.
 /// Folders, environment and the meaning of the parameters: see [`pi_environment`].
-/// `extensions` lists extra AION extension folders loaded with `--extension` (e.g. `aion-browser`
-/// from `pi/extensions/`), placed before `aion-permissions` so permission checks still run last.
+/// Only the tests use this shared-folder form; the app starts pi through [`PiProcess::spawn`].
+#[cfg(test)]
 pub fn rpc_command(
   bin: &Path,
   data_dir: &Path,
   provider_env: &[(String, String)],
-  extensions: &[PathBuf],
 ) -> std::io::Result<Command> {
-  let [prompt_extension, plugins_extension, mcp_extension, permissions_extension] =
-    install_extensions(data_dir)?;
+  rpc_command_in(bin, data_dir, provider_env, &layout::pi_aion_dir(data_dir))
+}
+
+/// [`rpc_command`] with the four `active-*` files in `aion_dir`: the shared `pi/aion` folder for the
+/// chats' pi, a private folder for the pi of an automation run.
+pub(crate) fn rpc_command_in(
+  bin: &Path,
+  data_dir: &Path,
+  provider_env: &[(String, String)],
+  aion_dir: &Path,
+) -> std::io::Result<Command> {
+  let [prompt_extension, plugins_extension, mcp_extension, plan_extension, permissions_extension] =
+    install_extensions(data_dir, aion_dir)?;
 
   let mut cmd = Command::new(bin);
   pi_environment(&mut cmd, data_dir, provider_env)?;
@@ -524,23 +674,30 @@ pub fn rpc_command(
     // every chat, and a startup option would mean a restart whenever the agent changes.
     .arg("--extension")
     .arg(prompt_extension)
-    .env(AGENT_PROMPT_FILE_ENV, layout::active_instructions_file(data_dir))
+    .env(AGENT_PROMPT_FILE_ENV, layout::active_instructions_file_in(aion_dir))
     // Same file channel for the folders the user attached to the chat (see `profile_activate`).
-    .env(ATTACHED_FOLDERS_FILE_ENV, layout::attached_folders_file(data_dir))
+    .env(ATTACHED_FOLDERS_FILE_ENV, layout::attached_folders_file_in(aion_dir))
+    // ...and for the project of a project chat: its folder, instructions and documents.
+    .env(ACTIVE_PROJECT_FILE_ENV, layout::active_project_file_in(aion_dir))
     // Same reasoning for skills: `aion-plugins` swaps in the skills of the agent about to answer.
     // `--no-skills` switches off pi's own discovery (`~/.agents/skills`, the project folders...), so
     // the only skills the model sees are the ones the user enabled for that agent in the app.
     .arg("--no-skills")
     .arg("--extension")
     .arg(plugins_extension)
-    .env(ACTIVE_PLUGINS_FILE_ENV, active_plugins_file(data_dir))
+    .env(ACTIVE_PLUGINS_FILE_ENV, layout::active_plugins_file_in(aion_dir))
     // MCP: pi's own startup (which reads `mcp.json` files and keeps OAuth tokens in `mcp-auth.json`)
     // is switched off; `aion-mcp` runs the same support with the plugins' servers only and the
     // tokens in the keychain. The channel nonce is added by `PiProcess::start`.
     .arg("--no-mcp")
     .arg("--extension")
     .arg(mcp_extension)
-    .args(extensions.iter().flat_map(|dir| [std::ffi::OsStr::new("--extension"), dir.as_os_str()]))
+    // Plan Mode: loaded BEFORE `aion-permissions`. pi docs (extensions.md, "Handlers run in
+    // extension load order"; `tool_call` "Can block" with `{ block: true }`) say `tool_call`
+    // handlers run in load order, so plan mode vetoes a mutating call first and the user never
+    // sees a permission card for a call that plan mode refuses anyway.
+    .arg("--extension")
+    .arg(plan_extension)
     // Permissions: loaded last, so its check sees the arguments as they will really run. Its
     // nonce is added by `PiProcess::start`; without one it blocks every tool.
     .arg("--extension")
@@ -562,8 +719,13 @@ pub fn decode_record(raw: &[u8]) -> Result<Option<&str>, std::str::Utf8Error> {
 /// Records are split with `read_until(b'\n')`, i.e. on the LF byte only. A generic line
 /// reader would be wrong: rpc.md warns that U+2028/U+2029 are valid inside JSON strings.
 /// stdout must be read continuously, otherwise pi stalls on backpressure.
+///
+/// Records go to `emit` (the UI event for the shared pi, the runner's sink for a run). `app` is
+/// `Some` only for the shared pi: it alone reports an unplanned exit to the UI with [`EXIT_EVENT`].
+#[allow(clippy::too_many_arguments)]
 fn spawn_stdout_reader(
-  app: AppHandle,
+  app: Option<AppHandle>,
+  mut emit: Sink,
   stdout: impl Read + Send + 'static,
   child: Arc<Mutex<Child>>,
   busy: Arc<AtomicBool>,
@@ -582,7 +744,7 @@ fn spawn_stdout_reader(
           // After a planned stop nothing more may reach the UI: a new process may already
           // be running and its records must not be mixed with the old one's.
           if !retired.load(Ordering::SeqCst) {
-            forward_record(&app, &buf, &busy, &bridge, &gate);
+            forward_record(&mut emit, &buf, &busy, &bridge, &gate);
           }
         }
         Err(err) => {
@@ -595,7 +757,9 @@ fn spawn_stdout_reader(
     let code = wait_exit_code(&child);
     log::info!("pi stdout closed (exit code {code:?})");
     // A planned stop (restart, app exit) is not a crash: no banner in the UI.
-    if !retired.load(Ordering::SeqCst) {
+    if !retired.load(Ordering::SeqCst)
+      && let Some(app) = &app
+    {
       let _ = app.emit(EXIT_EVENT, ExitPayload { code });
     }
   });
@@ -605,7 +769,7 @@ fn spawn_stdout_reader(
 /// dropped: stdout is reserved for protocol records, so they indicate a pi bug.
 /// Also tracks `busy` from the run lifecycle events and diverts the requests of the private channels.
 fn forward_record(
-  app: &AppHandle,
+  emit: &mut Sink,
   raw: &[u8],
   busy: &AtomicBool,
   bridge: &Arc<Bridge>,
@@ -626,9 +790,7 @@ fn forward_record(
         if bridge.intercept(&record) || gate.intercept(&record) {
           return;
         }
-        if let Err(err) = app.emit(RECORD_EVENT, record) {
-          log::warn!("cannot forward pi record to the UI: {err}");
-        }
+        emit(record);
       }
       // Only the size: a stray stdout line may be (part of) a chat message, which must not reach the
       // log file (see `log_redact.rs`).
@@ -675,6 +837,8 @@ pub fn pi_send(state: tauri::State<'_, PiState>, command: Value) -> Result<(), S
   // reached pi without effect.
   if command["type"] == "abort" {
     log::info!("pi: abort requested by the UI");
+    // A browser tool may be waiting for the user (a confirmation, a sign-in): end the wait too.
+    crate::browser::mcp::cancel_all();
   }
   state.send(&command)
 }
@@ -806,7 +970,7 @@ pub(crate) mod tests {
   fn pi_starts_in_the_staging_folder() {
     let data_dir = std::env::temp_dir().join(format!("aion-pi-layout-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
-    let cmd = rpc_command(Path::new("pi"), &data_dir, &[], &[]).unwrap();
+    let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
     let session_dir = cmd
       .get_envs()
       .find(|(k, _)| *k == "PI_CODING_AGENT_SESSION_DIR")
@@ -819,13 +983,26 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&data_dir);
   }
 
-  /// Scenario: pi is started with the four AION extensions, `--no-mcp`, `--no-skills`, and the
+  /// Scenario: the tools allowlist keeps the plugins' MCP tools (the agent browser among them).
+  /// Without an `mcp__` entry pi 1.10 hides the tools of servers registered by `aion-mcp`, and the
+  /// model answered "the browser tools are not available".
+  #[test]
+  fn tools_allowlist_keeps_mcp_tools() {
+    let data_dir = std::env::temp_dir().join(format!("aion-pi-tools-test-{}", std::process::id()));
+    let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
+    let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    let tools = &args[args.iter().position(|a| a == "--tools").unwrap() + 1];
+    assert!(tools.split(',').any(|t| t == "mcp__*"), "{tools}");
+    let _ = std::fs::remove_dir_all(&data_dir);
+  }
+
+  /// Scenario: pi is started with the five AION extensions (`aion-plan` before `aion-permissions`, its utils file beside it), `--no-mcp`, `--no-skills`, and the
   /// files they read, all on disk; a restart refreshes the extensions but keeps what was already activated.
   #[test]
   fn pi_starts_with_the_aion_extensions() {
     let data_dir = std::env::temp_dir().join(format!("aion-pi-ext-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data_dir);
-    let cmd = rpc_command(Path::new("pi"), &data_dir, &[], &[]).unwrap();
+    let cmd = rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
     let args: Vec<_> = cmd.get_args().collect();
     let extensions: Vec<&Path> = args
       .iter()
@@ -833,9 +1010,19 @@ pub(crate) mod tests {
       .filter(|(_, a)| **a == "--extension")
       .map(|(i, _)| Path::new(args[i + 1]))
       .collect();
-    let [prompt, plugins, mcp, permissions] = extensions[..] else {
-      panic!("four --extension flags expected")
+    // The plan-step tool must be in the `--tools` selection or the model never sees it.
+    assert!(
+      PI_TOOLS.split(',').any(|t| t == "plan_step_done"),
+      "plan_step_done must be in PI_TOOLS"
+    );
+    let [prompt, plugins, mcp, plan, permissions] = extensions[..] else {
+      panic!("five --extension flags expected")
     };
+    // Load order matters: plan mode must veto before the permission card can open.
+    assert_eq!(plan.file_name().unwrap(), "aion-plan.ts");
+    assert_eq!(std::fs::read_to_string(plan).unwrap(), AION_PLAN_EXTENSION);
+    let utils = plan.with_file_name("aion-plan-utils.ts");
+    assert_eq!(std::fs::read_to_string(&utils).unwrap(), AION_PLAN_UTILS);
     assert_eq!(std::fs::read_to_string(permissions).unwrap(), AION_PERMISSIONS_EXTENSION);
     assert_eq!(std::fs::read_to_string(mcp).unwrap(), AION_MCP_EXTENSION);
     assert!(args.iter().any(|a| *a == "--no-mcp"), "pi's own MCP startup stays off");
@@ -849,6 +1036,9 @@ pub(crate) mod tests {
     let folders = Path::new(env(ATTACHED_FOLDERS_FILE_ENV));
     assert_eq!(folders, layout::attached_folders_file(&data_dir));
     assert_eq!(std::fs::read_to_string(folders).unwrap(), "[]");
+    let project = Path::new(env(ACTIVE_PROJECT_FILE_ENV));
+    assert_eq!(project, layout::active_project_file(&data_dir));
+    assert_eq!(std::fs::read_to_string(project).unwrap(), "null");
     let skills = Path::new(env(ACTIVE_PLUGINS_FILE_ENV));
     assert_eq!(skills, active_plugins_file(&data_dir));
     assert_eq!(std::fs::read_to_string(skills).unwrap(), NO_ACTIVE_SKILLS);
@@ -857,11 +1047,15 @@ pub(crate) mod tests {
     std::fs::write(skills, "active skills").unwrap();
     std::fs::write(prompt, "old version").unwrap();
     std::fs::write(plugins, "old version").unwrap();
-    rpc_command(Path::new("pi"), &data_dir, &[], &[]).unwrap();
+    std::fs::write(plan, "old version").unwrap();
+    std::fs::write(&utils, "old version").unwrap();
+    rpc_command(Path::new("pi"), &data_dir, &[]).unwrap();
     assert_eq!(std::fs::read_to_string(file).unwrap(), "active");
     assert_eq!(std::fs::read_to_string(skills).unwrap(), "active skills");
     assert_eq!(std::fs::read_to_string(prompt).unwrap(), AION_PROMPT_EXTENSION);
     assert_eq!(std::fs::read_to_string(plugins).unwrap(), AION_PLUGINS_EXTENSION);
+    assert_eq!(std::fs::read_to_string(plan).unwrap(), AION_PLAN_EXTENSION);
+    assert_eq!(std::fs::read_to_string(&utils).unwrap(), AION_PLAN_UTILS);
     let _ = std::fs::remove_dir_all(&data_dir);
   }
 
@@ -873,11 +1067,11 @@ pub(crate) mod tests {
 
   /// What the fake model does: each entry is one of its messages, i.e. the tools it calls at once
   /// (name and arguments).
-  type Script = Arc<Mutex<std::collections::VecDeque<Vec<(String, Value)>>>>;
+  pub(crate) type Script = Arc<Mutex<std::collections::VecDeque<Vec<(String, Value)>>>>;
 
   /// Like [`fake_model_server`], but while `script` has entries the model answers with the calls of
   /// the next one (pi then sends the results back and the model goes on, finally with "ok").
-  fn scripted_model_server(seen: mpsc::Sender<String>, script: Script) -> u16 {
+  pub(crate) fn scripted_model_server(seen: mpsc::Sender<String>, script: Script) -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     thread::spawn(move || {
@@ -932,8 +1126,9 @@ pub(crate) mod tests {
 
   /// End-to-end with the real pi binary and a fake model server: the instructions activated before a
   /// prompt reach the model, the next prompt uses the new ones, and an agent without instructions
-  /// leaves no trace of the previous one. Guards the contract with pi's extension API across pi
-  /// upgrades. Skipped when pi is not downloaded.
+  /// leaves no trace of the previous one. Attached folders and the project of a project chat travel
+  /// the same way and disappear once the file says there are none. Guards the contract with pi's
+  /// extension API across pi upgrades. Skipped when pi is not downloaded.
   #[test]
   fn agent_instructions_reach_the_model() {
     let Ok(bin) = resolve_dev_binary() else {
@@ -944,7 +1139,7 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&data_dir);
     let (seen_tx, seen) = mpsc::channel();
     let port = fake_model_server(seen_tx);
-    let mut cmd = rpc_command(&bin, &data_dir, &[], &[]).unwrap();
+    let mut cmd = rpc_command(&bin, &data_dir, &[]).unwrap();
     let models = serde_json::json!({ "providers": { "fake": {
       "baseUrl": format!("http://127.0.0.1:{port}/v1"),
       "api": "openai-completions", "apiKey": "x", "models": [{ "id": "m" }],
@@ -989,6 +1184,16 @@ pub(crate) mod tests {
     let fourth = ask("");
     std::fs::write(&folders, "[]").unwrap();
     let fifth = ask("");
+    // The project of a project chat travels the same way, and `null` removes it again.
+    let project = layout::active_project_file(&data_dir);
+    std::fs::write(
+      &project,
+      r#"{"version":1,"name":"Bilancio 2026","description":"","root":"/Users/me/Documents/AION/Bilancio 2026","instructions":"ALWAYS-EUROS","documents":[{"path":"q1.pdf","kind":"pdf","status":"ready","text_path":".aion/derived/x/text.md"}],"truncated":false}"#,
+    )
+    .unwrap();
+    let sixth = ask("");
+    std::fs::write(&project, "null").unwrap();
+    let seventh = ask("");
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -999,6 +1204,10 @@ pub(crate) mod tests {
     assert!(!third.contains("attached_folders"));
     assert!(fourth.contains("attached_folders") && fourth.contains("/work/my site"), "{fourth}");
     assert!(!fifth.contains("attached_folders") && !fifth.contains("/work/my site"));
+    assert!(!fifth.contains("project_workspace"));
+    assert!(sixth.contains("project_workspace") && sixth.contains("Bilancio 2026"), "{sixth}");
+    assert!(sixth.contains("ALWAYS-EUROS") && sixth.contains("q1.pdf"), "{sixth}");
+    assert!(!seventh.contains("project_workspace") && !seventh.contains("ALWAYS-EUROS"));
   }
 
   /// End-to-end with the real pi binary and a fake model server: the skills written to
@@ -1046,7 +1255,7 @@ pub(crate) mod tests {
 
     let (seen_tx, seen) = mpsc::channel();
     let port = fake_model_server(seen_tx);
-    let mut cmd = rpc_command(&bin, &data_dir, &[], &[]).unwrap();
+    let mut cmd = rpc_command(&bin, &data_dir, &[]).unwrap();
     cmd.env("HOME", &home);
     let models = serde_json::json!({ "providers": { "fake": {
       "baseUrl": format!("http://127.0.0.1:{port}/v1"),
@@ -1091,7 +1300,11 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&root);
 
     assert!(first.contains("aion:alpha") && first.contains("DESC-alpha"));
-    assert!(first.contains("skills/alpha/SKILL.md"), "the model needs the path to read");
+    // The model needs the skill file's path to read it. pi gives the native absolute path
+    // (backslashes on Windows); the request body is JSON, so compare with the JSON-escaped form.
+    let alpha_file = root.join("skills").join("alpha").join("SKILL.md");
+    let escaped = serde_json::to_string(&alpha_file.display().to_string()).unwrap();
+    assert!(first.contains(escaped.trim_matches('"')), "the model needs the path to read");
     assert!(second.contains("aion:beta") && !second.contains("aion:alpha"));
     assert!(!third.contains("aion:") && !third.contains("available_skills"));
     for body in [&first, &second, &third] {
@@ -1141,7 +1354,7 @@ pub(crate) mod tests {
       let script = Arc::new(Mutex::new(std::collections::VecDeque::new()));
       let port = scripted_model_server(seen_tx, script.clone());
       let nonce = mcp_bridge::new_nonce();
-      let mut cmd = rpc_command(&bin, &data_dir, provider_env, &[]).unwrap();
+      let mut cmd = rpc_command(&bin, &data_dir, provider_env).unwrap();
       cmd.env(mcp_bridge::NONCE_ENV, &nonce);
       // "wrong" is the only value the tests use for a gate that will not recognise pi.
       let given = if expected == "wrong" { mcp_bridge::new_nonce() } else { expected.clone() };
@@ -1174,6 +1387,8 @@ pub(crate) mod tests {
         mcp_bridge::blank_env(provider_env),
         write.clone(),
         chats.clone(),
+        // Python support without uv: `bash` gets the chat's folders and variables, no `.venv`.
+        Some(Arc::new(crate::python::PythonEnvs::with_uv(data_dir.clone(), None))),
       ));
       let (tx, records) = mpsc::channel::<Value>();
       let forwarded = Arc::new(Mutex::new(String::new()));
@@ -1244,7 +1459,7 @@ pub(crate) mod tests {
     /// Activates `agent` and the chat, as `profile_activate` does before a prompt.
     fn activate(&self, agent: &str) {
       crate::profiles::activate(&self.data_dir, agent).unwrap();
-      self.gate.activate(CHAT, CHAT).unwrap();
+      self.gate.activate(CHAT, CHAT, None).unwrap();
     }
 
     /// Sends "hi" to `agent` and returns the request the model received.
@@ -1575,6 +1790,93 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&root);
   }
 
+  /// End-to-end with the real pi binary, on every platform: `bash` runs with the chat's environment
+  /// (its temporary folder is inside the chat, the Python variables are set) and the
+  /// `sandbox_install` tool is declared to the model, asks before running, refuses a blocked package
+  /// without asking and reaches the shell's installer once approved. Skipped when pi is missing.
+  #[test]
+  fn bash_gets_the_chat_environment_and_packages_ask() {
+    if resolve_dev_binary().is_err() {
+      eprintln!("skipped: pi binary not found");
+      return;
+    }
+    let root = std::env::temp_dir().join(format!("aion-pi-python-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let provider_env = vec![("ANTHROPIC_API_KEY".to_string(), "LEAK-PROVIDER-KEY".to_string())];
+    let pi = McpPi::start(&root, &provider_env);
+    let agent = crate::store::DEFAULT_PROFILE;
+    let never = |q: &Value| -> Option<&'static str> { panic!("no question expected: {q}") };
+    pi.chats.set_mode(CHAT, Mode::Full);
+
+    // Git Bash shows `$TMP` in its own form, so the check is where a file written there lands.
+    // The chat's variables are added on top: the provider keys stay hidden (Fase 1 gate).
+    let probe = r#"touch "$TMP/probe" && echo "nousersite=$PYTHONNOUSERSITE keys=$(env | grep -c LEAK-PROVIDER)""#;
+    let (body, _) =
+      pi.run(agent, vec![vec![("bash", serde_json::json!({ "command": probe }))]], &never);
+    assert!(body.contains("nousersite=1") && body.contains("keys=0"), "{body}");
+    assert!(layout::tmp_dir(&pi.data_dir, CHAT).unwrap().join("probe").is_file(), "{body}");
+
+    // A licence-blocked package is refused even in full access, without a card.
+    let install = |pkgs: Value| ("sandbox_install", serde_json::json!({ "packages": pkgs }));
+    let (body, _) = pi.run(agent, vec![vec![install(serde_json::json!(["PyMuPDF"]))]], &never);
+    assert!(body.contains("licence"), "{body}");
+
+    // In Ask it shows the packages; once approved the shell runs it (no uv in this test).
+    pi.chats.set_mode(CHAT, Mode::Ask);
+    let (body, asked) =
+      pi.run(agent, vec![vec![install(serde_json::json!(["seaborn"]))]], &|_| Some("once"));
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["kind"], "packages");
+    assert_eq!(asked[0]["packages"], serde_json::json!(["seaborn"]));
+    assert!(body.contains("uv is not available"), "{body}");
+    drop(pi);
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  /// End-to-end with the real pi binary: `apply_file` on a document outside the working folder
+  /// asks with replace / copy / refuse; "once" replaces it after a backup and the result names the
+  /// backup for "Ripristina originale"; "copy" writes `Offerta (1).docx` and leaves the original.
+  #[test]
+  fn apply_file_replaces_a_document_after_asking() {
+    if resolve_dev_binary().is_err() {
+      eprintln!("skipped: pi binary not found");
+      return;
+    }
+    let root = std::env::temp_dir().join(format!("aion-pi-apply-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let desktop = root.join("home").join("Desktop");
+    std::fs::create_dir_all(&desktop).unwrap();
+    let pi = McpPi::start(&root, &[]);
+    let agent = crate::store::DEFAULT_PROFILE;
+    let original = desktop.join("Offerta.docx");
+    crate::documents::apply::write_docx(&original, "old");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    crate::documents::apply::write_docx(&pi.workspace.join("out.docx"), "new");
+    let call = || {
+      let input =
+        serde_json::json!({ "source": "out.docx", "destination": original, "summary": "Prezzi" });
+      vec![vec![("apply_file", input)]]
+    };
+
+    let (body, asked) = pi.run(agent, call(), &|_| Some("once"));
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["kind"], "apply");
+    assert_eq!(asked[0]["options"], serde_json::json!(["once", "copy", "deny"]));
+    assert!(body.contains("Backup id: "), "{body}");
+    assert_eq!(
+      std::fs::read(&original).unwrap(),
+      std::fs::read(pi.workspace.join("out.docx")).unwrap()
+    );
+    assert_eq!(pi.chats.1.lock().unwrap().len(), 1, "the backup is recorded");
+
+    let (body, _) = pi.run(agent, call(), &|_| Some("copy"));
+    assert!(body.contains("Saved as a copy"), "{body}");
+    assert!(desktop.join("Offerta (1).docx").is_file());
+    drop(pi);
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
   /// End-to-end with the real pi binary: when the shell does not recognise the extension (here, a
   /// wrong nonce), no prompt may be sent, and a tool called anyway is blocked even in full access.
   #[test]
@@ -1616,7 +1918,7 @@ pub(crate) mod tests {
       return;
     };
     let data_dir = std::env::temp_dir().join(format!("aion-pi-test-{}", std::process::id()));
-    let mut child = rpc_command(&bin, &data_dir, &[], &[]).unwrap().spawn().unwrap();
+    let mut child = rpc_command(&bin, &data_dir, &[]).unwrap().spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
 

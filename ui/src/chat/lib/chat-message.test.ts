@@ -42,4 +42,17 @@ describe('displaySegments', () => {
     const segs = displaySegments(historyMessageFromApi(stored()))
     expect(segs.some((s) => s.kind === 'text' && s.content.includes('Hello'))).toBe(true)
   })
+
+  /**
+   * Scenario: the Rust automation runner persists the assistant reply as a single text segment
+   * (`timeline:[{kind:'text',id:'text_0',content}]`, no tool cards); it must render as plain text.
+   */
+  it('renders a message persisted by the automation runner', () => {
+    const m = historyMessageFromApi(
+      stored({ content: 'Daily report', timeline: [{ kind: 'text', id: 'text_0', content: 'Daily report' }] as never }),
+    )
+    const segs = displaySegments(m)
+    expect(segs).toHaveLength(1)
+    expect(segs[0]).toMatchObject({ kind: 'text', content: 'Daily report' })
+  })
 })

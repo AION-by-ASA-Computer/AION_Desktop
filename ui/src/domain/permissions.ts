@@ -30,8 +30,12 @@ export interface ChatPermissions {
   grants: PermissionGrant[]
 }
 
-/** Answers a question can offer. The strings travel to the shell as they are. */
-export const PERMISSION_CHOICES = ['once', 'chat_file', 'chat_folder', 'chat_command', 'deny'] as const
+/**
+ * Answers a question can offer. The strings travel to the shell as they are.
+ * `copy` and `retry` belong to `apply_file`: save the result next to the original, or try again once the
+ * user closed the file in Word or Excel.
+ */
+export const PERMISSION_CHOICES = ['once', 'chat_file', 'chat_folder', 'chat_command', 'copy', 'retry', 'deny'] as const
 export type PermissionChoice = (typeof PERMISSION_CHOICES)[number]
 
 /** Why a question deserves attention. */
@@ -40,8 +44,13 @@ export type PermissionWarning = (typeof PERMISSION_WARNINGS)[number]
 
 /** A question about one tool call, as the shell describes it (`Details` in Rust). */
 export interface PermissionRequest {
-  /** `tool` is one this version of the app does not know, such as an MCP tool of a server the agent does not have. */
-  kind: 'path' | 'command' | 'tool'
+  /**
+   * `packages`: Python packages for the chat's own environment (`sandbox_install`).
+   * `apply`: a document the agent generated would replace `path` (`apply_file`), after a backup.
+   * `locked`: that document is open in another program, so it could not be replaced yet.
+   * `tool` is one this version of the app does not know, such as an MCP tool of a server the agent does not have.
+   */
+  kind: 'path' | 'command' | 'packages' | 'apply' | 'locked' | 'tool'
   tool: string
   access?: PathAccess
   /** The real file, after following links. */
@@ -52,6 +61,12 @@ export interface PermissionRequest {
   command?: string
   /** Arguments of an unknown tool. */
   input?: unknown
+  /** `apply`: the generated file, as the agent named it. */
+  source?: string
+  /** `apply`: what the agent says it changed. */
+  summary?: string
+  /** The packages `sandbox_install` would install, as the agent wrote them. */
+  packages?: string[]
   warnings: PermissionWarning[]
   options: PermissionChoice[]
 }

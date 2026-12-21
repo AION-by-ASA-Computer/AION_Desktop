@@ -65,6 +65,9 @@ pub type SharedStore = Arc<dyn KeyStore + Send + Sync>;
 pub struct Env<'a> {
   /// App data folder.
   pub data: &'a Path,
+  /// The `active-plugins.json` this pi process reads: the shared one, or the private copy of an
+  /// automation run.
+  pub active_file: &'a Path,
   /// Environment variables blanked in local servers (provider keys, see [`blank_env`]).
   pub blank_env: &'a [String],
   /// Keychain store of the values users entered for plugins.
@@ -76,7 +79,7 @@ pub struct Env<'a> {
 /// Variables a local MCP server must not inherit from pi: the provider API keys pi holds and the
 /// ones pointing at the local model (`provider_env` holds the names actually exported to pi).
 pub fn blank_env(provider_env: &[(String, String)]) -> Vec<String> {
-  let mut names: Vec<String> = secrets::PROVIDERS.iter().map(|(_, var)| var.to_string()).collect();
+  let mut names: Vec<String> = secrets::LEGACY_ENV_VARS.iter().map(|v| v.to_string()).collect();
   names.extend(provider_env.iter().map(|(name, _)| name.clone()));
   names.sort();
   names.dedup();
@@ -93,8 +96,8 @@ struct ActiveFile {
 
 /// Reads the active file. A missing or damaged file means "no servers": a chat must not fail
 /// because of it.
-fn read_active(data: &Path) -> ActiveFile {
-  std::fs::read_to_string(crate::layout::active_plugins_file(data))
+fn read_active(file: &Path) -> ActiveFile {
+  std::fs::read_to_string(file)
     .ok()
     .and_then(|text| serde_json::from_str(&text).ok())
     .unwrap_or_default()
@@ -119,7 +122,22 @@ fn describe(env: &Env, resolved: &[ActiveServer], have: &[&str]) -> (Value, Valu
   for s in resolved {
     let base = json!({ "name": s.pi_name, "plugin": s.plugin, "server": s.server });
     let mut entry = base.as_object().cloned().unwrap_or_default();
-    match &s.outcome {
+    // The agent browser is served by the shell itself: its real address and token are known only
+    // here, at run time (`browser/mcp.rs`). The plugin must be the built-in one, which nobody
+    // else can install.
+    let browser = s.plugin == crate::plugins_builtin::BUILTIN_PLUGIN_ID
+      && s.server == crate::browser::mcp::SERVER_NAME;
+    // Turned off by the company policy: not offered at all (no error to show, IT chose it).
+    if browser && !crate::browser::managed::browser_enabled() {
+      continue;
+    }
+    let outcome = match &s.outcome {
+      Ok(config) if browser => crate::browser::mcp::resolved_config(config).ok_or_else(|| {
+        crate::plugins::mcp::Problem { code: "unavailable".into(), detail: "browser".into() }
+      }),
+      other => other.clone(),
+    };
+    match &outcome {
       Ok(config) => {
         // Only HTTP servers use OAuth (pi starts the flow for those without an Authorization header).
         if config.get("url").is_some() && !have.contains(&s.pi_name.as_str()) {
@@ -160,7 +178,7 @@ fn have_of(req: &Value) -> Vec<&str> {
 pub fn handle(env: &Env, req: &Value) -> Value {
   match req["op"].as_str().unwrap_or_default() {
     "active" => {
-      let active = read_active(env.data);
+      let active = read_active(env.active_file);
       let resolved = store::resolve_refs(
         env.data,
         &active.servers,
@@ -214,6 +232,8 @@ pub fn handle(env: &Env, req: &Value) -> Value {
 pub struct Bridge {
   nonce: String,
   data: std::path::PathBuf,
+  /// Where the active agent's plugin choices are read from (see [`Env::active_file`]).
+  active_file: std::path::PathBuf,
   blank_env: Vec<String>,
   write: Writer,
   /// Keychain stores of plugin values and of MCP sign-in state.
@@ -239,7 +259,24 @@ impl Bridge {
     secrets: SharedStore,
     oauth: SharedStore,
   ) -> Self {
-    Bridge { nonce, data, blank_env, write, secrets, oauth, pending: Mutex::new(HashMap::new()) }
+    let active_file = crate::layout::active_plugins_file(&data);
+    Bridge {
+      nonce,
+      data,
+      active_file,
+      blank_env,
+      write,
+      secrets,
+      oauth,
+      pending: Mutex::new(HashMap::new()),
+    }
+  }
+
+  /// Reads the active agent's plugin choices from `file` instead of the shared one. Used by the
+  /// dedicated pi of an automation run, whose files live in its own folder.
+  pub fn with_active_file(mut self, file: std::path::PathBuf) -> Self {
+    self.active_file = file;
+    self
   }
 
   /// Takes the record if it is a valid request of the channel and serves it on its own thread.
@@ -269,6 +306,7 @@ impl Bridge {
     handle(
       &Env {
         data: &self.data,
+        active_file: &self.active_file,
         blank_env: &self.blank_env,
         secrets: &*self.secrets,
         oauth: &*self.oauth,
@@ -446,7 +484,13 @@ pub(crate) mod tests {
   }
 
   fn env<'a>(d: &'a Tmp, blank: &'a [String], s: &'a Fake, o: &'a Fake) -> Env<'a> {
-    Env { data: &d.0, blank_env: blank, secrets: s, oauth: o }
+    Env {
+      data: &d.0,
+      active_file: Box::leak(Box::new(crate::layout::active_plugins_file(&d.0))),
+      blank_env: blank,
+      secrets: s,
+      oauth: o,
+    }
   }
 
   /// Scenario: `active` returns only the servers of the active agent, with the keys of the providers
@@ -473,6 +517,33 @@ pub(crate) mod tests {
     );
     assert!(again["oauth"].as_object().unwrap().is_empty());
     assert_eq!(handle(&env(&d, &blank, &secrets, &oauth), &json!({"op":"nope"}))["ok"], false);
+  }
+
+  /// Scenario: the agent browser of the built-in plugin reaches pi with the shell's real address
+  /// and token instead of the placeholder of `.mcp.json`, its tools declared directly and a timeout
+  /// long enough for a sign-in, and no OAuth sign-in.
+  #[test]
+  fn builtin_browser_gets_the_real_endpoint() {
+    let d = Tmp::new("bridge-browser");
+    crate::plugins_builtin::write_builtin(&d.0.join("plugins")).unwrap();
+    write(
+      &d.0,
+      "pi/aion/active-plugins.json",
+      &json!({"version":1,"agent":"aion","skills":[],"servers":[{"plugin":"aion","server":"browser"}]})
+        .to_string(),
+    );
+    crate::browser::mcp::ensure_test_endpoint();
+    let (s, o) = (Fake::default(), Fake::default());
+    let out = handle(&env(&d, &[], &s, &o), &json!({"op":"active"}));
+    let server = &out["servers"][0];
+    assert_eq!(server["name"], "browser");
+    let (url, token) = crate::browser::mcp::endpoint().unwrap();
+    let config = &server["config"];
+    assert_eq!(config["url"], url);
+    assert_eq!(config["headers"]["Authorization"], format!("Bearer {token}"));
+    assert_eq!(config["exposure"], "direct");
+    assert_eq!(config["timeout"].as_f64(), Some(1900.0));
+    assert!(config.get("oauth").is_none());
   }
 
   /// Scenario: with no active file (or a damaged one) there is simply nothing to start.

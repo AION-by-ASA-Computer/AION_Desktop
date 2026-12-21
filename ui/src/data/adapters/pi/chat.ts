@@ -15,7 +15,7 @@
  */
 import { newTurn, reduceChunk, segmentsForPersist } from '@/domain/sse/reducer'
 import type { ChatChunk, TurnSegment, TurnState } from '@/domain/sse/types'
-import type { ChatPort, ElicitationAnswer, RunTurnInput } from '@/data/chat'
+import type { ChatPort, ElicitationAnswer, PlanCommand, RunTurnInput } from '@/data/chat'
 import type { ConversationsPort } from '@/data/conversations'
 import type { MemoryFilesAdapter } from '@/data/adapters/store/files'
 import type { ModelsPort } from '@/data/models'
@@ -85,6 +85,31 @@ function plainText(segments: TurnSegment[]): string {
     .join('\n\n')
 }
 
+/**
+ * Segments to store for a turn that ended in error: the persisted ones plus the error as a text
+ * segment ("Errore: …"), as the web chat does when it stores the turn (`ChatWorkspace`, content
+ * `chat.error`).
+ *
+ * Why: the reducer shows the error as a live `status` segment, and `segmentsForPersist` drops
+ * status segments. A turn that failed before producing anything (e.g. a provider 400 on an image
+ * prompt) was then stored as an empty message: once the chat re-read its history the warning was
+ * gone and the user saw no reply and no error. As text the error is also the message's content,
+ * so the stored message renders and can be copied.
+ *
+ * @param segments segments already normalized by `segmentsForPersist`
+ * @param error `TurnState.error` of the turn (null when it did not fail)
+ * @param translate i18n lookup (`chat.error`)
+ * @returns `segments` unchanged without an error, otherwise a copy ending with the error text
+ */
+export function withErrorText(
+  segments: TurnSegment[],
+  error: string | null,
+  translate: NonNullable<PiChatDeps['translate']>,
+): TurnSegment[] {
+  if (!error?.trim()) return segments
+  return [...segments, { kind: 'text', id: 'turn_error', content: translate('chat.error', { msg: error.trim() }) }]
+}
+
 /** Decode a base64 payload (no data-URL prefix) to bytes; returns null on malformed input. */
 function base64ToBytes(b64: string): Uint8Array | null {
   try {
@@ -133,6 +158,27 @@ export function promptWithAttachments(prompt: string, attachments: RunTurnInput[
   return `${prompt}\n\nAttached files (read them with the read tool):\n${list}`
 }
 
+/**
+ * Add a hint to a provider error of a turn that carried images, when the provider answered 400.
+ *
+ * Why: OpenAI-compatible servers (vLLM behind a router, in the case that prompted this) reject an
+ * `image_url` part with a bare "400 Bad Request" when the model is not served with vision, and the
+ * router hides the server's explanation. The raw message alone does not tell the user that the
+ * image is the problem nor what to change ("Accetta immagini" of the connection).
+ *
+ * @param chunk a chunk produced for the turn; only `llm_error` chunks are touched
+ * @param hadImages whether the turn's prompt sent images inline
+ * @param hint translated hint appended on a new line
+ * @returns the chunk unchanged, or a copy whose `message` ends with the hint
+ */
+export function withImageHint(chunk: ChatChunk, hadImages: boolean, hint: string): ChatChunk {
+  if (!hadImages || chunk.type !== 'llm_error') return chunk
+  const message = typeof chunk.message === 'string' ? chunk.message : ''
+  // "400" as a whole number (status code), not as part of a port or a longer figure.
+  if (!/(^|\D)400(\D|$)/.test(message)) return chunk
+  return { ...chunk, message: `${message}\n${hint}` }
+}
+
 /** Create the `chat` port on top of pi. One instance per app (it owns the single-turn lock). */
 export function createPiChat(deps: PiChatDeps): ChatPort {
   const { client, conversations, models, files, session } = deps
@@ -179,6 +225,19 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
   async function applyRuntimeSettings(input: RunTurnInput): Promise<void> {
     if (input.model && input.model !== DEFAULT_MODEL_SLUG) await models.select(input.model).catch(() => {})
     if (input.thinking) await models.setThinkingLevel(input.thinking).catch(() => {})
+    // Plan Mode: `execute` (approved steps) wins over a plain mode switch. The extension answers
+    // these prompts as "handled" (no run), so they can safely precede the real prompt. JSON.stringify
+    // emits no newline, so the argument stays on one line.
+    if (input.planExecute?.length) {
+      await sendPlanPrompt(`/aion-plan execute ${JSON.stringify(input.planExecute.map((s) => ({ text: s.text })))}`)
+    } else if (input.agentMode) {
+      await sendPlanPrompt(`/aion-plan mode ${input.agentMode}`)
+    }
+  }
+
+  /** Send an `/aion-plan` command as a prompt; failures are ignored like the other runtime settings. */
+  async function sendPlanPrompt(message: string): Promise<void> {
+    await client.request({ type: 'prompt', message }).catch(() => {})
   }
 
   return {
@@ -228,7 +287,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
         // Remember which pi entry this turn's prompt became (before the stream closes, and awaited
         // by the next turn through `recording`).
         recording = sessionTurn ? sessionTurn.recordEntry() : Promise.resolve()
-        const segments = segmentsForPersist(state.segments)
+        const segments = withErrorText(segmentsForPersist(state.segments), state.error, translate)
         if (segments.length > 0) {
           // Await the write BEFORE closing the stream: the chat view re-reads the history when the
           // stream ends, and with the shell adapter the write is an IPC round trip. A failed write
@@ -255,7 +314,9 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
       // From now on pi records belong to this turn (the prompt is sent below).
       unsubscribe = client.subscribe((record: PiRecord) => {
         const result = translator.push(record)
-        result.chunks.forEach(emit)
+        // A provider 400 on a turn with images most likely means the model takes no images.
+        const hadImages = Boolean(input.images?.length)
+        result.chunks.forEach((chunk) => emit(withImageHint(chunk, hadImages, translate('desktop.chat.imageRejected'))))
         for (const reply of result.replies) void client.send(reply).catch(() => {})
         // pi does not announce a dialog timeout, so each approval card gets a local timer.
         for (const chunk of result.chunks) {
@@ -362,6 +423,32 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
         const resolved = active.translator.answer(elicitationId, answer.choice)
         if (resolved) active.emit(resolved)
       }
+    },
+
+    async planCommand(conversationId: string, cmd: PlanCommand): Promise<ChatChunk[]> {
+      // Refused, not queued: a command during a run would race the extension's state.
+      if (active) throw new Error('plan_busy')
+      // Put pi on this conversation first, as runTurn does (the plan lives in the pi session).
+      if (session) {
+        // No prompt follows, so the "current user message" id is a placeholder that matches nothing.
+        await session.ensureSession(conversationId, '__plan-command__')
+      } else if (piConversationId !== conversationId) {
+        await client.request({ type: 'new_session' })
+        piConversationId = conversationId
+      }
+      // The widget record arrives as an event around the command's response: collect it meanwhile.
+      const translator = createTranslator()
+      const collected: ChatChunk[] = []
+      const unsubscribe = client.subscribe((record: PiRecord) => {
+        collected.push(...translator.push(record).chunks)
+      })
+      try {
+        const message = cmd.type === 'discard' ? '/aion-plan discard' : `/aion-plan update ${JSON.stringify(cmd.steps)}`
+        await client.request({ type: 'prompt', message })
+      } finally {
+        unsubscribe()
+      }
+      return collected.filter((c) => c.type === 'plan_execution' || c.type === 'orchestration_plan_pending')
     },
 
     isStreaming: (conversationId) => active?.conversationId === conversationId,

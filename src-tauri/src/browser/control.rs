@@ -4,7 +4,7 @@
 //! Three modes, shown by the Browser panel (`browser://control` events, [`ControlView`]):
 //! - **agent** (normal): the agent's tools run; the user can still use the screen;
 //! - **handoff**: the agent asked the user to do something it must not or cannot do itself (sign
-//!   in, solve a CAPTCHA, enter a 2FA code) with the `browser_handoff` tool, and waits. The shell
+//!   in, solve a CAPTCHA, enter a 2FA code) with the `handoff` browser tool, and waits. The shell
 //!   watches the page and gives control back by itself when the task is visibly done (for a login:
 //!   no password / one-time-code field and no sign-in address any more, stable for a few seconds;
 //!   [`is_done`]); the user can also press "Ho finito" or "Annulla" in the panel;

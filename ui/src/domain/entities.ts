@@ -43,6 +43,11 @@ export interface ConversationSummary {
   forked_from_id?: string | null
   /** First chat of the branch tree; null on a root chat. */
   root_conversation_id?: string | null
+  /** Project of the chat (`data/projects.ts`); null/absent for a classic chat. Set by the shell. */
+  project_slug?: string | null
+  project_name?: string | null
+  /** Folder of that project: the chat's `workspace/...` files live there. */
+  project_root?: string | null
 }
 
 /** One variant of an edited message (see {@link MessageBranchInfo}). */

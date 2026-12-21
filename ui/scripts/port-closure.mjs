@@ -59,8 +59,9 @@ const RULES = [
   { re: /^components\/dock\/ToolResultsPanel/, d: 'drop', why: 'orphan in the vendor: no importer (grep); the kept ArtifactsPanel never renders toolLedgerEntries' },
   // Plan/sub-agent tabs are out of v1: pi emits no plan events and has no sub-agents
   // (docs/ui-dock-feasibility.md). The Track B (side threads) panels stay `prune` until decision D-B.
-  { re: /^components\/dock\/(PlanDockPanel|TaskPlanManagerV4|SubagentPanel|SideThreadPanel)/, d: 'drop', why: 'plan/sub-agent/side-thread tabs out of v1: pi emits no plan events, has no sub-agents; side threads (Track B) not approved (D-B)' },
-  { re: /^hooks\/use-plan-dock-state/, d: 'drop', why: 'plan tab out of v1 (no plan events from pi)' },
+  { re: /^components\/dock\/PlanDockPanel/, d: 'drop', why: 'not ported: the desktop has its own `ui/src/dock/PlanDockPanel.tsx` (Plan Mode via the `aion-plan` pi extension; the vendor panel needs the server orchestrator)' },
+  { re: /^components\/dock\/(TaskPlanManagerV4|SubagentPanel|SideThreadPanel)/, d: 'drop', why: 'plan/sub-agent/side-thread tabs out of v1: no server orchestrator, pi has no sub-agents; side threads (Track B) not approved (D-B)' },
+  { re: /^hooks\/use-plan-dock-state/, d: 'drop', why: 'replaced by the desktop `dock/usePlanState.ts` + `useDockState` (plan events come from the `aion-plan` pi extension)' },
   { re: /^components\/chat\/SubagentCard/, d: 'drop', why: 'sub-agent tab out of v1' },
   { re: /^lib\/subagent\/panel-context/, d: 'drop', why: 'sub-agent tab out of v1' },
   // Auth / Knowledge Hub / projects dependencies: the chat-files sections cover the desktop case
@@ -70,7 +71,7 @@ const RULES = [
   { re: /^components\/chat\/KhubPdfViewer/, d: 'prune', why: 'file tab preview: ported → ui/src/dock/FilePreview.tsx (local pdfjs worker instead of unpkg CDN; AION api deps replaced by the files port)' },
   { re: /^components\/chat\/PiiReviewArtifactBlock/, d: 'drop', why: 'PII review is a server feature' },
   { re: /^lib\/api\/(research|project-memory|query-memory|user-memory|plan-execution|telegram|whatsapp|api-keys|feature-errors)/, d: 'drop', why: 'API of a dropped feature' },
-  { re: /^hooks\/use-plan-execution-/, d: 'drop', why: 'plan execution needs the server orchestrator (re-evaluate with the Plan tab)' },
+  { re: /^hooks\/use-plan-execution-/, d: 'drop', why: 'plan execution needs the server orchestrator; the desktop tracks progress from the `plan_execution` chunk (`dock/usePlanState.ts`)' },
   { re: /^lib\/(auth|branding|integrations)\//, d: 'drop', why: 'no login/branding/integrations in the personal space' },
   // Pure state logic shared with the translator: copied untouched (contract with the renderers).
   { re: /^lib\/sse\//, d: 'identical', why: 'pure reducer/types: the contract with every renderer' },
@@ -178,6 +179,30 @@ for (const [mod, names] of [...apiSymbols.entries()].sort()) {
 out.push('', '## File', '', '| File | Righe | Disposizione | Motivo | Raggiunto da |', '| --- | ---: | --- | --- | --- |')
 for (const r of rows) out.push(`| \`${r.rel}\` | ${r.lines} | ${r.rule.d} | ${r.rule.why} | \`${r.via}\` |`)
 out.push('')
+
+// Static appendix: the schedules screens are NOT in the import closure above (the closure starts
+// from the chat shell), they were ported later by hand for the Automazioni feature
+// (docs/piano-automazioni.md). Kept here, not in the generated file only, so regenerating the
+// manifest does not erase their disposition. Line counts: vendor -> desktop copy.
+out.push('## Porting delle automazioni (fuori dal grafo, a mano)', '')
+out.push(
+  'Schermate di `components/schedules/` e builder cron portati col piano `docs/piano-automazioni.md` (stesso commit sorgente). Righe: vendor → desktop.',
+  '',
+  '| File sorgente | Righe | Disposizione | Destinazione | Cambi desktop |',
+  '| --- | ---: | --- | --- | --- |',
+  '| `components/schedules/CronScheduleBuilder.tsx` | 309 → 302 | prune | `ui/src/screens/schedules/CronScheduleBuilder.tsx` | import `@/lib/api` e `next/*` sostituiti |',
+  '| `components/schedules/DeleteScheduleDialog.tsx` | 129 → 108 | prune | `ui/src/screens/schedules/DeleteScheduleDialog.tsx` | usa la porta `schedules` |',
+  '| `components/schedules/ScheduleJobCard.tsx` | 262 → 263 | prune | `ui/src/screens/schedules/ScheduleJobCard.tsx` | chip modalità permessi e progetto; motivi di pausa `profile_missing`, `project_access_lost` |',
+  '| `components/schedules/ScheduleJobDialog.tsx` | 562 → 542 | prune | `ui/src/screens/schedules/ScheduleJobDialog.tsx` | campo modalità permessi (ask/auto/full); progetto fisso nel tab progetto |',
+  '| `components/schedules/ScheduleStatsBar.tsx` | 58 → 63 | prune | `ui/src/screens/schedules/ScheduleStatsBar.tsx` | tipi dalla porta |',
+  '| `components/schedules/SchedulesEmptyState.tsx` | 86 → 91 | prune | `ui/src/screens/schedules/SchedulesEmptyState.tsx` | testi it/en desktop |',
+  '| `components/schedules/SchedulesPanel.tsx` | 424 → 309 | prune | `ui/src/screens/schedules/SchedulesPanel.tsx` | tolti polling HTTP e dipendenze Next; dati da `useAutomations`; avviso ciclo di vita e switch avvio automatico |',
+  '| `lib/cron/schedule-builder.ts` | 188 → 193 | prune | `ui/src/lib/cron/schedule-builder.ts` | corretta la lettura delle liste (`1,15`) |',
+  '| `components/projects/AutomationsSection.tsx` | 216 → 111 | prune | `ui/src/screens/projects/AutomationsSection.tsx` | tab Automazioni del progetto, filtrato per `project_id` |',
+  '',
+  'Nuovi, senza controparte nel vendor: `ui/src/data/schedules.ts` (porta), `ui/src/data/adapters/{shell,store}/schedules.ts` (adapter shell e memory), `screens/schedules/schedules-logic.ts`, `screens/schedules/useAutomations.ts`.',
+  '',
+)
 
 if (process.argv.includes('--stdout')) process.stdout.write(out.join('\n'))
 else {

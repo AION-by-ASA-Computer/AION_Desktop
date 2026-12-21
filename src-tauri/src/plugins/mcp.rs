@@ -500,15 +500,25 @@ pub fn escape_for_pi(value: &str) -> String {
   }
 }
 
-/// Name pi gives a server: `plugin_<plugin>_<server>`. Tools are then `mcp__plugin_<plugin>_<server>__<tool>`,
-/// the name Claude uses, so skills that mention a tool by name keep working. Characters pi does
-/// not accept in a server name become `_`.
+/// Name pi gives a server; pi then names its tools `mcp__<server name>__<tool>`.
+///
+/// - Servers of installed plugins: `plugin_<plugin>_<server>`, so tools are
+///   `mcp__plugin_<plugin>_<server>__<tool>`, the names Claude Code uses: a skill written for Claude
+///   that mentions a tool by name keeps working.
+/// - Servers of the built-in `aion` plugin: the bare server name (`browser` → `mcp__browser__read`).
+///   No third-party skill refers to them, and the model and the user read them every day, so they
+///   stay short. They cannot clash with an installed plugin, whose names always start `plugin_`.
+///
+/// Characters pi does not accept in a server name become `_`.
 pub fn pi_name(plugin_id: &str, server: &str) -> String {
   let clean = |s: &str| -> String {
     s.chars()
       .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
       .collect()
   };
+  if plugin_id == crate::plugins_builtin::BUILTIN_PLUGIN_ID {
+    return clean(server);
+  }
   format!("plugin_{}_{}", clean(plugin_id), clean(server))
 }
 
@@ -620,6 +630,14 @@ pub fn resolve(ctx: &Context, def: &ServerDef) -> std::result::Result<Resolved, 
   }
   if let Some(d) = cfg.get("description").and_then(Value::as_str) {
     out.insert("description".into(), json!(d.chars().take(MAX_DESCRIPTION).collect::<String>()));
+  }
+  // pi's own field (`mcp.md`, "Control tool exposure"), not Claude's: how the model reaches the
+  // tools. Only the known values pass; `direct` declares the tools like built-in ones, which suits
+  // a small, always used set such as the agent browser's.
+  if let Some(e) = cfg.get("exposure").and_then(Value::as_str)
+    && matches!(e, "direct" | "codemode" | "deferred" | "hidden")
+  {
+    out.insert("exposure".into(), json!(e));
   }
   Ok(Resolved { pi_name: pi_name(ctx.plugin_id, &def.name), config: Value::Object(out) })
 }
@@ -925,6 +943,7 @@ mod tests {
   #[test]
   fn pi_names_are_sanitised() {
     assert_eq!(pi_name("my-plugin", "files.v2"), "plugin_my-plugin_files_v2");
+    assert_eq!(pi_name("aion", "browser"), "browser", "built-in servers keep their short name");
     assert_eq!(name_key("plugin_a-b_c"), name_key("plugin_a_b-c"));
   }
 }

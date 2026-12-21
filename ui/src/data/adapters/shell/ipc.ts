@@ -5,12 +5,13 @@
  * the pi lifecycle), so command names and payload shapes are spelled once. Commands live in
  * `src-tauri/src/store/commands.rs` (conversations/folders), `src-tauri/src/profiles.rs` (agents),
  * `src-tauri/src/agent_writer.rs` (improving an agent's instructions), `src-tauri/src/permissions/commands.rs`
- * (what the agent may do in a chat) and `src-tauri/src/files.rs` (files).
+ * (what the agent may do in a chat), `src-tauri/src/files.rs` (files), `src-tauri/src/projects/commands.rs`
+ * (projects and their folders) and `src-tauri/src/documents/commands.rs` (restoring a document).
  * Argument names are camelCase here; Tauri maps them to the snake_case Rust parameters.
  *
  * Errors: the shell rejects with `{ code, message }` (`StoreError`). Folder codes become a
  * {@link FolderError}, profile codes a {@link ProfileError}, writer codes an {@link AgentWriterError} and permission
- * codes a {@link PermissionError}, so the UI can show a translated message; any other failure is rethrown
+ * codes a {@link PermissionError}, project codes a {@link ProjectError}, so the UI can show a translated message; any other failure is rethrown
  * as a {@link ShellCommandError} carrying the code and the shell message. Update codes become an {@link UpdateError}.
  */
 import { invoke, type Channel } from '@tauri-apps/api/core'
@@ -23,6 +24,17 @@ import { FolderError, type FolderErrorCode } from '@/data/folders'
 import { PermissionError, type PermissionErrorCode } from '@/data/permissions'
 import { PluginError, type PluginErrorCode } from '@/data/plugins'
 import { ProfileError, type ProfileErrorCode } from '@/data/profiles'
+import { ProjectError, type ProjectErrorCode, type Project, type ProjectInstructions, type ProjectScan } from '@/data/projects'
+import {
+  AutomationError,
+  type Automation,
+  type AutomationErrorCode,
+  type AutomationInput,
+  type AutomationPatch,
+  type AutomationRun,
+  type AutomationStatus,
+  type AutostartStatus,
+} from '@/data/schedules'
 import { UpdateError, type UpdateCheck, type UpdateErrorCode, type UpdateEvent } from '@/data/updater'
 
 /** Codes the shell uses for folder failures (mirror of {@link FolderErrorCode}). */
@@ -64,6 +76,34 @@ const PLUGIN_CODES: readonly string[] = [
 /** Codes the shell uses for permission failures (mirror of {@link PermissionErrorCode}). */
 const PERMISSION_CODES: readonly string[] = ['protected_path', 'folder_too_wide', 'permissions_unavailable']
 
+/** Codes the shell uses for project failures (mirror of {@link ProjectErrorCode}). */
+const PROJECT_CODES: readonly string[] = [
+  'project_not_found',
+  'project_name_required',
+  'project_name_too_long',
+  'project_description_too_long',
+  'project_soul_too_long',
+  'project_folder_missing',
+  'project_folder_in_use',
+  'project_folder_not_allowed',
+  'conversation_not_in_project',
+]
+
+/** Codes the shell uses for automation failures (mirror of {@link AutomationErrorCode}). */
+const AUTOMATION_CODES: readonly string[] = [
+  'invalid_cron',
+  'invalid_timezone',
+  'invalid_input',
+  'profile_missing',
+  'project_access_lost',
+  'project_not_found',
+  'session_project_mismatch',
+  'not_found',
+  'automation_name_required',
+  'automation_prompt_too_long',
+  'automation_limit_reached',
+]
+
 /** Codes the shell uses for update failures (mirror of {@link UpdateErrorCode}). */
 const UPDATE_CODES: readonly string[] = [
   'update_check_failed',
@@ -92,13 +132,17 @@ export class ShellCommandError extends Error {
 }
 
 /** Turn whatever `invoke` rejected with into a typed error (see module header). */
-function mapError(err: unknown): Error {
+function mapError(err: unknown, cmd = ''): Error {
   const e = (typeof err === 'object' && err !== null ? err : {}) as ShellError
   if (e.code && FOLDER_CODES.includes(e.code)) return new FolderError(e.code as FolderErrorCode)
   if (e.code && PROFILE_CODES.includes(e.code)) return new ProfileError(e.code as ProfileErrorCode)
   if (e.code && WRITER_CODES.includes(e.code)) return new AgentWriterError(e.code as AgentWriterErrorCode, e.message)
   if (e.code && PLUGIN_CODES.includes(e.code)) return new PluginError(e.code as PluginErrorCode, e.message)
   if (e.code && PERMISSION_CODES.includes(e.code)) return new PermissionError(e.code as PermissionErrorCode)
+  if (e.code && PROJECT_CODES.includes(e.code)) return new ProjectError(e.code as ProjectErrorCode, e.message)
+  // Automation codes include generic ones (`not_found`, `invalid_input`) that other domains also emit,
+  // so they only apply to the automation commands.
+  if (cmd.startsWith('automation_') && e.code && AUTOMATION_CODES.includes(e.code)) return new AutomationError(e.code as AutomationErrorCode, e.message)
   if (e.code && UPDATE_CODES.includes(e.code)) return new UpdateError(e.code as UpdateErrorCode, e.message)
   if (err instanceof Error) return err
   return new ShellCommandError(e.code ?? 'unknown', e.message ?? (typeof err === 'string' ? err : 'shell command failed'))
@@ -109,7 +153,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>, options?: { 
   try {
     return await invoke<T>(cmd, args, options)
   } catch (err) {
-    throw mapError(err)
+    throw mapError(err, cmd)
   }
 }
 
@@ -214,6 +258,84 @@ export async function filesRead(conversationId: string, relativePath: string): P
 /** App data folder, used to build asset-protocol URLs. */
 export const appPaths = () => call<{ data_dir: string }>('app_paths')
 
+// --- projects ----------------------------------------------------------------------------------
+// Commands live in `src-tauri/src/projects/commands.rs`; the port is `@/data/projects`.
+
+export const projectList = () => call<Project[]>('project_list')
+export const projectGet = (slug: string) => call<Project>('project_get', { slug })
+export const projectDefaultLocation = (name: string) => call<string>('project_default_location', { name })
+/** Opens the native folder dialog in the shell. Null when cancelled; the path is for display only. */
+export const projectPickFolder = () => call<{ pick_id: string; path: string } | null>('project_pick_folder')
+export const projectCreate = (name: string, description: string | null, pickId: string | null) =>
+  call<Project>('project_create', { name, description, pickId })
+export const projectUpdate = (slug: string, name: string | null, description: string | null) =>
+  call<Project>('project_update', { slug, name, description })
+export const projectRelink = (slug: string, pickId: string) => call<Project>('project_relink', { slug, pickId })
+export const projectDelete = (slug: string) => call<void>('project_delete', { slug })
+export const projectSoulGet = (slug: string) => call<ProjectInstructions>('project_soul_get', { slug })
+export const projectSoulPut = (slug: string, content: string) => call<ProjectInstructions>('project_soul_put', { slug, content })
+export const projectScan = (slug: string) => call<ProjectScan>('project_scan', { slug })
+export const projectReveal = (slug: string, path: string | null) => call<void>('project_reveal', { slug, path })
+export const projectConversations = (slug: string, folderId: string | null) =>
+  call<ConversationSummary[]>('project_conversations', { slug, folderId })
+export const projectConvCreate = (slug: string, id: string, profile: string | null) =>
+  call<ConversationSummary>('project_conv_create', { slug, id, profile })
+export const projectFolderList = (slug: string) => call<ChatFolder[]>('project_folder_list', { slug })
+export const projectFolderCreate = (slug: string, name: string) => call<ChatFolder>('project_folder_create', { slug, name })
+
+/**
+ * Copy raw bytes into the project folder (raw IPC body, metadata in headers like {@link filesUpload}).
+ * Resolves with the relative path written; a taken name gets a suffix, nothing is overwritten.
+ */
+export async function projectFilesUpload(slug: string, name: string, bytes: Uint8Array, dir?: string): Promise<string> {
+  const headers: Record<string, string> = {
+    // Slugs are safe ids; the name and the folder are percent-encoded (headers are ASCII-only) and
+    // decoded by the shell, which also rejects `..`, absolute paths and `.aion/`.
+    'x-project-slug': slug,
+    'x-file-name': encodeURIComponent(name),
+  }
+  if (dir) headers['x-project-dir'] = encodeURIComponent(dir)
+  const out = await call<{ path: string }>('project_files_upload', bytes as unknown as Record<string, unknown>, { headers })
+  return out.path
+}
+
+// --- automations -------------------------------------------------------------------------------
+// Commands live in `src-tauri/src/automations/` and `lifecycle.rs`; the port is `@/data/schedules`.
+
+export const automationList = (projectSlug: string | null) => call<Automation[]>('automation_list', { projectSlug })
+export const automationCreate = (input: AutomationInput) => call<Automation>('automation_create', { input })
+export const automationUpdate = (id: string, patch: AutomationPatch) => call<Automation>('automation_update', { id, patch })
+export const automationDelete = (id: string) => call<void>('automation_delete', { id })
+export const automationPause = (id: string) => call<Automation>('automation_pause', { id })
+export const automationResume = (id: string) => call<Automation>('automation_resume', { id })
+/** Starts a run in the background; resolves with the run id. */
+export const automationRunNow = (id: string) => call<string>('automation_run_now', { id })
+export const automationRuns = (id: string, limit: number | null) => call<AutomationRun[]>('automation_runs', { id, limit })
+export const automationStatus = () => call<AutomationStatus>('automation_status')
+export const autostartStatus = () => call<AutostartStatus>('autostart_status')
+export const autostartSet = (enabled: boolean) => call<AutostartStatus>('autostart_set', { enabled })
+
+// --- documents of the user (apply_file) -------------------------------------------------------
+
+/** What "Ripristina originale" did (`Restored` in `src-tauri/src/documents/commands.rs`). */
+export interface RestoredDocument {
+  path: string
+  restoredAt: string
+}
+/**
+ * Puts back the original `apply_file` saved before replacing a file of the user. Fails with a
+ * {@link ShellCommandError} whose code is `file_locked` (open in Word/Excel: close it and retry),
+ * `backup_missing`, `not_found` or `restore_failed`.
+ */
+export const documentsRestoreBackup = (conversationId: string, backupId: string) =>
+  call<RestoredDocument>('documents_restore_backup', { conversationId, backupId })
+/**
+ * Opens the save dialog and copies there a document `apply_file` wrote. Resolves to the path chosen,
+ * or null when the user closed the dialog. Error codes: `not_found`, `file_missing`, `save_failed`.
+ */
+export const documentsSaveCopy = (conversationId: string, documentId: string) =>
+  call<string | null>('documents_save_copy', { conversationId, documentId })
+
 // --- environment checks ------------------------------------------------------------------------
 
 /** Answer of `git_bash_status` (`src-tauri/src/git_bash.rs`): is the bash pi's shell tool needs there? */
@@ -271,8 +393,21 @@ export interface SessionParentFork {
 export interface SessionInfo {
   /** File pi must `switch_session` to; `null` for a branch that has no session yet. */
   sessionPath: string | null
-  /** Working folder of the chat (canonical path): `sessions/<root>/workspace`, pi's tools run here. */
+  /**
+   * Working folder of the chat (canonical path), where pi's tools run: `sessions/<root>/workspace`,
+   * or the project folder on the user's disk for a chat of a project.
+   */
   cwd: string
+  /**
+   * Folder of the chat group (`sessions/<root>`, canonical), where `uploads/` live. Explicit because
+   * it is not the parent of `cwd` for a project chat.
+   */
+  sessionRoot: string
+  /**
+   * The shell rewrote a session header's `cwd` in this call (the project folder was relinked): pi
+   * must `switch_session` again even if it already holds the file, or it keeps the old folder.
+   */
+  reload: boolean
   /** The shell created the file in this call. */
   created: boolean
   /** Fork point of a branch without session; `null` for roots or when it cannot be resolved. */

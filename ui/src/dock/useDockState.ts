@@ -14,7 +14,9 @@
  * Auto-open policy (docs/piano-fase-5-dock.md §4):
  *  - a non-plan artifact activity (`artifact_start` not type plan, or `artifact_end` with a path)
  *    opens the artifacts tab at most once per turn (`autoOpenedRef`);
- *  - a manual close during the turn is respected until the next `turn_started` (`userClosedRef`).
+ *  - a manual close during the turn is respected until the next `turn_started` (`userClosedRef`);
+ *  - `orchestration_plan_pending` (a plan proposed or revised by the agent) opens the `plan` tab, also
+ *    vetoed by a manual close (vendor `ChatWorkspace` does the same).
  *
  * Used by: `chat/ChatView.tsx`, `dock/DockShell.tsx` (through the props ChatView passes).
  */
@@ -66,11 +68,12 @@ function displayName(relativePath: string): string {
 }
 
 /**
- * Mount the dock state for one conversation. Call it exactly once from `ChatView`; the returned
+ * Mount the dock state for one conversation. `hasPlan` (the chat has a Plan Mode plan) makes the `plan` tab
+ * available. Call it exactly once from `ChatView`; the returned
  * api is passed to `<DockShell>` and the shell action registration happens in ChatView's layout
  * effect so the chrome is painted before the first frame (no flash of a closed dock on reload).
  */
-export function useDockState(conversationId: string): DockStateApi {
+export function useDockState(conversationId: string, hasPlan = false): DockStateApi {
   const data = useData()
   const chrome = useShellChrome()
   const actions = useShellActions()
@@ -169,6 +172,14 @@ export function useDockState(conversationId: string): DockStateApi {
         userClosedRef.current = false
         return
       }
+      if (chunk.type === 'orchestration_plan_pending') {
+        // A plan to review: show it, unless the user closed the dock during this turn.
+        if (!userClosedRef.current) {
+          lastActiveRef.current = 'plan'
+          setDockTab('plan')
+        }
+        return
+      }
       // Only non-plan artifacts may auto-open (plan artifacts belong to a tab we do not ship;
       // docs/piano-fase-5-dock.md "Cosa NON è in scope").
       const opens =
@@ -183,12 +194,13 @@ export function useDockState(conversationId: string): DockStateApi {
   )
 
   // The capability registry offers `artifacts` unconditionally; the `file` tab exists only while
-  // a preview target is open (docs/piano-fase-5-dock.md: availableTabs gestiti da useDockState).
+  // a preview target is open and the `plan` tab only while the chat has a plan (docs/piano-fase-5-dock.md: availableTabs gestiti da useDockState).
   const availableTabs = useMemo<Array<Exclude<DockTab, 'none'>>>(() => {
     const tabs = getAvailableTabs()
     if (filePreview && !tabs.includes('file')) tabs.push('file')
+    if (hasPlan && !tabs.includes('plan')) tabs.push('plan')
     return tabs
-  }, [filePreview])
+  }, [filePreview, hasPlan])
 
   // Memoized: ChatView's layout effect depends on this object's identity, so a fresh object per
   // render would re-run it forever (set dock -> shell re-render -> new api -> set dock ...).

@@ -20,12 +20,11 @@ export interface ReadyLocal {
 }
 
 /**
- * True when a pi provider id stands for a model served from this computer: pi's llama.cpp provider
- * and the `aion-*` providers AION writes for oMLX/Strata (`aion-local`) and for Ollama/LM Studio.
+ * True when a pi provider id stands for a model served from this computer: only `aion-local`, the
+ * engine AION starts from the Hub. Remote connections (`aion-remote-*`) are not local.
  */
 export function isLocalProvider(provider: string): boolean {
-  const p = provider.toLowerCase()
-  return p.startsWith('llama') || p.startsWith('aion-')
+  return provider === 'aion-local'
 }
 
 /** Slug used for a downloaded-but-stopped local model; never sent to pi (it is started first). */
@@ -38,7 +37,7 @@ export interface RuntimeLite {
 }
 
 /** Providers of the engine AION itself starts (llama.cpp, or oMLX/Strata through `aion-local`). */
-const isOwnEngine = (provider: string): boolean => provider.toLowerCase().startsWith('llama') || provider === 'aion-local'
+const isOwnEngine = (provider: string): boolean => provider === 'aion-local'
 
 /**
  * Tag pi's models as local or cloud and merge them with the downloaded local models, one row per
@@ -100,4 +99,22 @@ export function groupByWhere(models: ModelOption[]): { local: ModelOption[]; clo
     local: models.filter((m) => m.kind === 'local').sort((a, b) => Number(!!b.running) - Number(!!a.running)),
     cloud: models.filter((m) => m.kind !== 'local'),
   }
+}
+
+/**
+ * Slug to actually use for a turn: the stored choice when it is still offered, otherwise pi's default
+ * model, otherwise the first model pi can use right now. A stored slug can outlive its model (a
+ * removed connection, a stopped engine, a leftover of an old pi config); sending it would make pi
+ * answer with something the picker does not show. Stopped local models (`localStart`) are never a
+ * fallback: they need the picker to start them first.
+ *
+ * @param stored the slug saved in the composer settings, or null for "default"
+ * @param models the merged list of `useChatModels`; while it is empty (loading) `stored` is kept
+ * @returns the slug to use, or null when nothing usable exists
+ */
+export function resolveModel(stored: string | null, models: ModelOption[]): string | null {
+  if (models.length === 0) return stored
+  if (stored && models.some((m) => m.slug === stored && m.enabled)) return stored
+  const usable = models.filter((m) => m.enabled && !m.localStart)
+  return (usable.find((m) => m.is_default) ?? usable[0])?.slug ?? null
 }

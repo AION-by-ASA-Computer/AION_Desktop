@@ -16,6 +16,11 @@
 //! [`layout::resolve_inside`] (canonicalize + prefix check, which also defeats symlinks that point
 //! out of the chat folder). Only `uploads/` and `workspace/` are readable: `.pi/` (pi's model
 //! context) is never exposed. See the tests at the bottom for the covered attacks.
+//!
+//! Project chats (`conversations.project_id`, see `crate::projects`) work in the project folder
+//! chosen by the user instead of `workspace/`: for them the `workspace/...` paths of the listing
+//! and of the reads are served from that folder (dot-entries such as `.aion/` are not listed),
+//! while uploads stay in the chat folder like for every other chat.
 
 use std::fs;
 use std::io::Write;
@@ -119,6 +124,12 @@ pub fn sanitize_file_name(name: &str) -> String {
   if short.is_empty() { "file".to_string() } else { short.to_string() }
 }
 
+/// Project folder of a conversation (canonical root of its project), or `None` for a classic chat
+/// and for a chat with no row yet. Its `workspace/...` files are served from there.
+fn lookup_project_root(index: &IndexState, conversation_id: &str) -> Result<Option<PathBuf>> {
+  index.with(|conn| crate::projects::store::root_of_conversation(conn, conversation_id))
+}
+
 /// Reads `session_dir` of a conversation from the index.
 ///
 /// A chat that has no row yet (an upload before the first message) uses its own id, which is what
@@ -204,16 +215,7 @@ fn attach_pdf_text(
     Err(e) => {
       // No file name: it is user content (and may identify a person or a case); the error kind is enough.
       log::warn!("PDF text extraction failed: {e:?}");
-      r.text_error = Some(
-        match e {
-          crate::extract::ExtractError::Unreadable => "unreadable",
-          crate::extract::ExtractError::NoText => "no_text",
-          crate::extract::ExtractError::NoRuntime => "no_runtime",
-          crate::extract::ExtractError::TimedOut => "timeout",
-          crate::extract::ExtractError::Other(_) => "failed",
-        }
-        .into(),
-      );
+      r.text_error = Some(e.code().into());
     }
   }
   r
@@ -223,9 +225,35 @@ fn attach_pdf_text(
 ///
 /// Only paths under `uploads/` or `workspace/` are readable: anything else (notably `.pi/`, which
 /// holds pi's model context) is refused, as is a link whose target leaves that sub-folder.
+/// Shorthand for a classic chat, used by the tests (the commands go through [`read_file_in`]).
+#[cfg(test)]
 fn read_file(data: &Path, session_dir: &str, relative: &str) -> Result<Vec<u8>> {
+  read_file_in(data, session_dir, relative, None)
+}
+
+/// [`read_file`] for a chat whose workspace may be a project folder: with `project_root`, a
+/// `workspace/<rest>` path is read from `<project_root>/<rest>`, after the same lexical check and
+/// a canonical containment check (a link in the user's folder cannot lead the read elsewhere).
+fn read_file_in(
+  data: &Path,
+  session_dir: &str,
+  relative: &str,
+  project_root: Option<&Path>,
+) -> Result<Vec<u8>> {
   let root = layout::session_root(data, session_dir)?;
   let rel = validate_relative(relative)?;
+  if let Some(project) = project_root
+    && let Ok(rest) = rel.strip_prefix(WORKSPACE_DIR)
+  {
+    if rest.as_os_str().is_empty() {
+      return Err(invalid("not a file"));
+    }
+    let real = layout::resolve_inside(project, &project.join(rest))?;
+    if !real.is_file() {
+      return Err(StoreError::new("not_found", "not a file"));
+    }
+    return Ok(fs::read(real)?);
+  }
   // First component decides the area; allow-list instead of a deny-list so new folders stay private.
   let area = match rel.components().next() {
     Some(Component::Normal(first)) if first == UPLOADS_DIR || first == WORKSPACE_DIR => {
@@ -253,9 +281,25 @@ fn read_file(data: &Path, session_dir: &str, relative: &str) -> Result<Vec<u8>> 
 /// files (hidden entries skipped), empty = both. Unknown values give an empty list.
 ///
 /// Returned paths are relative to the chat folder and keep the `uploads/` / `workspace/` prefix.
+/// Shorthand for a classic chat, used by the tests (the commands go through [`list_files_in`]).
+#[cfg(test)]
 fn list_files(data: &Path, session_dir: &str, subdir: &str) -> Result<Vec<SessionFileRow>> {
+  list_files_in(data, session_dir, subdir, None)
+}
+
+/// [`list_files`] for a chat whose workspace may be a project folder (`project_root`): its files
+/// are listed under the same `workspace/` prefix, so the dock needs no special case.
+fn list_files_in(
+  data: &Path,
+  session_dir: &str,
+  subdir: &str,
+  project_root: Option<&Path>,
+) -> Result<Vec<SessionFileRow>> {
   let uploads = layout::uploads_dir(data, session_dir)?;
-  let workspace = layout::workspace_dir(data, session_dir)?;
+  let workspace = match project_root {
+    Some(root) => root.to_path_buf(),
+    None => layout::workspace_dir(data, session_dir)?,
+  };
   let want = subdir.trim_matches('/');
   let mut rows = Vec::new();
   if matches!(want, "uploads" | "") {
@@ -418,13 +462,13 @@ pub fn remove_legacy_layout(data_dir: &Path) {
 // ---------------------------------------------------------------------------------------------
 
 /// The app data folder; chat folders are created on demand by the operations that need them.
-fn data_dir(app: &AppHandle) -> Result<PathBuf> {
+pub(crate) fn data_dir(app: &AppHandle) -> Result<PathBuf> {
   app.path().app_data_dir().map_err(|e| StoreError::new("internal", e.to_string()))
 }
 
 /// Decodes `%XX` escapes of a header value (the UI percent-encodes names because HTTP headers
 /// are ASCII-only). Invalid escapes are kept as they are.
-fn percent_decode(value: &str) -> String {
+pub(crate) fn percent_decode(value: &str) -> String {
   let bytes = value.as_bytes();
   let mut out = Vec::with_capacity(bytes.len());
   let mut i = 0;
@@ -449,7 +493,7 @@ fn percent_decode(value: &str) -> String {
 }
 
 /// Reads a header as text, or "" when missing.
-fn header(request: &Request<'_>, key: &str) -> String {
+pub(crate) fn header(request: &Request<'_>, key: &str) -> String {
   request.headers().get(key).and_then(|v| v.to_str().ok()).unwrap_or("").to_string()
 }
 
@@ -498,7 +542,8 @@ pub async fn files_list(
   subdir: Option<String>,
 ) -> Result<Vec<SessionFileRow>> {
   let session_dir = lookup_session_dir(&index, &conversation_id)?;
-  list_files(&data_dir(&app)?, &session_dir, subdir.as_deref().unwrap_or(""))
+  let project = lookup_project_root(&index, &conversation_id)?;
+  list_files_in(&data_dir(&app)?, &session_dir, subdir.as_deref().unwrap_or(""), project.as_deref())
 }
 
 /// Returns the bytes of one file of the chat (binary IPC response, no JSON/base64 overhead).
@@ -510,7 +555,13 @@ pub async fn files_read(
   relative_path: String,
 ) -> Result<Response> {
   let session_dir = lookup_session_dir(&index, &conversation_id)?;
-  Ok(Response::new(read_file(&data_dir(&app)?, &session_dir, &relative_path)?))
+  let project = lookup_project_root(&index, &conversation_id)?;
+  Ok(Response::new(read_file_in(
+    &data_dir(&app)?,
+    &session_dir,
+    &relative_path,
+    project.as_deref(),
+  )?))
 }
 
 /// App data folder, so the UI can build `convertFileSrc(<data>/sessions/<dir>/<rel>)` URLs.
@@ -530,6 +581,27 @@ mod tests {
     let _ = fs::remove_dir_all(&p);
     fs::create_dir_all(&p).unwrap();
     p
+  }
+
+  /// Scenario: in a project chat, `workspace/` is the project folder: its files are listed (without
+  /// `.aion/`) and read, uploads still come from the chat folder, and `..` cannot leave the project.
+  #[test]
+  fn project_chat_workspace_is_the_project_folder() {
+    let r = root("project-ws");
+    let project = r.join("My project");
+    fs::create_dir_all(project.join(".aion")).unwrap();
+    fs::write(project.join(".aion/SOUL.md"), "x").unwrap();
+    fs::write(project.join("brief.md"), "hello").unwrap();
+    fs::write(r.join("secret.txt"), "no").unwrap();
+    store_upload(&r, "chat1", "u1", "a.txt", "text/plain", b"up").unwrap();
+
+    let rows = list_files_in(&r, "chat1", "", Some(&project)).unwrap();
+    let paths: Vec<_> = rows.iter().map(|f| f.relative_path.as_str()).collect();
+    assert_eq!(paths, ["uploads/u1/a.txt", "workspace/brief.md"]);
+    assert_eq!(read_file_in(&r, "chat1", "workspace/brief.md", Some(&project)).unwrap(), b"hello");
+    assert_eq!(read_file_in(&r, "chat1", "uploads/u1/a.txt", Some(&project)).unwrap(), b"up");
+    assert!(read_file_in(&r, "chat1", "workspace/../secret.txt", Some(&project)).is_err());
+    let _ = fs::remove_dir_all(&r);
   }
 
   /// Scenario: lexical validation refuses absolute paths, `..`, `.`, backslashes, NUL and empty.
@@ -652,6 +724,19 @@ mod tests {
     let _ = fs::remove_dir_all(&outside);
   }
 
+  /// Opens a folder so its modification time can be set. Windows opens a folder only with
+  /// `FILE_FLAG_BACKUP_SEMANTICS` (else "access denied") and needs write access to change times.
+  fn open_dir_for_times(dir: &Path) -> fs::File {
+    #[cfg(windows)]
+    {
+      use std::os::windows::fs::OpenOptionsExt;
+      const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+      fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir).unwrap()
+    }
+    #[cfg(not(windows))]
+    fs::File::open(dir).unwrap()
+  }
+
   /// Scenario: cleanup removes only old folders with no conversation, keeping the reserved `_pi`, recent
   /// folders and folders that still have a conversation.
   #[test]
@@ -662,7 +747,7 @@ mod tests {
     }
     let two_days_ago = SystemTime::now() - Duration::from_secs(48 * 3600);
     for d in ["orphan_old", "kept_old", "_pi"] {
-      fs::File::open(r.join(d)).unwrap().set_modified(two_days_ago).unwrap();
+      open_dir_for_times(&r.join(d)).set_modified(two_days_ago).unwrap();
     }
     let removed = cleanup_orphans(&r, ORPHAN_GRACE, |dir| dir == "kept_old");
     assert_eq!(removed, ["orphan_old"]);

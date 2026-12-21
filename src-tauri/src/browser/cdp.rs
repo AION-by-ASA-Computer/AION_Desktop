@@ -75,6 +75,12 @@ struct Shared {
   subscribers: Mutex<Vec<Sender<CdpEvent>>>,
   /// Set by the reader thread when the pipe closes; later calls fail fast with `Closed`.
   closed: Mutex<bool>,
+  /// Parameters of `Emulation.setUserAgentOverride` every page session of this browser gets when
+  /// it is attached (`Tab::attach`): set for headless browsers, see `Browser::launch`.
+  user_agent: Mutex<Option<Value>>,
+  /// True when page sessions must intercept the file chooser (`Tab::attach`): set for browsers
+  /// without a visible window, which cannot show Chrome's own picker (see `files.rs`).
+  intercept_file_chooser: Mutex<bool>,
 }
 
 /// Cloneable handle to one browser connection.
@@ -93,6 +99,8 @@ impl CdpClient {
       pending: Mutex::new(HashMap::new()),
       subscribers: Mutex::new(Vec::new()),
       closed: Mutex::new(false),
+      user_agent: Mutex::new(None),
+      intercept_file_chooser: Mutex::new(false),
     });
     let for_thread = shared.clone();
     thread::Builder::new()
@@ -190,6 +198,26 @@ impl CdpClient {
   /// True once the browser side of the pipe has closed.
   pub fn is_closed(&self) -> bool {
     *lock(&self.shared.closed)
+  }
+
+  /// Sets the user agent override applied to every page session attached from now on.
+  pub fn set_user_agent_override(&self, params: Value) {
+    *lock(&self.shared.user_agent) = Some(params);
+  }
+
+  /// Makes page sessions attached from now on intercept the file chooser (see `files.rs`).
+  pub fn set_intercept_file_chooser(&self, on: bool) {
+    *lock(&self.shared.intercept_file_chooser) = on;
+  }
+
+  /// True when page sessions intercept the file chooser.
+  pub fn intercepts_file_chooser(&self) -> bool {
+    *lock(&self.shared.intercept_file_chooser)
+  }
+
+  /// The user agent override of this browser, if any (see [`CdpClient::set_user_agent_override`]).
+  pub fn user_agent_override(&self) -> Option<Value> {
+    lock(&self.shared.user_agent).clone()
   }
 }
 

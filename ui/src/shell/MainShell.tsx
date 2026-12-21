@@ -11,9 +11,16 @@
  * expanded from the sidebar itself; the header only opens it on narrow windows. Not ported: web `RuntimeSettingsLoader` and
  * `TuningsDeepLink` (no runtime-settings backend, no tunings settings tab on the desktop).
  *
+ * Project chats are not in the sidebar list (`actions.threads` excludes them), so for the open chat
+ * the shell summary is fetched on its own ({@link useCurrentChatSummary}): it gives the header the
+ * title and the project badge.
+ *
  * Used by: `App.tsx`, around every route.
  */
-import { type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { useData } from '@/data/data-context'
+import { PROJECTS_CHANGED_EVENT } from '@/data/projects'
+import type { ConversationSummary } from '@/domain/entities'
 import { ChatHeader } from '@/shell/ChatHeader'
 import { GitBashNotice } from '@/shell/GitBashNotice'
 import { UpdateNotice } from '@/shell/UpdateNotice'
@@ -30,7 +37,46 @@ import type { ShellSection } from '@/shell/use-conversation-threads'
 const SECTION_TITLE_KEY: Partial<Record<ShellSection, string>> = {
   models: 'desktop.nav.models',
   profiles: 'desktop.nav.agents',
+  projects: 'sidebar.projects',
   settings: 'sidebar.settings',
+}
+
+/**
+ * Summary of the open chat for the header. A chat of the main list comes straight from `threads`; any
+ * other (a project chat) is fetched with `conversations.get`, again whenever the list or a project
+ * changes (a rename refreshes `threads`, so the fetched title follows it). Null when not on a chat or
+ * before the chat exists in the index.
+ */
+function useCurrentChatSummary(onChat: boolean, currentId: string, threads: ConversationSummary[]): ConversationSummary | null {
+  const { conversations } = useData()
+  const listed = onChat ? (threads.find((c) => c.id === currentId) ?? null) : null
+  const [fetched, setFetched] = useState<ConversationSummary | null>(null)
+  const [projectsVersion, setProjectsVersion] = useState(0)
+
+  // A project rename or deletion changes the badge: refetch on the projects broadcast.
+  useEffect(() => {
+    const bump = () => setProjectsVersion((v) => v + 1)
+    window.addEventListener(PROJECTS_CHANGED_EVENT, bump)
+    return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, bump)
+  }, [])
+
+  const needsFetch = onChat && !listed && Boolean(currentId)
+  useEffect(() => {
+    if (!needsFetch) return
+    let alive = true
+    conversations
+      .get(currentId)
+      .then((summary) => alive && setFetched(summary))
+      .catch(() => alive && setFetched(null))
+    return () => {
+      alive = false
+    }
+  }, [needsFetch, conversations, currentId, threads, projectsVersion])
+
+  if (!onChat) return null
+  if (listed) return listed
+  // Ignore a stale answer for the previous chat while the new fetch runs.
+  return fetched?.id === currentId ? fetched : null
 }
 
 /** The shell proper; reads the shell context, so it must sit inside `ShellProvider`. */
@@ -45,7 +91,12 @@ function MainShellInner({ children }: { children: ReactNode }) {
   const sidebarCollapsed = !sidebarOpen && isLgUp
 
   const onChat = actions.activeSection === 'chat'
-  const chatTitle = actions.threads.find((c) => c.id === actions.currentId)?.title ?? null
+  const currentChat = useCurrentChatSummary(onChat, actions.currentId, actions.threads)
+  const chatTitle = currentChat?.title ?? null
+  const chatProject =
+    currentChat?.project_slug && currentChat.project_name
+      ? { slug: currentChat.project_slug, name: currentChat.project_name }
+      : null
   const sectionKey = SECTION_TITLE_KEY[actions.activeSection]
 
   // Default header used until a screen installs its own through `setHeader`. The dock toggle only
@@ -59,6 +110,9 @@ function MainShellInner({ children }: { children: ReactNode }) {
       dockTab={onChat ? chrome.dockTab : 'none'}
       onToggleDock={onChat ? () => actions.invokeDockToggle() : undefined}
       title={onChat ? chatTitle : sectionKey ? t(sectionKey) : null}
+      project={chatProject}
+      // Section pages carry their own title: no title pill outside the chat.
+      hideTitle={!onChat}
       onTitleChange={
         onChat && chatTitle !== null ? (next) => void actions.handleRenameConversation(actions.currentId, next) : undefined
       }

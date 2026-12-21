@@ -28,3 +28,32 @@ reason = "zbus_names is unmaintained (merged into zbus 6), no known vulnerabilit
 id = "RUSTSEC-2026-0372"
 ignoreUntil = 2027-03-31T00:00:00Z
 reason = "zvariant_derive is unmaintained (merged into zbus 6), no known vulnerability; only reachable through zbus 4/5 of keyring and the Tauri plugins on Linux, which have no zbus 6 release yet."
+
+# RUSTSEC-2026-0543 and RUSTSEC-2026-0555 are "unmaintained" notices (all versions, `patched` is
+# empty), not vulnerabilities, for `chrono` and `chrono-tz`. The automations scheduler uses them to
+# evaluate 5-field cron expressions in an IANA time zone with correct DST handling
+# (src-tauri/src/automations/cron.rs, scheduler.rs, runner.rs, store.rs). They are not on master:
+# the automations branch introduced them.
+#
+# Why accepted: on 2026-12-21 chrono 0.4.46 (released 2026-12-10) and chrono-tz 0.10.4 (2025-07-11)
+# were already the latest releases, so no update clears the advisories, and there is no known flaw;
+# the code only parses the user's own cron strings. The short expiry (2027-01-31, instead of the
+# 2027-03-31 used for the zbus entries) is deliberate: this is a dependency we chose, and we can
+# remove it, so it must not stay accepted for long.
+#
+# How to remove it (planned for a separate PR, before this date): port `automations/cron.rs` and
+# the date handling of the scheduler, runner and store to `jiff` (maintained, release 1.1.1 of
+# 2026-12-09, built-in IANA zone database and DST rules), which the advisories recommend together
+# with `time`. Keep the DST tests of cron.rs as the acceptance check, drop `chrono` and `chrono-tz`
+# from src-tauri/Cargo.toml, then delete these two entries. If ignoreUntil expires first, the CI
+# reports them again: do the port rather than extending the date, unless the port is under way.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-01-31T00:00:00Z
+reason = "chrono is unmaintained, no known vulnerability; used only by the automations scheduler to compute cron fire times in the user's time zone."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0555"
+ignoreUntil = 2027-01-31T00:00:00Z
+reason = "chrono-tz is unmaintained, no known vulnerability; used only for the IANA zone rules (DST) of the automations scheduler."

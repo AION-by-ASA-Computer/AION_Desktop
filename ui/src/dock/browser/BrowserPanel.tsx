@@ -23,7 +23,7 @@
  *   whole turn, and the element it is about to click, type into or choose from is outlined
  *   (`control.ts`, `useAgentHighlight`);
  * - control (plan 1.8 / 2.4, `control.ts`): "Prendo io il controllo" makes the agent's browser
- *   tools wait until "Restituisci ad AION"; when the agent hands over (`browser_handoff`: sign in,
+ *   tools wait until "Restituisci ad AION"; when the agent hands over (the `handoff` browser tool: sign in,
  *   CAPTCHA, ...) the banner shows what it asks, with "Ho finito" and "Annulla"; for a sign-in or a
  *   CAPTCHA the shell notices by itself when it is done. While the user drives the frame turns to
  *   the warning colour. The user's input is never blocked: the screen works in every mode;
@@ -46,7 +46,8 @@ import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 import { useAnyConversationStreaming } from '@/lib/stream-activity'
 import { activityLabelKey, useAgentBrowserActivity } from './agent-activity'
-import { releaseControl, takeControl, useAgentHighlight, useBrowserControl } from './control'
+import { BrowserDownloads } from './BrowserDownloads'
+import { releaseControl, takeControl, useAgentHighlight, useBrowserControl, useBrowserEnabled } from './control'
 import { hasArea, mapPoint, pageRectToElement, parseFrame, toBytes, type Frame } from './frames'
 
 /** Viewport sent to the shell: CSS pixels of the canvas area plus the device pixel ratio. */
@@ -163,6 +164,8 @@ export function BrowserPanel() {
   // A finished turn ends the agent's drive (state adjusted during render, React's documented pattern).
   if (engaged && !turnRunning) setEngaged(false)
   const control = useBrowserControl()
+  // Turned off by the company's IT: the start fails anyway; say why instead of a raw error.
+  const enabled = useBrowserEnabled()
   const highlight = useAgentHighlight()
   /** Screen element size and frame geometry, for outlines (state: they drive rendering). */
   const [screenSize, setScreenSize] = useState({ width: 0, height: 0 })
@@ -446,15 +449,20 @@ export function BrowserPanel() {
     canvasRef.current?.focus()
   }
 
+  /**
+   * "Apri nella finestra" and back. The agent browser runs headless (no window), so the shell
+   * relaunches it with a real window on the same page, and headless again on the way back; that is
+   * a new browser, so coming back starts a new stream (`restart`).
+   */
   const toggleWindow = () => {
     const visible = !inWindow
     void invoke('browser_window', { visible }).then(
-      () => setInWindow(visible),
+      () => (visible ? setInWindow(true) : restart()),
       (err: unknown) => setError(String(err)),
     )
   }
 
-  const restart = () => {
+  function restart() {
     setPhase('starting')
     setError(null)
     setInWindow(false)
@@ -608,9 +616,9 @@ export function BrowserPanel() {
               <>
                 {phase === 'error' ? <X size={18} className="text-destructive" /> : null}
                 <p className={phase === 'error' ? 'text-destructive' : undefined}>
-                  {phase === 'error' ? t('browser.error', { error: error ?? '' }) : t('browser.closed')}
+                  {phase === 'error' ? (enabled ? t('browser.error', { error: error ?? '' }) : t('browser.disabled_by_policy')) : t('browser.closed')}
                 </p>
-                <button type="button" onClick={restart} className="rounded-md bg-primary/10 px-3 py-1.5 font-medium text-primary hover:bg-primary/15">
+                <button type="button" onClick={restart} hidden={!enabled} className="rounded-md bg-primary/10 px-3 py-1.5 font-medium text-primary hover:bg-primary/15">
                   {t('browser.restart')}
                 </button>
               </>
@@ -670,6 +678,7 @@ export function BrowserPanel() {
           </div>
         ) : null}
       </div>
+      <BrowserDownloads />
       {phase === 'live' && error ? (
         <p className="shrink-0 truncate border-t border-border/60 px-2 py-1 text-[11px] text-destructive" title={error}>
           {error}
