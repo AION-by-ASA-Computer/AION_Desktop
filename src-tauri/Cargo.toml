@@ -62,7 +62,7 @@ sha2 = "0.10"
 # net/rt: the local API gateway (models/gateway.rs) is a small TCP proxy.
 tokio = { version = "1", features = ["fs", "io-util", "time", "net", "rt"] }
 # OS secure random source for the API keys the gateway hands out (MIT/Apache-2.0).
-getrandom = "0.3"
+getrandom = "0.4"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 uuid = { version = "1.29.3", features = ["v4"] }
 # SKILL.md frontmatter (src/plugins/skill.rs). Pure-Rust YAML 1.2, MIT/Apache-2.0. Replaces
