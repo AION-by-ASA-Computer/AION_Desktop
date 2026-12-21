@@ -593,10 +593,64 @@
     "pause_reason": {
       "project_access_lost": "Paused: you no longer have access to this automation's project (you left, were removed or lost the Projects permission).",
       "schedules_not_allowed": "Paused: you no longer have the Scheduled jobs permission.",
-      "other": "Paused automatically."
+      "other": "Paused automatically.",
+      "profile_missing": "Paused: the agent of this automation no longer exists. Edit it and choose another agent."
     },
     "prompt_placeholder": "Describe what the agent should do on each run: a question, a report or a query to run…",
-    "name_placeholder": "E.g. Morning briefing"
+    "name_placeholder": "E.g. Morning briefing",
+    "filter_all": "All",
+    "filter_active": "Active",
+    "filter_paused": "Paused",
+    "search_placeholder": "Search by name or agent…",
+    "search_clear": "Clear search",
+    "no_results": "No automations match the selected filters.",
+    "section_active_title": "Active automations",
+    "section_paused_title": "Paused automations",
+    "options": "Automation options",
+    "deleting": "Deleting…",
+    "delete_field_name": "Automation name:",
+    "delete_field_schedule": "Schedule:",
+    "delete_field_agent": "Agent:",
+    "field_permission": "What can a run do?",
+    "perm": {
+      "ask": "Ask",
+      "auto": "Auto",
+      "full": "Full"
+    },
+    "perm_desc": {
+      "ask": "Actions that need your confirmation are denied; the run notes it and waits for you.",
+      "auto": "Safe actions run on their own; risky ones need your confirmation.",
+      "full": "Everything is allowed without asking. Use it only for prompts you trust."
+    },
+    "run_status": {
+      "running": "Running",
+      "success": "Completed",
+      "error": "Error",
+      "skipped": "Skipped",
+      "needs_confirmation": "Needs confirmation"
+    },
+    "run_trigger": {
+      "scheduler": "Scheduled",
+      "manual": "Run now",
+      "catchup": "Catch-up"
+    },
+    "run_skipped_note": "Missed while the app was not running.",
+    "run_needs_confirmation_note": "The run stopped at an action that needs your confirmation. Open the chat to continue.",
+    "runs_show_less": "Show only the latest",
+    "runs_show_more": "More runs",
+    "error": {
+      "invalid_cron": "The schedule is not valid.",
+      "invalid_timezone": "The timezone is not valid.",
+      "invalid_input": "Some fields are not valid.",
+      "profile_missing": "The chosen agent no longer exists.",
+      "project_access_lost": "The project of this automation is no longer available.",
+      "project_not_found": "The project was not found.",
+      "session_project_mismatch": "The chat belongs to another project.",
+      "not_found": "The automation no longer exists.",
+      "automation_name_required": "The name is required.",
+      "automation_prompt_too_long": "The prompt is too long (20,000 characters at most).",
+      "automation_limit_reached": "You reached the limit of 50 automations. Delete one to create another."
+    }
   },
   "features": {
     "not_allowed": "This function is not enabled for your account. Ask an administrator.",
@@ -2933,6 +2987,18 @@
         "conversation_not_in_project": "This chat does not belong to the project.",
         "projects_unavailable": "Projects are not available in this version."
       }
+    },
+    "schedules": {
+      "subtitle": "Prompts the agent runs for you on a schedule, with no window open: personal ones and those of your projects.",
+      "only_while_open": "Automations only run while AION is open or in the system tray.",
+      "notice_title": "When do automations run?",
+      "notice_body": "They run on this computer, only while AION is open or minimized to the tray (closing the window keeps it there). If AION was not running at the scheduled time, the run is recovered once when it starts again, provided it is less than 6 hours late; otherwise it shows as “skipped” in the history.",
+      "autostart_label": "Launch AION at login",
+      "autostart_auto": "Turned on automatically because you have active automations.",
+      "autostart_manual": "You chose this setting: automations no longer change it.",
+      "autostart_failed": "Could not change the setting.",
+      "next_run": "Next run: {{when}}.",
+      "running_now": "{{n}} running now."
     }
   }
 }

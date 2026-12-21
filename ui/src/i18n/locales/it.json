@@ -593,10 +593,64 @@
     "pause_reason": {
       "project_access_lost": "In pausa: non hai più accesso al progetto di questa automazione (sei uscito, sei stato rimosso o hai perso il permesso Progetti).",
       "schedules_not_allowed": "In pausa: non hai più il permesso Job pianificati.",
-      "other": "In pausa automaticamente."
+      "other": "In pausa automaticamente.",
+      "profile_missing": "In pausa: l'agente di questa automazione non esiste più. Modificala e scegli un altro agente."
     },
     "prompt_placeholder": "Descrivi cosa deve fare l'agente a ogni esecuzione: domanda, report o query da eseguire…",
-    "name_placeholder": "Es. Briefing mattutino"
+    "name_placeholder": "Es. Briefing mattutino",
+    "filter_all": "Tutte",
+    "filter_active": "Attive",
+    "filter_paused": "Ferme",
+    "search_placeholder": "Cerca per nome o agente…",
+    "search_clear": "Cancella ricerca",
+    "no_results": "Nessuna automazione trovata per i filtri selezionati.",
+    "section_active_title": "Automazioni attive",
+    "section_paused_title": "Automazioni in pausa",
+    "options": "Opzioni automazione",
+    "deleting": "Eliminazione…",
+    "delete_field_name": "Nome automazione:",
+    "delete_field_schedule": "Pianificazione:",
+    "delete_field_agent": "Agente:",
+    "field_permission": "Cosa può fare un'esecuzione?",
+    "perm": {
+      "ask": "Chiedi",
+      "auto": "Auto",
+      "full": "Completo"
+    },
+    "perm_desc": {
+      "ask": "Le azioni che richiedono la tua conferma vengono negate; l'esecuzione lo segnala e aspetta te.",
+      "auto": "Le azioni sicure partono da sole; quelle rischiose richiedono la tua conferma.",
+      "full": "Tutto è permesso senza chiedere. Usalo solo per prompt di cui ti fidi."
+    },
+    "run_status": {
+      "running": "In corso",
+      "success": "Completata",
+      "error": "Errore",
+      "skipped": "Saltata",
+      "needs_confirmation": "Serve conferma"
+    },
+    "run_trigger": {
+      "scheduler": "Pianificata",
+      "manual": "Eseguita ora",
+      "catchup": "Recupero"
+    },
+    "run_skipped_note": "Persa perché l'app non era in esecuzione.",
+    "run_needs_confirmation_note": "L'esecuzione si è fermata davanti a un'azione che richiede la tua conferma. Apri la chat per continuare.",
+    "runs_show_less": "Mostra solo l'ultima",
+    "runs_show_more": "Altre esecuzioni",
+    "error": {
+      "invalid_cron": "La pianificazione non è valida.",
+      "invalid_timezone": "Il fuso orario non è valido.",
+      "invalid_input": "Alcuni campi non sono validi.",
+      "profile_missing": "L'agente scelto non esiste più.",
+      "project_access_lost": "Il progetto di questa automazione non è più disponibile.",
+      "project_not_found": "Progetto non trovato.",
+      "session_project_mismatch": "La chat appartiene a un altro progetto.",
+      "not_found": "L'automazione non esiste più.",
+      "automation_name_required": "Il nome è obbligatorio.",
+      "automation_prompt_too_long": "Il prompt è troppo lungo (massimo 20.000 caratteri).",
+      "automation_limit_reached": "Hai raggiunto il limite di 50 automazioni. Eliminane una per crearne un'altra."
+    }
   },
   "features": {
     "not_allowed": "Questa funzione non è abilitata per il tuo account. Chiedi a un amministratore.",
@@ -2933,6 +2987,18 @@
         "conversation_not_in_project": "Questa chat non appartiene al progetto.",
         "projects_unavailable": "I progetti non sono disponibili in questa versione."
       }
+    },
+    "schedules": {
+      "subtitle": "Prompt che l'agente esegue per te a orari fissi, senza finestre aperte: personali e dei tuoi progetti.",
+      "only_while_open": "Le automazioni girano solo mentre AION è aperto o nella barra di sistema.",
+      "notice_title": "Quando girano le automazioni?",
+      "notice_body": "Girano su questo computer, solo mentre AION è aperto o ridotto nella barra di sistema (chiudere la finestra lo lascia lì). Se AION non girava all'orario previsto, l'esecuzione viene recuperata una volta alla ripartenza, purché abbia meno di 6 ore di ritardo; altrimenti compare come “saltata” nella cronologia.",
+      "autostart_label": "Avvia AION all'accesso",
+      "autostart_auto": "Attivato in automatico perché hai automazioni attive.",
+      "autostart_manual": "Hai scelto tu questa impostazione: le automazioni non la modificano più.",
+      "autostart_failed": "Impossibile modificare l'impostazione.",
+      "next_run": "Prossima esecuzione: {{when}}.",
+      "running_now": "{{n}} in corso."
     }
   }
 }
