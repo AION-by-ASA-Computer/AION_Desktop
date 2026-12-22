@@ -13,6 +13,12 @@
       "allow": [
         {
           "url": "https://git-scm.com/*"
+        },
+        {
+          "url": "https://console.cloud.google.com/*"
+        },
+        {
+          "url": "https://entra.microsoft.com/*"
         }
       ]
     }

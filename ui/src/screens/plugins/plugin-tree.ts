@@ -1,10 +1,10 @@
 /**
- * Pure helpers behind the tree of the Plugins page (no React, no I/O).
+ * Pure helpers behind the Plugins page (no React, no I/O).
  *
- * Role: turn the plugin list into the grouped, searchable, keyboard-navigable tree of the "explorer"
- * layout (tree on the left, reader on the right). Keeping the rules here makes them testable without
- * a DOM: grouping by origin, the search filter, which rows are visible, and how arrow keys move.
- * Used by: `PluginTree.tsx` (rendering and focus) and `PluginsPage.tsx` (selection).
+ * Role: group the plugin list by origin and apply the search, keep the open selection valid, plus the
+ * row/keyboard model of a plugin-and-skill tree. Keeping the rules here makes them testable without a DOM.
+ * Used by: `PluginsPage.tsx` (search of the gallery via `buildTree`, selection of the detail page). The
+ * row helpers (`visibleRows`, `keyOutcome`) belonged to the former tree layout and are currently unused.
  */
 import type { PluginInfo, SkillSummary } from '@/domain/entities'
 
@@ -51,6 +51,19 @@ export function rowKey(pluginId: string, skill?: string): string {
 /** Section of a plugin: its origin. */
 export function groupOf(plugin: PluginInfo): TreeGroupKey {
   return plugin.origin
+}
+
+/** True for a plugin that declares only MCP servers: it is a connector, not a bundle of skills. */
+export function isMcpOnly(plugin: PluginInfo): boolean {
+  return plugin.skills.length === 0 && plugin.mcpServers.length > 0
+}
+
+/**
+ * True for a plugin the user made or loaded from this computer: their own skills, a folder or zip, a typed MCP server.
+ * One downloaded from a marketplace or a GitHub link has a `source`.
+ */
+export function isMine(plugin: PluginInfo): boolean {
+  return plugin.origin === 'personal' || (plugin.origin === 'import' && !plugin.source)
 }
 
 /** Lower-cased, trimmed query; empty means "no search". */

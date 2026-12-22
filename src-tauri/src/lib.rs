@@ -14,6 +14,8 @@ mod extract;
 // probes, hence the dead-code allowance.
 #[allow(dead_code)]
 mod browser;
+// Gmail and Microsoft 365 plugins: sign-in, tokens, relay to Google, approvals.
+mod connectors;
 // Safe changes to the user's documents: `apply_file`, backups and "Ripristina originale"
 // (docs/piano-sandbox-agente.md, Fase 2).
 mod documents;
@@ -139,6 +141,10 @@ pub fn run() {
       browser::files::install(app.handle());
       if let Err(e) = browser::mcp::start(app.handle()) {
         log::error!("browser MCP server not started: {e}");
+      }
+      // Relay of the Gmail plugin: same reason to start before pi. Idle until an agent uses it.
+      if let Err(e) = connectors::google_mcp::start(app.handle()) {
+        log::error!("Gmail relay not started: {e}");
       }
       // Start pi at launch so the UI can talk to it right away (phase 0: one process for
       // the whole app). A start failure is kept in the state and reported by `pi_send`.
@@ -267,6 +273,15 @@ pub fn run() {
       plugins::plugin_get,
       plugins::plugin_import_inspect,
       plugins::plugin_import_mcp,
+      plugins::plugin_link_inspect,
+      plugins::plugin_market_inspect,
+      plugins::marketplace_list,
+      plugins::marketplace_refresh,
+      plugins::marketplace_add,
+      plugins::marketplace_remove,
+      plugins::marketplace_icons,
+      plugins::plugin_icons,
+      plugins::plugin_permission_set,
       plugins::plugin_import_install,
       plugins::plugin_import_discard,
       plugins::plugin_uninstall,
@@ -276,6 +291,7 @@ pub fn run() {
       mcp_bridge::mcp_cancel,
       plugins::skill_get,
       plugins::plugin_skill_get,
+      plugins::plugin_staged_skill_get,
       plugins::skill_create,
       plugins::skill_update,
       plugins::skill_delete,
@@ -318,6 +334,13 @@ pub fn run() {
       browser::control::browser_control_release,
       browser::mcp::browser_confirm_get,
       browser::mcp::browser_confirm_answer,
+      connectors::connector_set_language,
+      connectors::connector_status,
+      connectors::connector_sign_in,
+      connectors::connector_cancel,
+      connectors::connector_sign_out,
+      connectors::approval::connector_approval_get,
+      connectors::approval::connector_approval_answer,
       browser::managed::browser_enabled_get,
       browser::files::browser_downloads_get,
       browser::files::browser_download_reveal

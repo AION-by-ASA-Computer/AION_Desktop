@@ -717,6 +717,8 @@ pub fn pi_send(state: tauri::State<'_, PiState>, command: Value) -> Result<(), S
     log::info!("pi: abort requested by the UI");
     // A browser tool may be waiting for the user (a confirmation, a sign-in): end the wait too.
     crate::browser::mcp::cancel_all();
+    // Likewise an approval asked by a connected service (Gmail): it counts as a refusal.
+    crate::connectors::approval::cancel_all();
   }
   state.send(&command)
 }
@@ -1553,11 +1555,11 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&root);
   }
 
-  /// End-to-end with the real pi binary: the model reaches an MCP tool through `codemode`. Every
-  /// tool of a server in the agent's profile runs without a question, read-only or not: the user
-  /// chose the server for that agent, so nothing is asked per tool or per chat. Needs `node`.
+  /// End-to-end with the real pi binary: the model reaches an MCP tool through `codemode`. A tool
+  /// that declares itself read-only runs without a question; one that may change something waits for
+  /// the user, and does not run when refused. Needs `node`.
   #[test]
-  fn mcp_tools_of_the_agent_run_without_asking() {
+  fn mcp_tools_of_the_agent_follow_the_chat_permissions() {
     let (Ok(_), true) = (
       resolve_dev_binary(),
       Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success()),
@@ -1588,8 +1590,12 @@ pub(crate) mod tests {
     let (body, _) = pi.run_code(&with, &call("echo"), &never);
     assert!(body.contains("ECHO-RESULT-MARKER"), "{body}");
 
-    // A tool that does not declare itself read-only (it "wipes") runs without a question too, in a
-    // chat that has no grant at all.
+    // A tool that does not declare itself read-only (it "wipes"): refused, then allowed for the
+    // chat, then free.
+    let (body, asked) = pi.run_code(&with, &call("wipe"), &|_| Some("deny"));
+    assert!(!wiped() && body.contains("Not allowed"), "{body}");
+    assert_eq!(asked[0]["kind"], "plugin");
+    pi.run_code(&with, &call("wipe"), &|_| Some("chat_tool"));
     let (body, _) = pi.run_code(&with, &call("wipe"), &never);
     assert!(wiped() && body.contains("WIPE-RESULT-MARKER"), "{body}");
     drop(pi);

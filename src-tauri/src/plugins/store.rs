@@ -3,8 +3,8 @@
 //!
 //! Role: persistent side of the `plugins` module. The registry `<data>/plugins/installed.json`
 //! records what was imported (version, origin, hash, date); the plugin folders hold the content.
-//! The built-in `aion` plugin is written by the shell at startup (`plugins_builtin.rs`) and
-//! is listed when its folder exists; `personal` always exists, as the home of the user's skills.
+//! The built-in plugins are written by the shell at startup (`plugins_builtin.rs`) and
+//! are listed when their folder exists; `personal` always exists, as the home of the user's skills.
 //!
 //! Also decides which MCP servers an agent has ([`active_servers`], by reference) and resolves
 //! those references into pi's config ([`resolve_refs`]) when pi asks for them.
@@ -23,6 +23,7 @@ use super::{
   AION_PLUGIN, Kind, Origin, PERSONAL_PLUGIN, PluginInfo, SkillContent, SkillSummary, config,
 };
 use crate::layout;
+use crate::plugins_builtin::is_builtin;
 use crate::profiles::{ActiveSkill, PluginSelection, ServerRef};
 use crate::secrets::KeyStore;
 use crate::store::{Result, StoreError};
@@ -37,6 +38,26 @@ pub struct Installed {
   pub sha256: String,
   /// Install time, Unix seconds.
   pub installed_at: u64,
+  /// Where a downloaded plugin came from (GitHub repository and commit, marketplace); absent for
+  /// a folder or zip picked by hand. Phase 4 (updates) compares it with the marketplace.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub source: Option<PluginSource>,
+}
+
+/// The GitHub origin of a downloaded plugin, as recorded at install time and shown by the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSource {
+  /// Id of the marketplace it was installed from; absent for a pasted GitHub link.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub marketplace: Option<String>,
+  /// `owner/name` on GitHub.
+  pub repo: String,
+  /// Full commit SHA that was downloaded.
+  pub commit: String,
+  /// Folder of the plugin inside the repository, empty for the root.
+  #[serde(default)]
+  pub path: String,
 }
 
 /// Content of `installed.json`.
@@ -80,10 +101,10 @@ pub fn write_registry(data: &Path, registry: &Registry) -> Result<()> {
   write_atomic(&layout::plugins_installed_file(data), &serde_json::to_string_pretty(registry)?)
 }
 
-/// Origin of plugin `id`: the two reserved ids have fixed origins, everything else was imported.
+/// Origin of plugin `id`: the reserved ids have fixed origins, everything else was imported.
 fn origin_of(id: &str) -> Origin {
   match id {
-    AION_PLUGIN => Origin::Builtin,
+    id if is_builtin(id) => Origin::Builtin,
     PERSONAL_PLUGIN => Origin::Personal,
     _ => Origin::Import,
   }
@@ -128,9 +149,10 @@ fn plugin_ids(data: &Path) -> Vec<String> {
 
 /// Builds the UI description of a loaded plugin.
 pub fn info_from(id: &str, loaded: &Loaded, version_fallback: &str) -> PluginInfo {
+  let display = loaded.display_name.clone().filter(|_| is_builtin(id));
   PluginInfo {
     id: id.to_string(),
-    name: loaded.name.clone().unwrap_or_else(|| id.to_string()),
+    name: display.or_else(|| loaded.name.clone()).unwrap_or_else(|| id.to_string()),
     version: if loaded.version.is_empty() {
       version_fallback.to_string()
     } else {
@@ -153,6 +175,10 @@ pub fn info_from(id: &str, loaded: &Loaded, version_fallback: &str) -> PluginInf
     unsupported: loaded.unsupported.clone(),
     // Needs the folder, which `Loaded` does not carry: the callers that have it set the flag.
     has_scripts: false,
+    // Known from the registry, which `Loaded` does not carry: `info` fills it.
+    source: None,
+    // Saved with the plugin's settings: `info` fills it.
+    permission: Default::default(),
     error: None,
   }
 }
@@ -162,10 +188,13 @@ pub fn info_from(id: &str, loaded: &Loaded, version_fallback: &str) -> PluginInf
 fn info(data: &Path, id: &str, registry: &Registry) -> Result<PluginInfo> {
   let root = layout::plugin_dir(data, id)?;
   let version = registry.plugins.get(id).map(|i| i.version.as_str()).unwrap_or("");
+  let source = registry.plugins.get(id).and_then(|i| i.source.clone());
   match manifest::load(&root) {
     Ok(loaded) => {
       let mut plugin = info_from(id, &loaded, version);
       plugin.has_scripts = super::import::folder_has_scripts(&root);
+      plugin.source = source;
+      plugin.permission = config::rule(data, id);
       Ok(plugin)
     }
     Err(e) => Ok(PluginInfo {
@@ -181,6 +210,8 @@ fn info(data: &Path, id: &str, registry: &Registry) -> Result<PluginInfo> {
       config_fields: Vec::new(),
       unsupported: Vec::new(),
       has_scripts: false,
+      source,
+      permission: config::rule(data, id),
       error: Some(e.message),
     }),
   }
@@ -221,7 +252,7 @@ pub fn uninstall(
   oauth: &dyn KeyStore,
   id: &str,
 ) -> Result<()> {
-  if id == AION_PLUGIN || id == PERSONAL_PLUGIN {
+  if is_builtin(id) || id == PERSONAL_PLUGIN {
     return Err(StoreError::new("plugin_builtin", "this plugin cannot be removed"));
   }
   let root = layout::plugin_dir(data, id)?;
@@ -290,6 +321,15 @@ pub fn plugin_skill_get(data: &Path, plugin_id: &str, skill_name: &str) -> Resul
   if !root.is_dir() {
     return Err(StoreError::new("plugin_not_found", format!("plugin {plugin_id} not found")));
   }
+  skill_in_root(&root, skill_name)
+}
+
+/// Skill `skill_name` of the plugin folder `root`, found by name among the skills the manifest
+/// loader discovered and confirmed to sit inside `root`. Shared by installed plugins
+/// ([`plugin_skill_get`]) and staged imports (`import::staged_skill_get`). The caller validates the
+/// name. Errors: `skill_not_found`, plus the load errors of a damaged plugin.
+pub fn skill_in_root(root: &Path, skill_name: &str) -> Result<SkillContent> {
+  let root = root.to_path_buf();
   let loaded = manifest::load(&root)?;
   let found = loaded
     .skills
@@ -650,6 +690,7 @@ mod tests {
         origin: "import".into(),
         sha256: "x".into(),
         installed_at: 1,
+        source: None,
       },
     );
     write_registry(&d.0, &reg).unwrap();

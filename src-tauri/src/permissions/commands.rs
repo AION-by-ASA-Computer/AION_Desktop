@@ -15,8 +15,8 @@ use super::gate::{CHANGED_EVENT, chat_places};
 use super::{ChatPermissions, GrantKind, Mode, paths, store};
 use crate::store::{IndexState, Result, StoreError, sessions};
 
-/// What the composer shows: mode and grants of the chat. MCP servers are not part of it: the ones in the
-/// agent's profile always run without asking.
+/// What the composer shows: mode and grants of the chat. The rule of a single plugin is not part of it:
+/// it belongs to the plugin (`plugins::plugin_permission_set`).
 #[derive(Serialize)]
 pub struct View {
   #[serde(flatten)]

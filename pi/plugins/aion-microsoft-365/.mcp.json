@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "microsoft365": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@softeria/ms-365-mcp-server@0.207.2",
+        "--org-mode",
+        "--read-only",
+        "--preset",
+        "mail,calendar,contacts,files,tasks"
+      ],
+      "env": {
+        "MS365_MCP_ALLOWED_SCOPES": "User.Read Mail.Read Calendars.Read Contacts.Read Files.Read Tasks.Read"
+      },
+      "description": "The user's Microsoft 365 work account, read-only: Outlook mail, calendar, contacts, OneDrive files, To Do and Planner tasks."
+    }
+  }
+}

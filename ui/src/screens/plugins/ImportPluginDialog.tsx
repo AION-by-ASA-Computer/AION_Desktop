@@ -6,7 +6,9 @@
  * on the computer (skills can run scripts through `bash`), lists MCP servers with the exact command or URL (a local
  * one runs code on the computer) and the components AION ignores, and lets the user pick the agents that will use it. Closing or cancelling asks
  * the shell to discard the staged copy.
- * Used by: `PluginsPage`, which owns the staging id and reloads after `onInstalled`.
+ * the shell to discard the staged copy, unless `keepStaging` says the caller still uses it (the catalog entry page,
+ * which shows the same staged copy and discards it when it closes).
+ * Used by: `PluginsPage`, which owns the staging id and reloads after `onInstalled`, and `MarketEntryView`.
  */
 import { useState } from 'react'
 import { AlertTriangle, Loader2, PackagePlus } from 'lucide-react'
@@ -21,11 +23,14 @@ import { importWarningText, pluginErrorText, unsupportedReasonKey } from './plug
 export function ImportPluginDialog({
   preview,
   agents,
+  keepStaging = false,
   onInstalled,
   onClose,
 }: {
   preview: ImportPreview
   agents: AgentProfile[]
+  /** Cancelling only closes the dialog: the caller keeps the staged copy and discards it itself. */
+  keepStaging?: boolean
   /** Called after a successful install; the caller closes the dialog. */
   onInstalled: () => void
   /** Called after the staged copy was discarded (cancel or close). */
@@ -55,6 +60,10 @@ export function ImportPluginDialog({
   /** Discard the staged copy, then close. A failed discard does not trap the user: the shell cleans staging at startup. */
   const cancel = async () => {
     if (busy) return
+    if (keepStaging) {
+      onClose()
+      return
+    }
     setBusy(true)
     try {
       await plugins.importDiscard(preview.stagingId)

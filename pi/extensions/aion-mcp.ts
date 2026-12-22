@@ -332,7 +332,16 @@ export default function aionMcp(pi: ExtensionAPI) {
     }
     register(server);
     let now = await settled(ctx, name);
-    if (action === "login" && now.status !== "connected") {
+    // A server that is not connected may simply not have tried yet, or have failed for a reason that
+    // is not a login (network, a sign-in attempted earlier on a public server). Reconnecting first
+    // lets pi find out whether the server wants credentials at all: forcing `/mcp login` on a server
+    // that accepts anonymous calls (Microsoft Learn, AWS Knowledge…) makes pi register an OAuth client
+    // at `<origin>/register`, which such servers refuse (403), and leaves the server "needing sign-in".
+    if ((action === "login" || action === "check") && now.status !== "connected") {
+      await runMcp(ctx, `reconnect ${name}`);
+      now = await settled(ctx, name);
+    }
+    if (action === "login" && now.status === "needs_login") {
       // What pi printed while signing in ("Signed in, but <why>", "Sign-in failed: ...") is kept: when
       // the server still is not connected it is the only clue to why, so it goes into the message.
       const said = await runMcp(ctx, `login ${name}`, true);
@@ -344,7 +353,7 @@ export default function aionMcp(pi: ExtensionAPI) {
     } else if (action === "logout") {
       await runMcp(ctx, `logout ${name}`);
       now = await settled(ctx, name);
-    } else if (action === "reconnect" || (action === "check" && now.status === "failed")) {
+    } else if (action === "reconnect") {
       await runMcp(ctx, `reconnect ${name}`);
       now = await settled(ctx, name);
     }

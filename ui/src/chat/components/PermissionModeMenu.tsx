@@ -1,6 +1,6 @@
 /**
- * Permission choices of the composer: how much the agent may do without asking in this chat. MCP servers are
- * not listed: those in the agent's profile always run without asking.
+ * Permission choices of the composer: how much the agent may do without asking in this chat. Plugins follow the
+ * same mode; one that must be stricter or looser is set on its own page (`screens/plugins/PluginPermission.tsx`).
  *
  * Role: the content of the "Permissions" entry of the composer's "+" menu. It shows and changes the mode kept
  * by `useChatPermissions`. Full access needs a second click (it is the only mode that can touch anything on

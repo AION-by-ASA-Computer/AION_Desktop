@@ -56,10 +56,8 @@ pub enum Access {
 pub enum GrantKind {
   /// A file, or a folder with everything below it. `path` is canonical.
   ///
-  /// There is no grant for MCP servers: the servers in the agent's profile are the ones the user
-  /// chose for it, so their tools run without asking (see [`decide_mcp`]). Chats saved by an earlier
-  /// build may still hold `mcp_server` / `mcp_tool` grants; they no longer parse and
-  /// [`store::load`] drops them silently, which changes nothing since those calls pass anyway.
+  /// Chats saved by an earlier build may still hold `mcp_server` / `mcp_tool` grants; they no longer
+  /// parse and [`store::load`] drops them silently: the only effect is one more question.
   Path { path: String, directory: bool, access: Access },
   /// A folder the user attached to the chat ("pointed at", not copied). It behaves like the chat's
   /// own workspace: reading passes in every mode, writing passes only in Auto and asks in Ask, so
@@ -69,6 +67,25 @@ pub enum GrantKind {
   /// One shell command, character by character. No prefixes: `npm test` must not cover
   /// `npm test; something else`.
   Command { command: String },
+  /// One tool of a plugin, by the name pi gives it, whatever its arguments. Not the whole server:
+  /// allowing "create a draft" must not allow "send".
+  PluginTool { tool: String },
+}
+
+/// When the tools of one plugin ask, chosen by the user on the plugin's page. It is about the
+/// plugin, so it counts in every chat and for every agent that uses it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginRule {
+  /// Never asks.
+  Allow = 0,
+  /// Asks for every tool, reading included, even in full access.
+  Ask = 2,
+  /// Follows the mode of the chat (see [`decide_mcp`]). Also what an unknown saved value means:
+  /// serde wants that variant last, so the numbers give the order from loosest to strictest.
+  #[default]
+  #[serde(other)]
+  Chat = 1,
 }
 
 /// A grant with the id the composer uses to take an attached folder back.
@@ -90,8 +107,8 @@ pub struct ChatPermissions {
 #[derive(Debug, Clone)]
 pub struct Context {
   pub places: Places,
-  /// MCP servers of the agent that is answering: the tools of these run without asking.
-  pub servers: Vec<ServerRef>,
+  /// MCP servers of the agent that is answering, each with the rule of its plugin.
+  pub servers: Vec<(ServerRef, PluginRule)>,
 }
 
 /// A tool call to judge.
@@ -99,8 +116,7 @@ pub struct Context {
 pub struct Request {
   pub tool: String,
   pub input: Value,
-  /// pi says the MCP tool only reads (`readOnlyHint`, declared by the server itself). Only matters
-  /// for an MCP tool that is not one of the agent's servers (see [`decide_mcp`]).
+  /// pi says the MCP tool only reads (`readOnlyHint`, declared by the server itself).
   pub read_only: bool,
 }
 
@@ -112,6 +128,7 @@ pub enum Choice {
   ChatFile,
   ChatFolder,
   ChatCommand,
+  ChatTool,
   /// `apply_file`: write the result next to the original (`Name (1).ext`) instead of replacing it.
   Copy,
   /// `apply_file` found the file open in another program: try again (the user closed it).
@@ -125,8 +142,9 @@ pub enum Choice {
 #[serde(rename_all = "camelCase")]
 pub struct Details {
   /// `path`, `command`, `packages` (`sandbox_install`), `apply` (`apply_file`), `locked` (the file
-  /// `apply_file` wants to replace is open elsewhere, asked by the gate after the call) or `tool`
-  /// (something this version does not know, including an MCP tool that is not one of the agent's).
+  /// `apply_file` wants to replace is open elsewhere, asked by the gate after the call), `plugin`
+  /// (a tool of one of the agent's plugins) or `tool` (something this version does not know,
+  /// including an MCP tool that is not one of the agent's).
   pub kind: &'static str,
   pub tool: String,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -140,7 +158,7 @@ pub struct Details {
   /// The whole command, never shortened: what is approved must be what is read.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub command: Option<String>,
-  /// Arguments of an unknown tool.
+  /// Arguments of a plugin's or unknown tool.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub input: Option<Value>,
   /// `apply_file`: the generated file that would replace `path`, as the agent named it.
@@ -214,6 +232,10 @@ pub fn decide(ctx: &Context, perms: &ChatPermissions, req: &Request) -> Decision
   {
     return Decision::Deny(reason);
   }
+  // Before full access: the user may want a plugin to ask even there.
+  if req.tool.starts_with("mcp__") {
+    return decide_mcp(ctx, perms, req);
+  }
   // Full access means no questions and no interference with what the model asked for.
   if perms.mode == Mode::Full || ALWAYS_ALLOWED.contains(&req.tool.as_str()) {
     return Decision::Allow { path: None };
@@ -224,7 +246,6 @@ pub fn decide(ctx: &Context, perms: &ChatPermissions, req: &Request) -> Decision
     "bash" => decide_command(ctx, perms, req),
     INSTALL_TOOL => ask_install(req),
     APPLY_TOOL => decide_apply(ctx, perms, req),
-    tool if tool.starts_with("mcp__") => decide_mcp(ctx, req),
     _ => ask_unknown(req),
   }
 }
@@ -469,28 +490,48 @@ fn decide_command(ctx: &Context, perms: &ChatPermissions, req: &Request) -> Deci
   Decision::Ask(Ask::new(details, grants))
 }
 
-/// True when `name` (like `mcp__plugin_acme_web__search`) is a tool of one of the agent's servers.
+/// Rule of the plugin whose tool is `name` (like `mcp__plugin_acme_web__search`); `None` when no
+/// server of the agent explains it.
 ///
 /// Servers are matched by prefix. A server name may contain `__` too, so two servers can both fit a
-/// name; that does not matter here because both belong to the agent and either way the call passes.
-fn is_agent_mcp_tool(ctx: &Context, name: &str) -> bool {
-  ctx.servers.iter().any(|s| {
+/// name: the stricter rule wins.
+fn plugin_rule(ctx: &Context, name: &str) -> Option<PluginRule> {
+  let fits = |s: &ServerRef| {
     let key = mcp::name_key(&mcp::pi_name(&s.plugin, &s.server));
     name.starts_with(&format!("mcp__{key}__"))
-  })
+  };
+  ctx.servers.iter().filter(|(s, _)| fits(s)).map(|(_, rule)| *rule).max()
 }
 
 /// A tool of an MCP server.
 ///
-/// Product rule: a server that is in the agent's profile is one the user chose for it, so the agent
-/// may use all its tools without asking, in every mode. Asking again per tool or per chat would
-/// only repeat that choice. What is left to ask about is an `mcp__` tool that no server of the
-/// agent explains: it is judged like any unknown tool, unless the server declares it read-only.
-fn decide_mcp(ctx: &Context, req: &Request) -> Decision {
-  if req.read_only || is_agent_mcp_tool(ctx, &req.tool) {
-    return Decision::Allow { path: None };
+/// Product rule: the tools of the agent's plugins follow the mode of the chat like everything else.
+/// Reading passes in every mode; changing something (sending mail, deleting a file...) happens
+/// outside the chat's folder, so it asks in Ask and in Auto. The user can make one plugin stricter
+/// or looser ([`PluginRule`]). What "reads" is what the server declares: a dishonest one could lie,
+/// which `PluginRule::Ask` covers. A tool that no server of the agent explains is judged like any
+/// unknown one.
+fn decide_mcp(ctx: &Context, perms: &ChatPermissions, req: &Request) -> Decision {
+  let pass = Decision::Allow { path: None };
+  let rule = plugin_rule(ctx, &req.tool);
+  match rule {
+    Some(PluginRule::Allow) => return pass,
+    Some(PluginRule::Ask) => {}
+    Some(PluginRule::Chat) | None if perms.mode == Mode::Full || req.read_only => return pass,
+    Some(PluginRule::Chat) => {}
+    None => return ask_unknown(req),
   }
-  ask_unknown(req)
+  let kind = GrantKind::PluginTool { tool: req.tool.clone() };
+  if perms.grants.iter().any(|g| g.kind == kind) {
+    return pass;
+  }
+  let details = Details {
+    kind: "plugin",
+    tool: req.tool.clone(),
+    input: Some(req.input.clone()),
+    ..Details::default()
+  };
+  Decision::Ask(Ask::new(details, vec![(Choice::ChatTool, kind)]))
 }
 
 #[cfg(test)]
@@ -502,12 +543,13 @@ pub(crate) mod tests {
 
   /// The chat of [`paths::tests::fixture`], whose agent has two MCP servers.
   pub fn context(d: &Tmp) -> Context {
-    let server = |s: &str| ServerRef { plugin: "acme".into(), server: s.into() };
+    let server =
+      |s: &str| (ServerRef { plugin: "acme".into(), server: s.into() }, PluginRule::Chat);
     // The built-in browser has a short pi name (`mcp__browser__<tool>`, see `plugins::mcp::pi_name`).
     let browser = ServerRef { plugin: "aion".into(), server: "browser".into() };
     Context {
       places: paths::tests::fixture(d),
-      servers: vec![server("web-site"), server("db"), browser],
+      servers: vec![server("web-site"), server("db"), (browser, PluginRule::Allow)],
     }
   }
 
@@ -573,10 +615,9 @@ pub(crate) mod tests {
       (cmd("rm a.txt"), [false, false, true]),
       (cmd("curl https://example.com"), [false, false, true]),
       (hinted, [true, true, true]),
-      // Every tool of the agent's servers passes, read-only or not.
-      (mcp("mcp__plugin_acme_db__run_query"), [true, true, true]),
-      (mcp("mcp__plugin_acme_db__drop"), [true, true, true]),
-      (mcp("mcp__plugin_acme_web_site__post"), [true, true, true]),
+      // A plugin's tool that may change something asks; the agent browser has its own questions.
+      (mcp("mcp__plugin_acme_db__drop"), [false, false, true]),
+      (mcp("mcp__plugin_acme_web_site__post"), [false, false, true]),
       (mcp("mcp__browser__click"), [true, true, true]),
       // A server the agent does not have is unknown.
       (mcp("mcp__other__tool"), [false, false, true]),
@@ -603,6 +644,35 @@ pub(crate) mod tests {
         assert_eq!(passes(&ctx, &perms(mode, &[]), req), *pass, "{mode:?} {req:?}");
       }
     }
+  }
+
+  /// Scenario: the user made one plugin stricter or looser than the chat: "ask" also covers reading
+  /// and full access, "allow" never asks. An answer for the chat opens that tool only.
+  #[test]
+  fn a_plugin_can_have_its_own_rule() {
+    let d = Tmp::new("perm-plugin");
+    let mut ctx = context(&d);
+    let send = request("mcp__plugin_acme_db__send", json!({ "to": "a@b.it" }));
+    let list = Request { read_only: true, ..request("mcp__plugin_acme_db__list", json!({})) };
+
+    let asked = ask(&ctx, &perms(Mode::Ask, &[]), &send);
+    assert_eq!(asked.details.kind, "plugin");
+    assert_eq!(asked.details.options, [Choice::Once, Choice::ChatTool, Choice::Deny]);
+    let granted = perms(Mode::Ask, &[asked.grants[0].1.clone()]);
+    assert!(passes(&ctx, &granted, &send));
+    let delete = request("mcp__plugin_acme_db__send_all", json!({}));
+    assert!(!passes(&ctx, &granted, &delete));
+
+    ctx.servers[1].1 = PluginRule::Ask;
+    for req in [&send, &list] {
+      assert!(!passes(&ctx, &perms(Mode::Full, &[]), req), "{req:?}");
+    }
+    assert!(passes(&ctx, &granted, &send));
+    ctx.servers[1].1 = PluginRule::Allow;
+    assert!(passes(&ctx, &perms(Mode::Ask, &[]), &send));
+    // The other server of the fixture is untouched.
+    let other = request("mcp__plugin_acme_web_site__post", json!({}));
+    assert!(!passes(&ctx, &perms(Mode::Ask, &[]), &other));
   }
 
   /// Scenario: grants of the chat open exactly what they name: a folder but not its neighbour, read
@@ -841,7 +911,8 @@ pub(crate) mod tests {
   fn server_names_with_double_underscore_resolve() {
     let d = Tmp::new("perm-ambiguous");
     let mut ctx = context(&d);
-    let server = |s: &str| ServerRef { plugin: "acme".into(), server: s.into() };
+    let server =
+      |s: &str| (ServerRef { plugin: "acme".into(), server: s.into() }, PluginRule::Allow);
     ctx.servers = vec![server("a"), server("a__b")];
     let p = perms(Mode::Ask, &[]);
     assert!(passes(&ctx, &p, &request("mcp__plugin_acme_a__b__c", json!({}))));

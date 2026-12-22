@@ -11,6 +11,11 @@ export type PermissionMode = 'ask' | 'auto' | 'full'
 
 export const PERMISSION_MODES: readonly PermissionMode[] = ['ask', 'auto', 'full']
 
+/** When the tools of one plugin ask, in every chat: as the chat's mode says, always, or never. */
+export type PluginRule = 'chat' | 'ask' | 'allow'
+
+export const PLUGIN_RULES: readonly PluginRule[] = ['chat', 'ask', 'allow']
+
 export type PathAccess = 'read' | 'write'
 
 /**
@@ -22,6 +27,8 @@ export type PermissionGrant = { id: string } & (
   | { kind: 'folder'; path: string }
   | { kind: 'path'; path: string; directory: boolean; access: PathAccess }
   | { kind: 'command'; command: string }
+  /** One tool of a plugin, by the name pi gives it. */
+  | { kind: 'plugin_tool'; tool: string }
 )
 
 /** Mode and grants of one chat, as the permission menu and the folder chips show them. */
@@ -35,7 +42,7 @@ export interface ChatPermissions {
  * `copy` and `retry` belong to `apply_file`: save the result next to the original, or try again once the
  * user closed the file in Word or Excel.
  */
-export const PERMISSION_CHOICES = ['once', 'chat_file', 'chat_folder', 'chat_command', 'copy', 'retry', 'deny'] as const
+export const PERMISSION_CHOICES = ['once', 'chat_file', 'chat_folder', 'chat_command', 'chat_tool', 'copy', 'retry', 'deny'] as const
 export type PermissionChoice = (typeof PERMISSION_CHOICES)[number]
 
 /** Why a question deserves attention. */
@@ -48,9 +55,10 @@ export interface PermissionRequest {
    * `packages`: Python packages for the chat's own environment (`sandbox_install`).
    * `apply`: a document the agent generated would replace `path` (`apply_file`), after a backup.
    * `locked`: that document is open in another program, so it could not be replaced yet.
+   * `plugin`: a tool of one of the agent's plugins that may change something.
    * `tool` is one this version of the app does not know, such as an MCP tool of a server the agent does not have.
    */
-  kind: 'path' | 'command' | 'packages' | 'apply' | 'locked' | 'tool'
+  kind: 'path' | 'command' | 'packages' | 'apply' | 'locked' | 'plugin' | 'tool'
   tool: string
   access?: PathAccess
   /** The real file, after following links. */
@@ -59,7 +67,7 @@ export interface PermissionRequest {
   folder?: string
   /** The whole command, never shortened. */
   command?: string
-  /** Arguments of an unknown tool. */
+  /** Arguments of a plugin's or unknown tool. */
   input?: unknown
   /** `apply`: the generated file, as the agent named it. */
   source?: string

@@ -41,6 +41,7 @@ use super::{
 use crate::documents::{self, Backup, apply as doc};
 use crate::layout;
 use crate::mcp_bridge::{Writer, channel_request, serve};
+use crate::plugins::config;
 use crate::profiles::ServerRef;
 use crate::python::{PythonEnvs, packages, session, shared::SharedEnv};
 use crate::store::{IndexState, Result, StoreError};
@@ -328,11 +329,15 @@ impl Gate {
     }))
   }
 
-  /// Judges `request` with what is saved right now: a mode changed or a grant given during the turn
-  /// counts from the next call.
+  /// Judges `request` with what is saved right now: a mode or a plugin's rule changed, or a grant
+  /// given, during the turn counts from the next call.
   fn judge(&self, active: &Active, request: &Request) -> Result<Decision> {
     let perms = self.chats.load(&active.chat).map_err(|e| StoreError::new("internal", e))?;
-    let ctx = Context { places: active.places.clone(), servers: active.servers.clone() };
+    // Read only for a plugin's tool: one small file per plugin of the agent.
+    let servers = if request.tool.starts_with("mcp__") { &active.servers[..] } else { &[] };
+    let servers =
+      servers.iter().map(|s| (s.clone(), config::rule(&self.data, &s.plugin))).collect();
+    let ctx = Context { places: active.places.clone(), servers };
     Ok(decide(&ctx, &perms, request))
   }
 
@@ -633,7 +638,7 @@ impl Gate {
 #[cfg(test)]
 pub(crate) mod tests {
   use super::*;
-  use crate::permissions::{Access, Grant, Mode};
+  use crate::permissions::{Access, Grant, Mode, PluginRule};
   use crate::plugins::manifest::tests::{Tmp, write};
 
   /// Scenario: in a project chat the project folder is the workspace (so the usual rules apply:
@@ -810,6 +815,25 @@ pub(crate) mod tests {
     assert_eq!(call(), "allow");
     b.chats.set_mode("c1", Mode::Ask);
     assert_eq!(call(), "ask");
+  }
+
+  /// Scenario: a plugin's rule is read at every call too, and an answer "in this chat" is saved.
+  #[test]
+  fn plugin_tools_follow_the_chat_and_the_plugin() {
+    let d = Tmp::new("gate-plugin");
+    let b = Bench::new(&d);
+    let data = d.0.join("home/appdata");
+    let tool = "mcp__plugin_acme_web__post";
+    let call = || b.authorize(tool, json!({}), false)["decision"].clone();
+    assert_eq!(call(), "ask");
+    config::set_rule(&data, "acme", PluginRule::Allow).unwrap();
+    assert_eq!(call(), "allow");
+    config::set_rule(&data, "acme", PluginRule::Ask).unwrap();
+    b.chats.set_mode("c1", Mode::Full);
+    assert_eq!(call(), "ask");
+    assert_eq!(b.answer(tool, json!({}), "chat_tool")["decision"], "allow");
+    assert_eq!(b.chats.grants("c1"), [GrantKind::PluginTool { tool: tool.into() }]);
+    assert_eq!(call(), "allow");
   }
 
   /// Scenario: without an active chat, or when pi works in another folder, everything is refused,
