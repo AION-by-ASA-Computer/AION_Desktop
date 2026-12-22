@@ -248,6 +248,15 @@ fn token_request(client: &Client, url: &str, form: &[(&str, &str)]) -> Result<Va
   }
 }
 
+/// `pairs` as an `application/x-www-form-urlencoded` body. Written with the URL type, whose query
+/// has the same encoding: `RequestBuilder::form` is an optional feature from reqwest 0.13 on, and
+/// one that 0.12 does not know, so it cannot be used with both.
+fn form_body(pairs: &[(&str, &str)]) -> String {
+  let mut url = reqwest::Url::parse("https://localhost").expect("a valid constant URL");
+  url.query_pairs_mut().extend_pairs(pairs);
+  url.query().unwrap_or_default().to_string()
+}
+
 /// One call to the token endpoint, with `secret` when given (see [`token_request`]).
 fn token_request_once(
   client: &Client,
@@ -266,7 +275,12 @@ fn token_request_once(
   };
   let (ok, body) = tauri::async_runtime::block_on(async {
     let http = reqwest::Client::builder().timeout(HTTP_TIMEOUT).build()?;
-    let answer = http.post(url).form(&form).send().await?;
+    let answer = http
+      .post(url)
+      .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+      .body(form_body(&form))
+      .send()
+      .await?;
     let ok = answer.status().is_success();
     Ok((ok, answer.text().await?))
   })
@@ -570,6 +584,13 @@ pub(crate) mod tests {
       answers.into_iter().map(serve).collect()
     });
     (url, handle)
+  }
+
+  /// Scenario: secrets and URLs keep every character through the body of a token request.
+  #[test]
+  fn token_requests_are_form_encoded() {
+    let body = form_body(&[("client_secret", "a+b/c=&d~é"), ("scope", "x y")]);
+    assert_eq!(body, "client_secret=a%2Bb%2Fc%3D%26d%7E%C3%A9&scope=x+y");
   }
 
   /// Scenario: the user saved a client secret for a Microsoft desktop app, which refuses it: the
