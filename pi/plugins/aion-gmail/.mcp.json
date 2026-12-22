@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "gmail": {
+      "type": "http",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1",
+      "description": "The user's Gmail: search and read threads, labels, drafts, send and reply. Google asks the user to approve sensitive actions.",
+      "timeout": 900000
+    }
+  }
+}

@@ -14,21 +14,29 @@
 //! skill.rs     SKILL.md frontmatter: parse, validate, write keeping unknown fields
 //! store.rs     registry, listing, personal skills CRUD, uninstall, active skills and servers
 //! import.rs    two-step import (stage + preview, then install) with the safety checks
+//! download.rs  a plugin from GitHub at an exact commit, handed to the import (marketplace)
+//! marketplace.rs  followed marketplaces, cached catalogs, install of a catalog entry
+//! icons.rs     plugin icons for the catalog, downloaded and cached by the shell
 //! ```
 //!
 //! Wire format: every struct is serialized in `camelCase`. Errors are
 //! [`StoreError`](crate::store::StoreError) with a stable `code` (`plugin_not_found`,
 //! `plugin_invalid`, `plugin_reserved_id`, `plugin_too_large`, `plugin_unsafe_path`,
 //! `plugin_unsafe_mcp`, `plugin_builtin`, `config_unknown_field`, `config_invalid`, `keychain`, `skill_invalid`, `skill_name_invalid`,
-//! `skill_description_required`, `skill_too_long`, `skill_exists`, `skill_not_found`, `invalid_id`)
+//! `skill_description_required`, `skill_too_long`, `skill_exists`, `skill_not_found`, `invalid_id`,
+//! `source_invalid`, `download_failed`, `download_too_large`, `marketplace_invalid`,
+//! `marketplace_exists`, `marketplace_not_found`, `marketplace_builtin`, `source_unsupported`)
 //! that the UI translates (`PluginErrorCode` in `ui/src/data/plugins.ts`: keep the two lists aligned).
 //!
 //! Which agents use which plugin is stored in each agent's `agent.json` (`profiles.rs`), not here:
 //! the commands here call it to enable an import for the chosen agents and to clean up on uninstall.
 
 pub(crate) mod config;
+mod download;
+mod icons;
 mod import;
 pub(crate) mod manifest;
+mod marketplace;
 pub mod mcp;
 mod skill;
 pub mod store;
@@ -119,6 +127,11 @@ pub struct PluginInfo {
   pub unsupported: Vec<String>,
   /// The folder holds files that look like scripts (the model could run them): the UI notes it.
   pub has_scripts: bool,
+  /// GitHub repository, commit and marketplace a downloaded plugin came from (see `store::Installed`).
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub source: Option<store::PluginSource>,
+  /// When the plugin's tools ask before running.
+  pub permission: crate::permissions::PluginRule,
   /// Why the plugin could not be read; the other fields are then empty.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub error: Option<String>,
@@ -232,6 +245,115 @@ pub async fn plugin_import_inspect(
   blocking(move || import::inspect(&data, &picked).map(Some)).await
 }
 
+/// Downloads the plugin at a pasted GitHub link and stages it; the UI then shows the usual
+/// preview and calls `plugin_import_install` / `plugin_import_discard`.
+///
+/// `link` is `owner/repo`, a repository URL or a folder URL (`.../tree/<branch>/<folder>`); the
+/// branch (or the default one) is turned into its current commit, which is what gets installed
+/// and recorded. Errors: `source_invalid`, `download_failed`, `download_too_large`, plus those of
+/// [`import::inspect`].
+#[tauri::command]
+pub async fn plugin_link_inspect(app: AppHandle, link: String) -> Result<Inspection> {
+  let data = data_dir(&app)?;
+  let client = download::client()?;
+  let ep = download::Endpoints::github();
+  let source = download::resolve_link(&client, &ep.api, &link).await?;
+  download::inspect_github(data, &client, &ep.codeload, source, None, None).await
+}
+
+/// Downloads entry `name` of marketplace `marketplace` and stages it (preview as for any
+/// import). See [`marketplace::inspect`]. Errors: `marketplace_not_found`, `plugin_not_found`,
+/// `source_unsupported`, plus the download and import ones.
+#[tauri::command]
+pub async fn plugin_market_inspect(
+  app: AppHandle,
+  marketplace: String,
+  name: String,
+) -> Result<Inspection> {
+  let data = data_dir(&app)?;
+  let client = download::client()?;
+  marketplace::inspect(&data, &client, &download::Endpoints::github(), &marketplace, &name).await
+}
+
+/// The followed marketplaces with their cached catalogs (no network): the "Discover" section
+/// shows them at once, then asks for [`marketplace_refresh`] when one is missing or old.
+#[tauri::command]
+pub async fn marketplace_list(app: AppHandle) -> Result<Vec<marketplace::MarketView>> {
+  let data = data_dir(&app)?;
+  blocking(move || Ok(marketplace::list(&data))).await
+}
+
+/// Reads again the catalogs from GitHub (all, or only `id`). Never fails as a whole: each
+/// marketplace carries its own `error` code and keeps its previous catalog.
+#[tauri::command]
+pub async fn marketplace_refresh(
+  app: AppHandle,
+  id: Option<String>,
+) -> Result<Vec<marketplace::MarketView>> {
+  let data = data_dir(&app)?;
+  let client = download::client()?;
+  Ok(marketplace::refresh(&data, &client, &download::Endpoints::github(), id.as_deref()).await)
+}
+
+/// Starts following the marketplace in GitHub repository `repo`. Errors: `marketplace_exists`,
+/// `marketplace_invalid`, `source_invalid`, `download_failed`.
+#[tauri::command]
+pub async fn marketplace_add(app: AppHandle, repo: String) -> Result<marketplace::MarketView> {
+  let data = data_dir(&app)?;
+  let client = download::client()?;
+  marketplace::add(&data, &client, &download::Endpoints::github(), &repo).await
+}
+
+/// Stops following marketplace `id` (installed plugins stay). Errors: `marketplace_builtin` for the
+/// official marketplace, which is always followed.
+#[tauri::command]
+pub async fn marketplace_remove(app: AppHandle, id: String) -> Result<()> {
+  let data = data_dir(&app)?;
+  blocking(move || marketplace::remove(&data, &id)).await
+}
+
+/// Icons of entries `names` of marketplace `marketplace`, as `name → data: URL` (entries without
+/// one are left out). Downloads only what is not cached; see `icons.rs`.
+#[tauri::command]
+pub async fn marketplace_icons(
+  app: AppHandle,
+  marketplace: String,
+  names: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, String>> {
+  let data = data_dir(&app)?;
+  let Some(catalog) = marketplace::cached(&data, &marketplace) else {
+    return Ok(Default::default());
+  };
+  let client = icons::client()?;
+  Ok(icons::for_entries(&data, &client, &catalog, &names).await)
+}
+
+/// Icons of the imported plugins that no catalog knows (a typed server, a GitHub link), as
+/// `plugin id → data: URL`. Contacts only GitHub and the sites of servers the user installed.
+#[tauri::command]
+pub async fn plugin_icons(app: AppHandle) -> Result<std::collections::BTreeMap<String, String>> {
+  let data = data_dir(&app)?;
+  let folder = data.clone();
+  let jobs = blocking(move || {
+    let plugins = store::list(&folder)?;
+    let own = plugins.iter().filter(|p| {
+      matches!(p.origin, Origin::Import)
+        && p.source.as_ref().is_none_or(|s| s.marketplace.is_none())
+    });
+    Ok(
+      own
+        .map(|p| {
+          let urls: Vec<&str> = p.mcp_servers.iter().map(|s| s.target.as_str()).collect();
+          let repo = p.source.as_ref().map(|s| s.repo.as_str());
+          (p.id.clone(), icons::installed_candidates(repo, &urls))
+        })
+        .collect::<Vec<_>>(),
+    )
+  })
+  .await?;
+  Ok(icons::resolve(&data, &icons::client()?, jobs).await)
+}
+
 /// Stages one MCP server given by the user as a plugin with only an `.mcp.json`; the UI then
 /// shows the usual preview and calls `plugin_import_install` / `plugin_import_discard`.
 /// See [`import::inspect_mcp`] for the accepted `config` shapes.
@@ -302,7 +424,8 @@ pub async fn plugin_config_get(
 /// Saves the values typed in the configuration form: normal ones in a file, secrets in the
 /// keychain. `None` clears a field, a missing key leaves it as it is. Side effects: servers use
 /// the new values from the next message (they are restarted when the chat changes or the agent
-/// is activated again). Errors: `config_unknown_field`, `config_invalid`, `keychain`.
+/// is activated again). Errors: `config_unknown_field`, `config_invalid`, `keychain`, and for a
+/// connector `connector_command_invalid`, `connector_scopes_invalid`.
 #[tauri::command]
 pub async fn plugin_config_set(
   app: AppHandle,
@@ -310,8 +433,27 @@ pub async fn plugin_config_set(
   values: std::collections::BTreeMap<String, Option<String>>,
 ) -> Result<()> {
   let data = data_dir(&app)?;
-  blocking(move || config::set(&data, &secrets_store(), &id, &plugin_fields(&data, &id)?, &values))
-    .await
+  blocking(move || {
+    crate::connectors::check_settings(&id, &values)?;
+    config::set(&data, &secrets_store(), &id, &plugin_fields(&data, &id)?, &values)
+  })
+  .await
+}
+
+/// Chooses when the tools of plugin `id` ask before running, for every chat and agent. Counts from
+/// the next tool call. Errors: `invalid_id`, `plugin_not_found`, `plugin_builtin`.
+#[tauri::command]
+pub async fn plugin_permission_set(
+  app: AppHandle,
+  id: String,
+  rule: crate::permissions::PluginRule,
+) -> Result<()> {
+  let data = data_dir(&app)?;
+  blocking(move || {
+    store::get(&data, &id)?;
+    config::set_rule(&data, &id, rule)
+  })
+  .await
 }
 
 /// One skill of any plugin, read-only, for the plugins page reader. Both arguments are validated
@@ -325,6 +467,19 @@ pub async fn plugin_skill_get(
 ) -> Result<SkillContent> {
   let data = data_dir(&app)?;
   blocking(move || store::plugin_skill_get(&data, &plugin_id, &name)).await
+}
+
+/// One skill of a staged import (a plugin previewed but not installed yet), read-only, so the
+/// catalog can show a skill before the user installs it. See [`import::staged_skill_get`].
+/// Errors: `skill_name_invalid`, `invalid_id`, `plugin_not_found`, `skill_not_found`.
+#[tauri::command]
+pub async fn plugin_staged_skill_get(
+  app: AppHandle,
+  staging_id: String,
+  name: String,
+) -> Result<SkillContent> {
+  let data = data_dir(&app)?;
+  blocking(move || import::staged_skill_get(&data, &staging_id, &name)).await
 }
 
 /// A personal skill, for the editor. Errors: `skill_not_found`.

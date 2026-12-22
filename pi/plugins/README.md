@@ -1,8 +1,15 @@
 # pi/plugins
 
 Plugins included in the app, in the Claude plugin format: `.claude-plugin/plugin.json` plus
-`skills/<name>/SKILL.md` and `.mcp.json`. Today there is one, `aion/`, with a few skills suited to the
-desktop app (long documents, charts, searching files, the agent browser) and one MCP server, `browser`.
+`skills/<name>/SKILL.md` and `.mcp.json`:
+
+- `aion/`: a few skills suited to the desktop app (long documents, charts, searching files, the agent browser)
+  and one MCP server, `browser`.
+- `aion-gmail/` and `aion-microsoft-365/`: the user's mailbox and work account, through an OAuth app created by the
+  user's company. The shell signs in and adds the address or the token to the server's config
+  (`src-tauri/src/connectors/`). The default permissions and, for Microsoft, the server's command are
+  `userConfig` fields (`scopes`, `command`) of `plugin.json`: the user can change them on the plugin's page. For
+  Microsoft they repeat `.mcp.json` (a Rust test compares the two): to update the server's version change both.
 
 `browser` is the agent browser. Its tools are served by the shell itself over MCP (HTTP on
 `127.0.0.1`, `src-tauri/src/browser/mcp.rs`): the URL in `.mcp.json` is a placeholder that the shell

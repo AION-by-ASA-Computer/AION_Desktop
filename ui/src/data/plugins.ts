@@ -7,13 +7,21 @@
  * the agent's `plugins` field, saved through the `profiles` port. Used by the Plugins screen
  * (`screens/plugins/`) and the Skills tab of the agent editor.
  */
-import type { ImportPreview, McpActionResult, PluginConfigValue, PluginInfo, SkillContent, SkillInput } from '@/domain/entities'
+import type { PluginRule } from '@/domain/permissions'
+import type { ConnectorStatus, ImportPreview, MarketView, McpActionResult, PluginConfigValue, PluginInfo, SkillContent, SkillInput } from '@/domain/entities'
 
 /** Id of the plugin that holds the user's own skills. Reserved: an import can never use it. */
 export const PERSONAL_PLUGIN_ID = 'personal'
 
 /** Id of the plugin shipped with the app. Reserved, cannot be uninstalled. */
 export const BUILTIN_PLUGIN_ID = 'aion'
+
+/** Ids of the built-in connectors (`src-tauri/src/plugins_builtin.rs`). Reserved, cannot be uninstalled. */
+export const GMAIL_PLUGIN_ID = 'aion-gmail'
+export const MICROSOFT_PLUGIN_ID = 'aion-microsoft-365'
+
+/** True for a plugin whose account the app signs in to (see `connectorStatus`). */
+export const isConnector = (id: string): boolean => id === GMAIL_PLUGIN_ID || id === MICROSOFT_PLUGIN_ID
 
 /** Limits of a skill, the same as the Agent Skills standard (and the ones `src-tauri` enforces). */
 export const SKILL_LIMITS = { name: 64, description: 1024, body: 50_000 } as const
@@ -46,6 +54,24 @@ export type PluginErrorCode =
   | 'mcp_busy'
   | 'mcp_timeout'
   | 'mcp_failed'
+  | 'source_invalid'
+  | 'download_failed'
+  | 'download_too_large'
+  | 'marketplace_invalid'
+  | 'marketplace_exists'
+  | 'marketplace_not_found'
+  | 'marketplace_builtin'
+  | 'source_unsupported'
+  | 'connector_not_configured'
+  | 'connector_tenant_invalid'
+  | 'connector_sign_in_required'
+  | 'connector_cancelled'
+  | 'connector_timeout'
+  | 'connector_refused'
+  | 'connector_scope_missing'
+  | 'connector_network'
+  | 'connector_command_invalid'
+  | 'connector_scopes_invalid'
 
 /** Failure of a plugin operation the UI can explain. */
 export class PluginError extends Error {
@@ -83,6 +109,36 @@ export interface PluginsPort {
    * @throws PluginError (`plugin_invalid` for bad JSON or name, `plugin_unsafe_mcp`, `plugin_reserved_id`)
    */
   importMcp(name: string, config: string): Promise<ImportPreview>
+  /**
+   * First import step for a pasted GitHub link (`owner/repo`, a repository URL or a `.../tree/<branch>/<folder>`
+   * URL): the shell turns the branch into its current commit, downloads that commit and stages the folder.
+   *
+   * @throws PluginError `source_invalid`, `download_failed`, `download_too_large`, plus the import ones
+   */
+  linkInspect(link: string): Promise<ImportPreview>
+  /**
+   * First import step for entry `name` of marketplace `marketplace`: downloaded at the commit the catalog names.
+   *
+   * @throws PluginError `source_unsupported`, `marketplace_not_found`, `plugin_not_found`, plus download/import ones
+   */
+  marketInspect(marketplace: string, name: string): Promise<ImportPreview>
+  /** The followed marketplaces with their cached catalogs (no network). */
+  marketplaceList(): Promise<MarketView[]>
+  /** Read the catalogs again from GitHub (all, or only `id`); each view carries its own `error`. Never throws for one source. */
+  marketplaceRefresh(id?: string): Promise<MarketView[]>
+  /** Follow the marketplace in GitHub repository `repo`. @throws PluginError `marketplace_exists`, `marketplace_invalid`, `source_invalid` */
+  marketplaceAdd(repo: string): Promise<MarketView>
+  /** Stop following a marketplace (installed plugins stay). @throws PluginError `marketplace_builtin` for the official one */
+  marketplaceRemove(id: string): Promise<void>
+  /** Icons of some entries of a marketplace as `name → data: URL`; entries without one are left out. */
+  marketplaceIcons(marketplace: string, names: string[]): Promise<Record<string, string>>
+  /**
+   * Icons of the imported plugins that no catalog knows (a typed MCP server, a GitHub link) as `plugin id → data: URL`;
+   * plugins without one are left out.
+   */
+  pluginIcons(): Promise<Record<string, string>>
+  /** Choose when the tools of a plugin ask before running, in every chat; counts from the next tool call. */
+  setPermission(id: string, rule: PluginRule): Promise<void>
   /** Second step: install what `importInspect` staged and switch it on for the agents with these slugs. */
   importInstall(stagingId: string, agents: string[]): Promise<void>
   /** Throw away a staged import the user decided not to install. */
@@ -100,6 +156,11 @@ export interface PluginsPort {
    * @throws PluginError `plugin_not_found`, `skill_not_found`, `invalid_id`, `skill_name_invalid`
    */
   readSkill(pluginId: string, name: string): Promise<SkillContent>
+  /**
+   * Read one skill of a staged import (previewed, not installed), so a catalog entry's skills can be read
+   * before installing it. @throws PluginError `plugin_not_found` (expired staging), `skill_not_found`, `skill_name_invalid`
+   */
+  readStagedSkill(stagingId: string, name: string): Promise<SkillContent>
   /** The editable fields of a personal skill. @throws PluginError `skill_not_found` */
   getSkill(name: string): Promise<SkillInput>
   /** @throws PluginError when the name is invalid or taken, the description is empty or a field is too long */
@@ -131,4 +192,18 @@ export interface PluginsPort {
   mcpAction(action: McpAction, plugin: string, server: string): Promise<McpActionResult>
   /** Cancel a sign-in in progress. Harmless when none is. */
   mcpCancel(): Promise<void>
+  /** State of a connector, from what is stored (no network). @throws PluginError `plugin_not_found` for another plugin */
+  connectorStatus(plugin: string): Promise<ConnectorStatus>
+  /**
+   * Sign in with the company's app: opens the system browser and resolves when the user has finished there.
+   *
+   * @throws PluginError `connector_not_configured`, `connector_tenant_invalid`, `connector_cancelled`,
+   *   `connector_timeout`, `connector_refused` (`detail` is what the provider said), `connector_scope_missing`,
+   *   `connector_network`, `keychain`
+   */
+  connectorSignIn(plugin: string): Promise<ConnectorStatus>
+  /** Stop a connector sign-in in progress. Harmless when none is. */
+  connectorCancel(): Promise<void>
+  /** Forget the account of a connector on this computer. */
+  connectorSignOut(plugin: string): Promise<ConnectorStatus>
 }

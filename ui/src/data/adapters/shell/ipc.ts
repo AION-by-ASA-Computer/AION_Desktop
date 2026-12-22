@@ -15,8 +15,8 @@
  * as a {@link ShellCommandError} carrying the code and the shell message. Update codes become an {@link UpdateError}.
  */
 import { invoke, type Channel } from '@tauri-apps/api/core'
-import type { McpActionResult, PluginConfigValue, AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, PluginInfo, SkillContent, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
-import type { ChatPermissions, PermissionMode } from '@/domain/permissions'
+import type { ConnectorStatus, McpActionResult, PluginConfigValue, AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, MarketView, PluginInfo, SkillContent, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
+import type { ChatPermissions, PermissionMode, PluginRule } from '@/domain/permissions'
 import type { TurnSegment } from '@/domain/sse/types'
 import { AgentWriterError, type AgentWriterErrorCode, type AgentWriterInput } from '@/data/agent-writer'
 import type { ForkResult } from '@/data/conversations'
@@ -71,6 +71,24 @@ const PLUGIN_CODES: readonly string[] = [
   'mcp_busy',
   'mcp_timeout',
   'mcp_failed',
+  'source_invalid',
+  'download_failed',
+  'download_too_large',
+  'marketplace_invalid',
+  'marketplace_exists',
+  'marketplace_not_found',
+  'marketplace_builtin',
+  'source_unsupported',
+  'connector_not_configured',
+  'connector_tenant_invalid',
+  'connector_sign_in_required',
+  'connector_cancelled',
+  'connector_timeout',
+  'connector_refused',
+  'connector_scope_missing',
+  'connector_network',
+  'connector_command_invalid',
+  'connector_scopes_invalid',
 ]
 
 /** Codes the shell uses for permission failures (mirror of {@link PermissionErrorCode}). */
@@ -213,6 +231,17 @@ export const pluginList = () => call<PluginInfo[]>('plugin_list')
 /** Opens the native file dialog in the shell; the WebView never handles a path. Null when cancelled. */
 export const pluginImportInspect = () => call<ImportPreview | null>('plugin_import_inspect')
 export const pluginImportMcp = (name: string, config: string) => call<ImportPreview>('plugin_import_mcp', { name, config })
+/** Downloads the plugin at a pasted GitHub link and stages it like an import. */
+export const pluginLinkInspect = (link: string) => call<ImportPreview>('plugin_link_inspect', { link })
+/** Downloads entry `name` of a marketplace and stages it like an import. */
+export const pluginMarketInspect = (marketplace: string, name: string) => call<ImportPreview>('plugin_market_inspect', { marketplace, name })
+export const marketplaceList = () => call<MarketView[]>('marketplace_list')
+export const marketplaceRefresh = (id?: string) => call<MarketView[]>('marketplace_refresh', { id })
+export const marketplaceAdd = (repo: string) => call<MarketView>('marketplace_add', { repo })
+export const marketplaceRemove = (id: string) => call<void>('marketplace_remove', { id })
+export const marketplaceIcons = (marketplace: string, names: string[]) => call<Record<string, string>>('marketplace_icons', { marketplace, names })
+export const pluginIcons = () => call<Record<string, string>>('plugin_icons')
+export const pluginPermissionSet = (id: string, rule: PluginRule) => call<void>('plugin_permission_set', { id, rule })
 export const pluginImportInstall = (stagingId: string, agents: string[]) => call<void>('plugin_import_install', { stagingId, agents })
 export const pluginImportDiscard = (stagingId: string) => call<void>('plugin_import_discard', { stagingId })
 export const pluginUninstall = (id: string) => call<void>('plugin_uninstall', { id })
@@ -221,7 +250,13 @@ export const pluginConfigGet = (id: string) => call<Record<string, PluginConfigV
 export const pluginConfigSet = (id: string, values: Record<string, string | null>) => call<void>('plugin_config_set', { id, values })
 export const mcpAction = (action: string, plugin: string, server: string) => call<McpActionResult>('mcp_action', { action, plugin, server })
 export const mcpCancel = () => call<void>('mcp_cancel')
+// Gmail and Microsoft 365: signed in by the shell itself (`src-tauri/src/connectors/`).
+export const connectorStatus = (plugin: string) => call<ConnectorStatus>('connector_status', { plugin })
+export const connectorSignIn = (plugin: string) => call<ConnectorStatus>('connector_sign_in', { plugin })
+export const connectorCancel = () => call<void>('connector_cancel')
+export const connectorSignOut = (plugin: string) => call<ConnectorStatus>('connector_sign_out', { plugin })
 export const pluginSkillGet = (pluginId: string, name: string) => call<SkillContent>('plugin_skill_get', { pluginId, name })
+export const pluginStagedSkillGet = (stagingId: string, name: string) => call<SkillContent>('plugin_staged_skill_get', { stagingId, name })
 export const skillGet = (name: string) => call<SkillInput>('skill_get', { name })
 // The Rust commands take the whole skill as ONE parameter called `input`, so the fields must be nested.
 export const skillCreate = (input: SkillInput) => call<void>('skill_create', { input })
@@ -363,7 +398,8 @@ export const updateInstall = (onEvent: Channel<UpdateEvent>) => call<void>('upda
 
 /**
  * Opens `url` in the system browser through the opener plugin. The shell's capability only allows
- * the Git for Windows download site; anything else is rejected there, not here.
+ * the Git for Windows download site and the Google Cloud and Microsoft Entra consoles (the guides of
+ * the connectors); anything else is rejected there, not here.
  */
 export const openExternalUrl = (url: string) => call<void>('plugin:opener|open_url', { url })
 

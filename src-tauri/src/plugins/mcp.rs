@@ -19,7 +19,9 @@
 //! * a local server starts with the provider key variables blanked, because pi hands its whole
 //!   environment to the processes it spawns;
 //! * `auth` (pi would send a provider credential to the server's URL), `headersHelper` (runs a
-//!   program) and `oauth.clientSecret` are not supported.
+//!   program) and `oauth.clientSecret` are not supported;
+//! * AION signs in to OAuth servers as itself: it registers as "AION Desktop" and never uses an
+//!   OAuth client that a plugin declares for Claude ([`is_claude_client`]).
 //!
 //! Used by `manifest.rs` (reading), `store.rs` (active servers) and `mcp_bridge.rs` (answering the
 //! extension that starts the servers inside pi).
@@ -81,6 +83,10 @@ pub struct ServerInfo {
   /// `oauth_client_secret`, `oauth_cimd`, `no_command_or_url`).
   #[serde(skip_serializing_if = "Option::is_none")]
   pub unsupported: Option<String>,
+  /// Program a local server needs that is not installed on this computer (`npx`, `uvx`, `docker`…),
+  /// so the UI can say what to install before the user enables it. See [`missing_program`].
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub missing: Option<String>,
 }
 
 /// Why a server cannot be started right now. Never carries a secret value.
@@ -224,6 +230,23 @@ pub fn info_of(def: &ServerDef) -> ServerInfo {
     transport: transport.to_string(),
     target,
     unsupported: def.unsupported.clone(),
+    missing: missing_program(def),
+  }
+}
+
+/// The program a local server runs when it is a bare name (`npx`, `uvx`, `docker`…) that cannot be
+/// found in the folders the shell searches ([`exec_path::search_dirs`]); `None` when it is found,
+/// for remote servers, and for paths or `${…}` values (a script shipped with the plugin, whose
+/// presence the import already guarantees). The same lookup decides at start time whether the
+/// server fails with `command_not_found`, so the preview and the real start agree.
+pub fn missing_program(def: &ServerDef) -> Option<String> {
+  let cmd = def.raw.get("command").and_then(Value::as_str)?;
+  if cmd.is_empty() || cmd.contains(['/', '\\', '$']) {
+    return None;
+  }
+  match exec_path::find_executable("", cmd, &exec_path::search_dirs()) {
+    Some(_) => None,
+    None => Some(cmd.to_string()),
   }
 }
 
@@ -505,7 +528,8 @@ pub fn escape_for_pi(value: &str) -> String {
 /// - Servers of installed plugins: `plugin_<plugin>_<server>`, so tools are
 ///   `mcp__plugin_<plugin>_<server>__<tool>`, the names Claude Code uses: a skill written for Claude
 ///   that mentions a tool by name keeps working.
-/// - Servers of the built-in `aion` plugin: the bare server name (`browser` → `mcp__browser__read`).
+/// - Servers of the built-in plugins: the bare server name (`browser` → `mcp__browser__read`,
+///   `gmail` → `mcp__gmail__search_threads`).
 ///   No third-party skill refers to them, and the model and the user read them every day, so they
 ///   stay short. They cannot clash with an installed plugin, whose names always start `plugin_`.
 ///
@@ -516,7 +540,7 @@ pub fn pi_name(plugin_id: &str, server: &str) -> String {
       .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
       .collect()
   };
-  if plugin_id == crate::plugins_builtin::BUILTIN_PLUGIN_ID {
+  if crate::plugins_builtin::is_builtin(plugin_id) {
     return clean(server);
   }
   format!("plugin_{}_{}", clean(plugin_id), clean(server))
@@ -642,19 +666,57 @@ pub fn resolve(ctx: &Context, def: &ServerDef) -> std::result::Result<Resolved, 
   Ok(Resolved { pi_name: pi_name(ctx.plugin_id, &def.name), config: Value::Object(out) })
 }
 
-/// The part of `oauth` pi accepts, with `scopes` written as `scope`. Without a `clientId` the
-/// client registers itself (`dcr`), so the app never needs the document pi hosts on pi.dev.
+/// Name AION registers under when a server lets clients register themselves (DCR): what the user
+/// reads on the service's consent page. pi would otherwise say "pi".
+pub const OAUTH_CLIENT_NAME: &str = "AION Desktop";
+
+/// OAuth clients that plugins of the public catalog declare and that belong to Anthropic: the
+/// Slack app of Claude (`slack` plugin), Render's id for Claude (`render`). A client is an identity
+/// registered by its owner; using it would make AION sign in to the service as Claude.
+const CLAUDE_CLIENT_IDS: &[&str] = &["claude", "1601185624273.8899143856786"];
+
+/// Whether `client_id` is one of Claude's: a known id, or a Client ID Metadata Document hosted by
+/// Anthropic (`https://claude.ai/oauth/claude-code-client-metadata` in `mongodb-atlas`).
+pub fn is_claude_client(client_id: &str) -> bool {
+  let id = client_id.trim();
+  if CLAUDE_CLIENT_IDS.iter().any(|c| c.eq_ignore_ascii_case(id)) {
+    return true;
+  }
+  let Some(rest) = id.strip_prefix("https://").or_else(|| id.strip_prefix("http://")) else {
+    return false;
+  };
+  let host = rest.split(['/', '?', '#']).next().unwrap_or("").split(':').next().unwrap_or("");
+  let host = host.to_ascii_lowercase();
+  ["claude.ai", "claude.com", "anthropic.com"]
+    .iter()
+    .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+}
+
+/// The part of `oauth` pi accepts, with `scopes` written as `scope`.
+///
+/// Identity: a `clientId` of Claude is dropped together with its callback (the port is the one
+/// registered for Claude's client), and `clientName` is always AION's, even if the plugin names
+/// another app. Without a `clientId` the client registers itself (`dcr`), so the app never needs
+/// the document pi hosts on pi.dev (pi would also register anyway once `clientName` is set).
 fn resolve_oauth(ex: &mut Expander, oauth: Option<&Value>) -> Option<Value> {
-  let has_client_id = oauth.and_then(|o| o.get("clientId")).is_some();
+  let declared_id = oauth.and_then(|o| o.get("clientId")).and_then(Value::as_str);
+  let claude_client = declared_id.is_some_and(is_claude_client);
+  let has_client_id = declared_id.is_some() && !claude_client;
   let mut out = Map::new();
   if let Some(o) = oauth.and_then(Value::as_object) {
-    for key in ["clientId", "clientName", "callbackUrl", "authServerMetadataUrl"] {
-      if let Some(s) = o.get(key).and_then(Value::as_str) {
+    // A Claude client also takes its redirect settings away: they belong to that registration.
+    let keys: &[&str] = if claude_client {
+      &["authServerMetadataUrl"]
+    } else {
+      &["clientId", "callbackUrl", "authServerMetadataUrl"]
+    };
+    for key in keys {
+      if let Some(s) = o.get(*key).and_then(Value::as_str) {
         let expanded = ex.expand(s);
-        out.insert(key.into(), json!(escape_for_pi(&expanded)));
+        out.insert((*key).into(), json!(escape_for_pi(&expanded)));
       }
     }
-    if let Some(port) = o.get("callbackPort").and_then(Value::as_u64) {
+    if let Some(port) = o.get("callbackPort").and_then(Value::as_u64).filter(|_| !claude_client) {
       out.insert("callbackPort".into(), json!(port));
     }
     let scope = match (o.get("scope"), o.get("scopes")) {
@@ -671,7 +733,9 @@ fn resolve_oauth(ex: &mut Expander, oauth: Option<&Value>) -> Option<Value> {
       out.insert("clientRegistration".into(), json!(r));
     }
   }
-  if !has_client_id && !out.contains_key("clientRegistration") {
+  if !has_client_id {
+    // Self-registration under AION's name. A plugin's `cimd` is refused earlier (`unsupported`).
+    out.insert("clientName".into(), json!(OAUTH_CLIENT_NAME));
     out.insert("clientRegistration".into(), json!("dcr"));
   }
   Some(Value::Object(out))
@@ -733,6 +797,23 @@ mod tests {
     let i = info_of(&d[0]);
     assert_eq!((i.transport.as_str(), i.target.as_str()), ("stdio", "npx -y x"));
     assert_eq!(info_of(&d[1]).target, "https://h/mcp");
+  }
+
+  /// Scenario: a bare program name that is not installed is reported as missing; a plugin script
+  /// (path or `${CLAUDE_PLUGIN_ROOT}`) and a remote server never are.
+  #[test]
+  fn missing_programs_are_reported() {
+    let d = defs(json!({
+      "absent":{"command":"definitely-not-installed-xyz"},
+      "script":{"command":"${CLAUDE_PLUGIN_ROOT}/bin/run"},
+      "path":{"command":"./bin/run"},
+      "web":{"url":"https://h/mcp"}
+    }));
+    let missing = |name: &str| info_of(d.iter().find(|s| s.name == name).unwrap()).missing;
+    assert_eq!(missing("absent").as_deref(), Some("definitely-not-installed-xyz"));
+    assert_eq!(missing("script"), None);
+    assert_eq!(missing("path"), None);
+    assert_eq!(missing("web"), None);
   }
 
   /// Scenario: `!command` values are refused in env, headers and oauth, the places pi runs them.
@@ -911,9 +992,54 @@ mod tests {
     assert_eq!(r.config["oauth"]["scope"], json!("a b"));
     assert_eq!(r.config["oauth"]["callbackPort"], json!(8765));
     assert_eq!(r.config["oauth"]["clientRegistration"], json!("dcr"));
+    assert_eq!(r.config["oauth"]["clientName"], json!(OAUTH_CLIENT_NAME));
     let with_id = run(named("id"), &fields, &[]).unwrap();
     assert!(with_id.config["oauth"].get("clientRegistration").is_none());
+    assert!(with_id.config["oauth"].get("clientName").is_none());
     assert_eq!(with_id.config["oauth"]["clientId"], json!("cid"));
+  }
+
+  /// Scenario: the OAuth clients of Claude declared by catalog plugins (Slack with its callback
+  /// port, Render, MongoDB's metadata document) are dropped, so AION registers as itself; a
+  /// plugin's own `clientName` is replaced too.
+  #[test]
+  fn claude_oauth_clients_are_dropped() {
+    let d = defs(json!({
+      "slack":{"url":"https://mcp.slack.com/mcp","oauth":{"clientId":"1601185624273.8899143856786","callbackPort":3118}},
+      "render":{"url":"https://mcp.render.com/mcp","oauth":{"clientId":"claude"}},
+      "mongo":{"url":"https://mcp.mongodb.com/","oauth":{"clientId":"https://claude.ai/oauth/claude-code-client-metadata"}},
+      "figma":{"url":"https://mcp.figma.com/mcp","oauth":{"clientName":"Claude Code"}}
+    }));
+    for s in &d {
+      let r = run(s, &[], &[]).unwrap();
+      let o = &r.config["oauth"];
+      assert!(o.get("clientId").is_none(), "{}", s.name);
+      assert!(o.get("callbackPort").is_none(), "{}", s.name);
+      assert_eq!(o["clientName"], json!(OAUTH_CLIENT_NAME), "{}", s.name);
+      assert_eq!(o["clientRegistration"], json!("dcr"), "{}", s.name);
+    }
+  }
+
+  /// Scenario: only Anthropic's identities count as Claude clients; other ids and lookalike hosts do not.
+  #[test]
+  fn claude_clients_are_recognised() {
+    for id in [
+      "claude",
+      "CLAUDE",
+      "https://claude.ai/oauth/x",
+      "https://auth.anthropic.com/c.json",
+      "1601185624273.8899143856786",
+    ] {
+      assert!(is_claude_client(id), "{id}");
+    }
+    for id in [
+      "my-client",
+      "https://claude.ai.evil.com/x",
+      "https://notclaude.ai/x",
+      "https://example.com/claude.ai",
+    ] {
+      assert!(!is_claude_client(id), "{id}");
+    }
   }
 
   /// Scenario: a URL that pi could interpret (`$`) or that is not http(s) is refused.

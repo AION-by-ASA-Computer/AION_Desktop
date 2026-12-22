@@ -1,0 +1,39 @@
+/*
+ * Motion of the Plugins screen (gallery, detail page, "Add" menu).
+ *
+ * Kept in one file so the screen has a single, consistent entrance: elements start visible (no opacity 0
+ * default), and every animation is opt-in under `prefers-reduced-motion: no-preference`.
+ * Imported by: `PluginsPage.tsx`.
+ */
+
+@keyframes plugins-rise {
+  from {
+    transform: translateY(6px);
+    opacity: 0.4;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes plugins-menu-in {
+  from {
+    transform: translateY(-4px) scale(0.98);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Switching between gallery and a plugin's detail page: a short settle, not a slide. */
+  .plugins-view {
+    animation: plugins-rise 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .plugins-menu {
+    animation: plugins-menu-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}

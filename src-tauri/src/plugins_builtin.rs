@@ -1,10 +1,14 @@
-//! The plugin bundled with the app ("aion"), embedded in the binary and written to disk at startup.
-//! It brings skills and the `browser` MCP server of the agent browser (served by the shell).
+//! The plugins bundled with the app, embedded in the binary and written to disk at startup:
+//! * `aion`: skills and the `browser` MCP server of the agent browser (served by the shell);
+//! * `aion-gmail` and `aion-microsoft-365`: the connectors to the user's mailbox and work account,
+//!   signed in by the shell (`connectors/`). They are plugins of their own, not part of `aion`, so
+//!   an agent gets the mailbox only when the user turns that plugin on for it.
 //!
-//! Role: the source of the plugin lives in the repository (`pi/plugins/aion/`, Claude plugin
-//! format). The app embeds each file with `include_str!` and [`write_builtin`] copies them into
-//! `<data>/plugins/aion/`, where the plugin store reads them like any other plugin. The folder is
-//! rewritten at every start, so an app update refreshes the skills and a local edit never survives.
+//! Role: the sources live in the repository (`pi/plugins/<id>/`, Claude plugin format). The app
+//! embeds each file with `include_str!` and [`write_builtin`] copies them into
+//! `<data>/plugins/<id>/`, where the plugin store reads them like any other plugin. The folders are
+//! rewritten at every start, so an app update refreshes them and a local edit never survives. What
+//! the user typed for a plugin is stored elsewhere (`plugins/config.rs`) and is not touched.
 //!
 //! Called at startup by `plugins::prepare_at_startup`, before the plugin store lists plugins.
 //! This module depends only on `std`, so it does not need the store types.
@@ -12,8 +16,26 @@
 use std::io;
 use std::path::Path;
 
-/// Id and folder name of the bundled plugin. It is reserved: imports cannot use it.
+/// Id and folder name of the main bundled plugin (skills and agent browser).
 pub const BUILTIN_PLUGIN_ID: &str = "aion";
+/// Id of the bundled Gmail connector. The `aion-` prefix keeps it clear of a plugin called `gmail`
+/// that the user may have imported: [`write_builtin`] replaces the whole folder.
+pub const GMAIL_PLUGIN_ID: &str = "aion-gmail";
+/// Id of the bundled Microsoft 365 connector.
+pub const MICROSOFT_PLUGIN_ID: &str = "aion-microsoft-365";
+
+/// Every bundled plugin with its files.
+pub const BUILTIN_PLUGINS: &[(&str, &[(&str, &str)])] = &[
+  (BUILTIN_PLUGIN_ID, BUILTIN_FILES),
+  (GMAIL_PLUGIN_ID, GMAIL_FILES),
+  (MICROSOFT_PLUGIN_ID, MICROSOFT_FILES),
+];
+
+/// Whether `id` belongs to a bundled plugin. These ids are reserved: imports cannot use them, and
+/// the plugins cannot be removed.
+pub fn is_builtin(id: &str) -> bool {
+  BUILTIN_PLUGINS.iter().any(|(builtin, _)| *builtin == id)
+}
 
 /// Every file of `pi/plugins/aion/`: (path relative to the plugin root, content).
 ///
@@ -40,21 +62,51 @@ pub const BUILTIN_FILES: &[(&str, &str)] = &[
   ),
 ];
 
-/// Writes the bundled plugin into `<plugins_dir>/aion/`, replacing the files already there.
+/// Every file of `pi/plugins/aion-gmail/` (see [`BUILTIN_FILES`]).
+const GMAIL_FILES: &[(&str, &str)] = &[
+  (
+    ".claude-plugin/plugin.json",
+    include_str!("../../pi/plugins/aion-gmail/.claude-plugin/plugin.json"),
+  ),
+  (".mcp.json", include_str!("../../pi/plugins/aion-gmail/.mcp.json")),
+  ("skills/gmail/SKILL.md", include_str!("../../pi/plugins/aion-gmail/skills/gmail/SKILL.md")),
+];
+
+/// Every file of `pi/plugins/aion-microsoft-365/` (see [`BUILTIN_FILES`]).
+const MICROSOFT_FILES: &[(&str, &str)] = &[
+  (
+    ".claude-plugin/plugin.json",
+    include_str!("../../pi/plugins/aion-microsoft-365/.claude-plugin/plugin.json"),
+  ),
+  (".mcp.json", include_str!("../../pi/plugins/aion-microsoft-365/.mcp.json")),
+  (
+    "skills/microsoft-365/SKILL.md",
+    include_str!("../../pi/plugins/aion-microsoft-365/skills/microsoft-365/SKILL.md"),
+  ),
+];
+
+/// Writes the bundled plugins into `<plugins_dir>/<id>/`, replacing the files already there.
 ///
 /// Called once at startup with `<data>/plugins`. Each file goes through a temporary file and a rename,
 /// so a crash never leaves a half-written `SKILL.md` that pi would show to the model. Files of the
-/// folder that are no longer in [`BUILTIN_FILES`] (a skill removed by an update) are deleted: the
+/// folder that are no longer in the plugin's table (a skill removed by an update) are deleted: the
 /// plugin folder is owned by the app.
 pub fn write_builtin(plugins_dir: &Path) -> io::Result<()> {
-  let root = plugins_dir.join(BUILTIN_PLUGIN_ID);
+  for (id, files) in BUILTIN_PLUGINS {
+    write_plugin(&plugins_dir.join(id), files)?;
+  }
+  Ok(())
+}
+
+/// Writes one bundled plugin into `root` (see [`write_builtin`]).
+fn write_plugin(root: &Path, files: &[(&str, &str)]) -> io::Result<()> {
   // Start from a clean folder so skills dropped by an update disappear, then write every file.
-  match std::fs::remove_dir_all(&root) {
+  match std::fs::remove_dir_all(root) {
     Ok(()) => {}
     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
     Err(e) => return Err(e),
   }
-  for (relative, content) in BUILTIN_FILES {
+  for (relative, content) in files {
     let path = root.join(relative);
     if let Some(parent) = path.parent() {
       std::fs::create_dir_all(parent)?;
@@ -89,9 +141,9 @@ mod tests {
     }
   }
 
-  /// Source folder of the plugin in the repository.
-  fn source_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../pi/plugins/aion")
+  /// Source folder of a bundled plugin in the repository.
+  fn source_dir(id: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../pi/plugins").join(id)
   }
 
   /// Relative paths (with `/`) of every file under `dir`.
@@ -107,19 +159,32 @@ mod tests {
     }
   }
 
-  /// Scenario: a file is added to or removed from `pi/plugins/aion/` and the table is not updated.
-  /// The table must list exactly the files of the folder, with the same content.
+  /// Scenario: a file is added to or removed from `pi/plugins/<id>/` and the table is not updated,
+  /// or a plugin folder is added without a table. Each table must list exactly the files of its
+  /// folder, with the same content.
   #[test]
-  fn table_matches_the_plugin_folder() {
-    let root = source_dir();
-    let mut on_disk = Vec::new();
-    walk(&root, &root, &mut on_disk);
-    on_disk.sort();
-    let mut in_table: Vec<String> = BUILTIN_FILES.iter().map(|(p, _)| p.to_string()).collect();
-    in_table.sort();
-    assert_eq!(on_disk, in_table, "BUILTIN_FILES is out of date with pi/plugins/aion/");
-    for (relative, content) in BUILTIN_FILES {
-      assert_eq!(&std::fs::read_to_string(root.join(relative)).unwrap(), content, "{relative}");
+  fn tables_match_the_plugin_folders() {
+    let mut folders: Vec<String> = std::fs::read_dir(source_dir("."))
+      .unwrap()
+      .map(|e| e.unwrap())
+      // The README next to the plugins is for developers.
+      .filter(|e| e.path().is_dir())
+      .map(|e| e.file_name().into_string().unwrap())
+      .collect();
+    folders.sort();
+    let ids: Vec<&str> = BUILTIN_PLUGINS.iter().map(|(id, _)| *id).collect();
+    assert_eq!(folders, ids, "BUILTIN_PLUGINS is out of date with pi/plugins/");
+    for (id, files) in BUILTIN_PLUGINS {
+      let root = source_dir(id);
+      let mut on_disk = Vec::new();
+      walk(&root, &root, &mut on_disk);
+      on_disk.sort();
+      let mut in_table: Vec<String> = files.iter().map(|(p, _)| p.to_string()).collect();
+      in_table.sort();
+      assert_eq!(on_disk, in_table, "the table of {id} is out of date with its folder");
+      for (relative, content) in *files {
+        assert_eq!(&std::fs::read_to_string(root.join(relative)).unwrap(), content, "{relative}");
+      }
     }
   }
 
@@ -136,7 +201,7 @@ mod tests {
   #[test]
   fn every_skill_has_valid_frontmatter() {
     let mut skills = 0;
-    for (relative, content) in BUILTIN_FILES {
+    for (relative, content) in BUILTIN_PLUGINS.iter().flat_map(|(_, files)| files.iter()) {
       let Some(folder) = relative.strip_prefix("skills/").and_then(|r| r.strip_suffix("/SKILL.md"))
       else {
         continue;
@@ -157,12 +222,15 @@ mod tests {
     assert!(skills >= 3, "the plugin must ship its skills");
   }
 
-  /// Scenario: the manifest is valid JSON and names the reserved plugin id.
+  /// Scenario: every manifest names the reserved id of its plugin, and only those ids are reserved.
   #[test]
-  fn manifest_names_the_builtin_plugin() {
-    let (_, manifest) =
-      BUILTIN_FILES.iter().find(|(p, _)| *p == ".claude-plugin/plugin.json").unwrap();
-    assert!(manifest.contains(&format!("\"name\": \"{BUILTIN_PLUGIN_ID}\"")));
+  fn manifests_name_their_plugin() {
+    for (id, files) in BUILTIN_PLUGINS {
+      let (_, manifest) = files.iter().find(|(p, _)| *p == ".claude-plugin/plugin.json").unwrap();
+      assert!(manifest.contains(&format!("\"name\": \"{id}\"")), "{id}");
+      assert!(is_builtin(id));
+    }
+    assert!(!is_builtin("gmail") && !is_builtin("personal"));
   }
 
   /// Scenario: the first start writes every file; a later start discards a local edit and a stale
@@ -171,8 +239,10 @@ mod tests {
   fn write_builtin_creates_and_refreshes_the_folder() {
     let tmp = Tmp::new("write");
     write_builtin(&tmp.0).unwrap();
-    for (relative, content) in BUILTIN_FILES {
-      assert_eq!(&std::fs::read_to_string(tmp.0.join("aion").join(relative)).unwrap(), content);
+    for (id, files) in BUILTIN_PLUGINS {
+      for (relative, content) in *files {
+        assert_eq!(&std::fs::read_to_string(tmp.0.join(id).join(relative)).unwrap(), content);
+      }
     }
     // Local edit, stale skill from an older version, and a plugin of the user.
     let skill = tmp.0.join("aion/skills/charts/SKILL.md");

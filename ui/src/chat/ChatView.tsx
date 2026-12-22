@@ -35,6 +35,7 @@ import { buildFeed } from '@/chat/lib/build-feed'
 import { takePendingFirstAttachments, takePendingFirstMessage } from '@/chat/pending-first-message'
 import { getTurnMeta } from '@/chat/turn-store'
 import { useData } from '@/data/data-context'
+import { ConnectorApproval } from '@/chat/ConnectorApproval'
 import { BrowserWaitNotice } from '@/dock/browser/BrowserWaitNotice'
 import { DockShell } from '@/dock/DockShell'
 import { dockArtifactItems } from '@/dock/dock-artifacts'
@@ -364,6 +365,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
               <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col items-center">
                 {/* The agent waits for the user in the browser (sign-in, CAPTCHA, user in control). */}
                 <BrowserWaitNotice />
+                {/* A connected service (Gmail) asks the user to approve what the agent is about to do. */}
+                <ConnectorApproval />
                 {/* Plan Mode: proposed/running plan summary with a shortcut to the dock's Piano tab. */}
                 <PlanStatusCard plan={dockState.dockTab === 'plan' ? null : planApi.plan} onOpen={() => dockState.openTab('plan')} />
                 {composer}

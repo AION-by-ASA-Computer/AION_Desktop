@@ -85,7 +85,7 @@ pub fn detach_folder(conn: &Connection, chat: &str, grant_id: &str) -> Result<()
     GrantKind::Folder { .. } => g.id != grant_id,
     // Compared by path components, so `/work/site-2` is not "inside" `/work/site`.
     GrantKind::Path { path, .. } => !std::path::Path::new(path).starts_with(folder),
-    GrantKind::Command { .. } => true,
+    GrantKind::Command { .. } | GrantKind::PluginTool { .. } => true,
   });
   save(conn, chat, &perms)
 }

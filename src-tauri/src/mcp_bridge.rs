@@ -34,6 +34,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager, State};
 
+use crate::connectors;
 use crate::pi::PiState;
 use crate::plugins::store::{self, ActiveServer};
 use crate::profiles::ServerRef;
@@ -131,16 +132,25 @@ fn describe(env: &Env, resolved: &[ActiveServer], have: &[&str]) -> (Value, Valu
     if browser && !crate::browser::managed::browser_enabled() {
       continue;
     }
+    let connector = connectors::of_plugin(&s.plugin);
     let outcome = match &s.outcome {
       Ok(config) if browser => crate::browser::mcp::resolved_config(config).ok_or_else(|| {
         crate::plugins::mcp::Problem { code: "unavailable".into(), detail: "browser".into() }
       }),
+      // Gmail and Microsoft 365: the shell signs in and adds the address or the token.
+      Ok(config) if connector.is_some() => {
+        let stores = connectors::Stores { data: env.data, secrets: env.secrets, oauth: env.oauth };
+        connector
+          .map_or_else(|| Ok(config.clone()), |c| connectors::resolved_config(&stores, c, config))
+      }
       other => other.clone(),
     };
     match &outcome {
       Ok(config) => {
         // Only HTTP servers use OAuth (pi starts the flow for those without an Authorization header).
-        if config.get("url").is_some() && !have.contains(&s.pi_name.as_str()) {
+        // A connector has its header too, and its tokens must not travel to pi.
+        if config.get("url").is_some() && connector.is_none() && !have.contains(&s.pi_name.as_str())
+        {
           match env.oauth.get(&s.pi_name) {
             Ok(Some(saved)) => {
               oauth.insert(s.pi_name.clone(), Value::String(saved));
