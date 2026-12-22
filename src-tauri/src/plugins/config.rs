@@ -3,6 +3,7 @@
 //! Role: the plugin declares what it needs (an API key, a folder, a region…, see
 //! [`ConfigField`]); this module stores what the user answered.
 //! * Ordinary values live in `<data>/plugins/.config/<plugin>.json`.
+//! * Next to them, when the plugin's tools ask before running ([`rule`]).
 //! * Sensitive values live **only** in the OS keychain ([`PLUGIN_SECRETS_SERVICE`]); the JSON file
 //!   keeps just the *names* of the secrets that are set, because a keychain cannot be listed and
 //!   uninstalling must know what to delete. No secret is ever returned to the UI: [`view`] says
@@ -18,9 +19,11 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::AION_PLUGIN;
 use super::mcp::ConfigField;
 use super::store::write_atomic;
 use crate::layout;
+use crate::permissions::PluginRule;
 use crate::secrets::KeyStore;
 use crate::store::{Result, StoreError};
 
@@ -37,6 +40,9 @@ struct Stored {
   /// Keys of the sensitive fields that have a value in the keychain (names only).
   #[serde(default)]
   secrets: BTreeSet<String>,
+  /// When the plugin's tools ask before running.
+  #[serde(default)]
+  permission: PluginRule,
 }
 
 fn read(data: &Path, plugin: &str) -> Result<Stored> {
@@ -185,11 +191,33 @@ pub fn set(
   write(data, plugin, &stored)
 }
 
-/// Deletes the secrets a plugin saved (keychain entries and their names), keeping ordinary values.
-/// Used when an update changes what the plugin's servers run or call: a secret entered for the old
-/// target must not be handed to the new one.
+/// When the tools of `plugin` ask before running. The app's own plugin (the agent browser) never
+/// asks here: the browser has its own questions, on the actions that matter (`browser/`).
+pub fn rule(data: &Path, plugin: &str) -> PluginRule {
+  if plugin == AION_PLUGIN {
+    return PluginRule::Allow;
+  }
+  read(data, plugin).unwrap_or_default().permission
+}
+
+/// Saves the rule of `plugin`. Errors: `plugin_builtin` for the app's own plugin.
+pub fn set_rule(data: &Path, plugin: &str, rule: PluginRule) -> Result<()> {
+  if plugin == AION_PLUGIN {
+    return Err(StoreError::new("plugin_builtin", "this plugin has its own confirmations"));
+  }
+  let mut stored = read(data, plugin)?;
+  stored.permission = rule;
+  write(data, plugin, &stored)
+}
+
+/// Deletes the secrets a plugin saved (keychain entries and their names) and a "never ask" rule,
+/// keeping ordinary values. Used when an update changes what the plugin's servers run or call: a secret entered for the old
+/// target must not be handed to the new one, nor the trust given to it.
 pub fn clear_secrets(data: &Path, secrets: &dyn KeyStore, plugin: &str) -> Result<()> {
   let mut stored = read(data, plugin)?;
+  if stored.permission == PluginRule::Allow {
+    stored.permission = PluginRule::Chat;
+  }
   for key in std::mem::take(&mut stored.secrets) {
     secrets.delete(&secret_key(plugin, &key)).map_err(|e| StoreError::new("keychain", e))?;
   }
@@ -273,6 +301,31 @@ pub(crate) mod tests {
     assert!(!v["port"].set);
     let all = load_values(&d.0, &kc, "acme", &fields());
     assert_eq!(all["token"], "s3cret");
+  }
+
+  /// Scenario: the rule is saved next to the values, a value this version does not know follows the
+  /// chat without losing them, and the trust given to a plugin goes when its servers change.
+  #[test]
+  fn permission_rule() {
+    let d = Tmp::new("cfg-rule");
+    let kc = Fake::default();
+    assert_eq!(rule(&d.0, "acme"), PluginRule::Chat);
+    assert_eq!(rule(&d.0, AION_PLUGIN), PluginRule::Allow);
+    assert!(set_rule(&d.0, AION_PLUGIN, PluginRule::Ask).is_err());
+    set(&d.0, &kc, "acme", &fields(), &answers(&[("region", Some("eu"))])).unwrap();
+    for (before, after) in
+      [(PluginRule::Allow, PluginRule::Chat), (PluginRule::Ask, PluginRule::Ask)]
+    {
+      set_rule(&d.0, "acme", before).unwrap();
+      assert_eq!(rule(&d.0, "acme"), before);
+      clear_secrets(&d.0, &kc, "acme").unwrap();
+      assert_eq!(rule(&d.0, "acme"), after);
+    }
+    let file = layout::plugin_config_file(&d.0, "acme").unwrap();
+    let text = std::fs::read_to_string(&file).unwrap().replace("\"ask\"", "\"later\"");
+    std::fs::write(&file, text).unwrap();
+    assert_eq!(rule(&d.0, "acme"), PluginRule::Chat);
+    assert_eq!(load_values(&d.0, &kc, "acme", &fields())["region"], "eu");
   }
 
   /// Scenario: clearing a field removes it; unknown keys and badly typed values are refused

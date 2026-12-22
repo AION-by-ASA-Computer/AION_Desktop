@@ -71,7 +71,7 @@ describe('PermissionModeChoices', () => {
 
   /**
    * Scenario: the menu is only about the mode. Whatever the chat has enabled (an attached folder, answers
-   * given on cards) is not listed nor editable here, and MCP servers are not offered (they always run).
+   * given on cards) is not listed nor editable here, and MCP servers are not offered (their rule is on the plugin's page).
    */
   it('offers only the modes, whatever is enabled in the chat', async () => {
     await open({

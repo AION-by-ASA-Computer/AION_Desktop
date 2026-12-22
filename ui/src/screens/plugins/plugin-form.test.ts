@@ -81,6 +81,15 @@ describe('MCP helpers of the plugin forms', () => {
 })
 
 describe('in-memory plugins port', () => {
+  /** Scenario: a connector cannot sign in before its app is filled in, then it can, and signing out keeps the app. */
+  it('signs a connector in and out', async () => {
+    const port = createMemoryPlugins()
+    await expect(port.connectorSignIn('aion-gmail')).rejects.toMatchObject({ code: 'connector_not_configured' })
+    await port.configSet('aion-gmail', { client_id: 'id', client_secret: 'x' })
+    expect((await port.connectorSignIn('aion-gmail')).signedIn).toBe(true)
+    expect(await port.connectorSignOut('aion-gmail')).toMatchObject({ configured: true, signedIn: false, account: null })
+  })
+
   /** Scenario: personal skills are created, read, updated (name fixed) and deleted; duplicates are refused. */
   it('manages personal skills', async () => {
     const port = createMemoryPlugins()
@@ -136,10 +145,11 @@ describe('in-memory plugins port', () => {
     const preview = await port.importInspect()
     expect(preview?.warnings).toEqual(['w'])
     await port.importInstall(preview!.stagingId, [])
-    expect((await port.list()).map((p) => p.id)).toEqual(['aion', 'personal', 'acme'])
+    expect((await port.list()).map((p) => p.id)).toEqual(['aion', 'personal', 'aion-gmail', 'aion-microsoft-365', 'acme'])
     await expect(port.uninstall('aion')).rejects.toMatchObject({ code: 'plugin_builtin' })
+    await expect(port.uninstall('aion-gmail')).rejects.toMatchObject({ code: 'plugin_builtin' })
     await port.uninstall('acme')
-    expect((await port.list()).map((p) => p.id)).toEqual(['aion', 'personal'])
+    expect((await port.list()).map((p) => p.id)).toEqual(['aion', 'personal', 'aion-gmail', 'aion-microsoft-365'])
     expect(await createMemoryPlugins().importInspect()).toBeNull()
   })
 })

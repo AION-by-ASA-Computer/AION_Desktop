@@ -25,10 +25,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::manifest::{self, Loaded};
-use super::store::{self, Installed};
-use super::{AION_PLUGIN, Inspection, InstallResult, PERSONAL_PLUGIN, skill};
+use super::store::{self, Installed, PluginSource};
+use super::{Inspection, InstallResult, PERSONAL_PLUGIN, SkillContent, skill};
 use super::{config, mcp};
 use crate::layout;
+use crate::plugins_builtin::is_builtin;
 use crate::profiles;
 use crate::secrets::KeyStore;
 use crate::store::{Result, StoreError, is_safe_id};
@@ -64,6 +65,9 @@ struct StagingMeta {
   /// Folder to install, relative to the staging folder.
   root: String,
   sha256: String,
+  /// GitHub origin of a downloaded plugin, copied into `installed.json` on install.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  source: Option<PluginSource>,
 }
 
 fn too_large() -> StoreError {
@@ -156,10 +160,76 @@ fn extract_zip(src: &Path, dest: &Path) -> Result<()> {
   if archive.len() > MAX_ENTRIES {
     return Err(too_large());
   }
-  // First pass: the sizes the archive declares. Cheap, and stops the obvious bombs early.
+  // Every entry is kept, at its own path.
+  extract_entries(&mut archive, dest, |rel| Some(rel.to_path_buf()))
+}
+
+/// Most entries of a whole-repository archive (see [`extract_repo_subdir`]). Higher than
+/// [`MAX_ENTRIES`] because only the entries of the plugin's folder are unpacked and counted against
+/// the import bounds; the others are skipped by name, which costs nothing.
+const MAX_REPO_ENTRIES: usize = 100_000;
+
+/// Unpacks only folder `subdir` of a repository archive into `dest`.
+///
+/// Role: GitHub serves a commit as one zip whose entries all sit under a wrapper folder
+/// (`<repo>-<commit>/…`), and a marketplace plugin is often one folder of a larger repository
+/// (`plugins/foo`). The wrapper and `subdir` are stripped, so `dest` receives the plugin's own
+/// tree; everything else in the repository is never written. `subdir` is empty for a plugin at
+/// the repository root, and must already be a clean relative path (`download.rs` checks it).
+/// The defenses and bounds are those of a regular import, applied to the kept entries.
+/// Errors: `plugin_invalid` (not a zip, no top folder, `subdir` missing), `plugin_too_large`,
+/// `plugin_unsafe_path`.
+pub(super) fn extract_repo_subdir(src: &Path, dest: &Path, subdir: &str) -> Result<()> {
+  let file = fs::File::open(src)?;
+  let mut archive =
+    zip::ZipArchive::new(file).map_err(|e| invalid(format!("not a valid zip: {e}")))?;
+  if archive.len() > MAX_REPO_ENTRIES {
+    return Err(too_large());
+  }
+  // The wrapper folder is the first component of the first entry. Entries outside
+  // `<wrapper>/<subdir>/` are skipped, so an archive without a common wrapper simply yields nothing.
+  let first = archive.by_index_raw(0).map_err(|e| invalid(format!("damaged zip: {e}")))?;
+  let name = first.name().map_err(|e| invalid(format!("damaged zip: {e}")))?;
+  let top = name.split('/').next().unwrap_or_default().to_string();
+  drop(name);
+  drop(first);
+  if top.is_empty() {
+    return Err(invalid("the archive has no top folder"));
+  }
+  let mut prefix = PathBuf::from(&top);
+  if !subdir.is_empty() {
+    prefix.push(subdir);
+  }
+  extract_entries(&mut archive, dest, |rel| {
+    rel.strip_prefix(&prefix).ok().filter(|r| !r.as_os_str().is_empty()).map(Path::to_path_buf)
+  })?;
+  // Nothing kept means the folder named by the marketplace is not in that commit.
+  if fs::read_dir(dest).map(|mut d| d.next().is_none()).unwrap_or(true) {
+    return Err(invalid(format!("the folder {subdir:?} is not in the repository")));
+  }
+  Ok(())
+}
+
+/// Writes the entries of `archive` that `keep` maps to a destination path (relative to `dest`).
+///
+/// Shared by the plain import ([`extract_zip`]) and the repository download
+/// ([`extract_repo_subdir`]); `keep` returns `None` for an entry to skip. Only kept entries count
+/// against [`MAX_FILES`] / [`MAX_BYTES`]. The entry name is checked (`enclosed_name`, no links)
+/// before `keep` sees it, so a skipped entry can never be an unsafe one in disguise.
+fn extract_entries<R: Read + std::io::Seek>(
+  archive: &mut zip::ZipArchive<R>,
+  dest: &Path,
+  keep: impl Fn(&Path) -> Option<PathBuf>,
+) -> Result<()> {
+  // First pass: the sizes the archive declares for the kept entries. Cheap, and stops the obvious
+  // bombs early.
   let mut declared: u64 = 0;
   for i in 0..archive.len() {
     let entry = archive.by_index_raw(i).map_err(|e| invalid(format!("damaged zip: {e}")))?;
+    let Some(rel) = entry.enclosed_name() else { continue };
+    if keep(&rel).is_none() {
+      continue;
+    }
     declared = declared.saturating_add(entry.size());
     if declared > MAX_BYTES {
       return Err(too_large());
@@ -170,9 +240,10 @@ fn extract_zip(src: &Path, dest: &Path) -> Result<()> {
   for i in 0..archive.len() {
     let mut entry = archive.by_index(i).map_err(|e| invalid(format!("damaged zip: {e}")))?;
     // `enclosed_name` is None for `..` and absolute paths: that is an attack, not a quirk.
-    let rel = entry
+    let full = entry
       .enclosed_name()
       .ok_or_else(|| unsafe_path(format!("unsafe path {:?} in the zip", entry.name())))?;
+    let Some(rel) = keep(&full) else { continue };
     if rel.components().any(|c| is_noise(&c.as_os_str().to_string_lossy())) {
       continue;
     }
@@ -291,10 +362,25 @@ pub fn folder_has_scripts(root: &Path) -> bool {
 /// `plugin_invalid`, `plugin_unsafe_path`, `plugin_unsafe_mcp`, `plugin_too_large`,
 /// `plugin_reserved_id`, `skill_invalid`.
 pub fn inspect(data: &Path, source: &Path) -> Result<Inspection> {
+  inspect_as(data, source, None, None)
+}
+
+/// [`inspect`] with the plugin id chosen by the caller instead of the manifest `name`.
+///
+/// Used for marketplace downloads: the marketplace entry name is the plugin's identity there
+/// (always kebab-case), while some manifests carry a display name such as `"Notion"` that the id
+/// rule refuses. `id` is still checked like any id (kebab-case, not reserved). `None` behaves as
+/// [`inspect`]. `origin` is the GitHub source of a download, recorded in the registry on install.
+pub fn inspect_as(
+  data: &Path,
+  source: &Path,
+  id: Option<&str>,
+  origin: Option<PluginSource>,
+) -> Result<Inspection> {
   let staging_id = uuid::Uuid::new_v4().simple().to_string();
   let staging = layout::plugins_staging_dir(data, &staging_id)?;
   fs::create_dir_all(&staging)?;
-  match stage(data, source, &staging_id, &staging) {
+  match stage(data, source, &staging_id, &staging, id, origin) {
     Ok(found) => Ok(found),
     Err(e) => {
       let _ = fs::remove_dir_all(&staging);
@@ -339,7 +425,14 @@ pub fn inspect_mcp(data: &Path, name: &str, config: &str) -> Result<Inspection> 
   result
 }
 
-fn stage(data: &Path, source: &Path, staging_id: &str, staging: &Path) -> Result<Inspection> {
+fn stage(
+  data: &Path,
+  source: &Path,
+  staging_id: &str,
+  staging: &Path,
+  id_override: Option<&str>,
+  origin: Option<PluginSource>,
+) -> Result<Inspection> {
   // Resolve the path the dialog gave: a link to the real thing is fine at the top level only.
   let source = source.canonicalize().map_err(|_| invalid("the selected file does not exist"))?;
   let stem = sanitize_stem(
@@ -390,8 +483,12 @@ fn stage(data: &Path, source: &Path, staging_id: &str, staging: &Path) -> Result
     if loaded.skills.is_empty() && loaded.mcp_servers.is_empty() {
       return Err(invalid("the folder has no skills or MCP servers to import"));
     }
-    let id = loaded.name.clone().unwrap_or_else(|| stem.clone());
-    if id == AION_PLUGIN || id == PERSONAL_PLUGIN {
+    // The caller's id (marketplace entry name) wins over the manifest's `name`.
+    let id = id_override
+      .map(str::to_string)
+      .or_else(|| loaded.name.clone())
+      .unwrap_or_else(|| stem.clone());
+    if is_builtin(&id) || id == PERSONAL_PLUGIN {
       return Err(StoreError::new("plugin_reserved_id", format!("{id} is a reserved plugin name")));
     }
     if !skill::is_valid_name(&id) {
@@ -415,9 +512,23 @@ fn stage(data: &Path, source: &Path, staging_id: &str, staging: &Path) -> Result
 
   let rel_root =
     root.strip_prefix(staging).expect("root is inside staging").to_string_lossy().into_owned();
-  let meta = StagingMeta { kind, id, root: rel_root, sha256 };
+  let meta = StagingMeta { kind, id, root: rel_root, sha256, source: origin };
   fs::write(staging.join("meta.json"), serde_json::to_string(&meta)?)?;
   Ok(Inspection { staging_id: staging_id.to_string(), plugin, warnings })
+}
+
+/// One skill of a staged import, read-only, so the user can read what a plugin will add before
+/// installing it. Same rules as [`store::plugin_skill_get`]: the skill is found by name among the
+/// discovered skills, never by a path from the WebView. Errors: `skill_name_invalid`, `invalid_id`,
+/// `plugin_not_found` (unknown or expired staging id), `skill_not_found`.
+pub fn staged_skill_get(data: &Path, staging_id: &str, skill_name: &str) -> Result<SkillContent> {
+  if !skill::is_valid_name(skill_name) {
+    return Err(StoreError::new("skill_name_invalid", "invalid skill name"));
+  }
+  let (staging, meta) = open_staging(data, staging_id)?;
+  // The root comes from a file we wrote, but check it anyway: it must stay inside the staging folder.
+  let root = layout::resolve_inside(&staging, &staging.join(&meta.root))?;
+  store::skill_in_root(&root, skill_name)
 }
 
 /// Reads and checks the staging folder named by the WebView.
@@ -474,6 +585,7 @@ pub fn install(
           origin: "import".into(),
           sha256: meta.sha256.clone(),
           installed_at: store::now_secs(),
+          source: meta.source.clone(),
         },
       );
       store::write_registry(data, &registry)?;
@@ -567,6 +679,25 @@ mod tests {
     assert_eq!(reg.plugins["acme"].sha256.len(), 64);
     store::uninstall(&data.0, &Fake::default(), &Fake::default(), "acme").unwrap();
     assert!(!data.0.join("plugins/acme").exists());
+  }
+
+  /// Scenario: a skill of a staged import can be read before installing; unknown skills, invalid
+  /// names and unknown staging ids are refused, and a discarded import is no longer readable.
+  #[test]
+  fn staged_skills_are_readable() {
+    let data = Tmp::new("data");
+    let src = Tmp::new("src");
+    plugin_files(&src.0, "acme");
+    let found = inspect(&data.0, &src.0).unwrap();
+    let skill = staged_skill_get(&data.0, &found.staging_id, "s").unwrap();
+    assert_eq!(skill.name, "s");
+    assert!(skill.source.contains("name: s"));
+    let err = |id: &str, name: &str| staged_skill_get(&data.0, id, name).unwrap_err().code;
+    assert_eq!(err(&found.staging_id, "nope"), "skill_not_found");
+    assert_eq!(err(&found.staging_id, "../s"), "skill_name_invalid");
+    assert_eq!(err("../x", "s"), "invalid_id");
+    discard(&data.0, &found.staging_id).unwrap();
+    assert_eq!(err(&found.staging_id, "s"), "plugin_not_found");
   }
 
   /// Scenario: a zip wrapped in one folder is unpacked and installed; scripts in it are not

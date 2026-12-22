@@ -117,6 +117,44 @@ export function pluginErrorText(err: unknown, t: Translate): string {
       case 'server_not_found':
       case 'mcp_action_unknown':
         return t('desktop.plugins.mcpErrorNotFound')
+      case 'source_invalid':
+        return t('desktop.plugins.errorSourceInvalid')
+      case 'download_too_large':
+        return t('desktop.plugins.errorTooLarge')
+      case 'marketplace_invalid':
+        return t('desktop.plugins.errorMarketplaceInvalid')
+      case 'marketplace_exists':
+        return t('desktop.plugins.errorMarketplaceExists')
+      case 'marketplace_not_found':
+        return t('desktop.plugins.errorMarketplaceNotFound')
+      case 'marketplace_builtin':
+        return t('desktop.plugins.errorMarketplaceBuiltin')
+      case 'source_unsupported':
+        return t('desktop.plugins.errorSourceUnsupported')
+      case 'download_failed':
+        // The shell's text names the cause (HTTP status, proxy, DNS): shown as it came.
+        return t('desktop.plugins.errorDownload', { error: err.detail || err.code })
+      case 'connector_not_configured':
+        return t('desktop.plugins.connector.errorNotConfigured')
+      case 'connector_tenant_invalid':
+        return t('desktop.plugins.connector.errorTenant')
+      case 'connector_sign_in_required':
+        return t('desktop.plugins.connector.errorSignIn')
+      case 'connector_cancelled':
+        return t('desktop.plugins.connector.errorCancelled')
+      case 'connector_timeout':
+        return t('desktop.plugins.connector.errorTimeout')
+      case 'connector_scope_missing':
+        return t('desktop.plugins.connector.errorScope')
+      case 'connector_command_invalid':
+        return t('desktop.plugins.connector.errorCommand')
+      case 'connector_scopes_invalid':
+        return t('desktop.plugins.connector.errorScopes')
+      case 'connector_network':
+        return t('desktop.plugins.connector.errorNetwork', { error: err.detail || err.code })
+      case 'connector_refused':
+        // The provider's own words (an `AADSTS…` code, `invalid_client`…) are what an administrator looks up.
+        return t('desktop.plugins.connector.errorRefused', { error: err.detail || err.code })
       case 'mcp_failed':
         // pi's own text is the useful part (a missing `npx`, a refused connection…): shown as it came.
         return t('desktop.plugins.mcpErrorFailed', { error: err.detail || err.code })

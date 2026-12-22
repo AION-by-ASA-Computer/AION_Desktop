@@ -221,6 +221,23 @@ pub fn plugins_installed_file(data: &Path) -> PathBuf {
   plugins_root(data).join("installed.json")
 }
 
+/// `<data>/plugins/marketplaces.json`: the marketplaces the user follows (see `plugins/marketplace.rs`).
+/// A file, so it can never be taken for a plugin folder.
+pub fn plugins_marketplaces_file(data: &Path) -> PathBuf {
+  plugins_root(data).join("marketplaces.json")
+}
+
+/// `<data>/plugins/.marketplaces`: the last catalog read from each marketplace, one
+/// `<id>.json` each. Dot-named so it can never be a plugin id.
+pub fn plugins_market_cache_dir(data: &Path) -> PathBuf {
+  plugins_root(data).join(".marketplaces")
+}
+
+/// `<data>/plugins/.icons`: plugin icons downloaded for the marketplace (see `plugins/icons.rs`).
+pub fn plugins_icons_dir(data: &Path) -> PathBuf {
+  plugins_root(data).join(".icons")
+}
+
 /// `<data>/plugins/.staging`: imports waiting to be confirmed or discarded.
 pub fn plugins_staging_root(data: &Path) -> PathBuf {
   plugins_root(data).join(PLUGINS_STAGING_DIR)

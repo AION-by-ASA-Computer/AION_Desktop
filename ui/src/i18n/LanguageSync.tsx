@@ -7,6 +7,7 @@
  * save the language to (it stays in localStorage) and the theme is already applied before the first
  * paint by the inline script in `index.html`.
  */
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect } from 'react'
 import { getLocale, initLocaleFromStorage } from './i18n-store'
 import { useT } from './use-t'
@@ -19,6 +20,13 @@ export function LanguageSync() {
   useEffect(() => {
     initLocaleFromStorage()
   }, [])
+
+  // The shell talks to services that answer in the user's language (Google's approval requests) and shows a
+  // page at the end of a sign-in: it needs to know which language the app is in.
+  const locale = getLocale()
+  useEffect(() => {
+    if (isTauri()) void invoke('connector_set_language', { lang: locale }).catch(() => {})
+  }, [locale])
 
   // Accessibility: screen readers and spell checkers use the document language.
   useEffect(() => {

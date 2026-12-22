@@ -34,6 +34,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager, State};
 
+use crate::connectors;
 use crate::lane::{Caller, Lane};
 use crate::pi::PiState;
 use crate::plugins::store::{self, ActiveServer};
@@ -69,7 +70,7 @@ pub struct Env<'a> {
   /// The `active-plugins.json` this pi process reads: the shared one, or the private copy of an
   /// automation run.
   pub active_file: &'a Path,
-  /// Which pi this is, told to the agent browser so a Stop ends only its own calls.
+  /// Which pi this is, told to the agent browser and the Gmail relay so a Stop ends only its own calls.
   pub caller: Caller,
   /// Environment variables blanked in local servers (provider keys, see [`blank_env`]).
   pub blank_env: &'a [String],
@@ -134,18 +135,29 @@ fn describe(env: &Env, resolved: &[ActiveServer], have: &[&str]) -> (Value, Valu
     if browser && !crate::browser::managed::browser_enabled() {
       continue;
     }
+    let connector = connectors::of_plugin(&s.plugin);
     let outcome = match &s.outcome {
       Ok(config) if browser => {
         crate::browser::mcp::resolved_config(config, env.caller).ok_or_else(|| {
           crate::plugins::mcp::Problem { code: "unavailable".into(), detail: "browser".into() }
         })
       }
+      // Gmail and Microsoft 365: the shell signs in and adds the address or the token.
+      Ok(config) if connector.is_some() => {
+        let stores = connectors::Stores { data: env.data, secrets: env.secrets, oauth: env.oauth };
+        connector.map_or_else(
+          || Ok(config.clone()),
+          |c| connectors::resolved_config(&stores, c, config, env.caller),
+        )
+      }
       other => other.clone(),
     };
     match &outcome {
       Ok(config) => {
         // Only HTTP servers use OAuth (pi starts the flow for those without an Authorization header).
-        if config.get("url").is_some() && !have.contains(&s.pi_name.as_str()) {
+        // A connector has its header too, and its tokens must not travel to pi.
+        if config.get("url").is_some() && connector.is_none() && !have.contains(&s.pi_name.as_str())
+        {
           match env.oauth.get(&s.pi_name) {
             Ok(Some(saved)) => {
               oauth.insert(s.pi_name.clone(), Value::String(saved));

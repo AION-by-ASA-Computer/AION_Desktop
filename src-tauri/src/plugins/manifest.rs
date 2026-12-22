@@ -53,6 +53,9 @@ pub struct FoundSkill {
 pub struct Loaded {
   /// Name from the manifest, if any.
   pub name: Option<String>,
+  /// `displayName` of the manifest. Used only for the built-in plugins: an imported one could call
+  /// itself like another product.
+  pub display_name: Option<String>,
   pub version: String,
   pub description: String,
   pub skills: Vec<FoundSkill>,
@@ -224,6 +227,7 @@ pub fn load(root: &Path) -> Result<Loaded> {
 
   Ok(Loaded {
     name: manifest.get("name").and_then(Value::as_str).map(str::to_string),
+    display_name: manifest.get("displayName").and_then(Value::as_str).map(str::to_string),
     version: text("version"),
     description: text("description"),
     skills,

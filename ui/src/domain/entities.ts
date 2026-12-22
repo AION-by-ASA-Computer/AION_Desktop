@@ -10,6 +10,7 @@
  * (commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Used by: every port in `data/*`, their adapters and (later) the shell/chat/dock components.
  */
+import type { PluginRule } from './permissions'
 import type { TurnSegment } from '@/domain/sse/types'
 
 /** Reference to a file attached to a chat (path is relative to the chat's `sessions/<root>/` folder: `uploads/…` or `workspace/…`). */
@@ -209,6 +210,8 @@ export interface McpServerInfo {
   target: string
   /** Stable code of why this app cannot run it (`unsupported_transport:sse`, `auth`…); absent when it can. */
   unsupported?: string
+  /** Program a local server needs that is not installed on this computer (`npx`, `uvx`, `docker`…). */
+  missing?: string
 }
 
 /** One value a plugin asks the user for (mirror of `ConfigField` in `src-tauri/src/plugins/mcp.rs`). */
@@ -228,6 +231,20 @@ export interface PluginConfigField {
 export interface PluginConfigValue {
   value: string | null
   set: boolean
+}
+
+/**
+ * State of a connector (Gmail, Microsoft 365): a built-in plugin whose account the app signs in to with the OAuth
+ * app of the user's company. Never carries a token or a secret.
+ */
+export interface ConnectorStatus {
+  /** Every required value of the company's app is filled in. */
+  configured: boolean
+  signedIn: boolean
+  /** Address of who signed in, when the provider said it. */
+  account: string | null
+  /** The sign-in worked but the first call did not (an API not enabled, say): what the service answered. */
+  warning?: string
 }
 
 /** State of an MCP server after an action (`mcpAction`). */
@@ -273,8 +290,76 @@ export interface PluginInfo {
   unsupported: string[]
   /** The plugin folder holds files that look like scripts the model could run. */
   hasScripts: boolean
+  /** GitHub repository, commit and marketplace of a downloaded plugin; absent for a folder or zip. */
+  source?: PluginSource
   /** Set when the plugin is damaged: it is listed but none of its skills is used. */
   error?: string
+  /** When its tools ask before running; missing means `chat`. */
+  permission?: PluginRule
+}
+
+/** Where a downloaded plugin came from, as recorded at install time (`installed.json`). */
+export interface PluginSource {
+  /** Id of the marketplace it was installed from; absent for a pasted GitHub link. */
+  marketplace?: string
+  /** `owner/name` on GitHub. */
+  repo: string
+  /** Full commit SHA that was installed. */
+  commit: string
+  /** Folder of the plugin in the repository, empty for the root. */
+  path: string
+}
+
+/**
+ * Where a marketplace entry's files are. `github` entries can be installed; `unsupported` ones carry a stable
+ * `reason`: `command` (runs a program), `npm`/`pip` (package registries), `host` (not GitHub), `name` (the name
+ * is not a valid plugin id), `invalid` (malformed).
+ */
+export type MarketEntrySource =
+  | { kind: 'github'; repo: string; commit?: string; ref?: string; path: string }
+  | { kind: 'unsupported'; reason: string }
+
+/** One entry of a marketplace catalog (Claude `marketplace.json`, reduced by the shell). */
+export interface MarketPlugin {
+  /** Entry name: also the plugin id once installed. */
+  name: string
+  displayName?: string
+  description: string
+  category?: string
+  author?: string
+  /** Always an `https` link. */
+  homepage?: string
+  version?: string
+  tags: string[]
+  source: MarketEntrySource
+}
+
+/** A catalog as last read from a marketplace. */
+export interface MarketCatalog {
+  id: string
+  repo: string
+  /** Commit the catalog was read at. */
+  commit: string
+  /** When it was read, Unix seconds. */
+  fetchedAt: number
+  name: string
+  description: string
+  owner?: string
+  plugins: MarketPlugin[]
+  /** Old entry name → new one (null = withdrawn). */
+  renames: Record<string, string | null>
+}
+
+/** A marketplace the user follows, with its cached catalog and the outcome of the last refresh. */
+export interface MarketView {
+  id: string
+  repo: string
+  /** Absent until the first successful refresh. */
+  catalog?: MarketCatalog
+  /** Error code of the last refresh (a `PluginErrorCode`), when it failed. */
+  error?: string
+  /** The official marketplace: always followed, so it cannot be removed. */
+  builtin: boolean
 }
 
 /** Result of the first import step: a plugin copied to a staging area, waiting for the user's OK. */

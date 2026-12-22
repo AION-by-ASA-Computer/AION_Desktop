@@ -3,10 +3,11 @@
  * run it, and the actions to try it (check, sign in, sign out).
  *
  * Role: every server is shown with its exact command line or URL (the user must see what will run), the
- * result of the last action (status and tools, as pi reports them) and, for remote servers, the OAuth
- * buttons. The actions go through `plugins.mcpAction`, which talks to the running pi process: a chat must
+ * result of the last action (status and tools, as pi reports them) and, for remote servers, "Sign in" once a
+ * check found that the server wants it and "Sign out" once connected. The actions go through `plugins.mcpAction`, which talks to the running pi process: a chat must
  * have been opened once, and an answer in progress blocks them (`mcp_busy`). Which agents use a server is
- * decided in the agent editor, not here. Used by: `PluginReader.tsx` (plugin view).
+ * decided in the agent editor, not here. Used by: `PluginReader.tsx` (plugin view) and
+ * `ConnectorSetup.tsx`.
  */
 import { CircleAlert, Globe, Loader2, Terminal } from 'lucide-react'
 import { useState } from 'react'
@@ -16,7 +17,10 @@ import { useData } from '@/data/data-context'
 import type { McpActionResult, McpServerInfo, PluginInfo } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
+import { multiLine } from './command-text'
+import { programName } from './compatibility'
 import { pluginErrorText, unsupportedReasonKey } from './plugin-form'
+import { ReaderSection } from './reader-parts'
 
 /** Small outline button used by the server rows. */
 const rowBtn =
@@ -26,13 +30,16 @@ const rowBtn =
 type Outcome = { result: McpActionResult } | { error: string }
 
 /** One server row: header (icon, name, status), exact target, actions and the last outcome. */
-function ServerRow({ plugin, server }: { plugin: PluginInfo; server: McpServerInfo }) {
+function ServerRow({ plugin, server, connector }: { plugin: PluginInfo; server: McpServerInfo; connector?: { ready: boolean; hideTarget: boolean } }) {
   const t = useT()
   const { plugins } = useData()
   const [running, setRunning] = useState<McpAction | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const supported = !server.unsupported
   const remote = server.transport === 'http'
+  // A connector signs in above (`ConnectorSetup`), not through pi, and cannot be tried before that.
+  const ownSignIn = remote && !connector
+  const blocked = connector?.ready === false
 
   const run = async (action: McpAction) => {
     setRunning(action)
@@ -49,7 +56,7 @@ function ServerRow({ plugin, server }: { plugin: PluginInfo; server: McpServerIn
   const result = outcome && 'result' in outcome ? outcome.result : null
   const Icon = remote ? Globe : Terminal
   return (
-    <li className="border-t border-border py-3 first:border-t-0">
+    <li className="px-4 py-3.5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
         <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="font-mono text-[13px] font-semibold">{server.name}</span>
@@ -73,26 +80,35 @@ function ServerRow({ plugin, server }: { plugin: PluginInfo; server: McpServerIn
                 {t('desktop.plugins.mcpCancel')}
               </button>
             ) : null}
-            <button type="button" disabled={running !== null} onClick={() => void run('check')} className={rowBtn}>
+            <button type="button" disabled={running !== null || blocked} title={blocked ? t('desktop.plugins.connector.errorSignIn') : undefined} onClick={() => void run('check')} className={rowBtn}>
               {running === 'check' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
               {t('desktop.plugins.mcpCheck')}
             </button>
-            {remote ? (
-              <>
-                <button type="button" disabled={running !== null} onClick={() => void run('login')} className={rowBtn}>
-                  {running === 'login' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-                  {t('desktop.plugins.mcpLogin')}
-                </button>
-                <button type="button" disabled={running !== null} onClick={() => void run('logout')} className={rowBtn}>
-                  {t('desktop.plugins.mcpLogout')}
-                </button>
-              </>
+            {/* Sign-in is offered only once a check found that the server wants it: many remote servers
+                are public, and a sign-in forced on them fails (they have no OAuth to register with). */}
+            {ownSignIn && (result?.status === 'needs_login' || running === 'login') ? (
+              <button type="button" disabled={running !== null} onClick={() => void run('login')} className={rowBtn}>
+                {running === 'login' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+                {t('desktop.plugins.mcpLogin')}
+              </button>
+            ) : null}
+            {ownSignIn && result?.status === 'connected' ? (
+              <button type="button" disabled={running !== null} onClick={() => void run('logout')} className={rowBtn}>
+                {t('desktop.plugins.mcpLogout')}
+              </button>
             ) : null}
           </span>
         ) : null}
       </div>
       {/* The exact command line or URL: what the user is trusting by switching the server on. */}
-      <code className="mt-1.5 block max-w-full overflow-x-auto whitespace-pre rounded-lg bg-muted/60 px-2.5 py-1.5 font-mono text-[12px]">{server.target}</code>
+      {connector?.hideTarget ? null : <code className="mt-1.5 block max-w-full overflow-x-auto whitespace-pre rounded-lg bg-muted/60 px-2.5 py-1.5 font-mono text-[12px] leading-relaxed">{multiLine(server.target)}</code>}
+      {server.missing && !server.unsupported ? (
+        // The program is not installed: say what to install instead of letting a check fail with "command not found".
+        <p className="mt-1.5 flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-200">
+          <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          {t('desktop.plugins.mcpMissingProgram', { program: programName(server.missing), command: server.missing })}
+        </p>
+      ) : null}
       {server.unsupported ? (
         <p className="mt-1.5 flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-200">
           <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -129,19 +145,21 @@ function ServerRow({ plugin, server }: { plugin: PluginInfo; server: McpServerIn
   )
 }
 
-/** The section: heading, one line of explanation and the server rows. Renders nothing when there are none. */
-export function McpServerList({ plugin }: { plugin: PluginInfo }) {
+/**
+ * The section: heading, one line of explanation and the server rows. Renders nothing when there are none.
+ * `connector`: set for a plugin the app signs in to by itself; `ready` once someone is signed in,
+ * `hideTarget` when the command is already on the page, editable (the plugin only declares the default).
+ */
+export function McpServerList({ plugin, connector }: { plugin: PluginInfo; connector?: { ready: boolean; hideTarget: boolean } }) {
   const t = useT()
   if (plugin.mcpServers.length === 0) return null
   return (
-    <section className="mt-7">
-      <h3 className="mb-1 text-sm font-semibold">{t('desktop.plugins.mcpServers')}</h3>
-      <p className="mb-2 text-xs text-muted-foreground">{t('desktop.plugins.mcpIntro')}</p>
-      <ul>
+    <ReaderSection title={t('desktop.plugins.mcpServers')} count={plugin.mcpServers.length} lead={t('desktop.plugins.mcpIntro')}>
+      <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
         {plugin.mcpServers.map((server) => (
-          <ServerRow key={server.name} plugin={plugin} server={server} />
+          <ServerRow key={server.name} plugin={plugin} server={server} connector={connector} />
         ))}
       </ul>
-    </section>
+    </ReaderSection>
   )
 }

@@ -47,6 +47,7 @@ import { useTextSelectionAnchor, type TextSelectionState } from '@/chat/side-thr
 import { useSideThreads } from '@/chat/side-thread/useSideThreads'
 import { getTurnMeta } from '@/chat/turn-store'
 import { useData } from '@/data/data-context'
+import { ConnectorApproval } from '@/chat/ConnectorApproval'
 import { BrowserWaitNotice } from '@/dock/browser/BrowserWaitNotice'
 import { DockShell } from '@/dock/DockShell'
 import { SideThreadPanel } from '@/dock/SideThreadPanel'
@@ -523,6 +524,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
               <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col items-center">
                 {/* The agent waits for the user in the browser (sign-in, CAPTCHA, user in control). */}
                 <BrowserWaitNotice />
+                {/* A connected service (Gmail) asks the user to approve what the agent is about to do. */}
+                <ConnectorApproval />
                 {resendFailed ? (
                   <p role="alert" className="mb-2 w-full rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
                     {t('chat.actions.resend_attachment_error')}

@@ -71,7 +71,7 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 
 /// MCP revisions this server speaks. The client's is echoed when known, else the newest.
-const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+pub(crate) const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// Where the server listens and the token pi must send. Set once by [`start`].
 static ENDPOINT: OnceLock<(String, String)> = OnceLock::new();
@@ -81,8 +81,9 @@ static ENDPOINT: OnceLock<(String, String)> = OnceLock::new();
 /// at the same time, and stopping one must not end the browser work of the other.
 static CANCEL: [AtomicU64; Caller::COUNT] = [const { AtomicU64::new(0) }; Caller::COUNT];
 
-/// Header in which pi's MCP client says which pi it is ([`Caller::id`]), set by [`resolved_config`].
-const CALLER_HEADER: &str = "x-aion-caller";
+/// Header in which pi's MCP client says which pi it is ([`Caller::id`]), set by [`resolved_config`]
+/// and, for the Gmail relay, by `connectors::resolved_config`.
+pub(crate) const CALLER_HEADER: &str = "x-aion-caller";
 
 /// The Stop counter of a caller as it was when a call started.
 #[derive(Clone, Copy)]
@@ -139,7 +140,7 @@ pub fn start(app: &AppHandle) -> std::io::Result<()> {
       let token = token.clone();
       // One thread per connection: a cancel must get through while a call waits for the user.
       let _ = std::thread::Builder::new().name("browser-mcp-conn".into()).spawn(move || {
-        let auth = Auth { token: &token, port };
+        let auth = Auth { token: &token, port, max_body: MAX_BODY_BYTES };
         serve(conn, &auth, &|caller, message| handle(&app, caller, message));
       });
     }
@@ -212,10 +213,12 @@ pub fn browser_confirm_answer(id: u64, allow: bool) {
 
 // --- HTTP ----------------------------------------------------------------------------------------
 
-/// What a request must carry.
-struct Auth<'a> {
-  token: &'a str,
-  port: u16,
+/// What a request must carry, and how big it may be.
+pub(crate) struct Auth<'a> {
+  pub token: &'a str,
+  pub port: u16,
+  /// Largest accepted body in bytes ([`MAX_BODY_BYTES`] for the browser tools).
+  pub max_body: usize,
 }
 
 /// Answers one JSON-RPC message of a caller; `None` for a notification.
@@ -223,11 +226,12 @@ type Handler<'a> = &'a dyn Fn(Caller, &Value) -> Option<Value>;
 
 /// Serves the requests of one connection (keep-alive). Generic over the stream and the message
 /// handler so it is unit-tested without sockets or a browser. `handle` returns `None` for a
-/// notification (answered `202`).
-fn serve<S: Read + Write>(stream: S, auth: &Auth, handle: Handler) {
+/// notification (answered `202`). Also the front end of the Gmail relay
+/// (`connectors/google_mcp.rs`), which needs the same checks on who may call.
+pub(crate) fn serve<S: Read + Write>(stream: S, auth: &Auth, handle: Handler) {
   let mut reader = BufReader::new(stream);
   loop {
-    let request = match read_request(&mut reader) {
+    let request = match read_request(&mut reader, auth.max_body) {
       Ok(Some(r)) => r,
       Ok(None) => return,
       Err(status) => {
@@ -259,7 +263,7 @@ impl Request {
 
 /// Reads one request; `Ok(None)` when the client closed the connection, `Err(status)` for a
 /// request that cannot be served.
-fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, u16> {
+fn read_request(reader: &mut impl BufRead, max_body: usize) -> Result<Option<Request>, u16> {
   let mut head = Vec::new();
   let mut line = String::new();
   loop {
@@ -296,7 +300,7 @@ fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, u16> {
     Some(l) => l.parse().map_err(|_| 400u16)?,
     None => 0,
   };
-  if length > MAX_BODY_BYTES {
+  if length > max_body {
     return Err(413);
   }
   let mut body = vec![0; length];
@@ -386,7 +390,7 @@ fn token_matches(given: &str, expected: &str) -> bool {
 
 // --- JSON-RPC / MCP ------------------------------------------------------------------------------
 
-fn rpc_error(id: Value, code: i64, message: &str) -> Value {
+pub(crate) fn rpc_error(id: Value, code: i64, message: &str) -> Value {
   json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
@@ -1101,7 +1105,7 @@ mod tests {
   /// Runs `serve` with a fake tool runner over `requests` and returns the raw responses.
   fn exchange(requests: &str) -> String {
     let mut stream = Duplex { input: Cursor::new(requests.as_bytes().to_vec()), output: vec![] };
-    let auth = Auth { token: "secret", port: PORT };
+    let auth = Auth { token: "secret", port: PORT, max_body: MAX_BODY_BYTES };
     serve(&mut stream, &auth, &|c, m| rpc(c, m, &|name, _| ToolOutcome::ok(format!("ran {name}"))));
     String::from_utf8(stream.output).unwrap()
   }
@@ -1207,7 +1211,7 @@ mod tests {
       for conn in listener.incoming() {
         let conn = conn.unwrap();
         std::thread::spawn(move || {
-          let auth = Auth { token: "probe-token", port };
+          let auth = Auth { token: "probe-token", port, max_body: MAX_BODY_BYTES };
           serve(conn, &auth, &|c, m| rpc(c, m, &|name, _| ToolOutcome::ok(format!("ran {name}"))));
         });
       }
@@ -1250,7 +1254,7 @@ mod tests {
       for conn in listener.incoming() {
         let conn = conn.unwrap();
         std::thread::spawn(move || {
-          let auth = Auth { token: "probe-token", port };
+          let auth = Auth { token: "probe-token", port, max_body: MAX_BODY_BYTES };
           serve(conn, &auth, &|c, m| {
             println!("REQUEST {}", m["method"]);
             rpc(c, m, &|name, _| ToolOutcome::ok(format!("ran {name}")))
