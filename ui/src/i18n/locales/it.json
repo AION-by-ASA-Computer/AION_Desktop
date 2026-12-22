@@ -1235,7 +1235,9 @@
       "kind": {
         "line": "Linee",
         "area": "Area",
-        "bar": "Barre"
+        "bar": "Barre",
+        "pie": "Torta",
+        "scatter": "Dispersione"
       },
       "rows": "{{count}} righe",
       "aria": "Grafico: {{title}}"

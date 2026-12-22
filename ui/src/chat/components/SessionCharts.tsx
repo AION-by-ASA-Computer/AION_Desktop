@@ -13,6 +13,8 @@
  * Layout: the block fills the chat column (which already shrinks when side
  * panels open) and is centered in it; its height follows its own width
  * (ResizeObserver), so the plot keeps a readable aspect ratio on any screen.
+ * Local additions over the vendor component: `pie` and `scatter` kinds (produced by the desktop's
+ * `render_chart` pi tool, `pi/extensions/aion-charts.ts`).
  * Colors use the `--chart-1..8` theme tokens (validated categorical palette,
  * light/dark variants in `styles/theme-tokens.css`).
  */
@@ -24,10 +26,15 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Legend,
   Line,
   LineChart,
+  Pie,
+  PieChart,
   ResponsiveContainer,
+  Scatter,
+  ScatterChart,
   Tooltip,
   XAxis,
   YAxis,
@@ -172,6 +179,86 @@ function ChartBody({
       ) : null}
     </>
   );
+
+  if (kind === "pie") {
+    // Slices = rows: `xKey` names them, the first series gives the values. Non-positive values
+    // cannot be drawn as a slice, so they are dropped (they remain visible in the table view).
+    const valueKey = cols[0];
+    const slices = rows.filter((r) => typeof r[valueKey] === "number" && (r[valueKey] as number) > 0);
+    return (
+      <ResponsiveContainer width="100%" height="100%">
+        <PieChart margin={margin}>
+          <Tooltip contentStyle={tooltipStyle} itemStyle={{ color: "hsl(var(--popover-foreground))", padding: 0 }} />
+          {/* The legend names the slices, so it is shown whenever there are 2+ slices unless disabled. */}
+          {!chart.legend_off && slices.length > 1 ? (
+            <Legend
+              verticalAlign="bottom"
+              iconType="circle"
+              iconSize={8}
+              wrapperStyle={{ fontSize: 12, color: "hsl(var(--muted-foreground))" }}
+            />
+          ) : null}
+          <Pie
+            data={slices}
+            dataKey={valueKey}
+            nameKey={xKey}
+            innerRadius="45%"
+            outerRadius="80%"
+            paddingAngle={1}
+            stroke="hsl(var(--background))"
+            strokeWidth={2}
+          >
+            {slices.map((_, i) => (
+              <Cell key={i} fill={seriesColor(i)} />
+            ))}
+          </Pie>
+        </PieChart>
+      </ResponsiveContainer>
+    );
+  }
+
+  if (kind === "scatter") {
+    // Numeric x axis; one point cloud per series. The x column must be numeric for a meaningful plot.
+    return (
+      <ResponsiveContainer width="100%" height="100%">
+        <ScatterChart margin={margin}>
+          <CartesianGrid stroke="hsl(var(--border))" strokeOpacity={0.7} />
+          <XAxis
+            type="number"
+            dataKey={xKey}
+            name={xKey}
+            tick={axisTick}
+            tickLine={false}
+            axisLine={{ stroke: "hsl(var(--border))" }}
+            tickFormatter={formatTick}
+          />
+          <YAxis type="number" tick={axisTick} tickLine={false} axisLine={false} tickFormatter={formatTick} width={44} />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            itemStyle={{ color: "hsl(var(--popover-foreground))", padding: 0 }}
+            cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }}
+          />
+          {showLegend ? (
+            <Legend
+              verticalAlign="bottom"
+              iconType="circle"
+              iconSize={8}
+              wrapperStyle={{ fontSize: 12, color: "hsl(var(--muted-foreground))", paddingTop: 8 }}
+            />
+          ) : null}
+          {cols.map((col, ci) => (
+            <Scatter
+              key={col}
+              name={col}
+              data={rows}
+              dataKey={col}
+              fill={seriesColor(ci)}
+            />
+          ))}
+        </ScatterChart>
+      </ResponsiveContainer>
+    );
+  }
 
   if (kind === "bar") {
     return (

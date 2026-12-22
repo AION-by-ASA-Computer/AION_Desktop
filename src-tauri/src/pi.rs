@@ -71,8 +71,7 @@ const SIDE_CHECK: Duration = Duration::from_secs(15);
 /// `sandbox_install` and `apply_file` are registered by the `aion-permissions` extension (Python
 /// packages for the chat, `python/packages.rs`; documents of the user, `documents/`): pi 1.10
 /// declares an extension's tool only when `--tools` names it.
-const PI_TOOLS: &str =
-  "read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,plan_step_done,mcp__*";
+const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,plan_step_done,render_chart,mcp__*";
 
 /// Source of the `aion-prompt` extension, which adds the instructions of the chat's agent to the system
 /// prompt. Embedded in the binary and written to disk at every start, so the extension always matches
@@ -113,6 +112,14 @@ const AION_PLAN_EXTENSION: &str = include_str!("../../pi/extensions/aion-plan.ts
 /// Pure helpers of `aion-plan`, imported by it as `./aion-plan-utils.ts`: it must be written next
 /// to the extension under exactly that name. It is not an extension, so no `--extension` flag.
 const AION_PLAN_UTILS: &str = include_str!("../../pi/extensions/aion-plan-utils.ts");
+
+/// Source of the `aion-charts` extension (the `render_chart` tool: inline charts in the chat).
+/// Embedded like the other extensions.
+const AION_CHARTS_EXTENSION: &str = include_str!("../../pi/extensions/aion-charts.ts");
+
+/// Pure helpers of `aion-charts`, imported by it as `./aion-charts-utils.ts`: written next to the
+/// extension under exactly that name; not an extension, so no `--extension` flag.
+const AION_CHARTS_UTILS: &str = include_str!("../../pi/extensions/aion-charts-utils.ts");
 
 /// Environment variable through which `aion-plugins` finds the JSON file of the active skills.
 const ACTIVE_PLUGINS_FILE_ENV: &str = "AION_ACTIVE_PLUGINS_FILE";
@@ -716,12 +723,13 @@ fn locate_binary(
   }
 }
 
-/// Writes the five AION extensions (plus the helper modules `aion-plan-utils.ts` and `aion-mcp-lock.ts`) and, if missing, the files they read.
+/// Writes the six AION extensions (plus the helper modules `aion-plan-utils.ts`,
+/// `aion-charts-utils.ts` and `aion-mcp-lock.ts`) and, if missing, the files they read.
 ///
 /// Returns the extension paths for `--extension`. The files are created here because
 /// `aion-prompt` treats a missing instructions file as an error; existing ones are kept, since pi can
 /// be restarted between the activation of an agent and its prompt (a provider key was saved).
-fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[PathBuf; 5]> {
+fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[PathBuf; 6]> {
   let dir = layout::pi_aion_dir(data_dir);
   std::fs::create_dir_all(&dir)?;
   let prompt = dir.join("aion-prompt.ts");
@@ -737,6 +745,10 @@ fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[Path
   // Helper modules imported by `aion-mcp.ts` and `aion-plan.ts`; not passed to pi.
   std::fs::write(dir.join("aion-mcp-lock.ts"), AION_MCP_LOCK)?;
   std::fs::write(dir.join("aion-plan-utils.ts"), AION_PLAN_UTILS)?;
+  let charts = dir.join("aion-charts.ts");
+  std::fs::write(&charts, AION_CHARTS_EXTENSION)?;
+  // Helper module imported by `aion-charts.ts` via `./aion-charts-utils.ts`; not passed to pi.
+  std::fs::write(dir.join("aion-charts-utils.ts"), AION_CHARTS_UTILS)?;
   // The extensions are identical for every pi and stay in the shared folder; only the files
   // they read live in `aion_dir`, which is private for a side lane and for an automation run.
   std::fs::create_dir_all(aion_dir)?;
@@ -761,7 +773,7 @@ fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[Path
   if !skills.exists() {
     std::fs::write(&skills, NO_ACTIVE_SKILLS)?;
   }
-  Ok([prompt, plugins, mcp, plan, permissions])
+  Ok([prompt, plugins, mcp, plan, charts, permissions])
 }
 
 /// Applies to `cmd` what every pi process of the app needs, whatever its mode: folders (created here),
@@ -824,7 +836,7 @@ pub fn rpc_command(
   rpc_command_in(bin, data_dir, provider_env, &layout::pi_aion_dir(data_dir))
 }
 
-/// [`rpc_command`] with the four `active-*` files in `aion_dir`: the shared `pi/aion` folder for the
+/// [`rpc_command`] with the `active-*` files in `aion_dir`: the shared `pi/aion` folder for the
 /// main pi, a private folder for a side lane or an automation run.
 pub(crate) fn rpc_command_in(
   bin: &Path,
@@ -832,8 +844,14 @@ pub(crate) fn rpc_command_in(
   provider_env: &[(String, String)],
   aion_dir: &Path,
 ) -> std::io::Result<Command> {
-  let [prompt_extension, plugins_extension, mcp_extension, plan_extension, permissions_extension] =
-    install_extensions(data_dir, aion_dir)?;
+  let [
+    prompt_extension,
+    plugins_extension,
+    mcp_extension,
+    plan_extension,
+    charts_extension,
+    permissions_extension,
+  ] = install_extensions(data_dir, aion_dir)?;
 
   let mut cmd = Command::new(bin);
   pi_environment(&mut cmd, data_dir, provider_env)?;
@@ -873,6 +891,10 @@ pub(crate) fn rpc_command_in(
     // sees a permission card for a call that plan mode refuses anyway.
     .arg("--extension")
     .arg(plan_extension)
+    // Inline charts: only registers the `render_chart` tool (no hooks), so its position relative to
+    // the permission gate does not matter; the gate lets the tool through (`ALWAYS_ALLOWED`).
+    .arg("--extension")
+    .arg(charts_extension)
     // Permissions: loaded last, so its check sees the arguments as they will really run. Its
     // nonce is added by `PiProcess::start`; without one it blocks every tool.
     .arg("--extension")
@@ -1178,7 +1200,7 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&data_dir);
   }
 
-  /// Scenario: pi is started with the five AION extensions (`aion-plan` before `aion-permissions`, its utils file beside it), `--no-mcp`, `--no-skills`, and the
+  /// Scenario: pi is started with the six AION extensions (`aion-plan` before `aion-permissions`, its utils file beside it), `--no-mcp`, `--no-skills`, and the
   /// files they read, all on disk; a restart refreshes the extensions but keeps what was already activated.
   #[test]
   fn pi_starts_with_the_aion_extensions() {
@@ -1197,9 +1219,14 @@ pub(crate) mod tests {
       PI_TOOLS.split(',').any(|t| t == "plan_step_done"),
       "plan_step_done must be in PI_TOOLS"
     );
-    let [prompt, plugins, mcp, plan, permissions] = extensions[..] else {
-      panic!("five --extension flags expected")
+    // The chart tool must be in the `--tools` selection or the model never sees it.
+    assert!(PI_TOOLS.split(',').any(|t| t == "render_chart"), "render_chart must be in PI_TOOLS");
+    let [prompt, plugins, mcp, plan, charts, permissions] = extensions[..] else {
+      panic!("six --extension flags expected")
     };
+    assert_eq!(std::fs::read_to_string(charts).unwrap(), AION_CHARTS_EXTENSION);
+    let charts_utils = charts.with_file_name("aion-charts-utils.ts");
+    assert_eq!(std::fs::read_to_string(&charts_utils).unwrap(), AION_CHARTS_UTILS);
     // Load order matters: plan mode must veto before the permission card can open.
     assert_eq!(plan.file_name().unwrap(), "aion-plan.ts");
     assert_eq!(std::fs::read_to_string(plan).unwrap(), AION_PLAN_EXTENSION);

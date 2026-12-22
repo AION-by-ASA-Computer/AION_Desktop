@@ -194,9 +194,12 @@ pub enum Decision {
 /// each come back here; the others read what the agent's MCP servers publish.
 /// `plan_step_done` (Plan Mode, `aion-plan` extension) only updates the extension's own progress
 /// state; without this entry `decide` would treat it as unknown and open a permission card at every step.
-const ALWAYS_ALLOWED: [&str; 6] = [
+/// `render_chart` (`aion-charts` extension) only validates data and asks the UI to draw it: no file,
+/// network or process, so a card per chart would be pure noise.
+const ALWAYS_ALLOWED: [&str; 7] = [
   "codemode",
   "plan_step_done",
+  "render_chart",
   "tool_search",
   "list_mcp_resources",
   "list_mcp_resource_templates",
@@ -585,6 +588,11 @@ pub(crate) mod tests {
       (request("read_mcp_resource", json!({})), [true, true, true]),
       // Plan Mode's step tool only moves the progress bar: no permission card at every step.
       (request("plan_step_done", json!({ "step": 1 })), [true, true, true]),
+      // The inline chart tool only draws data the model passes: no permission card per chart.
+      (
+        request("render_chart", json!({ "title": "t", "chart_kind": "bar", "data": [] })),
+        [true, true, true],
+      ),
       (request("something_new", json!({})), [false, false, true]),
       // Applying a generated document is a write: free in Auto inside the workspace, asked outside.
       (

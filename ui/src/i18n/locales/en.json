@@ -1235,7 +1235,9 @@
       "kind": {
         "line": "Line",
         "area": "Area",
-        "bar": "Bar"
+        "bar": "Bar",
+        "pie": "Pie",
+        "scatter": "Scatter"
       },
       "rows": "{{count}} rows",
       "aria": "Chart: {{title}}"

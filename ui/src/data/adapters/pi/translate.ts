@@ -265,6 +265,18 @@ export function createTranslator(): Translator {
               ? { type: 'tool_error', id: record.toolCallId, name: record.toolName, error: text || 'Tool failed' }
               : { type: 'tool_end', id: record.toolCallId, name: record.toolName, output: text },
           })
+          // Inline chart: the `render_chart` tool (`pi/extensions/aion-charts.ts`) returns its normalised
+          // payload in `result.details.chart`. The reducer's `chart` event draws it right after the tool
+          // step; a failed call (`isError`) carries no payload and only shows the error card above.
+          if (record.toolName === 'render_chart' && !record.isError) {
+            const chart = (record.result as { details?: { chart?: unknown } } | undefined)?.details?.chart
+            if (chart && typeof chart === 'object') {
+              out.chunks.push({
+                type: 'tool_event',
+                event: { type: 'chart', id: String(record.toolCallId), tool_call_id: String(record.toolCallId), chart },
+              })
+            }
+          }
           // Artifact synthesis (docs/piano-fase-5-dock.md T3): a successful write/edit becomes one
           // complete artifact (start + content + end emitted together at the end — the fallback the
           // plan prescribes when pi does not stream partials; failed tools produce nothing).
