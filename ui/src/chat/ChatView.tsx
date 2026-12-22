@@ -4,17 +4,17 @@
  * Role: replaces the vendor `ChatWorkspace` (6.6k lines) with a view that talks ONLY to the data
  * ports. It wires `useConversation` (stored transcript), `useChatTurn` (turn lifecycle through the
  * module-level turn store), the composer (settings, attachments, models, agents) and the message
- * actions (edit → branch, regenerate, rating). Header and dock: the shell's default header already
+ * actions (edit → branch, resend / regenerate, rating). Header and dock: the shell's default header already
  * shows the title / rename / dock toggle, so this view does not call `setHeader`; the right dock is
  * Phase 5 and nothing is rendered there (the shell exposes `setDock*`).
  *
  * A chat opened from a project page sends its first message on its own (`chat/pending-first-message.ts`).
  * Desktop limits worth knowing: attachments are images only (pi `prompt.images`); editing a message
- * re-sends only the new text (original image bytes are not stored); regenerate deletes the last
- * exchange from the stored transcript, but pi's own session keeps it in the model context.
+ * re-sends only the new text, without attachments; resend / regenerate delete the last exchange
+ * from the stored transcript and ask again (pi is rewound by `data/adapters/pi/session-sync.ts`).
  * Used by: `App` (route `/c/:id`, mounted with `key={id}` so each chat starts from clean state).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { ChatDragDrop } from '@/chat/components/ChatDragDrop'
 import { ChatEmptyState } from '@/chat/components/ChatEmptyState'
@@ -23,6 +23,7 @@ import { MessageList } from '@/chat/components/MessageList'
 import { setSessionDownloadUrlResolver, setSessionOpenFileHandler, setSessionSaveCopyHandler } from '@/chat/api-shim'
 import type { ChatMessage } from '@/chat/lib/chat-message'
 import { thinkingLevelFor } from '@/chat/lib/composer-settings'
+import { resendAttachments } from '@/chat/lib/resend-attachments'
 import { useChatTurn } from '@/chat/useChatTurn'
 import { useComposerAttachments, type ComposerAttachments } from '@/chat/useComposerAttachments'
 import { useChatAgent } from '@/chat/useChatAgent'
@@ -69,6 +70,10 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const agent = useChatAgent(conversationId, convo.conversation, !convo.loading && !convo.error)
   const permissions = useChatPermissions(conversationId)
   const [editingId, setEditingId] = useState<string | null>(null)
+  // A resend was refused because an image of the message can no longer be read.
+  const [resendFailed, setResendFailed] = useState(false)
+  // Set while a resend deletes the old exchange: a second click must not run it twice.
+  const resendingRef = useRef(false)
   // Bumped on every send / chat open to force the list to jump to the newest message.
   const [scrollKey, setScrollKey] = useState(0)
 
@@ -179,6 +184,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       // `parked` = attachments chosen in the project composer before this chat was opened.
       const forTurn = parked ?? attachments.forTurn()
       attachments.clear()
+      setResendFailed(false)
       setScrollKey((k) => k + 1)
       startTurn(prompt, { attachments: forTurn })
     },
@@ -274,9 +280,13 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     [conversations, conversationId, convo, refreshThreads, router, startTurn, streaming],
   )
 
-  /** Regenerate the last answer: drop the last exchange from the transcript and ask again. */
+  /**
+   * Send the last user message again, with its attachments: drop the last exchange from the
+   * transcript and ask again, in this chat (no branch). Used by "reload" under the message and by
+   * "regenerate" under the answer.
+   */
   const handleRegenerate = useCallback(async () => {
-    if (streaming) return
+    if (streaming || resendingRef.current) return
     const list = convo.messages
     let lastUser = -1
     for (let i = list.length - 1; i >= 0; i -= 1) {
@@ -286,19 +296,33 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       }
     }
     if (lastUser < 0) return
-    const prompt = list[lastUser]!.content
+    const { content: prompt, attachments: refs } = list[lastUser]!
     const doomed = list.slice(lastUser)
-    convo.setMessages((prev) => prev.slice(0, lastUser))
+    resendingRef.current = true
+    setResendFailed(false)
     try {
-      // Assistant first, so a failure in between never leaves an answer without its question.
-      for (const m of [...doomed].reverse()) await conversations.deleteMessage(conversationId, m.id)
-    } catch {
-      void convo.reload()
-      return
+      // Read the image bytes before deleting anything: if one is gone the chat must stay as it is.
+      let forTurn: Awaited<ReturnType<typeof resendAttachments>>
+      try {
+        forTurn = await resendAttachments(conversationId, refs, files)
+      } catch {
+        setResendFailed(true)
+        return
+      }
+      convo.setMessages((prev) => prev.slice(0, lastUser))
+      try {
+        // Assistant first, so a failure in between never leaves an answer without its question.
+        for (const m of [...doomed].reverse()) await conversations.deleteMessage(conversationId, m.id)
+      } catch {
+        void convo.reload()
+        return
+      }
+      setScrollKey((k) => k + 1)
+      startTurn(prompt, { attachments: forTurn })
+    } finally {
+      resendingRef.current = false
     }
-    setScrollKey((k) => k + 1)
-    startTurn(prompt)
-  }, [conversations, conversationId, convo, startTurn, streaming])
+  }, [conversations, conversationId, convo, files, startTurn, streaming])
 
   const handleRate = useCallback(
     (messageId: string, rating: MessageRating | null) => {
@@ -380,6 +404,11 @@ export function ChatView({ conversationId }: { conversationId: string }) {
               <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col items-center">
                 {/* The agent waits for the user in the browser (sign-in, CAPTCHA, user in control). */}
                 <BrowserWaitNotice />
+                {resendFailed ? (
+                  <p role="alert" className="mb-2 w-full rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+                    {t('chat.actions.resend_attachment_error')}
+                  </p>
+                ) : null}
                 {/* Plan Mode: proposed/running plan summary with a shortcut to the dock's Piano tab. */}
                 <PlanStatusCard plan={dockState.dockTab === 'plan' ? null : planApi.plan} onOpen={() => dockState.openTab('plan')} />
                 {composer}

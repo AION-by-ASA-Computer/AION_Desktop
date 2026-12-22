@@ -34,10 +34,10 @@ use paths::{Places, Target};
 pub enum Mode {
   /// Everything that writes or runs asks. Where every new chat starts.
   #[default]
-  Ask,
+  Auto,
   /// Writing in the chat's workspace and in attached folders, and known read-only commands, pass;
   /// the rest asks.
-  Auto,
+  Ask,
   /// Nothing asks.
   Full,
 }

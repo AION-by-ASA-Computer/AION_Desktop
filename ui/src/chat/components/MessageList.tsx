@@ -105,6 +105,7 @@ export function MessageList({
                   onStartEdit={onStartEdit}
                   onCancelEdit={onCancelEdit}
                   onSaveEdit={onSaveEdit}
+                  onResend={onRegenerate}
                   onNavigateBranch={onNavigateBranch}
                   onOpenAttachment={(rp) => onOpenFile(conversationId, rp)}
                 />

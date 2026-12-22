@@ -2,10 +2,11 @@
  * One user message: bubble (markdown), attachment chips, inline edit form and the action row.
  *
  * Role: markup of the vendor `ChatWorkspace` user branch (classes unchanged so the look matches the
- * web chat). Editing is controlled by the parent (`editing`), which forks the conversation on save.
+ * web chat). Editing is controlled by the parent (`editing`), which forks the conversation on save;
+ * the last message can also be sent again in place ("reload").
  * Used by: `MessageList`.
  */
-import { Paperclip, Pencil } from 'lucide-react'
+import { Paperclip, Pencil, RotateCw } from 'lucide-react'
 import { useState } from 'react'
 
 import { BranchNavigator } from '@/chat/components/BranchNavigator'
@@ -28,6 +29,8 @@ type Props = {
   onCancelEdit: () => void
   /** Save the edit: the parent forks the chat and runs the turn on the new branch. */
   onSaveEdit: (messageId: string, text: string) => void
+  /** Send this message again in the same chat (offered on the last user message only). */
+  onResend: () => void
   onNavigateBranch: (conversationId: string) => void
   /**
    * Opens an attachment in the right dock's file preview. Optional: without it the chips are
@@ -103,6 +106,7 @@ export function UserMessage({
   onStartEdit,
   onCancelEdit,
   onSaveEdit,
+  onResend,
   onNavigateBranch,
   onOpenAttachment,
 }: Props) {
@@ -191,6 +195,18 @@ export function UserMessage({
                   title={t('chat.edit.tooltip')}
                 >
                   <Pencil size={14} aria-hidden />
+                </button>
+              ) : null}
+              {/* Only the last message: resending an older one would delete the exchanges after it. */}
+              {isLast && !m.archived ? (
+                <button
+                  type="button"
+                  onClick={onResend}
+                  className="inline-flex items-center gap-1 rounded-lg p-1.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+                  title={t('chat.actions.resend')}
+                  aria-label={t('chat.actions.resend')}
+                >
+                  <RotateCw size={14} aria-hidden />
                 </button>
               ) : null}
               <MessageActions messageId={m.id} copyText={m.content} className="pr-1" pinned />
