@@ -429,7 +429,7 @@ html[data-theme="light"] .agent-shimmer-text {
 
 
 /* Side threads: the ::highlight(side-thread*) rules are injected at runtime by
-   lib/side-thread/use-side-thread-highlights.ts (Lightning CSS rejects ::highlight()). */
+   chat/side-thread/use-side-thread-highlights.ts (Lightning CSS rejects ::highlight()). */
 [data-thread-hover] {
   cursor: pointer;
 }
@@ -676,6 +676,24 @@ html[data-theme="light"] .chat-row-sweep::after {
  */
 .aion-chat-column {
   container: aion-chat-column / inline-size;
+  /*
+   * File paths and URLs have no spaces to wrap at: without this they widen the message list and
+   * the chat scrolls sideways in a narrow pane. Inherited by every message. `break-word` rather
+   * than `anywhere`, so flex rows and table columns keep their natural minimum widths.
+   */
+  overflow-wrap: break-word;
+}
+
+/* Table cells holding such a string (marked by rehypeBreakableCells) may break it anywhere... */
+.aion-chat-column .aion-long-cell {
+  overflow-wrap: anywhere;
+}
+
+/* ...but keep a readable width, instead of being squeezed to one letter per line. */
+.aion-chat-column .aion-long-cell::after {
+  content: "";
+  display: block;
+  width: 8em;
 }
 
 @container aion-chat-column (min-width: 1px) {

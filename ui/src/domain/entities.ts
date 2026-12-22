@@ -36,6 +36,10 @@ export interface ConversationSummary {
   created_at?: string | null
   /** Set on side threads (child conversations); the sidebar list excludes them. */
   parent_conversation_id?: string | null
+  /** Side threads only: message and passage the thread was opened from, and its chat's title. */
+  parent_message_id?: string | null
+  parent_title?: string | null
+  anchor?: SideThreadAnchor | null
   /** Number of live side threads opened from this chat. */
   thread_count?: number
   /** Sidebar folder; null/absent means "Recent". */
@@ -403,6 +407,8 @@ export interface SideThreadSummary {
   profile_slug?: string
   created_at?: string | null
   updated_at?: string | null
+  /** Only in the answer of `create`: false when the thread of that passage already existed. */
+  created?: boolean
 }
 
 /** A file of a chat as listed in the dock (uploads or files written by the agent). */
@@ -411,6 +417,11 @@ export interface SessionFileRow {
   name?: string
   mime?: string
   size_bytes?: number
+  /**
+   * Last modification time (ms since the Unix epoch); only the disk listing of the shell sets it.
+   * Used to attach a file to the chat turn that produced it (`chat/lib/turn-output-files.ts`).
+   */
+  modified_ms?: number
 }
 
 /** One tool call of the chat's tool ledger (what the agent read/wrote), shown in the dock. */

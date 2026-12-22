@@ -5,7 +5,7 @@
  * the pi lifecycle), so command names and payload shapes are spelled once. Commands live in
  * `src-tauri/src/store/commands.rs` (conversations/folders), `src-tauri/src/profiles.rs` (agents),
  * `src-tauri/src/agent_writer.rs` (improving an agent's instructions), `src-tauri/src/permissions/commands.rs`
- * (what the agent may do in a chat), `src-tauri/src/files.rs` (files), `src-tauri/src/projects/commands.rs`
+ * (what the agent may do in a chat), `src-tauri/src/store/side_threads.rs` (side threads), `src-tauri/src/files.rs` (files), `src-tauri/src/projects/commands.rs`
  * (projects and their folders) and `src-tauri/src/documents/commands.rs` (restoring a document).
  * Argument names are camelCase here; Tauri maps them to the snake_case Rust parameters.
  *
@@ -15,7 +15,7 @@
  * as a {@link ShellCommandError} carrying the code and the shell message. Update codes become an {@link UpdateError}.
  */
 import { invoke, type Channel } from '@tauri-apps/api/core'
-import type { ConnectorStatus, McpActionResult, PluginConfigValue, AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, MarketView, PluginInfo, SkillContent, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow } from '@/domain/entities'
+import type { ConnectorStatus, McpActionResult, PluginConfigValue, AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, MarketView, PluginInfo, SkillContent, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow, SideThreadAnchor, SideThreadSummary } from '@/domain/entities'
 import type { ChatPermissions, PermissionMode, PluginRule } from '@/domain/permissions'
 import type { TurnSegment } from '@/domain/sse/types'
 import { AgentWriterError, type AgentWriterErrorCode, type AgentWriterInput } from '@/data/agent-writer'
@@ -198,6 +198,14 @@ export const folderUpdate = (folderId: string, patch: { name?: string; position?
 export const folderDelete = (folderId: string) => call<void>('folder_delete', { folderId })
 export const folderMove = (conversationId: string, folderId: string | null) => call<void>('folder_move', { conversationId, folderId })
 
+// --- side threads --------------------------------------------------------------------------------
+
+/** Threads opened from the messages of a chat (`src-tauri/src/store/side_threads.rs`). */
+export const sideThreadList = (conversationId: string) => call<SideThreadSummary[]>('side_thread_list', { conversationId })
+/** Create a thread, or get the existing one of the same message and quote (`created: false`). */
+export const sideThreadCreate = (conversationId: string, parentMessageId: string, anchor: SideThreadAnchor) =>
+  call<SideThreadSummary>('side_thread_create', { conversationId, parentMessageId, anchor })
+
 // --- agents (profiles) ---------------------------------------------------------------------------
 
 export const profileList = () => call<AgentProfile[]>('profile_list')
@@ -205,8 +213,11 @@ export const profileGet = (slug: string) => call<AgentProfile>('profile_get', { 
 export const profileCreate = (input: AgentProfileInput) => call<AgentProfile>('profile_create', { input })
 export const profileUpdate = (slug: string, input: AgentProfileInput) => call<AgentProfile>('profile_update', { slug, input })
 export const profileDelete = (slug: string) => call<void>('profile_delete', { slug })
-/** Hand the instructions of a chat's agent to pi. Not part of the port: only `pi/session-sync.ts` calls it. */
-export const profileActivate = (conversationId: string) => call<void>('profile_activate', { conversationId })
+/**
+ * Hand the instructions of a chat's agent (and a side thread's context) to the pi of `lane`. Not part
+ * of the port: only `pi/session-sync.ts` calls it.
+ */
+export const profileActivate = (conversationId: string, lane: string = 'main') => call<void>('profile_activate', { conversationId, lane })
 
 /** Progress of {@link agentImproveInstructions} (`WriterEvent` in Rust): a piece to append, or "start again". */
 export type WriterEvent = { type: 'delta'; text: string } | { type: 'reset' }
@@ -290,6 +301,21 @@ export async function filesRead(conversationId: string, relativePath: string): P
   return data instanceof Uint8Array ? data : new Uint8Array(data)
 }
 
+/** Open a chat file with the OS default app; what cannot be opened is shown in Finder/Explorer. */
+export const filesOpenExternal = (conversationId: string, relativePath: string) =>
+  call<void>('files_open_external', { conversationId, relativePath })
+
+/** Which paths quoted in a message exist: for each text, its longest existing prefix or null. */
+export const localPathsResolve = (candidates: string[]) =>
+  call<(string | null)[]>('local_paths_resolve', { candidates })
+
+/** Show a file or folder quoted in a message selected in Finder / File Explorer. */
+export const localPathReveal = (path: string) => call<void>('local_path_reveal', { path })
+
+/** Save a copy of one file of the chat through a native save dialog; null = dialog closed. */
+export const filesSaveCopy = (conversationId: string, relativePath: string) =>
+  call<string | null>('files_save_copy', { conversationId, relativePath })
+
 /** App data folder, used to build asset-protocol URLs. */
 export const appPaths = () => call<{ data_dir: string }>('app_paths')
 
@@ -365,11 +391,11 @@ export interface RestoredDocument {
 export const documentsRestoreBackup = (conversationId: string, backupId: string) =>
   call<RestoredDocument>('documents_restore_backup', { conversationId, backupId })
 /**
- * Opens the save dialog and copies there a document `apply_file` wrote. Resolves to the path chosen,
- * or null when the user closed the dialog. Error codes: `not_found`, `file_missing`, `save_failed`.
+ * Opens a document `apply_file` wrote with its default app, or shows it selected in Finder/Explorer
+ * when it cannot be opened. Error codes: `not_found`, `file_missing`.
  */
-export const documentsSaveCopy = (conversationId: string, documentId: string) =>
-  call<string | null>('documents_save_copy', { conversationId, documentId })
+export const documentsOpen = (conversationId: string, documentId: string) =>
+  call<void>('documents_open', { conversationId, documentId })
 
 // --- environment checks ------------------------------------------------------------------------
 

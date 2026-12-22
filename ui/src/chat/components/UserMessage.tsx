@@ -2,10 +2,11 @@
  * One user message: bubble (markdown), attachment chips, inline edit form and the action row.
  *
  * Role: markup of the vendor `ChatWorkspace` user branch (classes unchanged so the look matches the
- * web chat). Editing is controlled by the parent (`editing`), which forks the conversation on save.
+ * web chat). Editing is controlled by the parent (`editing`), which forks the conversation on save;
+ * the last message can also be sent again in place ("reload").
  * Used by: `MessageList`.
  */
-import { Paperclip, Pencil } from 'lucide-react'
+import { Paperclip, Pencil, RotateCw } from 'lucide-react'
 import { useState } from 'react'
 
 import { BranchNavigator } from '@/chat/components/BranchNavigator'
@@ -28,7 +29,14 @@ type Props = {
   onCancelEdit: () => void
   /** Save the edit: the parent forks the chat and runs the turn on the new branch. */
   onSaveEdit: (messageId: string, text: string) => void
+  /** Send this message again in the same chat (offered on the last user message only). */
+  onResend: () => void
   onNavigateBranch: (conversationId: string) => void
+  /**
+   * Opens an attachment in the right dock's file preview. Optional: without it the chips are
+   * plain labels (e.g. surfaces that have no dock).
+   */
+  onOpenAttachment?: (relativePath: string) => void
 }
 
 /** Short type label of an attachment chip ("png" from "image/png"). */
@@ -98,7 +106,9 @@ export function UserMessage({
   onStartEdit,
   onCancelEdit,
   onSaveEdit,
+  onResend,
   onNavigateBranch,
+  onOpenAttachment,
 }: Props) {
   const t = useT()
   const hasBranches = Boolean(m.branches && m.branches.total > 1)
@@ -114,20 +124,30 @@ export function UserMessage({
       >
         {m.attachments && m.attachments.length > 0 ? (
           <div className="mb-3 flex flex-wrap gap-2">
-            {m.attachments.map((a) => (
-              <span
-                key={a.relative_path}
-                className="inline-flex items-center gap-2 rounded-xl bg-background/40 px-3 py-1.5 text-xs text-foreground/90 border border-border/40 shadow-sm"
-              >
-                <Paperclip size={13} className="text-muted-foreground" />
-                <span className="font-medium truncate max-w-[200px]">{a.original_name || a.relative_path}</span>
-                {a.mime ? (
-                  <span className="text-[0.714em] text-muted-foreground uppercase px-1.5 py-0.5 bg-muted/50 rounded">
-                    {mimeLabel(a.mime)}
-                  </span>
-                ) : null}
-              </span>
-            ))}
+            {/* Chips are buttons when the dock can preview them (opens the file tab). */}
+            {m.attachments.map((a) => {
+              const ChipTag = onOpenAttachment && a.relative_path ? 'button' : 'span'
+              return (
+                <ChipTag
+                  key={a.relative_path}
+                  {...(ChipTag === 'button'
+                    ? { type: 'button' as const, onClick: () => onOpenAttachment?.(a.relative_path), title: t('dock.file.open_preview') }
+                    : {})}
+                  className={cn(
+                    'inline-flex items-center gap-2 rounded-xl bg-background/40 px-3 py-1.5 text-xs text-foreground/90 border border-border/40 shadow-sm',
+                    ChipTag === 'button' && 'cursor-pointer transition-colors hover:bg-background/80 hover:border-border',
+                  )}
+                >
+                  <Paperclip size={13} className="text-muted-foreground" />
+                  <span className="font-medium truncate max-w-[200px]">{a.original_name || a.relative_path}</span>
+                  {a.mime ? (
+                    <span className="text-[0.714em] text-muted-foreground uppercase px-1.5 py-0.5 bg-muted/50 rounded">
+                      {mimeLabel(a.mime)}
+                    </span>
+                  ) : null}
+                </ChipTag>
+              )
+            })}
           </div>
         ) : null}
         {editing ? (
@@ -154,7 +174,7 @@ export function UserMessage({
             'mt-1 flex items-center justify-end gap-2 pr-2 select-none transition-opacity duration-150',
             isLast || hasBranches
               ? 'opacity-100'
-              : 'opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 focus-within:opacity-100',
+              : 'opacity-100 lg:opacity-0 lg:group-hover/message:opacity-100 lg:group-focus-within/message:opacity-100 focus-within:opacity-100',
           )}
         >
           {!streaming ? (
@@ -175,6 +195,18 @@ export function UserMessage({
                   title={t('chat.edit.tooltip')}
                 >
                   <Pencil size={14} aria-hidden />
+                </button>
+              ) : null}
+              {/* Only the last message: resending an older one would delete the exchanges after it. */}
+              {isLast && !m.archived ? (
+                <button
+                  type="button"
+                  onClick={onResend}
+                  className="inline-flex items-center gap-1 rounded-lg p-1.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+                  title={t('chat.actions.resend')}
+                  aria-label={t('chat.actions.resend')}
+                >
+                  <RotateCw size={14} aria-hidden />
                 </button>
               ) : null}
               <MessageActions messageId={m.id} copyText={m.content} className="pr-1" pinned />

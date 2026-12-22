@@ -16,7 +16,9 @@
  *    opens the artifacts tab at most once per turn (`autoOpenedRef`);
  *  - a manual close during the turn is respected until the next `turn_started` (`userClosedRef`);
  *  - `orchestration_plan_pending` (a plan proposed or revised by the agent) opens the `plan` tab, also
- *    vetoed by a manual close (vendor `ChatWorkspace` does the same).
+ *    vetoed by a manual close (vendor `ChatWorkspace` does the same);
+ *  - neither ever replaces an open side thread: it runs next to the chat, so the user may be typing
+ *    in it while the chat produces files.
  *
  * Used by: `chat/ChatView.tsx`, `dock/DockShell.tsx` (through the props ChatView passes).
  */
@@ -69,16 +71,17 @@ function displayName(relativePath: string): string {
 
 /**
  * Mount the dock state for one conversation. `hasPlan` (the chat has a Plan Mode plan) makes the `plan` tab
- * available. Call it exactly once from `ChatView`; the returned
+ * available, `hasThread` (a side thread is selected) the `thread` tab; when that thread goes away while
+ * its tab is showing, the dock closes. Call it exactly once from `ChatView`; the returned
  * api is passed to `<DockShell>` and the shell action registration happens in ChatView's layout
  * effect so the chrome is painted before the first frame (no flash of a closed dock on reload).
  */
-export function useDockState(conversationId: string, hasPlan = false): DockStateApi {
+export function useDockState(conversationId: string, hasPlan = false, hasThread = false): DockStateApi {
   const data = useData()
   const chrome = useShellChrome()
   const actions = useShellActions()
 
-  /** Last tab the user explicitly opened: what the header toggle restores after a close. */
+  /** Last tab shown: what the header toggle restores after a close. */
   const lastActiveRef = useRef<Exclude<DockTab, 'none'>>('artifacts')
   /** True once the user closed the dock manually during the current turn (blocks auto-open). */
   const userClosedRef = useRef(false)
@@ -90,6 +93,13 @@ export function useDockState(conversationId: string, hasPlan = false): DockState
   const [loadingFiles, setLoadingFiles] = useState(false)
 
   const dockTab = chrome.dockTab
+  /** Current tab for callbacks captured at the start of a turn (`notifyArtifactActivity`). */
+  const dockTabRef = useRef(dockTab)
+  useEffect(() => {
+    dockTabRef.current = dockTab
+    // Covers the tabs opened without `openTab` too (a side thread, the browser button).
+    if (dockTab !== 'none') lastActiveRef.current = dockTab
+  }, [dockTab])
 
   /** Chat files: uploads come from stored attachments, workspace rows from the tool ledger. */
   const refreshFiles = useCallback(async () => {
@@ -130,6 +140,13 @@ export function useDockState(conversationId: string, hasPlan = false): DockState
   }, [dockTab, refreshFiles])
 
   const setDockTab = actions.setDockTab
+
+  // The shown thread was deleted: nothing left to show, and the toggle must not come back to it.
+  useEffect(() => {
+    if (hasThread) return
+    if (lastActiveRef.current === 'thread') lastActiveRef.current = 'artifacts'
+    if (dockTab === 'thread') setDockTab('none')
+  }, [hasThread, dockTab, setDockTab])
 
   const openTab = useCallback(
     (tab: Exclude<DockTab, 'none'>) => {
@@ -172,6 +189,7 @@ export function useDockState(conversationId: string, hasPlan = false): DockState
         userClosedRef.current = false
         return
       }
+      if (dockTabRef.current === 'thread') return
       if (chunk.type === 'orchestration_plan_pending') {
         // A plan to review: show it, unless the user closed the dock during this turn.
         if (!userClosedRef.current) {
@@ -194,13 +212,14 @@ export function useDockState(conversationId: string, hasPlan = false): DockState
   )
 
   // The capability registry offers `artifacts` unconditionally; the `file` tab exists only while
-  // a preview target is open and the `plan` tab only while the chat has a plan (docs/piano-fase-5-dock.md: availableTabs gestiti da useDockState).
+  // a preview target is open and the `plan` and `thread` tabs only while the chat has a plan / a selected thread (docs/piano-fase-5-dock.md: availableTabs gestiti da useDockState).
   const availableTabs = useMemo<Array<Exclude<DockTab, 'none'>>>(() => {
     const tabs = getAvailableTabs()
     if (filePreview && !tabs.includes('file')) tabs.push('file')
     if (hasPlan && !tabs.includes('plan')) tabs.push('plan')
+    if (hasThread && !tabs.includes('thread')) tabs.push('thread')
     return tabs
-  }, [filePreview, hasPlan])
+  }, [filePreview, hasPlan, hasThread])
 
   // Memoized: ChatView's layout effect depends on this object's identity, so a fresh object per
   // render would re-run it forever (set dock -> shell re-render -> new api -> set dock ...).

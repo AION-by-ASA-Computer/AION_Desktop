@@ -6,7 +6,7 @@
  * in the UI) decides whether a tool may run.
  */
 
-/** How much the agent may do without asking. Chosen per chat; a new chat starts from `ask`. */
+/** How much the agent may do without asking. Chosen per chat; a new chat starts from `auto`. */
 export type PermissionMode = 'ask' | 'auto' | 'full'
 
 export const PERMISSION_MODES: readonly PermissionMode[] = ['ask', 'auto', 'full']

@@ -15,3 +15,40 @@ body {
   margin: 0;
   font-family: var(--font-sans);
 }
+
+/* Search matches of the dock file preview (`dock/preview/highlight.ts`). Translucent on purpose: in
+   PDFs the highlighted text is an invisible layer ABOVE the drawn page, which must show through. */
+::highlight(aion-find) {
+  background-color: rgb(250 204 21 / 0.4);
+}
+::highlight(aion-find-active) {
+  background-color: rgb(249 115 22 / 0.6);
+}
+
+/* Dock file viewer (`dock/FilePreview.tsx`): a recessed "desk" with the document as a sheet lying on
+   it, and the view controls floating above. Tokens live here because `theme-tokens.css` is ported
+   from the vendor app. Dark is the default, as there. */
+:root {
+  /* Darker than the dock in both themes, so a sheet reads as being on top of it. */
+  --preview-canvas: 240 8% 6.5%;
+  --preview-sheet-shadow: 0 1px 2px rgb(0 0 0 / 0.6), 0 8px 24px -6px rgb(0 0 0 / 0.55);
+  /* A hairline ring is part of the elevation: on a dark canvas the drop shadow alone is invisible. */
+  --preview-float-shadow: 0 0 0 1px rgb(255 255 255 / 0.09), 0 8px 24px -4px rgb(0 0 0 / 0.6);
+}
+
+html[data-theme="light"] {
+  --preview-canvas: 240 6% 93%;
+  --preview-sheet-shadow: 0 1px 2px rgb(24 24 27 / 0.1), 0 6px 20px -6px rgb(24 24 27 / 0.18);
+  --preview-float-shadow: 0 0 0 1px rgb(24 24 27 / 0.07), 0 8px 24px -6px rgb(24 24 27 / 0.22);
+}
+
+.preview-canvas {
+  background-color: hsl(var(--preview-canvas));
+}
+
+/* A page of the document. The background is set by each renderer: white for what was authored for
+   paper (PDF, Word, slides), the theme's card for what the app typesets itself (Markdown, text). */
+.preview-sheet {
+  border-radius: 3px;
+  box-shadow: var(--preview-sheet-shadow);
+}

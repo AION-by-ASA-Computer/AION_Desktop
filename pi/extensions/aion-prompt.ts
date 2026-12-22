@@ -1,11 +1,12 @@
 /**
  * aion-prompt: adds the instructions of the chat's agent (profile) to pi's system prompt.
  *
- * Role: pi runs as ONE process for every chat, so an agent's instructions cannot be a startup option
+ * Role: one pi process serves many chats, so an agent's instructions cannot be a startup option
  * (`--append-system-prompt` would need a restart each time the user moves to a chat with another
  * agent). Instead the shell writes the instructions of the agent about to answer into one file right
  * before each prompt (`profile_activate` in `src-tauri/src/profiles.rs`), and this extension reads it
- * at the start of every run. One file is enough because only one turn runs at a time.
+ * at the start of every run. One file per process is enough because a pi process runs one turn at a
+ * time: the ones that answer side threads read their own copies (`src-tauri/src/lane.rs`).
  *
  * The same channel carries the folders the user attached to the chat (`AION_ATTACHED_FOLDERS_FILE`,
  * written by `profile_activate`): they are real folders of the user, not copies, and the model must
@@ -17,6 +18,9 @@
  * working folder; the section names it, adds the owner's instructions (`.aion/SOUL.md`) and LISTS
  * the documents with the path of their extracted text. No document text goes into the prompt: the
  * agent reads what it needs with its own tools.
+ *
+ * And it tells the model what a side thread was opened from (`AION_ACTIVE_SIDE_THREAD_FILE`, written by
+ * `profile_activate` from `store::side_threads::context`): the text is ready to use and is added as is.
  *
  * Loaded by the shell with `--extension` (`rpc_command` in `src-tauri/src/pi.rs`, which embeds this
  * source in the binary and passes the file's path in `AION_AGENT_PROMPT_FILE`).
@@ -34,6 +38,9 @@ const FOLDERS_SECTION = "attached_folders";
 
 /** Tag of the section that describes the project of a project chat (rendered as `<project_workspace>`). */
 const PROJECT_SECTION = "project_workspace";
+
+/** Tag of the section about the passage a side thread was opened from (rendered as `<side_thread>`). */
+const SIDE_THREAD_SECTION = "side_thread";
 
 /** One file of the project folder, as `write_active_project` lists it (paths relative to `root`). */
 interface ProjectDocument {
@@ -155,6 +162,20 @@ function attachedFolders(): string[] {
 }
 
 /**
+ * What the side thread about to answer was opened from, or "" for any other chat. A missing file
+ * means "" too (pi started by hand): the thread still answers, only without its background.
+ */
+function sideThreadContext(): string {
+  const file = process.env.AION_ACTIVE_SIDE_THREAD_FILE;
+  if (!file) return "";
+  try {
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+/**
  * Why a preface: pi's own prompt opens with a coding-assistant persona, which would otherwise compete
  * with an agent that has another job.
  */
@@ -189,5 +210,10 @@ export default function aionPrompt(pi: ExtensionAPI) {
     const project = activeProject();
     if (project) sections[PROJECT_SECTION] = projectSection(project);
     else delete sections[PROJECT_SECTION];
+
+    // Deleted for ordinary chats, so the passage of a thread never leaks into another chat.
+    const thread = sideThreadContext();
+    if (thread) sections[SIDE_THREAD_SECTION] = thread;
+    else delete sections[SIDE_THREAD_SECTION];
   });
 }

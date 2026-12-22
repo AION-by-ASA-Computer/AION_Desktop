@@ -5,7 +5,7 @@
  * React (so a turn survives the view unmounting); this hook exposes the record of the open chat,
  * generates the message ids, and fires `onSettled` exactly once per finished turn so the view can
  * re-read the stored history (the pi adapter persists both messages) and then release the record.
- * Used by: `ChatView`.
+ * Used by: `ChatView`, `side-thread/use-side-thread-chat.ts` (the thread panel).
  */
 import { useCallback, useEffect, useRef } from 'react'
 

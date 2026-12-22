@@ -10,16 +10,18 @@
  * Panels: `artifacts` → `ArtifactsPanel` (session files + artifact rows); `file` → `FilePreview`,
  * loaded with `React.lazy` so pdf.js stays out of the main bundle (docs/piano-fase-5-dock.md);
  * `browser` → `BrowserPanel` (agent screen, docs/piano-browser-integrato.md), also lazy;
+ * `thread` → `SideThreadPanel`, built by ChatView because it depends on the transcript;
  * `plan` → `PlanDockPanel` (Plan Mode, shown only while the chat has a plan; its actions come from ChatView).
  * Used by: `chat/ChatView.tsx` via `setDock`.
  */
-import { Suspense, lazy } from 'react'
-import { FileText, Globe, ListChecks, Paperclip, X } from 'lucide-react'
+import { Suspense, lazy, type ReactNode } from 'react'
+import { FileText, Globe, ListChecks, MessageSquareQuote, Paperclip, X } from 'lucide-react'
 
 import { ArtifactsPanel } from '@/dock/ArtifactsPanel'
 import type { DockArtifactItem } from '@/dock/ArtifactsPanel'
 import { PlanDockPanel, type PlanPanelActions } from '@/dock/PlanDockPanel'
 import type { PlanExecutionState } from '@/domain/sse/types'
+import { dockTabLabelKey } from '@/dock/capabilities'
 import type { DockStateApi } from '@/dock/useDockState'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
@@ -35,6 +37,7 @@ const TAB_ICONS: Record<string, typeof Paperclip> = {
   file: FileText,
   browser: Globe,
   plan: ListChecks,
+  thread: MessageSquareQuote,
 }
 
 type Props = {
@@ -46,10 +49,12 @@ type Props = {
   conversationId: string
   /** Plan Mode: the chat's plan (null = none) and what the panel can do with it. */
   plan?: { state: PlanExecutionState | null; busy: boolean; actions: PlanPanelActions }
+  /** Side thread panel (null = no thread selected). */
+  threadPanel?: ReactNode
 }
 
 /** The dock body rendered inside the shell's resizable column. */
-export function DockShell({ state, artifacts, conversationId, plan }: Props) {
+export function DockShell({ state, artifacts, conversationId, plan, threadPanel }: Props) {
   const t = useT()
   const { dockTab, availableTabs } = state
 
@@ -66,7 +71,7 @@ export function DockShell({ state, artifacts, conversationId, plan }: Props) {
               type="button"
               onClick={() => state.openTab(tab)}
               aria-pressed={active}
-              title={t(`dock.tab_${tab}`)}
+              title={t(dockTabLabelKey(tab))}
               className={cn(
                 'flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors',
                 active
@@ -75,7 +80,7 @@ export function DockShell({ state, artifacts, conversationId, plan }: Props) {
               )}
             >
               <Icon size={13} />
-              {t(`dock.tab_${tab}`)}
+              {t(dockTabLabelKey(tab))}
             </button>
           )
         })}
@@ -93,7 +98,10 @@ export function DockShell({ state, artifacts, conversationId, plan }: Props) {
       </div>
 
       {/* Active panel */}
-      <div className={cn('min-h-0 flex-1', dockTab === 'browser' ? 'overflow-hidden' : 'overflow-y-auto')}>
+      {/* The browser and the thread scroll (or fit) on their own. */}
+      <div
+        className={cn('min-h-0 flex-1', dockTab === 'browser' || dockTab === 'thread' ? 'overflow-hidden' : 'overflow-y-auto')}
+      >
         {dockTab === 'artifacts' ? (
           <ArtifactsPanel
             items={artifacts}
@@ -123,6 +131,7 @@ export function DockShell({ state, artifacts, conversationId, plan }: Props) {
         {dockTab === 'plan' && plan?.state ? (
           <PlanDockPanel state={plan.state} busy={plan.busy} {...plan.actions} />
         ) : null}
+        {dockTab === 'thread' ? threadPanel : null}
         {dockTab === 'none' ? (
           <p className="p-6 text-center text-xs text-muted-foreground">{t('dock.none_hint')}</p>
         ) : null}

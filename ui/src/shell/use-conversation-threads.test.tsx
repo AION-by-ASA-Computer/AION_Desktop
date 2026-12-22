@@ -7,7 +7,9 @@
 import { act, useEffect, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getTurn, resetTurnStore, runStoredTurn } from '@/chat/turn-store'
 import { createAppData } from '@/data'
+import type { ChatChunk } from '@/domain/sse/types'
 import { DataProvider } from '@/data/DataProvider'
 import { ShellProvider } from './ShellProvider'
 import { useShellActions, type ShellActions } from './shell-context'
@@ -17,6 +19,9 @@ import { useShellActions, type ShellActions } from './shell-context'
 
 let root: Root
 let host: HTMLElement
+/** What `runStoredTurn` takes. */
+type TurnInput = Parameters<typeof runStoredTurn>[1]
+
 /** Holder of the latest shell actions (an object, so the probe mutates it instead of reassigning). */
 const captured: { actions: ShellActions | null } = { actions: null }
 /** The latest actions; only valid after `mount`. */
@@ -87,6 +92,47 @@ describe('useConversationThreads (through ShellProvider)', () => {
     await act(async () => latest().handleDeleteConversation('c1'))
     expect(latest().threads).toEqual([])
     expect(window.location.pathname).toMatch(/^\/c\/(?!c1$)[^/]+$/)
+  })
+
+  /**
+   * Scenario: the chat is deleted while one of its side threads is still answering. The turn is
+   * stopped and its last message stored BEFORE the deletion: storing it afterwards would create the
+   * deleted conversation again. A turn of an unrelated chat goes on.
+   */
+  it('stops the running turns of what it deletes', async () => {
+    let data = createAppData()
+    await data.conversations.upsertMessage('c1', { id: 'u1', role: 'user', content: 'Q' })
+    await data.conversations.upsertMessage('c1', { id: 'a1', role: 'assistant', content: 'passage' })
+    const anchor = { quote: 'passage', prefix: '', suffix: '' }
+    const thread = await data.sideThreads.create({ conversationId: 'c1', parentMessageId: 'a1', anchor })
+    await data.conversations.upsertMessage('other', { id: 'u2', role: 'user', content: 'Q' })
+
+    // A fake pi: each turn lasts until it is stopped, then stores its answer like the real adapter.
+    const ends = new Map<string, () => void>()
+    const conversations = data.conversations
+    data = {
+      ...data,
+      chat: {
+        ...data.chat,
+        async *runTurn({ conversationId }) {
+          await new Promise<void>((resolve) => ends.set(conversationId, resolve))
+          await conversations.upsertMessage(conversationId, { id: 'late', role: 'assistant', content: 'late' })
+          yield { type: 'token', content: 'late' } as ChatChunk
+        },
+        stop: async (id) => ends.get(id!)?.(),
+      },
+    }
+    for (const id of [thread.id, 'other']) {
+      void runStoredTurn(data.chat, { conversationId: id, userMessageId: `q-${id}`, assistantMessageId: `t-${id}`, prompt: 'Q' } as TurnInput)
+    }
+    await mount(data)
+    await act(async () => latest().handleDeleteConversation('c1'))
+
+    expect(await conversations.get(thread.id)).toBeNull()
+    expect(latest().threads.map((c) => c.id)).toEqual(['other'])
+    expect(getTurn('other')?.status).toBe('running')
+    await act(async () => ends.get('other')!())
+    resetTurnStore()
   })
 
   /** Scenario: closing/opening the sidebar is remembered in localStorage. */

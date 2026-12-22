@@ -4,7 +4,8 @@
  * Role: the contract between the chat view (`useChatTurn`, Phase 4) and whatever executes turns.
  * It replaces the vendor's `postChatStream` + SSE parsing + `chatStop` + `answerElicitation`:
  * a turn is an `AsyncIterable<ChatChunk>` that feeds `reduceChunk` directly, with no HTTP and no
- * SSE serialization in between. The implementation lives in `data/adapters/pi/chat.ts`.
+ * SSE serialization in between. The implementation lives in `data/adapters/pi/chat.ts` (one pi
+ * process) and `data/adapters/pi/lanes.ts` (which process serves which conversation).
  * Interfaces only: no behaviour here.
  */
 import type { ChatChunk } from '@/domain/sse/types'
@@ -58,13 +59,17 @@ export interface ChatPort {
    * Run a turn. The returned stream starts with `turn_started`, ends with `final`, and finishes
    * when the turn is over. Breaking out of the `for await` loop (or calling `return()`) stops the
    * turn, like the stop button; the partial answer is still stored when the runtime settles.
-   * Only one turn runs at a time: a second call yields an `error` chunk and `final`.
+   * Normal chats run one turn at a time: a second call yields an `error` chunk and `final`. Side
+   * threads run next to them, a few at a time; one too many gets the same kind of answer.
    *
    * @param signal aborting it is equivalent to leaving the loop early
    */
   runTurn(input: RunTurnInput, signal?: AbortSignal): AsyncIterable<ChatChunk>
-  /** Stop the running turn (no-op when idle). */
-  stop(): Promise<void>
+  /**
+   * Stop the running turn of `conversationId` (no-op when it has none). Without an id every running
+   * turn stops; the UI always names one, because a side thread may be answering next to its chat.
+   */
+  stop(conversationId?: string): Promise<void>
   /**
    * Answer an approval card of the running turn.
    *
@@ -76,7 +81,7 @@ export interface ChatPort {
    * the runtime published in response (`plan_execution`, and `orchestration_plan_pending` while in
    * review), which the caller feeds to its reducer: there is no turn stream to carry them.
    *
-   * @throws `plan_busy` when a turn is running (pi has a single session; the extension state would
+   * @throws `plan_busy` when a turn is running on the same pi process (the extension state would
    * race the run, and the UI does not allow edits while it runs), or when pi rejects the command
    */
   planCommand(conversationId: string, cmd: PlanCommand): Promise<ChatChunk[]>

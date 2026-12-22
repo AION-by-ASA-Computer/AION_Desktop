@@ -1,17 +1,21 @@
-//! pi child process owned by the shell.
+//! pi child processes owned by the shell.
 //!
 //! Spawns the official pi binary in RPC mode (`pi --mode rpc`), writes JSONL commands to its
 //! stdin and forwards every record pi prints on stdout to the UI as the Tauri event
 //! `pi://record`. The UI never talks to pi directly: it goes through the `pi_send` command.
 //!
-//! Scope: a single pi process for the whole app. Each conversation has its own session file
-//! (`sessions/<chat folder>/.pi/<conversation>.jsonl`, see `session.rs`) and the UI moves pi between them with
-//! `switch_session`. It can be restarted (after a crash, or when a provider key changes). One process per
-//! conversation, idle shutdown and Windows Job Objects come later (architecture doc, "Ciclo di
-//! vita di pi"). Protocol reference: `pi/bin/pi/docs/rpc.md`.
+//! Scope: one pi per *lane* (`lane.rs`). A pi process runs one turn at a time, so the `main` lane
+//! answers the normal chats and up to three `side-N` lanes answer side threads meanwhile. `main` runs
+//! for the whole life of the app; a side lane starts at its first command and is stopped when it has
+//! been idle for [`SIDE_IDLE`]. Each conversation has its own session file
+//! (`sessions/<chat folder>/.pi/<conversation>.jsonl`, see `session.rs`) and the UI moves a lane between
+//! them with `switch_session`. A lane can be restarted (after a crash, or when a provider key changes).
+//! Windows Job Objects come later (architecture doc, "Ciclo di vita di pi"). Protocol reference:
+//! `pi/bin/pi/docs/rpc.md`.
 //!
-//! The one exception is `agent_writer.rs`, which runs a short-lived pi of its own next to this one; it
-//! shares the binary lookup, the environment ([`pi_environment`]) and the keys ([`provider_env`]).
+//! Two other modules run a pi of their own next to these: `agent_writer.rs` (short-lived) and
+//! `automations/runner.rs` (one per run, through [`PiProcess::start_run`]). They share the binary
+//! lookup, the environment ([`pi_environment`]) and the keys ([`provider_env`]).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -25,18 +29,33 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::lane::{Caller, Lane};
 use crate::mcp_bridge::{self, Bridge};
 use crate::permissions::gate::{self, ChatStore, Gate, IndexStore};
 use crate::{exec_path, layout, secrets};
 
-/// Event carrying one stdout record of pi (response, session event or extension UI request).
+/// Event carrying one stdout record of pi (response, session event or extension UI request). This is
+/// the name for the main lane; a side lane adds its id ([`Lane::event`]).
 pub const RECORD_EVENT: &str = "pi://record";
-/// Event emitted once when pi's stdout closes, i.e. the process exited or is exiting.
+/// Event emitted once when pi's stdout closes, i.e. the process exited or is exiting. Named per lane
+/// like [`RECORD_EVENT`].
 pub const EXIT_EVENT: &str = "pi://exit";
 
 /// How long pi gets to finish pending work after stdin is closed before it is killed.
 /// pi waits for in-flight work on shutdown (rpc.md "Shutdown"), so this must not be too short.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// How long a side lane may stay unused before it is stopped to give its memory back. Long enough to
+/// read an answer and write the next question without waiting for pi to start again.
+const SIDE_IDLE: Duration = Duration::from_secs(5 * 60);
+
+/// Quiet time after which a side lane is safe to stop even though its keys or models changed. A turn
+/// is prepared with several commands in a row (open the session, choose the model, prompt) during
+/// which pi is not "busy" yet: stopping it in between would send the prompt to an empty session.
+const SIDE_QUIET: Duration = Duration::from_secs(10);
+
+/// How often the side lanes are checked against the two limits above.
+const SIDE_CHECK: Duration = Duration::from_secs(15);
 
 /// Tools declared to the model: every built-in tool of pi (file access `read`/`edit`/`write`,
 /// search `grep`/`find`/`ls`, shell `bash`) plus `codemode` (QuickJS sandbox). Enabled wholesale
@@ -68,6 +87,8 @@ const ATTACHED_FOLDERS_FILE_ENV: &str = "AION_ATTACHED_FOLDERS_FILE";
 /// Variable telling `aion-prompt` which file describes the project of the chat about to answer
 /// (`null` for a chat outside projects; written by `projects::active::write_active_project`).
 const ACTIVE_PROJECT_FILE_ENV: &str = "AION_ACTIVE_PROJECT_FILE";
+/// Same channel for the passage a side thread was opened from.
+const ACTIVE_SIDE_THREAD_FILE_ENV: &str = "AION_ACTIVE_SIDE_THREAD_FILE";
 
 /// Source of the `aion-plugins` extension, embedded like [`AION_PROMPT_EXTENSION`]: it replaces the
 /// skills pi puts in the prompt with the ones enabled for the chat's agent.
@@ -77,6 +98,8 @@ const AION_PLUGINS_EXTENSION: &str = include_str!("../../pi/extensions/aion-plug
 /// plugins and keeps OAuth tokens in the keychain. It talks to the
 /// shell through `mcp_bridge.rs`. Embedded like the other extensions.
 const AION_MCP_EXTENSION: &str = include_str!("../../pi/extensions/aion-mcp.ts");
+/// Lock between pi processes, imported by `aion-mcp` as `./aion-mcp-lock.ts`: written next to it.
+const AION_MCP_LOCK: &str = include_str!("../../pi/extensions/aion-mcp-lock.ts");
 
 /// Source of the `aion-permissions` extension: asks the shell before every tool call. It talks to
 /// `permissions/gate.rs`. Embedded like the other extensions.
@@ -110,12 +133,50 @@ fn active_plugins_file(data_dir: &Path) -> PathBuf {
   layout::pi_aion_dir(data_dir).join("active-plugins.json")
 }
 
-/// Managed Tauri state: the current pi process, or the reason it could not be started.
-/// Keeping the error lets `pi_send` report it to the UI instead of failing silently.
-/// The slot is behind a mutex because [`PiState::restart`] swaps the process.
+/// Starts the pi of a lane. A parameter of [`PiState`] so its rules can be tested without an app.
+type Spawner = Box<dyn Fn(Lane) -> Result<PiProcess, String> + Send + Sync>;
+
+/// Managed Tauri state: the pi processes of the lanes.
 pub struct PiState {
-  app: AppHandle,
-  slot: Mutex<Result<Arc<PiProcess>, String>>,
+  spawner: Spawner,
+  /// One entry per lane, by [`Lane::index`].
+  slots: Vec<Slot>,
+  /// Set while the app is exiting or being updated: no side lane may start again then.
+  closed: AtomicBool,
+}
+
+/// The process of one lane.
+struct Slot {
+  /// `None` for a side lane that is not needed now. An error is kept so `pi_send` reports it to the
+  /// UI instead of failing silently. Behind a mutex because [`PiState::restart`] swaps the process.
+  process: Mutex<Option<Result<Arc<PiProcess>, String>>>,
+  /// Last time a command was sent, for the idle limits.
+  last_used: Mutex<Instant>,
+  /// Side lanes only: the keys or models changed while it was in use, stop it as soon as it is quiet
+  /// (the next command starts it again with the new ones).
+  stale: AtomicBool,
+}
+
+impl Slot {
+  fn new() -> Self {
+    Self {
+      process: Mutex::new(None),
+      last_used: Mutex::new(Instant::now()),
+      stale: AtomicBool::new(false),
+    }
+  }
+
+  fn touch(&self) {
+    if let Ok(mut last) = self.last_used.lock() {
+      *last = Instant::now();
+    }
+  }
+
+  /// True when no turn is running and nothing was sent for `limit`.
+  fn quiet_for(&self, process: &PiProcess, limit: Duration) -> bool {
+    !process.busy.load(Ordering::SeqCst)
+      && self.last_used.lock().is_ok_and(|last| last.elapsed() >= limit)
+  }
 }
 
 /// A running `pi --mode rpc` child and the write end of its stdin.
@@ -157,56 +218,103 @@ pub struct PiStatus {
 }
 
 impl PiState {
-  /// Starts pi for the app. Never fails: a start error is stored and surfaced on first use.
-  /// Called once from the Tauri `setup` hook.
+  /// Starts the main pi of the app. Never fails: a start error is stored and surfaced on first use.
+  /// Called once from the Tauri `setup` hook, which then manages the state; the thread started here
+  /// stops the side lanes that are no longer needed.
   pub fn start(app: &AppHandle) -> Self {
-    let slot = Self::spawn(app);
-    Self { app: app.clone(), slot: Mutex::new(slot) }
+    let handle = app.clone();
+    let state = Self::with_spawner(Box::new(move |lane| PiProcess::start(&handle, lane)));
+    let handle = app.clone();
+    thread::spawn(move || {
+      loop {
+        thread::sleep(SIDE_CHECK);
+        if let Some(state) = handle.try_state::<PiState>() {
+          state.stop_unused(SIDE_IDLE, SIDE_QUIET);
+        }
+      }
+    });
+    state
   }
 
-  /// Starts a process and logs a failure; shared by [`PiState::start`] and [`PiState::restart`].
-  fn spawn(app: &AppHandle) -> Result<Arc<PiProcess>, String> {
-    let result = PiProcess::start(app).map(Arc::new);
+  /// The state with its main lane running, whatever starts the processes.
+  fn with_spawner(spawner: Spawner) -> Self {
+    let state = Self {
+      spawner,
+      slots: Lane::all().map(|_| Slot::new()).collect(),
+      closed: AtomicBool::new(false),
+    };
+    if let Ok(mut slot) = state.slot(Lane::MAIN).process.lock() {
+      *slot = Some(state.spawn(Lane::MAIN));
+    }
+    state
+  }
+
+  fn slot(&self, lane: Lane) -> &Slot {
+    &self.slots[lane.index()]
+  }
+
+  /// Starts the process of a lane and logs a failure.
+  fn spawn(&self, lane: Lane) -> Result<Arc<PiProcess>, String> {
+    let result = (self.spawner)(lane).map(Arc::new);
     if let Err(err) = &result {
-      log::error!("pi failed to start: {err}");
+      log::error!("pi ({}) failed to start: {err}", lane.id());
     }
     result
   }
 
-  /// Clones the current process handle so the slot lock is not held while writing.
-  fn current(&self) -> Result<Arc<PiProcess>, String> {
-    let slot = self.slot.lock().map_err(|_| "pi state lock poisoned".to_string())?;
+  /// Clones the process handle of a lane so the slot lock is not held while writing.
+  ///
+  /// A side lane that is not running (never used, stopped for being idle, crashed) is started here:
+  /// it holds nothing the UI cannot set again, because every turn first checks which session pi has
+  /// open. The main lane is restarted only by the user, from the "pi stopped" banner.
+  fn current(&self, lane: Lane) -> Result<Arc<PiProcess>, String> {
+    let mut slot =
+      self.slot(lane).process.lock().map_err(|_| "pi state lock poisoned".to_string())?;
+    let running = matches!(&*slot, Some(Ok(process)) if process.is_running());
+    if !lane.is_main() && !running {
+      if self.closed.load(Ordering::SeqCst) {
+        return Err("pi is shutting down".into());
+      }
+      self.slot(lane).stale.store(false, Ordering::SeqCst);
+      *slot = Some(self.spawn(lane));
+    }
     match &*slot {
-      Ok(process) => Ok(process.clone()),
-      Err(err) => Err(format!("pi failed to start: {err}")),
+      Some(Ok(process)) => Ok(process.clone()),
+      Some(Err(err)) => Err(format!("pi failed to start: {err}")),
+      None => Err("pi is not running".into()),
     }
   }
 
-  /// Sends one RPC command to pi. See [`PiProcess::send`].
-  pub fn send(&self, command: &Value) -> Result<(), String> {
-    self.current()?.send(command)
+  /// Sends one RPC command to the pi of a lane, starting a side lane if needed. See
+  /// [`PiProcess::send`].
+  pub fn send(&self, lane: Lane, command: &Value) -> Result<(), String> {
+    self.slot(lane).touch();
+    self.current(lane)?.send(command)
   }
 
-  /// The MCP bridge of the current process, for the commands that start an MCP action.
+  /// The MCP bridge of the main process, for the commands that start an MCP action.
   pub fn bridge(&self) -> Result<Arc<Bridge>, String> {
-    Ok(self.current()?.bridge.clone())
+    Ok(self.current(Lane::MAIN)?.bridge.clone())
   }
 
-  /// The permission gate of the current process, or `None` when pi is not running.
-  pub fn running_gate(&self) -> Option<Arc<Gate>> {
-    self.current().ok().filter(|p| p.is_running()).map(|p| p.gate.clone())
+  /// The permission gate of a lane, or `None` when its pi is not running (a side lane is started).
+  pub fn running_gate(&self, lane: Lane) -> Option<Arc<Gate>> {
+    self.slot(lane).touch();
+    self.current(lane).ok().filter(|p| p.is_running()).map(|p| p.gate.clone())
   }
 
-  /// Reports whether pi is running and whether a turn is in progress.
-  pub fn status(&self) -> PiStatus {
-    match self.slot.lock() {
+  /// Reports whether the pi of a lane is running and whether a turn is in progress. A side lane that
+  /// is not needed now is reported as not running, without an error.
+  pub fn status(&self, lane: Lane) -> PiStatus {
+    match self.slot(lane).process.lock() {
       Ok(slot) => match &*slot {
-        Ok(process) => PiStatus {
+        Some(Ok(process)) => PiStatus {
           running: process.is_running(),
           busy: process.busy.load(Ordering::SeqCst),
           error: None,
         },
-        Err(err) => PiStatus { running: false, busy: false, error: Some(err.clone()) },
+        Some(Err(err)) => PiStatus { running: false, busy: false, error: Some(err.clone()) },
+        None => PiStatus { running: false, busy: false, error: None },
       },
       Err(_) => {
         PiStatus { running: false, busy: false, error: Some("pi state lock poisoned".into()) }
@@ -214,49 +322,96 @@ impl PiState {
     }
   }
 
-  /// Stops the current pi (if any) and starts a new one with the keys now in the keychain.
-  /// The slot lock is held throughout so no command reaches a half-stopped process.
-  pub fn restart(&self) -> Result<(), String> {
-    let mut slot = self.slot.lock().map_err(|_| "pi state lock poisoned".to_string())?;
-    if let Ok(old) = &*slot {
-      old.shutdown();
-    }
-    *slot = Self::spawn(&self.app);
-    slot.as_ref().map(|_| ()).map_err(|e| e.clone())
+  /// True while any lane is answering. Used by the updater: an installation stops every pi.
+  pub fn any_busy(&self) -> bool {
+    Lane::all().any(|lane| self.status(lane).busy)
   }
 
-  /// Restarts pi only when no turn is running; returns whether it restarted. Used after a
-  /// provider key change: an in-flight turn must not be killed for a settings edit, and the
-  /// new key then applies at the next restart.
+  /// Stops the pi of a lane (if any) and starts a new one with the keys now in the keychain.
+  /// The slot lock is held throughout so no command reaches a half-stopped process.
+  pub fn restart(&self, lane: Lane) -> Result<(), String> {
+    // Also reached when an update failed after everything was stopped: the lanes work again.
+    self.closed.store(false, Ordering::SeqCst);
+    let mut slot =
+      self.slot(lane).process.lock().map_err(|_| "pi state lock poisoned".to_string())?;
+    if let Some(Ok(old)) = &*slot {
+      old.shutdown();
+    }
+    self.slot(lane).stale.store(false, Ordering::SeqCst);
+    let new = self.spawn(lane);
+    let outcome = new.as_ref().map(|_| ()).map_err(|e| e.clone());
+    *slot = Some(new);
+    outcome
+  }
+
+  /// Makes a change of provider keys or models reach every lane without killing a running turn.
+  /// The main pi is restarted now when it is idle; the return value tells whether it was, and if not
+  /// the change applies at its next restart. Side lanes are only marked: they are stopped as soon as
+  /// they are quiet and start again, with the new keys, when a thread needs them.
   pub fn restart_if_idle(&self) -> Result<bool, String> {
-    if self.status().busy {
+    for lane in Lane::all().filter(|lane| !lane.is_main()) {
+      self.slot(lane).stale.store(true, Ordering::SeqCst);
+    }
+    self.stop_unused(SIDE_IDLE, SIDE_QUIET);
+    if self.status(Lane::MAIN).busy {
       return Ok(false);
     }
-    self.restart()?;
+    self.restart(Lane::MAIN)?;
     Ok(true)
   }
 
-  /// Stops pi if it is running. Called when the app exits.
-  pub fn shutdown(&self) {
-    if let Ok(slot) = self.slot.lock()
-      && let Ok(process) = &*slot
-    {
-      process.shutdown();
+  /// Stops the side lanes unused for `idle`, and the stale ones quiet for `quiet`. Called every
+  /// [`SIDE_CHECK`] with the limits of this module (tests pass shorter ones). It is a planned stop,
+  /// so the UI is not told: the next command simply starts the lane again.
+  fn stop_unused(&self, idle: Duration, quiet: Duration) {
+    for lane in Lane::all().filter(|lane| !lane.is_main()) {
+      let state = self.slot(lane);
+      let limit = if state.stale.load(Ordering::SeqCst) { quiet } else { idle };
+      let Ok(mut slot) = state.process.lock() else { continue };
+      // The lock stays held during the stop, so a command that arrives now waits and then starts
+      // a new process instead of being written to one that is closing.
+      if let Some(Ok(process)) = &*slot
+        && state.quiet_for(process, limit)
+      {
+        log::info!("pi ({}) stopped: not in use", lane.id());
+        process.shutdown();
+        *slot = None;
+      }
     }
+  }
+
+  /// Stops every pi that is running. Called when the app exits. In parallel: each one may take up to
+  /// [`SHUTDOWN_GRACE`].
+  pub fn shutdown(&self) {
+    self.closed.store(true, Ordering::SeqCst);
+    thread::scope(|scope| {
+      for slot in &self.slots {
+        scope.spawn(|| {
+          if let Ok(slot) = slot.process.lock()
+            && let Some(Ok(process)) = &*slot
+          {
+            process.shutdown();
+          }
+        });
+      }
+    });
   }
 }
 
-/// Receiver of the records of a dedicated pi (an automation run): called from the stdout reader
-/// thread, in order, for every record the private channels did not take. It owns whatever it needs
+/// Receiver of the records of a pi process: called from the stdout reader thread, in order, for every
+/// record the private channels did not take. For an automation run it owns whatever it needs
 /// (typically an `mpsc::Sender`); when pi's stdout closes the reader drops it, so a disconnected
 /// channel tells the runner that pi is gone.
 pub(crate) type Sink = Box<dyn FnMut(Value) + Send>;
 
-/// How a pi process differs from the shared one of the chats. An automation run starts its own pi
-/// (see `automations/runner.rs`): its files live in a private folder, nobody answers permission
-/// questions, and its records must never reach the UI stream or they would corrupt the open chat.
+/// Called once when a process ends by itself, with its exit code when known.
+type OnExit = Box<dyn FnOnce(Option<i32>) + Send>;
+
+/// How the pi of an automation run differs from the ones of the chats (see `automations/runner.rs`):
+/// its files live in a private folder, nobody answers permission questions, and its records must
+/// never reach the UI stream or they would corrupt the open chat.
 pub(crate) struct RunOptions {
-  /// Folder holding this process's four `active-*` files (instead of the shared `pi/aion`).
+  /// Folder holding this process's `active-*` files (instead of the shared `pi/aion`).
   pub aion_dir: PathBuf,
   /// False: a permission question is refused (see [`Gate::for_run`]).
   pub interactive: bool,
@@ -264,23 +419,49 @@ pub(crate) struct RunOptions {
   pub sink: Sink,
 }
 
+/// Everything that distinguishes one pi process from another; the rest of the start is common.
+struct Launch {
+  /// Folder with the `active-*` files this process reads.
+  aion_dir: PathBuf,
+  /// False: a permission question is refused instead of asked (see [`Gate::for_run`]).
+  interactive: bool,
+  /// Where the records go.
+  sink: Sink,
+  /// Told about an unplanned exit; `None` when nobody shows it.
+  on_exit: Option<OnExit>,
+  /// The chats' Python environments for `bash`; `None` for an automation run.
+  python: Option<Arc<crate::python::PythonEnvs>>,
+  /// Who this pi is for the agent browser, which is shared by all of them.
+  caller: Caller,
+}
+
 impl PiProcess {
-  /// Spawns the shared pi of the app (records go to the UI) and starts the threads that read its
-  /// stdout and stderr.
-  fn start(app: &AppHandle) -> Result<Self, String> {
+  /// Spawns the pi of a lane: its records and its exit go to the UI, under the lane's own events.
+  fn start(app: &AppHandle, lane: Lane) -> Result<Self, String> {
     let bin = resolve_binary(app)?;
     let data_dir =
       app.path().app_data_dir().map_err(|e| format!("cannot resolve the app data folder: {e}"))?;
     let home = app.path().home_dir().map_err(|e| format!("cannot resolve the home folder: {e}"))?;
-    Self::spawn(
-      &bin,
-      &data_dir,
-      &home,
-      &provider_env(app),
-      Arc::new(IndexStore(app.clone())),
-      None,
-      Some(app.clone()),
-    )
+    let record_event = lane.event(RECORD_EVENT);
+    let exit_event = lane.event(EXIT_EVENT);
+    let (records, exits) = (app.clone(), app.clone());
+    let launch = Launch {
+      aion_dir: lane.aion_dir(&data_dir),
+      interactive: true,
+      sink: Box::new(move |record| {
+        if let Err(err) = records.emit(&record_event, record) {
+          log::warn!("cannot forward pi record to the UI: {err}");
+        }
+      }),
+      on_exit: Some(Box::new(move |code| {
+        let _ = exits.emit(&exit_event, ExitPayload { code });
+      })),
+      // Managed by `lib.rs` before the main pi starts.
+      python: app.try_state::<Arc<crate::python::PythonEnvs>>().map(|s| s.inner().clone()),
+      caller: Caller::Lane(lane),
+    };
+    let chats = Arc::new(IndexStore(app.clone()));
+    Self::spawn(&bin, &data_dir, &home, &provider_env(app), chats, launch)
   }
 
   /// Spawns a dedicated pi for one automation run. Same binary, environment and keys as the shared
@@ -294,22 +475,28 @@ impl PiProcess {
     chats: Arc<dyn ChatStore>,
     options: RunOptions,
   ) -> Result<Self, String> {
-    Self::spawn(bin, data_dir, home, provider_env, chats, Some(options), None)
+    let RunOptions { aion_dir, interactive, sink } = options;
+    let launch = Launch {
+      aion_dir,
+      interactive,
+      sink,
+      on_exit: None,
+      python: None,
+      caller: Caller::Automation,
+    };
+    Self::spawn(bin, data_dir, home, provider_env, chats, launch)
   }
 
-  /// The common start. `run` is `None` for the shared pi (global files, interactive, `app` receives
-  /// the records) and `Some` for a run (private files, sink).
+  /// The common start of every pi process that serves a conversation.
   fn spawn(
     bin: &Path,
     data_dir: &Path,
     home: &Path,
     provider_env: &[(String, String)],
     chats: Arc<dyn ChatStore>,
-    run: Option<RunOptions>,
-    app: Option<AppHandle>,
+    launch: Launch,
   ) -> Result<Self, String> {
-    let shared_dir = layout::pi_aion_dir(data_dir);
-    let aion_dir = run.as_ref().map_or(&shared_dir, |r| &r.aion_dir).clone();
+    let Launch { aion_dir, interactive, sink, on_exit, python, caller } = launch;
     // The nonce of the private MCP channel is valid for this process only. Local MCP servers must
     // not inherit the provider keys pi holds, so the bridge also learns which variables to blank.
     let nonce = mcp_bridge::new_nonce();
@@ -332,7 +519,6 @@ impl PiProcess {
     let write: mcp_bridge::Writer = Arc::new(move |record| write_record(&writer_stdin, record));
     let hidden_env = mcp_bridge::blank_env(provider_env);
     let plugins_file = layout::active_plugins_file_in(&aion_dir);
-    let interactive = run.as_ref().is_none_or(|r| r.interactive);
     let gate = Arc::new(
       Gate::new(
         gate_nonce,
@@ -341,12 +527,7 @@ impl PiProcess {
         hidden_env.clone(),
         write.clone(),
         chats,
-        // Managed by `lib.rs` before the shared pi starts (the chats' Python environments,
-        // `python/`). A dedicated automation pi has no `AppHandle`, so its `bash` runs without them.
-        app
-          .as_ref()
-          .and_then(|a| a.try_state::<Arc<crate::python::PythonEnvs>>())
-          .map(|s| s.inner().clone()),
+        python,
       )
       .for_run(plugins_file.clone(), interactive),
     );
@@ -359,24 +540,11 @@ impl PiProcess {
         Arc::new(crate::plugins::secrets_store()),
         Arc::new(crate::plugins::oauth_store()),
       )
-      .with_active_file(plugins_file),
+      .for_process(plugins_file, caller),
     );
-    // Where the records go: the UI for the shared pi, the run's sink otherwise.
-    let emit: Sink = match (run, &app) {
-      (Some(run), _) => run.sink,
-      (None, Some(app)) => {
-        let app = app.clone();
-        Box::new(move |record| {
-          if let Err(err) = app.emit(RECORD_EVENT, record) {
-            log::warn!("cannot forward pi record to the UI: {err}");
-          }
-        })
-      }
-      (None, None) => Box::new(|_| {}),
-    };
     spawn_stdout_reader(
-      app,
-      emit,
+      on_exit,
+      sink,
       stdout,
       child.clone(),
       busy.clone(),
@@ -555,7 +723,8 @@ fn locate_binary(
   }
 }
 
-/// Writes the six AION extensions (plus the helper modules `aion-plan-utils.ts` and `aion-charts-utils.ts`) and, if missing, the files they read.
+/// Writes the six AION extensions (plus the helper modules `aion-plan-utils.ts`,
+/// `aion-charts-utils.ts` and `aion-mcp-lock.ts`) and, if missing, the files they read.
 ///
 /// Returns the extension paths for `--extension`. The files are created here because
 /// `aion-prompt` treats a missing instructions file as an error; existing ones are kept, since pi can
@@ -573,14 +742,15 @@ fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[Path
   std::fs::write(&permissions, AION_PERMISSIONS_EXTENSION)?;
   let plan = dir.join("aion-plan.ts");
   std::fs::write(&plan, AION_PLAN_EXTENSION)?;
-  // Helper module imported by `aion-plan.ts` via `./aion-plan-utils.ts`; not passed to pi.
+  // Helper modules imported by `aion-mcp.ts` and `aion-plan.ts`; not passed to pi.
+  std::fs::write(dir.join("aion-mcp-lock.ts"), AION_MCP_LOCK)?;
   std::fs::write(dir.join("aion-plan-utils.ts"), AION_PLAN_UTILS)?;
   let charts = dir.join("aion-charts.ts");
   std::fs::write(&charts, AION_CHARTS_EXTENSION)?;
   // Helper module imported by `aion-charts.ts` via `./aion-charts-utils.ts`; not passed to pi.
   std::fs::write(dir.join("aion-charts-utils.ts"), AION_CHARTS_UTILS)?;
-  // The extensions are identical for every pi and stay in the shared folder; only the four files
-  // they read live in `aion_dir`, which is private for an automation run.
+  // The extensions are identical for every pi and stay in the shared folder; only the files
+  // they read live in `aion_dir`, which is private for a side lane and for an automation run.
   std::fs::create_dir_all(aion_dir)?;
   let instructions = layout::active_instructions_file_in(aion_dir);
   if !instructions.exists() {
@@ -594,6 +764,10 @@ fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[Path
   let project = layout::active_project_file_in(aion_dir);
   if !project.exists() {
     std::fs::write(&project, "null")?;
+  }
+  let side_thread = layout::active_side_thread_file_in(aion_dir);
+  if !side_thread.exists() {
+    std::fs::write(&side_thread, "")?;
   }
   let skills = layout::active_plugins_file_in(aion_dir);
   if !skills.exists() {
@@ -662,8 +836,8 @@ pub fn rpc_command(
   rpc_command_in(bin, data_dir, provider_env, &layout::pi_aion_dir(data_dir))
 }
 
-/// [`rpc_command`] with the four `active-*` files in `aion_dir`: the shared `pi/aion` folder for the
-/// chats' pi, a private folder for the pi of an automation run.
+/// [`rpc_command`] with the `active-*` files in `aion_dir`: the shared `pi/aion` folder for the
+/// main pi, a private folder for a side lane or an automation run.
 pub(crate) fn rpc_command_in(
   bin: &Path,
   data_dir: &Path,
@@ -696,6 +870,8 @@ pub(crate) fn rpc_command_in(
     .env(ATTACHED_FOLDERS_FILE_ENV, layout::attached_folders_file_in(aion_dir))
     // ...and for the project of a project chat: its folder, instructions and documents.
     .env(ACTIVE_PROJECT_FILE_ENV, layout::active_project_file_in(aion_dir))
+    // ...and for what a side thread was opened from.
+    .env(ACTIVE_SIDE_THREAD_FILE_ENV, layout::active_side_thread_file_in(aion_dir))
     // Same reasoning for skills: `aion-plugins` swaps in the skills of the agent about to answer.
     // `--no-skills` switches off pi's own discovery (`~/.agents/skills`, the project folders...), so
     // the only skills the model sees are the ones the user enabled for that agent in the app.
@@ -741,11 +917,11 @@ pub fn decode_record(raw: &[u8]) -> Result<Option<&str>, std::str::Utf8Error> {
 /// reader would be wrong: rpc.md warns that U+2028/U+2029 are valid inside JSON strings.
 /// stdout must be read continuously, otherwise pi stalls on backpressure.
 ///
-/// Records go to `emit` (the UI event for the shared pi, the runner's sink for a run). `app` is
-/// `Some` only for the shared pi: it alone reports an unplanned exit to the UI with [`EXIT_EVENT`].
+/// Records go to `emit` (the lane's UI event, or the runner's sink for a run). `on_exit` is told
+/// about an unplanned exit.
 #[allow(clippy::too_many_arguments)]
 fn spawn_stdout_reader(
-  app: Option<AppHandle>,
+  on_exit: Option<OnExit>,
   mut emit: Sink,
   stdout: impl Read + Send + 'static,
   child: Arc<Mutex<Child>>,
@@ -779,9 +955,9 @@ fn spawn_stdout_reader(
     log::info!("pi stdout closed (exit code {code:?})");
     // A planned stop (restart, app exit) is not a crash: no banner in the UI.
     if !retired.load(Ordering::SeqCst)
-      && let Some(app) = &app
+      && let Some(on_exit) = on_exit
     {
-      let _ = app.emit(EXIT_EVENT, ExitPayload { code });
+      on_exit(code);
     }
   });
 }
@@ -850,33 +1026,40 @@ fn wait_exit_code(child: &Mutex<Child>) -> Option<i32> {
   None
 }
 
-/// Sends one RPC command (a JSON object such as `{"id":"1","type":"get_state"}`) to pi.
-/// Invoked by the UI; the answer comes back asynchronously as a [`RECORD_EVENT`].
+/// Sends one RPC command (a JSON object such as `{"id":"1","type":"get_state"}`) to the pi of `lane`
+/// (`main` when missing). Invoked by the UI; the answer comes back asynchronously as the lane's
+/// [`RECORD_EVENT`].
 #[tauri::command]
-pub fn pi_send(state: tauri::State<'_, PiState>, command: Value) -> Result<(), String> {
+pub fn pi_send(
+  state: tauri::State<'_, PiState>,
+  command: Value,
+  lane: Option<Lane>,
+) -> Result<(), String> {
+  let lane = lane.unwrap_or(Lane::MAIN);
   // Stops are logged so a Stop that "did nothing" can be told apart: never reached the shell, or
   // reached pi without effect.
   if command["type"] == "abort" {
-    log::info!("pi: abort requested by the UI");
+    log::info!("pi ({}): abort requested by the UI", lane.id());
     // A browser tool may be waiting for the user (a confirmation, a sign-in): end the wait too.
-    crate::browser::mcp::cancel_all();
+    // Only this lane's calls: the other chats go on.
+    crate::browser::mcp::cancel_calls(Caller::Lane(lane));
     // Likewise an approval asked by a connected service (Gmail): it counts as a refusal.
-    crate::connectors::approval::cancel_all();
+    crate::connectors::approval::cancel_calls(Caller::Lane(lane));
   }
-  state.send(&command)
+  state.send(lane, &command)
 }
 
-/// Reports whether pi is running and whether a turn is in progress.
+/// Reports whether the pi of `lane` (`main` when missing) is running and whether a turn is in progress.
 #[tauri::command]
-pub fn pi_status(state: tauri::State<'_, PiState>) -> PiStatus {
-  state.status()
+pub fn pi_status(state: tauri::State<'_, PiState>, lane: Option<Lane>) -> PiStatus {
+  state.status(lane.unwrap_or(Lane::MAIN))
 }
 
-/// Restarts pi (stop, then start again with the keychain keys). Invoked by the "Restart"
+/// Restarts the pi of `lane` (`main` when missing) with the keychain keys. Invoked by the "Restart"
 /// button of the UI after pi stopped; a successful return means the new process is spawned.
 #[tauri::command]
-pub fn pi_restart(state: tauri::State<'_, PiState>) -> Result<(), String> {
-  state.restart()
+pub fn pi_restart(state: tauri::State<'_, PiState>, lane: Option<Lane>) -> Result<(), String> {
+  state.restart(lane.unwrap_or(Lane::MAIN))
 }
 
 // Visible to the crate: the tests of `agent_writer.rs` reuse the fake model server.
@@ -1152,6 +1335,203 @@ pub(crate) mod tests {
     port
   }
 
+  /// Fake model for the lane tests: answers "ok" to every request, each on its own thread, but keeps
+  /// the ones whose last message contains `HOLD` waiting until `release` is set. That keeps one lane
+  /// in the middle of its turn while the test uses another.
+  fn holding_model_server(seen: mpsc::Sender<Value>, release: Arc<AtomicBool>) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+      for stream in listener.incoming().map_while(Result::ok) {
+        let (seen, release) = (seen.clone(), release.clone());
+        thread::spawn(move || {
+          let mut stream = stream;
+          let mut reader = BufReader::new(stream.try_clone().unwrap());
+          let mut length = 0;
+          loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+              break;
+            }
+            if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+              length = v.trim().parse().unwrap();
+            }
+          }
+          let mut body = vec![0; length];
+          reader.read_exact(&mut body).unwrap();
+          let body: Value = serde_json::from_slice(&body).unwrap();
+          let last = body["messages"].as_array().and_then(|m| m.last()).cloned();
+          let hold = last.is_some_and(|m| m.to_string().contains("HOLD"));
+          let _ = seen.send(body);
+          while hold && !release.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(20));
+          }
+          let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
+             data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"content\":\"ok\"}},\"finish_reason\":\"stop\"}}]}}\n\n\
+             data: [DONE]\n\n",
+          );
+        });
+      }
+    });
+    port
+  }
+
+  /// The lanes of [`PiState`] with the real pi and [`holding_model_server`].
+  struct Lanes {
+    state: PiState,
+    data: PathBuf,
+    /// Records of every lane, in order of arrival.
+    records: mpsc::Receiver<(Lane, Value)>,
+    /// Request bodies the model received.
+    seen: mpsc::Receiver<Value>,
+    release: Arc<AtomicBool>,
+  }
+
+  impl Lanes {
+    /// `None` when the pi binary is not downloaded (the test is then skipped).
+    fn new(tag: &str) -> Option<Self> {
+      let Ok(bin) = resolve_dev_binary() else {
+        eprintln!("skipped: pi binary not found");
+        return None;
+      };
+      let data = std::env::temp_dir().join(format!("aion-pi-lanes-{tag}-{}", std::process::id()));
+      let _ = std::fs::remove_dir_all(&data);
+      let (seen_tx, seen) = mpsc::channel();
+      let release = Arc::new(AtomicBool::new(false));
+      let port = holding_model_server(seen_tx, release.clone());
+      std::fs::create_dir_all(layout::pi_dir(&data)).unwrap();
+      let models = serde_json::json!({ "providers": { "fake": {
+        "baseUrl": format!("http://127.0.0.1:{port}/v1"), "api": "openai-completions",
+        "apiKey": "x", "models": [{ "id": "m1" }, { "id": "m2" }],
+      }}});
+      std::fs::write(layout::pi_dir(&data).join("models.json"), models.to_string()).unwrap();
+      let (tx, records) = mpsc::channel();
+      let dir = data.clone();
+      let state = PiState::with_spawner(Box::new(move |lane| {
+        let tx = tx.clone();
+        let launch = Launch {
+          aion_dir: lane.aion_dir(&dir),
+          interactive: true,
+          sink: Box::new(move |record| {
+            let _ = tx.send((lane, record));
+          }),
+          on_exit: None,
+          python: None,
+          caller: Caller::Lane(lane),
+        };
+        PiProcess::spawn(&bin, &dir, &dir, &[], Arc::new(Memory::default()), launch)
+      }));
+      Some(Self { state, data, records, seen, release })
+    }
+
+    fn send(&self, lane: Lane, command: Value) {
+      self.state.send(lane, &command).unwrap();
+    }
+
+    /// Selects a model and sends a prompt, as the UI does for every turn.
+    fn prompt(&self, lane: Lane, model: &str, text: &str) {
+      self.send(
+        lane,
+        serde_json::json!({"id":"model","type":"set_model","provider":"fake","modelId":model}),
+      );
+      self.send(lane, serde_json::json!({"id":"prompt","type":"prompt","message":text}));
+    }
+
+    /// Waits for a record of type `kind` from `lane`; fails if another lane settles meanwhile.
+    fn wait(&self, lane: Lane, kind: &str) -> Value {
+      let deadline = Instant::now() + Duration::from_secs(30);
+      while let Ok((from, record)) =
+        self.records.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+      {
+        if from == lane && record["type"] == kind {
+          return record;
+        }
+        assert!(record["type"] != "agent_settled", "{} settled: {record}", from.id());
+      }
+      panic!("no {kind} from {}", lane.id());
+    }
+
+    /// The next request the model received.
+    fn request(&self) -> Value {
+      self.seen.recv_timeout(Duration::from_secs(30)).expect("a request to the model")
+    }
+  }
+
+  impl Drop for Lanes {
+    fn drop(&mut self) {
+      self.state.shutdown();
+      let _ = std::fs::remove_dir_all(&self.data);
+    }
+  }
+
+  /// Scenario (real pi, fake model): the main chat is in the middle of its answer; a side thread
+  /// answers meanwhile, is stopped in its next turn, and the main answer still ends normally. Each
+  /// lane keeps the model chosen for it although both share pi's settings folder.
+  #[test]
+  fn a_side_lane_answers_while_main_is_busy() {
+    let Some(lanes) = Lanes::new("parallel") else { return };
+    let (main, side) = (Lane::MAIN, Lane::SIDE_1);
+    lanes.prompt(main, "m1", "HOLD the main answer");
+    assert_eq!(lanes.request()["model"], "m1");
+    assert!(lanes.state.status(main).busy);
+    assert!(!lanes.state.status(side).running, "a side lane starts only when needed");
+
+    lanes.prompt(side, "m2", "quick question");
+    assert_eq!(lanes.request()["model"], "m2");
+    lanes.wait(side, "agent_settled");
+    assert!(lanes.state.status(main).busy && !lanes.state.status(side).busy);
+
+    lanes.prompt(side, "m2", "HOLD the side answer");
+    lanes.request();
+    lanes.send(side, serde_json::json!({"id":"stop","type":"abort"}));
+    lanes.wait(side, "agent_settled");
+    assert!(lanes.state.status(main).busy, "stopping the thread left the chat alone");
+
+    lanes.release.store(true, Ordering::SeqCst);
+    lanes.wait(main, "agent_settled");
+    assert!(!lanes.state.any_busy());
+    // The side lane's choice of model did not leak into the main process.
+    lanes.send(main, serde_json::json!({"id":"p","type":"prompt","message":"again"}));
+    assert_eq!(lanes.request()["model"], "m1");
+    lanes.wait(main, "agent_settled");
+  }
+
+  /// Scenario (real pi, fake model): an idle side lane is stopped and starts again at its next
+  /// command; a busy one is not touched, not even after a key change, and is replaced once quiet.
+  /// After the app shut everything down no side lane comes back.
+  #[test]
+  fn unused_side_lanes_stop_and_come_back() {
+    let Some(lanes) = Lanes::new("idle") else { return };
+    let side = Lane::SIDE_1;
+    let hour = Duration::from_secs(3600);
+    lanes.prompt(side, "m1", "HOLD it");
+    lanes.request();
+    lanes.state.stop_unused(Duration::ZERO, Duration::ZERO);
+    assert!(lanes.state.status(side).busy, "a running turn is never stopped");
+
+    // A key changed: main restarts at once, the busy side lane waits for the end of its turn.
+    assert_eq!(lanes.state.restart_if_idle(), Ok(true));
+    assert!(lanes.state.status(side).busy);
+    lanes.release.store(true, Ordering::SeqCst);
+    lanes.wait(side, "agent_settled");
+    lanes.state.stop_unused(hour, hour);
+    assert!(lanes.state.status(side).running, "just used: maybe a turn is being prepared");
+    lanes.state.stop_unused(hour, Duration::ZERO);
+    assert!(!lanes.state.status(side).running);
+    assert!(lanes.state.status(Lane::MAIN).running, "main is never stopped for being idle");
+
+    lanes.prompt(side, "m2", "back again");
+    assert_eq!(lanes.request()["model"], "m2");
+    lanes.wait(side, "agent_settled");
+    lanes.state.stop_unused(hour, Duration::ZERO);
+    assert!(lanes.state.status(side).running, "the new process already has the new keys");
+
+    lanes.state.shutdown();
+    assert!(lanes.state.send(side, &serde_json::json!({"type":"get_state"})).is_err());
+  }
+
   /// End-to-end with the real pi binary and a fake model server: the instructions activated before a
   /// prompt reach the model, the next prompt uses the new ones, and an agent without instructions
   /// leaves no trace of the previous one. Attached folders and the project of a project chat travel
@@ -1222,6 +1602,12 @@ pub(crate) mod tests {
     let sixth = ask("");
     std::fs::write(&project, "null").unwrap();
     let seventh = ask("");
+    // What a side thread was opened from travels the same way, and an empty file removes it again.
+    let thread = layout::active_side_thread_file_in(&layout::pi_aion_dir(&data_dir));
+    std::fs::write(&thread, "<side-thread-context>PASSAGE</side-thread-context>").unwrap();
+    let eighth = ask("");
+    std::fs::write(&thread, "").unwrap();
+    let ninth = ask("");
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&data_dir);
@@ -1236,6 +1622,9 @@ pub(crate) mod tests {
     assert!(sixth.contains("project_workspace") && sixth.contains("Bilancio 2026"), "{sixth}");
     assert!(sixth.contains("ALWAYS-EUROS") && sixth.contains("q1.pdf"), "{sixth}");
     assert!(!seventh.contains("project_workspace") && !seventh.contains("ALWAYS-EUROS"));
+    assert!(!seventh.contains("side_thread"));
+    assert!(eighth.contains("side_thread") && eighth.contains("PASSAGE"), "{eighth}");
+    assert!(!ninth.contains("side_thread") && !ninth.contains("PASSAGE"));
   }
 
   /// End-to-end with the real pi binary and a fake model server: the skills written to
@@ -1772,6 +2161,9 @@ pub(crate) mod tests {
     let exists = |name: &str| pi.workspace.join(name).exists();
     let never = |q: &Value| -> Option<&'static str> { panic!("no question expected: {q}") };
 
+    // New chats start in `Auto`, which lets a write in the chat's own folder pass: this test is about
+    // the questions, so it starts from the mode that asks.
+    pi.chats.set_mode(CHAT, Mode::Ask);
     let (body, asked) = pi.run(agent, vec![vec![write("no.txt")]], &|_| Some("deny"));
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0]["path"], pi.workspace.join("no.txt").to_str().unwrap());

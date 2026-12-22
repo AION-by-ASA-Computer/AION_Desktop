@@ -12,6 +12,8 @@
  * choice (`PermissionModeChoices`, because here the agent works on the user's computer) is an entry of the "+" menu. Attaching a folder
  * from the "+" menu points the agent at the original (no copy) and is what enables it: it shows as a chip
  * that stays for the whole chat until the user detaches it. Attaching a file still copies it into the chat.
+ * In a narrow chat pane (sidebar + dock open) the one-line pill has no room for the text, so the
+ * multi-line layout (text above, controls below) is used even for an empty draft.
  * The component owns the draft text; everything else is controlled by `ChatView`.
  * Used by: `ChatView`.
  */
@@ -201,6 +203,20 @@ const TOOLS_VIEW_LABELS: { mode: ToolsViewMode; label: string; desc?: string }[]
 /** Line height of the textarea (`leading-[24px]`), used to size `minLines`. */
 const LINE_HEIGHT_PX = 24
 
+/**
+ * Composer width (px) under which the one-line pill is dropped: "+", agent pill and send button take
+ * about 300px, and the placeholder needs about 240px more to be readable.
+ */
+const NARROW_COMPOSER_PX = 540
+
+/**
+ * Composer width (px) under which the agent pill keeps only its icon: below it the name would be cut to a
+ * few letters. The plan chip and the context gauge share the same row, so each raises the threshold.
+ */
+const ICON_ONLY_AGENT_PX = 260
+const PLAN_CHIP_PX = 90
+const CONTEXT_GAUGE_PX = 45
+
 /** Composer bar. */
 export function Composer({
   streaming,
@@ -223,8 +239,12 @@ export function Composer({
   const t = useT()
   const [input, setInput] = useState('')
   const [autoMultiLine, setIsMultiLine] = useState(false)
-  // A minimum of several lines forces the tall layout even for an empty draft.
-  const isMultiLine = autoMultiLine || minLines > 1
+  const rootRef = useRef<HTMLDivElement>(null)
+  /** Measured width of the composer; 0 until the first measure. */
+  const [width, setWidth] = useState(0)
+  const isNarrow = width > 0 && width < NARROW_COMPOSER_PX
+  // A narrow pane or a minimum of several lines forces the tall layout even for an empty draft.
+  const isMultiLine = autoMultiLine || isNarrow || minLines > 1
   const [plusOpen, setPlusOpen] = useState(false)
   const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | 'permissions' | 'mode' | null>(null)
   const [budgetOpen, setBudgetOpen] = useState(false)
@@ -233,6 +253,19 @@ export function Composer({
   const plusRef = useRef<HTMLDivElement>(null)
 
   useAutoResizeTextarea(textareaRef, input, { minHeight: Math.max(28, minLines * LINE_HEIGHT_PX + 8), maxHeight: 220, onMultiLineChange: setIsMultiLine })
+
+  // Follow the composer's own width, not the window's: the sidebar and the dock narrow the pane too.
+  // The root is measured because its width does not depend on the layout chosen (no feedback loop).
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      // 0 means not laid out (hidden): keep the current layout.
+      if (el.clientWidth > 0) setWidth(el.clientWidth)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   // Close the "+" menu when clicking elsewhere.
   useEffect(() => {
@@ -527,6 +560,9 @@ export function Composer({
     </div>
   )
 
+  const iconOnlyAgent =
+    width > 0 && width < ICON_ONLY_AGENT_PX + (planActive ? PLAN_CHIP_PX : 0) + (contextBudget ? CONTEXT_GAUGE_PX : 0)
+
   // Absent only until the agents are loaded (or when that failed, which `agent.error` reports below).
   const profileSelector = agent.active ? (
     <ProfileSelectorDropdown
@@ -535,6 +571,7 @@ export function Composer({
       defaultSlug={agent.defaultSlug}
       onChange={agent.choose}
       onSetDefault={agent.setDefault}
+      iconOnly={iconOnlyAgent}
     />
   ) : null
 
@@ -583,7 +620,8 @@ export function Composer({
   )
 
   const leftControls = (
-    <div className="flex items-center gap-1.5">
+    // `min-w-0`: the agent pill truncates rather than pushing the send button out of a narrow box.
+    <div className="flex min-w-0 items-center gap-1.5">
       {plusMenu}
       {planChip}
       {profileSelector}
@@ -591,7 +629,7 @@ export function Composer({
   )
 
   return (
-    <div className="w-full">
+    <div ref={rootRef} className="w-full">
       {budgetOpen ? (
         contextBudget ? (
           <ContextBudgetBar budget={contextBudget} className="mb-3" />

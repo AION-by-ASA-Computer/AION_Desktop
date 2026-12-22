@@ -22,6 +22,7 @@ mod connectors;
 mod documents;
 mod files;
 mod git_bash;
+mod lane;
 mod layout;
 mod lifecycle;
 mod log_redact;
@@ -281,6 +282,8 @@ pub fn run() {
       store::commands::folder_update,
       store::commands::folder_delete,
       store::commands::folder_move,
+      store::side_threads::side_thread_list,
+      store::side_threads::side_thread_create,
       session::conv_session,
       session::conv_set_session,
       session::msg_set_pi_entry,
@@ -336,10 +339,14 @@ pub fn run() {
       updater::update_check,
       updater::update_install,
       documents::commands::documents_restore_backup,
-      documents::commands::documents_save_copy,
+      documents::commands::documents_open,
       files::files_upload,
       files::files_list,
       files::files_read,
+      files::files_open_external,
+      files::local_paths_resolve,
+      files::local_path_reveal,
+      files::files_save_copy,
       files::app_paths,
       projects::commands::project_list,
       projects::commands::project_get,

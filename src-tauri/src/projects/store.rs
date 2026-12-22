@@ -183,7 +183,7 @@ pub fn overlapping(
 /// Activity of a project for the list: own chats and the last time anything happened.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Activity {
-  /// Root chats with at least one message (branches are part of their chat).
+  /// Root chats with at least one message (branches and side threads are part of their chat).
   pub chats_count: i64,
   /// Later of the project's own change, its last opening and its latest chat.
   pub last_activity_at: String,
@@ -193,7 +193,7 @@ pub struct Activity {
 pub fn list(conn: &Connection) -> Result<Vec<(ProjectRow, Activity)>> {
   let sql = format!(
     "SELECT {COLUMNS},
-            (SELECT count(*) FROM conversations c WHERE c.project_id = p.id AND c.forked_from_id IS NULL
+            (SELECT count(*) FROM conversations c WHERE c.project_id = p.id AND c.forked_from_id IS NULL AND c.parent_conversation_id IS NULL
                AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)),
             MAX(p.updated_at, COALESCE(p.last_opened_at, ''),
                 COALESCE((SELECT MAX(c.updated_at) FROM conversations c WHERE c.project_id = p.id), '')) AS activity
@@ -249,7 +249,7 @@ pub fn touch_opened(conn: &Connection, id: &str) -> Result<()> {
 /// schema is only the backstop.
 pub fn delete(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
   let mut stmt = conn.prepare(
-    "SELECT id FROM conversations WHERE project_id = ?1 AND forked_from_id IS NULL ORDER BY rowid",
+    "SELECT id FROM conversations WHERE project_id = ?1 AND forked_from_id IS NULL AND parent_conversation_id IS NULL ORDER BY rowid",
   )?;
   let roots =
     stmt.query_map([id], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -316,10 +316,11 @@ pub fn create_conversation(
         "UPDATE conversations SET project_id = ?2 WHERE id = ?1",
         params![id, project.id],
       )?;
-      // A chat starting in a project begins in "auto" (workspace writes pass without asking) instead
-      // of the global "ask" default. Only done here, when the chat joins the project, so a mode the
-      // user picks later is never overwritten by the idempotent calls that follow; and only when the
-      // chat has no saved permissions yet, so a mode chosen before the first message is respected.
+      // A chat starting in a project begins in "auto" (workspace writes pass without asking). It is
+      // also the global default, but saved here so it does not depend on it. Only done when the chat
+      // joins the project, so a mode the user picks later is never overwritten by the idempotent
+      // calls that follow; and only when the chat has no saved permissions yet, so a mode chosen
+      // before the first message is respected.
       let chosen = conversations::get(conn, id)?
         .is_some_and(|c| !c["metadata"][permissions::store::KEY].is_null());
       if !chosen {
@@ -389,7 +390,8 @@ mod tests {
   }
 
   /// Scenario: a chat created inside a project starts in "auto"; the call is idempotent and never
-  /// resets a mode the user changed afterwards, and a classic chat keeps the "ask" default.
+  /// resets a mode the user changed afterwards. The mode is saved with the chat, while a classic
+  /// chat has nothing saved and follows the global default (also "auto").
   #[test]
   fn project_chats_start_in_auto_mode() {
     use crate::permissions::{Mode, store as perms};
@@ -397,11 +399,17 @@ mod tests {
     let p = project(&conn, "P");
     create_conversation(&conn, &p, "c1", None).unwrap();
     assert_eq!(perms::load(&conn, "c1").unwrap().mode, Mode::Auto);
+    // Both chats load as "auto", so only the saved metadata tells the two cases apart.
+    let saved = |id: &str| {
+      conversations::get(&conn, id).unwrap().unwrap()["metadata"][perms::KEY]["mode"].clone()
+    };
+    assert_eq!(saved("c1"), "auto");
     perms::set_mode(&conn, "c1", Mode::Full).unwrap();
     create_conversation(&conn, &p, "c1", None).unwrap();
     assert_eq!(perms::load(&conn, "c1").unwrap().mode, Mode::Full);
     conversations::ensure(&conn, "classic").unwrap();
-    assert_eq!(perms::load(&conn, "classic").unwrap().mode, Mode::Ask);
+    assert!(saved("classic").is_null());
+    assert_eq!(perms::load(&conn, "classic").unwrap().mode, Mode::Auto);
   }
 
   /// Scenario: a project chat is listed only in its project, not in the classic list; its branch

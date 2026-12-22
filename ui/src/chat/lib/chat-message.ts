@@ -8,7 +8,7 @@
  * c860fcd, Apache-2.0); the plan/memorization parts are gone because the desktop does not have them.
  * Used by: `useConversation`, `ChatView`, `MessageList`.
  */
-import type { ChatHistoryArtifact, ChatHistoryMessage, ChatHistoryStep, MessageBranchInfo } from '@/domain/entities'
+import type { AttachmentRef, ChatHistoryArtifact, ChatHistoryMessage, ChatHistoryStep, MessageBranchInfo } from '@/domain/entities'
 import { formatTextWithCitations as formatCitationMarkers } from '@/domain/sse/citations'
 import { segmentsForMessage } from '@/domain/sse/reducer'
 import type { TurnSegment, TurnState, WebSourceCard } from '@/domain/sse/types'
@@ -34,7 +34,7 @@ export type ChatMessage = {
   role: 'user' | 'assistant' | 'internal'
   content: string
   /** Files attached to a user message (chips under the bubble). */
-  attachments?: { relative_path: string; original_name?: string | null; mime?: string | null }[]
+  attachments?: AttachmentRef[]
   reasoning?: string
   steps?: ChatHistoryStep[]
   artifacts?: ChatMessageArtifact[]

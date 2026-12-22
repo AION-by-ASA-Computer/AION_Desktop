@@ -1,11 +1,14 @@
 /**
- * Single gateway between the WebView and the pi process owned by the Tauri shell.
+ * Single gateway between the WebView and the pi processes owned by the Tauri shell.
  *
  * Role: the only module that touches `invoke('pi_send')` and the `pi://record` / `pi://exit`
  * events. It correlates command responses by `id` (so callers can `await request(...)`), and fans
  * every record out to subscribers (e.g. the running chat turn).
- * When pi runs one session per conversation, this is the one file to change to route records per conversation.
- * Used by: data/adapters/pi/{chat,models}.ts (through `PiTransport`), screens/ProviderKeys. Protocol: pi/bin/pi/docs/rpc.md.
+ * One client serves one "lane", that is one pi process (`src-tauri/src/lane.rs`): `main` for normal
+ * chats, `side-N` for side threads. The shell gives each lane its own events, so the records of a
+ * thread never reach the chat that is answering next to it. Which conversation uses which lane is
+ * decided in `lanes.ts`, not here.
+ * Used by: data/adapters/pi/{chat,models,lanes}.ts (through `PiTransport`), screens/ProviderKeys. Protocol: pi/bin/pi/docs/rpc.md.
  */
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
@@ -30,6 +33,15 @@ export interface PiExit {
   code: number | null
 }
 
+/** Lanes of the shell. The ids must match `Lane` in `src-tauri/src/lane.rs`. */
+export type PiLane = 'main' | SideLane
+
+/** Lanes that serve side threads; the shell starts one on its first command and stops it when idle. */
+export type SideLane = 'side-1' | 'side-2' | 'side-3'
+
+/** Every side lane, in the order they are handed out (same number as `SIDE_LANES` in Rust). */
+export const SIDE_LANES: readonly SideLane[] = ['side-1', 'side-2', 'side-3']
+
 type Pending = { resolve: (r: PiResponse) => void; reject: (e: Error) => void }
 
 /** Wraps the Tauri IPC with request/response correlation and subscriptions. */
@@ -39,6 +51,16 @@ export class PiClient {
   private pending = new Map<string, Pending>()
   private nextId = 0
   private listening: Promise<void> | null = null
+  /** Suffix of the lane's events; `main` keeps the plain names (`Lane::event` in Rust). */
+  private readonly suffix: string
+  /** Extra `pi_send` argument naming the lane; left out for `main`, the shell's default. */
+  private readonly target: { lane?: SideLane }
+
+  /** @param lane pi process this client talks to; defaults to the one of normal chats */
+  constructor(lane: PiLane = 'main') {
+    this.suffix = lane === 'main' ? '' : `/${lane}`
+    this.target = lane === 'main' ? {} : { lane }
+  }
 
   /**
    * Install the Tauri listeners once (idempotent, safe under React StrictMode because the
@@ -49,8 +71,8 @@ export class PiClient {
     if (!this.listening) {
       this.listening = (async () => {
         const unlisten: UnlistenFn[] = []
-        unlisten.push(await listen<PiRecord>('pi://record', ({ payload }) => this.onRecord(payload)))
-        unlisten.push(await listen<PiExit>('pi://exit', ({ payload }) => this.onExit(payload)))
+        unlisten.push(await listen<PiRecord>(`pi://record${this.suffix}`, ({ payload }) => this.onRecord(payload)))
+        unlisten.push(await listen<PiExit>(`pi://exit${this.suffix}`, ({ payload }) => this.onExit(payload)))
       })()
     }
     return this.listening
@@ -103,7 +125,7 @@ export class PiClient {
     const id = `ui-${++this.nextId}`
     const response = new Promise<PiResponse>((resolve, reject) => this.pending.set(id, { resolve, reject }))
     try {
-      await invoke('pi_send', { command: { ...command, id } })
+      await invoke('pi_send', { command: { ...command, id }, ...this.target })
     } catch (err) {
       this.pending.delete(id)
       throw new Error(String(err), { cause: err })
@@ -117,12 +139,12 @@ export class PiClient {
   async send(command: PiCommand): Promise<void> {
     await this.ensureListening()
     try {
-      await invoke('pi_send', { command })
+      await invoke('pi_send', { command, ...this.target })
     } catch (err) {
       throw new Error(String(err), { cause: err })
     }
   }
 }
 
-/** The shared client instance. */
+/** The client of the `main` lane, shared by the app (normal chats, model list, provider keys). */
 export const piClient = new PiClient()

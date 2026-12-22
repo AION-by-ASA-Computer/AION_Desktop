@@ -11,10 +11,13 @@
  *    stores it in the OS keychain (pi's default would write `mcp-auth.json` in clear text).
  *
  * The servers themselves are registered from the `input` event, i.e. right before each message:
- * pi is ONE process for every chat, so which servers exist depends on the agent about to answer.
+ * one pi process answers many chats, so which servers exist depends on the agent about to answer.
  * The shell (`src-tauri/src/mcp_bridge.rs`) says which ones, already resolved: it fills in the
  * values the user typed for the plugin, including secrets, which therefore never touch a file
  * pi or a plugin could read.
+ *
+ * Several pi processes run together (side threads, automations) and share the saved tokens: before
+ * renewing one, this extension takes a lock and reads the saved state again (`renewing`).
  *
  * Private channel: this extension cannot talk to the shell directly, so it calls
  * `ctx.ui.input("aion-mcp:<nonce>", <JSON request>)`. The shell recognises the title, does not
@@ -35,6 +38,7 @@
  */
 import { createMcpExtension } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { withProcessLock } from "./aion-mcp-lock.ts";
 
 /** Title prefix of a channel request; the shell matches it together with the nonce. */
 const CHANNEL_PREFIX = "aion-mcp:";
@@ -59,6 +63,8 @@ interface Shared {
   oauth: Map<string, OauthEntry>;
   /** Saves that could not be sent yet because no context was available. */
   unsent: Map<string, string | null>;
+  /** Last save sent for each server, so a renewal can wait until the keychain holds its token. */
+  saving: Map<string, Promise<unknown>>;
   /** Stops the sign-in in progress, if any. */
   cancelLogin?: () => void;
 }
@@ -71,7 +77,7 @@ function shared(): Shared | undefined {
     const nonce = process.env[NONCE_ENV];
     delete process.env[NONCE_ENV];
     if (!nonce) return undefined;
-    g.__aionMcp = { nonce, oauth: new Map(), unsent: new Map() };
+    g.__aionMcp = { nonce, oauth: new Map(), unsent: new Map(), saving: new Map() };
   }
   return g.__aionMcp;
 }
@@ -129,7 +135,7 @@ export default function aionMcp(pi: ExtensionAPI) {
   function flushUnsent(ctx: any) {
     for (const [name, value] of [...sh.unsent]) {
       sh.unsent.delete(name);
-      void ask(ctx, value === null ? { op: "oauth_remove", name } : { op: "oauth_save", name, value });
+      sh.saving.set(name, ask(ctx, value === null ? { op: "oauth_remove", name } : { op: "oauth_save", name, value }));
     }
   }
 
@@ -137,6 +143,32 @@ export default function aionMcp(pi: ExtensionAPI) {
   function persist(name: string, value: string | null) {
     sh.unsent.set(name, value);
     if (lastCtx) flushUnsent(lastCtx);
+  }
+
+  /**
+   * Runs one token renewal (`fn`, which reads the state again through `load`) so that no other pi
+   * process renews the same server meanwhile, starting from the token saved last and ending only
+   * when the new one is in the keychain. pi compares the token it found expired with the one loaded
+   * here, and skips the renewal when another process already did it.
+   */
+  async function renewing(name: string, fn: () => unknown): Promise<unknown> {
+    const dir = process.env.PI_CODING_AGENT_DIR;
+    // Without the shared folder or a channel there is nothing to coordinate with.
+    if (!dir || !lastCtx) return fn();
+    return withProcessLock(dir, name, async () => {
+      // Saves of this process first: reading before them would bring an older state back.
+      await sh.saving.get(name);
+      const reply = await ask(lastCtx, { op: "oauth_load", name });
+      if (reply.ok) {
+        sh.oauth.delete(name);
+        takeOauth(reply);
+      }
+      try {
+        return await fn();
+      } finally {
+        await sh.saving.get(name);
+      }
+    });
   }
 
   /** The OAuth store pi uses. In memory for reads (pi reads synchronously), written through to the shell. */
@@ -151,8 +183,7 @@ export default function aionMcp(pi: ExtensionAPI) {
         sh.oauth.set(name, { url, state: next });
         persist(name, JSON.stringify({ url, state: next }));
       },
-      // One pi process, one chat at a time: there is nobody to lock against.
-      withRefreshLock: (fn: () => unknown) => fn(),
+      withRefreshLock: (fn: () => unknown) => renewing(name, fn),
     }),
     // pi compares these to notice a sign-in done by another process (`reconnectSignedIn`); answering
     // with the stored tokens keeps that check truthful instead of always "no tokens".

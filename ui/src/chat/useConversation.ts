@@ -6,7 +6,7 @@
  * chat A is still loading must never show A's messages) and exposes `reload`, which the view calls
  * after a turn settles. The pi adapter writes the assistant message without awaiting the store, so
  * `reload({ expectMessageId })` retries a few times until that message shows up.
- * Used by: `ChatView`.
+ * Used by: `ChatView`, `side-thread/use-side-thread-chat.ts` (the thread panel).
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -44,13 +44,15 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /**
  * Load and keep the stored transcript of `conversationId`.
  *
- * @param conversationId the chat opened by the route
+ * @param conversationId the chat opened by the route or the thread open in the dock; null for a thread
+ *   that is still a draft: there is nothing to load. The caller must remount (React `key`) when it
+ *   changes.
  */
-export function useConversation(conversationId: string): ConversationState {
+export function useConversation(conversationId: string | null): ConversationState {
   const { conversations } = useData()
   const [conversation, setConversation] = useState<ConversationSummary | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(conversationId !== null)
   const [error, setError] = useState<string | null>(null)
   // Incremented per load: only the latest load may write state.
   const epochRef = useRef(0)
@@ -85,8 +87,9 @@ export function useConversation(conversationId: string): ConversationState {
   )
 
   // Initial load. The view is remounted per chat (`key={id}` in `App`), so the state above always
-  // starts from its empty/loading defaults and needs no reset here.
+  // starts from its empty/loading defaults and needs no reset here (the thread panel does the same).
   useEffect(() => {
+    if (conversationId === null) return
     let cancelled = false
     // The state writes happen after the awaited port calls (never synchronously in the effect body).
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -104,6 +107,7 @@ export function useConversation(conversationId: string): ConversationState {
   const reload = useCallback(
     async (opts?: { expectMessageId?: string }): Promise<boolean> => {
       const id = idRef.current
+      if (id === null) return false
       const expect = opts?.expectMessageId
       for (let attempt = 0; attempt < (expect ? RELOAD_ATTEMPTS : 1); attempt += 1) {
         const mapped = await loadOnce(id)

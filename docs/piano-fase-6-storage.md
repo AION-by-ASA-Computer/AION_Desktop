@@ -22,7 +22,8 @@ Scope deciso con l'utente:
 - **File su disco** in `sessions/<cartella-chat>/`: upload, file scritti dall'agente, contesto di pi, anteprima e download reali.
 - **Ripresa della sessione pi**: un solo processo pi; ogni chat ha il suo file JSONL e la sua
   cartella di lavoro; cambiare chat = `switch_session`. Il modello ricorda la chat anche dopo il riavvio.
-  **Fuori**: un processo per chat e chat in parallelo (resta il lock single-turn).
+  **Fuori**: un processo per chat e chat in parallelo (resta il lock single-turn; i thread, aggiunti dopo,
+  hanno processi propri: `docs/architettura.md`, «Thread»).
 - **Allegati generici**: oltre alle immagini, il composer accetta file che pi sa leggere con `read`
   (testo, markdown, CSV, JSON, codice). PDF/Office restano fuori finché non esiste `aion-extract`
   (pi `read` legge solo testo e immagini: allegarli ingannerebbe il modello).

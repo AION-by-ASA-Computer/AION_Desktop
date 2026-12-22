@@ -32,6 +32,8 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::browser::mcp::CALLER_HEADER;
+use crate::lane::Caller;
 use crate::layout;
 use crate::plugins::mcp::{Problem, escape_for_pi};
 use crate::plugins::{config, manifest, oauth_store, secrets_store};
@@ -186,7 +188,8 @@ fn custom_command(stores: &Stores, c: &Connector) -> Result<Option<Vec<String>>>
 /// pi's config for a connector's server, from the one resolved out of `.mcp.json`. Called by
 /// `mcp_bridge.rs` every time pi asks for the agent's servers, i.e. at each message.
 ///
-/// * Gmail: the relay's address and this run's token replace Google's URL.
+/// * Gmail: the relay's address and this run's token replace Google's URL. `caller`, the pi the
+///   config is for, goes in a header, so a Stop ends only its own approvals.
 /// * Microsoft 365: a Graph token that lasts at least [`MICROSOFT_MIN_LEFT`] goes in the server's
 ///   environment. A renewed token changes the config, so pi restarts the server with it. The
 ///   command and the permissions are the user's, when they changed them.
@@ -196,6 +199,7 @@ pub fn resolved_config(
   stores: &Stores,
   c: &Connector,
   declared: &Value,
+  caller: Caller,
 ) -> std::result::Result<Value, Problem> {
   let problem = |e: StoreError| Problem { code: e.code, detail: String::new() };
   let client = client_of(stores, c).map_err(problem)?;
@@ -209,7 +213,10 @@ pub fn resolved_config(
       let (url, token) = google_mcp::endpoint()
         .ok_or_else(|| Problem { code: "unavailable".into(), detail: c.server.into() })?;
       config.insert("url".into(), json!(url));
-      config.insert("headers".into(), json!({ "Authorization": format!("Bearer {token}") }));
+      config.insert(
+        "headers".into(),
+        json!({ "Authorization": format!("Bearer {token}"), CALLER_HEADER: caller.id() }),
+      );
       // The relay has its own token: pi must not start a sign-in of its own.
       config.remove("oauth");
     }
@@ -348,8 +355,12 @@ pub async fn connector_sign_out(app: AppHandle, plugin: String) -> Result<Connec
 #[cfg(test)]
 pub(crate) mod tests {
   use super::*;
+  use crate::lane::Lane;
   use crate::plugins::config::tests::Fake;
   use crate::plugins::manifest::tests::Tmp;
+
+  /// The pi asking for the config in these tests.
+  const CHAT: Caller = Caller::Lane(Lane::MAIN);
 
   /// Writes the bundled plugins into `d` and saves `values` for plugin `id`.
   pub fn configured(d: &Tmp, secrets: &Fake, id: &str, values: &[(&str, &str)]) {
@@ -382,13 +393,13 @@ pub(crate) mod tests {
     let gmail = of_plugin(GMAIL_PLUGIN_ID).unwrap();
     let ms = of_plugin(MICROSOFT_PLUGIN_ID).unwrap();
     configured(&d, &secrets, GMAIL_PLUGIN_ID, &[("client_id", "id")]);
-    let err = resolved_config(&s, gmail, &json!({})).unwrap_err();
+    let err = resolved_config(&s, gmail, &json!({}), CHAT).unwrap_err();
     assert_eq!(err.code, "connector_not_configured");
     configured(&d, &secrets, MICROSOFT_PLUGIN_ID, &[("client_id", "id"), ("tenant", "a/../b")]);
     assert_eq!(client_of(&s, ms).unwrap_err().code, "connector_tenant_invalid");
     configured(&d, &secrets, MICROSOFT_PLUGIN_ID, &[("tenant", "contoso.com")]);
     assert_eq!(client_of(&s, ms).unwrap().secret, None);
-    let err = resolved_config(&s, ms, &json!({})).unwrap_err();
+    let err = resolved_config(&s, ms, &json!({}), CHAT).unwrap_err();
     assert_eq!(err.code, "connector_sign_in_required");
     assert_eq!(
       status(&s, ms),
@@ -412,12 +423,14 @@ pub(crate) mod tests {
     }
     let gmail = of_plugin(GMAIL_PLUGIN_ID).unwrap();
     let declared = json!({ "url": "https://gmailmcp.googleapis.com/mcp/v1", "oauth": {} });
-    let config = resolved_config(&s, gmail, &declared).unwrap();
+    let config = resolved_config(&s, gmail, &declared, CHAT).unwrap();
     assert!(config["url"].as_str().unwrap().starts_with("http://127.0.0.1:"));
     assert!(config.get("oauth").is_none() && !config.to_string().contains("SECRET"));
+    // The relay reads it back to know whose Stop ends an approval.
+    assert_eq!(config["headers"][CALLER_HEADER], CHAT.id());
     let ms = of_plugin(MICROSOFT_PLUGIN_ID).unwrap();
     let config =
-      resolved_config(&s, ms, &json!({ "command": "npx", "env": { "A": "1" } })).unwrap();
+      resolved_config(&s, ms, &json!({ "command": "npx", "env": { "A": "1" } }), CHAT).unwrap();
     assert_eq!(config["env"]["A"], "1");
     // `$` is escaped: pi would otherwise read `$TOKEN` as a variable.
     assert_eq!(config["env"]["MS365_MCP_OAUTH_TOKEN"], escape_for_pi("SECRET-$TOKEN"));
@@ -438,10 +451,11 @@ pub(crate) mod tests {
     let command = "npx -y @softeria/ms-365-mcp-server@1.2.3 --preset mail";
     let changes = [("command", command), ("scopes", "User.Read Mail.Send")];
     configured(&d, &secrets, MICROSOFT_PLUGIN_ID, &changes);
-    let err = resolved_config(&s, ms, &json!({})).unwrap_err();
+    let err = resolved_config(&s, ms, &json!({}), CHAT).unwrap_err();
     assert_eq!(err.code, "connector_sign_in_required");
     oauth::tests::store(&s, ms, &client_of(&s, ms).unwrap(), "T", 3600);
-    let config = resolved_config(&s, ms, &json!({ "command": "npx", "args": ["old"] })).unwrap();
+    let config =
+      resolved_config(&s, ms, &json!({ "command": "npx", "args": ["old"] }), CHAT).unwrap();
     assert_eq!(
       config["args"],
       json!(["-y", "@softeria/ms-365-mcp-server@1.2.3", "--preset", "mail"])

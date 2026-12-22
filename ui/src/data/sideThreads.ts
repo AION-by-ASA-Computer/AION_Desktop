@@ -2,23 +2,23 @@
  * Port `sideThreads`: side threads opened from a passage of an assistant message.
  *
  * Role: replaces the vendor `listSideThreads` / `createSideThread`. A side thread is a child
- * conversation (`parent_conversation_id`) whose messages are read through the `conversations`
- * port. Whether pi can run one is still open: see docs/ui-dock-feasibility.md. Until then no
- * adapter implements this port (the Side thread tab stays out of v1).
- * Interfaces only: no behaviour here.
+ * conversation (`parent_conversation_id`): once created it is read through the `conversations` port
+ * and answers through the `chat` port like any other chat; only its creation and its list are here.
+ * Implemented by `adapters/shell/side-threads.ts` (SQLite) and `adapters/store/memory.ts`.
+ * Used by: `chat/side-thread/*` and the sidebar. Interfaces only: no behaviour here.
  */
 import type { SideThreadAnchor, SideThreadSummary } from '@/domain/entities'
 
 /** Port `sideThreads`. */
 export interface SideThreadsPort {
-  /** Side threads opened from a chat (all its messages). */
+  /** Side threads opened from a chat (all its messages), oldest first. */
   list(conversationId: string): Promise<SideThreadSummary[]>
-  /** Open a new side thread anchored to a quote of an assistant message. */
-  create(input: {
-    conversationId: string
-    parentMessageId: string
-    anchor: SideThreadAnchor
-    /** First user question of the thread. */
-    message: string
-  }): Promise<SideThreadSummary>
+  /**
+   * Create an empty thread anchored to a quote of an assistant message. It inherits agent, project
+   * and settings of the chat. The first question is sent afterwards, as a normal turn.
+   *
+   * @returns the new thread, or the existing one of the same message and quote (`created: false`)
+   * @throws when the quote is empty, the message does not exist, or the chat is itself a thread
+   */
+  create(input: { conversationId: string; parentMessageId: string; anchor: SideThreadAnchor }): Promise<SideThreadSummary>
 }

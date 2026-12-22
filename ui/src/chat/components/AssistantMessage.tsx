@@ -4,7 +4,7 @@
  * Role: markup of the vendor `ChatWorkspace` assistant branch and of its "live turn" block, built on
  * `TurnTimeline`. A stored message renders from its saved timeline; the live block renders the
  * `TurnState` of the running turn from `turn-store`, so the transition from live to stored looks
- * the same. Pruned vs the web chat: memorization notes, plan execution, side threads, post-turn
+ * the same. Pruned vs the web chat: memorization notes, plan execution, post-turn
  * generated-file listing (no workspace files adapter on the desktop yet).
  * Used by: `MessageList`.
  */
@@ -18,7 +18,7 @@ import { StatusProgressCard } from '@/chat/components/StatusProgressCard'
 import { TurnTimeline } from '@/chat/components/TurnTimeline'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 import { WebSourcesBar } from '@/chat/components/WebResearchViews'
-import { sessionDownloadUrl } from '@/chat/api-shim'
+import { sessionDownloadUrl, sessionOpenFile } from '@/chat/api-shim'
 import { displaySegments, formatTextWithCitations, type ChatMessage } from '@/chat/lib/chat-message'
 import type { TurnRecord } from '@/chat/turn-store'
 import { Database } from 'lucide-react'
@@ -40,6 +40,9 @@ type StoredProps = {
   renderMarkdownLink: MarkdownLinkRenderer
   onRate: (messageId: string, rating: MessageRating | null) => void
   onRegenerate: () => void
+  /** Side threads opened from this message (0 hides the chip) and how to open them. */
+  threadCount: number
+  onOpenThreads: (messageId: string) => void
   /** Opens a generated file in the right dock's file tab (Phase 5). */
   onOpenFile: (conversationId: string, relativePath: string) => void
 }
@@ -55,6 +58,8 @@ export function AssistantMessage({
   renderMarkdownLink,
   onRate,
   onRegenerate,
+  threadCount,
+  onOpenThreads,
   onOpenFile,
 }: StoredProps) {
   const t = useT()
@@ -97,6 +102,7 @@ export function AssistantMessage({
                 filename={f.label}
                 downloadUrl={sessionDownloadUrl(conversationId, f.rp)}
                 onOpen={() => onOpenFile(conversationId, f.rp)}
+                onOpenExternal={sessionOpenFile(conversationId, f.rp) ?? undefined}
               />
             ))}
           </div>
@@ -110,7 +116,7 @@ export function AssistantMessage({
               'flex items-center gap-2.5 w-full max-w-[min(92%,48rem)] pr-2 transition-opacity duration-150',
               isLast
                 ? 'opacity-100'
-                : 'opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 focus-within:opacity-100',
+                : 'opacity-100 lg:opacity-0 lg:group-hover/message:opacity-100 lg:group-focus-within/message:opacity-100 focus-within:opacity-100',
             )}
           >
             {formattedTime ? (
@@ -131,6 +137,8 @@ export function AssistantMessage({
               onRate={onRate}
               onRegenerate={onRegenerate}
               showRegenerate={isLast}
+              threadCount={threadCount}
+              onOpenThreads={() => onOpenThreads(m.id)}
               pinned
             />
           </div>

@@ -58,9 +58,12 @@ const RULES = [
   // ArtifactsPanel never renders its `toolLedgerEntries` prop (docs/piano-fase-5-dock.md T0).
   { re: /^components\/dock\/ToolResultsPanel/, d: 'drop', why: 'orphan in the vendor: no importer (grep); the kept ArtifactsPanel never renders toolLedgerEntries' },
   // Plan/sub-agent tabs are out of v1: pi emits no plan events and has no sub-agents
-  // (docs/ui-dock-feasibility.md). The Track B (side threads) panels stay `prune` until decision D-B.
+  // (docs/ui-dock-feasibility.md). Side threads were ported later (docs/architettura.md, "Thread").
   { re: /^components\/dock\/PlanDockPanel/, d: 'drop', why: 'not ported: the desktop has its own `ui/src/dock/PlanDockPanel.tsx` (Plan Mode via the `aion-plan` pi extension; the vendor panel needs the server orchestrator)' },
-  { re: /^components\/dock\/(TaskPlanManagerV4|SubagentPanel|SideThreadPanel)/, d: 'drop', why: 'plan/sub-agent/side-thread tabs out of v1: no server orchestrator, pi has no sub-agents; side threads (Track B) not approved (D-B)' },
+  { re: /^components\/dock\/(TaskPlanManagerV4|SubagentPanel)/, d: 'drop', why: 'plan/sub-agent tabs out of v1: no server orchestrator, pi has no sub-agents' },
+  { re: /^components\/dock\/SideThreadPanel/, d: 'prune', why: 'ported → ui/src/dock/SideThreadPanel.tsx (data from ports; compact composer; permission cards)' },
+  { re: /^lib\/side-thread\/use-side-thread-chat/, d: 'rewrite', why: 'rewritten → ui/src/chat/side-thread/use-side-thread-chat.ts on `useConversation` + `useChatTurn` (no HTTP, no SSE)' },
+  { re: /^(lib\/side-thread|components\/chat\/side-thread)\//, d: 'prune', why: 'ported → ui/src/chat/side-thread/ (imports only)' },
   { re: /^hooks\/use-plan-dock-state/, d: 'drop', why: 'replaced by the desktop `dock/usePlanState.ts` + `useDockState` (plan events come from the `aion-plan` pi extension)' },
   { re: /^components\/chat\/SubagentCard/, d: 'drop', why: 'sub-agent tab out of v1' },
   { re: /^lib\/subagent\/panel-context/, d: 'drop', why: 'sub-agent tab out of v1' },

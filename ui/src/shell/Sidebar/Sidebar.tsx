@@ -4,10 +4,9 @@
  *
  * Ported from AION_Agents chat-ui (`components/layout/ThreadSidebar.tsx`, commit c860fcd, Apache-2.0);
  * see docs/ui-port-manifest.md. The 2,100-line vendor component is split into the files of this folder
- * (`SidebarSection`, `ConversationRow`, `FolderRow`, `FolderSubmenu`, `ProjectTree`,
+ * (`SidebarSection`, `ConversationRow`, `SideThreadRows`, `FolderRow`, `FolderSubmenu`, `ProjectTree`,
  * `SidebarProfileMenu`, `helpers`, `list-model`). Changes: data comes from `useData()` ports through
- * the hooks in `shell/` (no HTTP, user id or token); the parent lookup of side threads is gone (no
- * side-thread adapter); the web-only account, branding, channel and extension entries are removed;
+ * the hooks in `shell/` (no HTTP, user id or token); the web-only account, branding, channel and extension entries are removed;
  * optional sections (Integrations, Automations, My agents, Projects) sit behind `shell/features.ts`.
  * Used by `MainShell`.
  */
@@ -151,8 +150,8 @@ export function Sidebar({
   const draggingConv = draggingId ? allConversations.find((c) => c.id === draggingId) : undefined;
   const draggingFromFolder = draggingConv ? folderOf(draggingConv) !== null : false;
 
-  // When the open chat is not in the list (a branch under a collapsed parent, or an old chat), find
-  // its parent so the parent row can open its branch dropdown by itself.
+  // When the open chat is not in the list (a side thread, a branch under a collapsed parent, or an
+  // old chat), find its parent so the parent row can open its dropdown by itself.
   const currentIsTopLevel = allConversations.some((c) => c.id === currentId);
   useEffect(() => {
     if (!currentId || currentIsTopLevel) return;

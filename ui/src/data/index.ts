@@ -19,6 +19,7 @@ import type { PluginsPort } from './plugins'
 import type { ProfilesPort } from './profiles'
 import type { ProjectsPort } from './projects'
 import type { SchedulesPort } from './schedules'
+import type { SideThreadsPort } from './sideThreads'
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemoryStore } from './adapters/store/memory'
 import { createMemoryFiles } from './adapters/store/files'
@@ -38,10 +39,12 @@ import { createShellPermissions } from './adapters/shell/permissions'
 import { createShellAgentWriter } from './adapters/shell/agent-writer'
 import { createShellProjects } from './adapters/shell/projects'
 import { createShellSchedules } from './adapters/shell/schedules'
+import { createShellSideThreads } from './adapters/shell/side-threads'
 import { createWriteQueue } from './adapters/shell/write-queue'
-import { piClient } from './adapters/pi/client'
+import { PiClient, piClient, type PiLane } from './adapters/pi/client'
 import { createPiModels } from './adapters/pi/models'
 import { createPiChat } from './adapters/pi/chat'
+import { createLaneChat } from './adapters/pi/lanes'
 import { createSessionSync, createShellSessionStore } from './adapters/pi/session-sync'
 
 /** The ports the shell and the screens consume. */
@@ -66,6 +69,8 @@ export interface AppData {
   projects: ProjectsPort
   /** Automations (scheduled prompts run by the shell with no window open). */
   schedules: SchedulesPort
+  /** Threads opened from a passage of an answer; they answer through `chat` like any chat. */
+  sideThreads: SideThreadsPort
 }
 
 /**
@@ -82,6 +87,17 @@ export function createAppData(): AppData {
     // One queue for both adapters: moving a chat must not overtake that chat's pending writes.
     const queue = createWriteQueue()
     const conversations = createShellConversations(queue)
+    // One pi process ("lane") for normal chats and up to three for side threads. Each lane has its
+    // own client, model selection and session sync, because each pi has its own open session.
+    // No `files` dep: upload bytes are already on disk, nothing to mirror for the dock.
+    // `session`: one pi session file per chat, switched and realigned before every prompt.
+    const chatOn = (lane: PiLane, client = new PiClient(lane)) =>
+      createPiChat({
+        client,
+        conversations,
+        models: lane === 'main' ? models : createPiModels(client),
+        session: createSessionSync({ client, store: createShellSessionStore(lane) }),
+      })
     return {
       conversations,
       folders: createShellFolders(queue),
@@ -94,14 +110,18 @@ export function createAppData(): AppData {
       files: createShellFiles({ conversations }),
       projects: createShellProjects(queue),
       schedules: createShellSchedules(),
-      // No `files` dep: upload bytes are already on disk, nothing to mirror for the dock.
-      // `session`: one pi session file per chat, switched and realigned before every prompt.
-      chat: createPiChat({ client: pi, conversations, models, session: createSessionSync({ client: pi, store: createShellSessionStore() }) }),
+      sideThreads: createShellSideThreads(queue),
+      chat: createLaneChat({ main: chatOn('main', pi), createSide: (lane) => chatOn(lane), conversations }),
     }
   }
   const store = createMemoryStore()
   const files = createMemoryFiles({ conversations: store.conversations })
   const projects = createMemoryProjects({ conversations: store.conversations })
+  // The chat adapter persists both sides of every turn through the conversations port, applies
+  // the chosen model/thinking level through the models port and mirrors the turn's upload bytes
+  // into the memory files adapter so the dock can list/preview them.
+  const chatOn = (client: PiClient, laneModels: ModelsPort) =>
+    createPiChat({ client, conversations: store.conversations, models: laneModels, files })
   return {
     conversations: store.conversations,
     folders: store.folders,
@@ -114,9 +134,14 @@ export function createAppData(): AppData {
     files,
     projects,
     schedules: createMemorySchedules({ projects, conversations: store.conversations }),
-    // The chat adapter persists both sides of every turn through the conversations port, applies
-    // the chosen model/thinking level through the models port and mirrors the turn's upload bytes
-    // into the memory files adapter so the dock can list/preview them.
-    chat: createPiChat({ client: pi, conversations: store.conversations, models, files }),
+    sideThreads: store.sideThreads,
+    chat: createLaneChat({
+      main: chatOn(pi, models),
+      createSide: (lane) => {
+        const client = new PiClient(lane)
+        return chatOn(client, createPiModels(client))
+      },
+      conversations: store.conversations,
+    }),
   }
 }

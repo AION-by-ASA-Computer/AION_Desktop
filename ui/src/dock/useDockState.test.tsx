@@ -27,8 +27,8 @@ const api = (): DockStateApi => captured.api!
 const chrome = (): ShellChromeState => captured.chrome!
 
 /** Probe: mounts the dock hook for one conversation and captures its api + the shell chrome. */
-function DockProbe({ conversationId, hasPlan = false }: { conversationId: string; hasPlan?: boolean }) {
-  const a = useDockState(conversationId, hasPlan)
+function DockProbe({ conversationId, hasPlan = false, hasThread = false }: { conversationId: string; hasPlan?: boolean; hasThread?: boolean }) {
+  const a = useDockState(conversationId, hasPlan, hasThread)
   const c = useShellChrome()
   useEffect(() => {
     captured.api = a
@@ -38,12 +38,12 @@ function DockProbe({ conversationId, hasPlan = false }: { conversationId: string
 }
 
 /** Mount the probe over real providers; returns the data object for seeding. */
-async function mount(data: AppData, conversationId = 'c1') {
+async function mount(data: AppData, conversationId = 'c1', hasThread = false) {
   await act(async () => {
     root.render(
       <DataProvider value={data}>
         <ShellProvider>
-          <DockProbe conversationId={conversationId} />
+          <DockProbe conversationId={conversationId} hasThread={hasThread} />
         </ShellProvider>
       </DataProvider>,
     )
@@ -145,6 +145,27 @@ describe('useDockState', () => {
     expect(chrome().dockTab).toBe('file')
     expect(api().filePreview).toMatchObject({ conversationId: 'c1', relativePath: 'workspace/report.md', name: 'report.md' })
     expect(api().availableTabs).toEqual(['artifacts', 'browser', 'file'])
+  })
+
+  /**
+   * Scenario: a side thread is open while the chat produces a file: the files tab must not take its
+   * place. Once the thread is gone its tab closes, and the toggle goes back to the files.
+   */
+  it('keeps the thread tab during the turn and closes it with the thread', async () => {
+    const data = createAppData()
+    await mount(data, 'c1', true)
+    expect(api().availableTabs).toEqual(['artifacts', 'browser', 'thread'])
+    await act(async () => api().openTab('thread'))
+    await act(async () => {
+      api().notifyArtifactActivity({ type: 'turn_started' } as ChatChunk)
+      api().notifyArtifactActivity({ type: 'artifact_end', artifact: { path: 'workspace/a.md' } } as unknown as ChatChunk)
+    })
+    expect(chrome().dockTab).toBe('thread')
+
+    await mount(data, 'c1', false)
+    expect(chrome().dockTab).toBe('none')
+    await act(async () => api().toggleDock())
+    expect(chrome().dockTab).toBe('artifacts')
   })
 
   /** Scenario: the session file list merges persisted uploads and ledger-derived workspace files. */
