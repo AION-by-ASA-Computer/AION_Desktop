@@ -42,12 +42,26 @@ export interface FilesPort {
    */
   readBytes(conversationId: string, relativePath: string): Promise<Uint8Array | null>
   /**
-   * Open a document of the chat with the OS default application (dock preview "Open with system
-   * app"), so a read-only preview can be edited in Word/Excel/PowerPoint/Preview.
+   * Open a file of the chat with the OS default application ("Apri": chat file card and dock
+   * preview), so it can be edited in Word/Excel/PowerPoint/Preview. A file that cannot be opened is
+   * shown selected in Finder / File Explorer instead; executables and scripts are never run
+   * (src-tauri/src/files.rs `OPEN_EXTERNAL_EXT`).
    * Null when the adapter cannot open files (memory fallback: nothing on disk), so the UI hides
-   * the action. The shell refuses executables/scripts (src-tauri/src/files.rs `OPEN_EXTERNAL_EXT`).
+   * the action.
    */
   openExternal: ((conversationId: string, relativePath: string) => Promise<void>) | null
+  /**
+   * File system paths written in chat messages (the agent often quotes full paths): find which ones
+   * exist and show them in Finder / File Explorer. Not limited to the chat's files, because showing
+   * an item never opens or runs it (src-tauri/src/files.rs `local_path_reveal`).
+   * Null when the adapter has no file system (memory fallback): paths then stay plain text.
+   */
+  localPaths: {
+    /** For each text starting like a path, its longest existing prefix, or null. */
+    resolve(candidates: string[]): Promise<(string | null)[]>
+    /** Show the file or folder selected in its parent. Rejects when it no longer exists. */
+    reveal(path: string): Promise<void>
+  } | null
   /**
    * Save a copy of a file of the chat where the user picks (native save dialog, dock "Scarica").
    * Needed because the desktop WebView ignores `<a download>` links. Resolves to the chosen path,

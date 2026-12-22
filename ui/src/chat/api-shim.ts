@@ -71,3 +71,23 @@ export function sessionSaveCopy(conversationId: string, relativePath: string): (
   if (!handler) return null
   return () => void handler(conversationId, relativePath).catch(() => {})
 }
+
+/** Native "open the file" installed by the chat view from `FilesPort.openExternal` (null = not available). */
+type OpenFileHandler = (conversationId: string, relativePath: string) => Promise<void>
+
+let openFileHandler: OpenFileHandler | null = null
+
+/** Install (or clear) the opener used by the "Apri" button of the chat's file cards. */
+export function setSessionOpenFileHandler(handler: OpenFileHandler | null): void {
+  openFileHandler = handler
+}
+
+/**
+ * "Apri" action for one file of a conversation, or null when there is no native open (browser
+ * preview: the card keeps a plain download link). Rejects when the file cannot be found or shown.
+ */
+export function sessionOpenFile(conversationId: string, relativePath: string): (() => Promise<void>) | null {
+  const handler = openFileHandler
+  if (!handler) return null
+  return () => handler(conversationId, relativePath)
+}

@@ -5,11 +5,13 @@
  * `react-pdf`, `docx-preview` and the pptx renderer are mocked (they need a real browser), so these
  * tests cover the *desktop* logic: bytes fetched through the `files` port, the renderer chosen for
  * each file kind (text, markdown, image, PDF, Word, PowerPoint, spreadsheet via real SheetJS,
- * unsupported), the "missing" and "too large" states and the download affordance.
+ * unsupported), zoom and text search, the "missing" and "too large" states and the download
+ * affordance. Match colours and scrolling need a layout engine and are not covered here.
  */
 import { act, useEffect, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { utils, write } from 'xlsx'
 import { createAppData } from '@/data'
 import type { MemoryFilesAdapter } from '@/data/adapters/store/files'
 import { DataProvider } from '@/data/DataProvider'
@@ -18,34 +20,65 @@ import { DOCX_RENDER_OPTIONS } from './preview/docx-options'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-// pdf.js cannot run headless: mock react-pdf with a Document that immediately reports 2 pages.
-vi.mock('react-pdf', () => ({
-  pdfjs: { GlobalWorkerOptions: {} },
-  Document: ({ children, onLoadSuccess }: { children?: ReactNode; onLoadSuccess?: (d: { numPages: number }) => void }) => {
-    // Async on purpose (next macrotask): a synchronous effect would fire *before* FilePreview's
-    // own [pdfUrl] reset effect, which zeroes numPages — the real pdf.js resolves much later.
-    useEffect(() => {
-      const id = setTimeout(() => onLoadSuccess?.({ numPages: 2 }), 0)
-      return () => clearTimeout(id)
-    }, [onLoadSuccess])
-    return <div data-testid="pdf-document">{children}</div>
-  },
-  Page: ({ pageNumber }: { pageNumber: number }) => <div data-testid="pdf-page">{`page ${pageNumber}`}</div>,
-}))
+/** Text of the mocked PDF: "fattura" is on the first and on the last page only. */
+const PDF_PAGES = ['Fattura 12', 'pagina due', 'pagina tre', 'pagina quattro', 'totale fattura']
+
+// pdf.js cannot run headless: mock react-pdf with a Document that reports a 5-page A4 file, whose
+// pages give their size and text like the real `PDFDocumentProxy`.
+vi.mock('react-pdf', () => {
+  const pdf = {
+    numPages: PDF_PAGES.length,
+    getPage: async (n: number) => ({
+      getViewport: () => ({ width: 595, height: 842 }),
+      getTextContent: async () => ({ items: [{ str: PDF_PAGES[n - 1], hasEOL: false }] }),
+    }),
+  }
+  return {
+    pdfjs: { GlobalWorkerOptions: {} },
+    Document: ({ children, onLoadSuccess }: { children?: ReactNode; onLoadSuccess?: (d: typeof pdf) => void }) => {
+      // Async on purpose (next macrotask): the real pdf.js resolves long after mount.
+      useEffect(() => {
+        const id = setTimeout(() => onLoadSuccess?.(pdf), 0)
+        return () => clearTimeout(id)
+      }, [onLoadSuccess])
+      return <div data-testid="pdf-document">{children}</div>
+    },
+    Page: ({ pageIndex, width }: { pageIndex: number; width: number }) => (
+      <div data-testid="pdf-page" data-width={width}>{`page ${pageIndex + 1}`}</div>
+    ),
+  }
+})
 // Vite `?url` imports need an explicit stub in the test environment.
 vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({ default: 'data:text/javascript,' }))
 vi.mock('pdfjs-dist/build/pdf.min.mjs?url', () => ({ default: 'data:text/javascript,' }))
 
-// docx-preview needs a real layout engine.
-vi.mock('docx-preview', () => ({ renderAsync: async () => {} }))
+// docx-preview needs a real layout engine. Like the real one, the mock empties the containers it gets.
+vi.mock('docx-preview', () => ({
+  renderAsync: async (_data: unknown, body: HTMLElement, head: HTMLElement) => {
+    head.innerHTML = ''
+    body.innerHTML = ''
+  },
+}))
 
-// The pptx renderer needs a real browser: record the options and resolve a destroyable viewer.
+// The pptx renderer needs a real browser: record the options and resolve a viewer whose deck text
+// comes from the mocked `buildTextIndex`.
+const pptxZoom = vi.fn(async (_percent: number) => {})
 const pptxOpen = vi.fn(async (_input: unknown, container: HTMLElement, _opts: Record<string, unknown>) => {
   container.textContent = 'slides'
-  return { destroy: vi.fn() }
+  const viewer = {
+    presentationData: {},
+    destroy: vi.fn(),
+    setZoom: pptxZoom,
+    on: () => viewer,
+    off: () => viewer,
+    highlightSearchResult: async () => null,
+    clearSearchHighlights: vi.fn(),
+  }
+  return viewer
 })
 vi.mock('@aiden0z/pptx-renderer', () => ({
   RECOMMENDED_ZIP_LIMITS: {},
+  buildTextIndex: () => [{ slideIndex: 0, text: 'Piano vendite' }, { slideIndex: 7, text: 'Vendite e altre vendite' }],
   PptxViewer: { open: (...a: [unknown, HTMLElement, Record<string, unknown>]) => pptxOpen(...a) },
 }))
 
@@ -122,13 +155,15 @@ describe('FilePreview', () => {
     expect(host.querySelector('a[download]')).toBeNull()
   })
 
-  /** Scenario: an upload PDF gets the react-pdf viewer with page/zoom toolbar. */
+  /** Scenario: a PDF opens on page 1 and only the pages near the viewport are drawn. */
   it('renders the PDF toolbar with download once bytes exist', async () => {
     const data = createAppData()
     ;(data.files as MemoryFilesAdapter).recordUpload('c1', { relative_path: 'uploads/doc.pdf', original_name: 'doc.pdf', mime: 'application/pdf' }, new Uint8Array([1, 2, 3]))
     await renderWith(data, { conversationId: 'c1', relativePath: 'uploads/doc.pdf', name: 'doc.pdf' })
     expect(host.querySelector('[data-testid="pdf-document"]')).not.toBeNull()
     expect(host.querySelector('[data-testid="pdf-page"]')?.textContent).toBe('page 1')
+    expect(host.querySelectorAll('[data-testid="pdf-page"]').length).toBeLessThan(PDF_PAGES.length)
+    expect(host.textContent).toContain(`/ ${PDF_PAGES.length}`) // page count in the header
     expect(host.textContent).toContain('100%') // zoom reset button
     expect(host.querySelector('a[download]')).not.toBeNull() // download enabled with bytes in hand
   })
@@ -170,6 +205,22 @@ describe('FilePreview', () => {
     expect(DOCX_RENDER_OPTIONS).toMatchObject({ renderAltChunks: false })
   })
 
+  /**
+   * Scenario: our frame styles survive the rendering. docx-preview empties the head it is given, and
+   * without our styles its gray padded backdrop shows around the pages.
+   * happy-dom cannot load iframes, so the frame gets a stand-in document.
+   */
+  it('keeps the frame styles that remove the backdrop of Word documents', async () => {
+    const frameDoc = document.implementation.createHTMLDocument()
+    const contentDocument = vi.spyOn(HTMLIFrameElement.prototype, 'contentDocument', 'get').mockReturnValue(frameDoc)
+    try {
+      await preview('uploads/a.docx', 'application/octet-stream', new Uint8Array([1]))
+      expect(frameDoc.head.textContent).toMatch(/\.docx-wrapper \{[^}]*padding: 0 !important/)
+    } finally {
+      contentDocument.mockRestore()
+    }
+  })
+
   /** Scenario: a .pptx goes to the slide renderer with external media blocked and ZIP limits on. */
   it('renders PowerPoint decks with external media blocked', async () => {
     pptxOpen.mockClear()
@@ -207,5 +258,145 @@ describe('FilePreview', () => {
   it('hides "open with system app" when the port cannot open files', async () => {
     await preview('uploads/doc.pdf', 'application/pdf', new Uint8Array([1]))
     expect(host.querySelector('[aria-label="dock.file.open_external"], [title="Open with system app"]')).toBeNull()
+  })
+
+  /** Toolbar button by the start of its English label (the rest is the shortcut). */
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)
+  const click = (label: string) => act(async () => button(label)?.click())
+  const searchStatus = () => host.querySelector('[data-testid="search-status"]')?.textContent
+
+  /** Open the search and type like a user, then wait for the debounce and the renderer's answer. */
+  async function search(text: string) {
+    if (!host.querySelector('[role="search"]')) await click('Search in document')
+    const input = host.querySelector<HTMLInputElement>('[role="search"] input') as HTMLInputElement
+    await act(async () => {
+      // React tracks the value through the instance setter: bypass it so it sees a real change.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await new Promise((r) => setTimeout(r, 200))
+    })
+    await flush()
+  }
+
+  describe('zoom', () => {
+    /** Scenario: the buttons step by 25%, the text grows with them, the percentage resets. */
+    it('zooms text and resets', async () => {
+      await preview('uploads/a.txt', 'text/plain', utf8('ciao'))
+      const size = () => parseFloat(host.querySelector('pre')?.style.fontSize ?? '')
+      const base = size()
+      await click('Zoom in')
+      expect(host.textContent).toContain('125%')
+      expect(size()).toBeCloseTo(base * 1.25)
+      await click('Reset zoom')
+      expect(size()).toBeCloseTo(base)
+    })
+
+    /** Scenario: PDF pages are redrawn wider (600 = mocked dock width). */
+    it('zooms PDF pages', async () => {
+      await preview('uploads/doc.pdf', 'application/pdf', new Uint8Array([1]))
+      await click('Zoom in')
+      expect(host.querySelector('[data-testid="pdf-page"]')?.getAttribute('data-width')).toBe('750')
+    })
+
+    /** Scenario: decks are zoomed by the slide library, which expects a percentage. */
+    it('zooms PowerPoint through the library', async () => {
+      await preview('uploads/deck.pptx', 'application/octet-stream', new Uint8Array([1]))
+      await click('Zoom out')
+      expect(pptxZoom).toHaveBeenLastCalledWith(75)
+    })
+
+    /** Scenario: Ctrl+plus works from anywhere, as it did for PDFs only. */
+    it('responds to the keyboard', async () => {
+      await preview('uploads/a.txt', 'text/plain', utf8('ciao'))
+      await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', ctrlKey: true })))
+      expect(host.textContent).toContain('125%')
+    })
+
+    /** Scenario: zoom belongs to one file; opening another in the same tab starts at 100%. */
+    it('starts over for another file', async () => {
+      const data = createAppData()
+      for (const n of ['a.txt', 'b.txt']) {
+        ;(data.files as MemoryFilesAdapter).recordUpload('c1', { relative_path: `uploads/${n}`, original_name: n, mime: 'text/plain' }, utf8(n))
+      }
+      await renderWith(data, { conversationId: 'c1', relativePath: 'uploads/a.txt', name: 'a.txt' })
+      await click('Zoom in')
+      await renderWith(data, { conversationId: 'c1', relativePath: 'uploads/b.txt', name: 'b.txt' })
+      expect(host.textContent).toContain('100%')
+    })
+  })
+
+  describe('search', () => {
+    /** Scenario: matches ignore case and accents; next/previous wrap around; closing hides the row. */
+    it('counts and steps through text matches', async () => {
+      await preview('uploads/a.txt', 'text/plain', utf8('Città\ncitta\npaese'))
+      await search('citta')
+      expect(searchStatus()).toBe('1/2')
+      await click('Next match')
+      expect(searchStatus()).toBe('2/2')
+      await click('Next match')
+      expect(searchStatus()).toBe('1/2')
+      await click('Previous match')
+      expect(searchStatus()).toBe('2/2')
+      await click('Close search')
+      expect(host.querySelector('[role="search"]')).toBeNull()
+    })
+
+    /** Scenario: text that is not there gives a clear message and no navigation. */
+    it('says when nothing matches', async () => {
+      await preview('uploads/a.txt', 'text/plain', utf8('ciao'))
+      await search('zzz')
+      expect(searchStatus()).toBe('No results')
+      expect(button('Next match')?.disabled).toBe(true)
+    })
+
+    /** Scenario: cells are searched, not the row numbers ("2") or column letters ("B"). */
+    it('searches spreadsheet cells only', async () => {
+      await preview('uploads/data.csv', 'text/csv', utf8('nome,luogo\nLuca,Torino\nAnna,Torino'))
+      await search('torino')
+      expect(searchStatus()).toBe('1/2')
+      await search('2')
+      expect(searchStatus()).toBe('No results')
+    })
+
+    /** Scenario: a match on another sheet opens that sheet by itself. */
+    it('switches sheet to show a match', async () => {
+      const wb = utils.book_new()
+      utils.book_append_sheet(wb, utils.aoa_to_sheet([['primo']]), 'Uno')
+      utils.book_append_sheet(wb, utils.aoa_to_sheet([['secondo']]), 'Due')
+      await preview('uploads/b.xlsx', 'application/octet-stream', new Uint8Array(write(wb, { type: 'array', bookType: 'xlsx' })))
+      await search('secondo')
+      expect(searchStatus()).toBe('1/1')
+      expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Due')
+    })
+
+    /** Scenario: PDF search covers pages that are not drawn (the second match is on the last one). */
+    it('searches the whole PDF', async () => {
+      await preview('uploads/doc.pdf', 'application/pdf', new Uint8Array([1]))
+      await search('fattura')
+      expect(searchStatus()).toBe('1/2')
+      await click('Next match')
+      expect(searchStatus()).toBe('2/2')
+      // happy-dom moves scrollTop without firing the event a browser would send.
+      const scroller = host.querySelector('[data-testid="pdf-document"]')?.parentElement
+      await act(async () => scroller?.dispatchEvent(new Event('scroll')))
+      expect(host.textContent).toContain('page 5') // jumped there
+    })
+
+    /** Scenario: PowerPoint search uses the deck's text, including slides not mounted. */
+    it('searches PowerPoint slides', async () => {
+      await preview('uploads/deck.pptx', 'application/octet-stream', new Uint8Array([1]))
+      await search('vendite')
+      expect(searchStatus()).toBe('1/3')
+    })
+  })
+
+  /** Scenario: images can be zoomed but have no text; unsupported files have no toolbar at all. */
+  it('shows only the controls that apply to the file', async () => {
+    await preview('uploads/p.png', 'image/png', new Uint8Array([1]))
+    expect(button('Zoom in')).not.toBeNull()
+    expect(button('Search in document')).toBeNull()
+    await preview('uploads/a.zip', 'application/zip', new Uint8Array([1]))
+    expect(button('Zoom in')).toBeNull()
+    expect(button('Search in document')).toBeNull()
   })
 })

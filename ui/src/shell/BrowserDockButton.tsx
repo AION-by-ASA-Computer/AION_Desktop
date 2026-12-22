@@ -48,7 +48,7 @@ export function BrowserDockButton() {
       onClick={() => setDockTab(active ? "none" : "browser")}
       aria-pressed={active}
       className={cn(
-        "focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-full border border-black/[0.08] dark:border-white/[0.08] bg-card/60 dark:bg-card/40 py-1.5 pl-2 pr-2 sm:pr-3 text-xs font-medium text-muted-foreground backdrop-blur-xl shadow-2xs transition-all duration-200 hover:text-foreground hover:bg-muted/60",
+        "focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-full border border-black/[0.08] dark:border-white/[0.08] bg-card/60 dark:bg-card/40 py-1.5 pl-2 pr-2 @md:pr-3 text-xs font-medium text-muted-foreground backdrop-blur-xl shadow-2xs transition-all duration-200 hover:text-foreground hover:bg-muted/60",
         active && "bg-muted text-foreground"
       )}
       title={t("browser.open_panel")}
@@ -63,7 +63,8 @@ export function BrowserDockButton() {
           />
         ) : null}
       </span>
-      <span className="hidden sm:inline">{t("browser.button")}</span>
+      {/* Label follows the width of the chat header (its `@container`), not of the window. */}
+      <span className="hidden @md:inline">{t("browser.button")}</span>
     </button>
   );
 }

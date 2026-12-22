@@ -20,7 +20,7 @@ import { ChatDragDrop } from '@/chat/components/ChatDragDrop'
 import { ChatEmptyState } from '@/chat/components/ChatEmptyState'
 import { Composer } from '@/chat/components/Composer'
 import { MessageList } from '@/chat/components/MessageList'
-import { setSessionDownloadUrlResolver, setSessionSaveCopyHandler } from '@/chat/api-shim'
+import { setSessionDownloadUrlResolver, setSessionOpenFileHandler, setSessionSaveCopyHandler } from '@/chat/api-shim'
 import type { ChatMessage } from '@/chat/lib/chat-message'
 import { thinkingLevelFor } from '@/chat/lib/composer-settings'
 import { useChatTurn } from '@/chat/useChatTurn'
@@ -114,9 +114,11 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     setSessionDownloadUrlResolver((convId, relPath) => files.downloadUrl(convId, relPath))
     // "Scarica" in the chat saves through the native dialog (the WebView ignores download links).
     setSessionSaveCopyHandler(files.saveCopy)
+    setSessionOpenFileHandler(files.openExternal)
     return () => {
       setSessionDownloadUrlResolver(null)
       setSessionSaveCopyHandler(null)
+      setSessionOpenFileHandler(null)
     }
   }, [files])
 

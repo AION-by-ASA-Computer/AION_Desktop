@@ -255,9 +255,16 @@ export async function filesRead(conversationId: string, relativePath: string): P
   return data instanceof Uint8Array ? data : new Uint8Array(data)
 }
 
-/** Open one document of the chat with the OS default app (`files_open_external`, documents/images only). */
+/** Open a chat file with the OS default app; what cannot be opened is shown in Finder/Explorer. */
 export const filesOpenExternal = (conversationId: string, relativePath: string) =>
   call<void>('files_open_external', { conversationId, relativePath })
+
+/** Which paths quoted in a message exist: for each text, its longest existing prefix or null. */
+export const localPathsResolve = (candidates: string[]) =>
+  call<(string | null)[]>('local_paths_resolve', { candidates })
+
+/** Show a file or folder quoted in a message selected in Finder / File Explorer. */
+export const localPathReveal = (path: string) => call<void>('local_path_reveal', { path })
 
 /** Save a copy of one file of the chat through a native save dialog; null = dialog closed. */
 export const filesSaveCopy = (conversationId: string, relativePath: string) =>
@@ -338,11 +345,11 @@ export interface RestoredDocument {
 export const documentsRestoreBackup = (conversationId: string, backupId: string) =>
   call<RestoredDocument>('documents_restore_backup', { conversationId, backupId })
 /**
- * Opens the save dialog and copies there a document `apply_file` wrote. Resolves to the path chosen,
- * or null when the user closed the dialog. Error codes: `not_found`, `file_missing`, `save_failed`.
+ * Opens a document `apply_file` wrote with its default app, or shows it selected in Finder/Explorer
+ * when it cannot be opened. Error codes: `not_found`, `file_missing`.
  */
-export const documentsSaveCopy = (conversationId: string, documentId: string) =>
-  call<string | null>('documents_save_copy', { conversationId, documentId })
+export const documentsOpen = (conversationId: string, documentId: string) =>
+  call<void>('documents_open', { conversationId, documentId })
 
 // --- environment checks ------------------------------------------------------------------------
 

@@ -18,7 +18,7 @@ import { StatusProgressCard } from '@/chat/components/StatusProgressCard'
 import { TurnTimeline } from '@/chat/components/TurnTimeline'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 import { WebSourcesBar } from '@/chat/components/WebResearchViews'
-import { sessionDownloadUrl } from '@/chat/api-shim'
+import { sessionDownloadUrl, sessionOpenFile } from '@/chat/api-shim'
 import { displaySegments, formatTextWithCitations, type ChatMessage } from '@/chat/lib/chat-message'
 import type { TurnRecord } from '@/chat/turn-store'
 import { Database } from 'lucide-react'
@@ -97,6 +97,7 @@ export function AssistantMessage({
                 filename={f.label}
                 downloadUrl={sessionDownloadUrl(conversationId, f.rp)}
                 onOpen={() => onOpenFile(conversationId, f.rp)}
+                onOpenExternal={sessionOpenFile(conversationId, f.rp) ?? undefined}
               />
             ))}
           </div>
@@ -110,7 +111,7 @@ export function AssistantMessage({
               'flex items-center gap-2.5 w-full max-w-[min(92%,48rem)] pr-2 transition-opacity duration-150',
               isLast
                 ? 'opacity-100'
-                : 'opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 focus-within:opacity-100',
+                : 'opacity-100 lg:opacity-0 lg:group-hover/message:opacity-100 lg:group-focus-within/message:opacity-100 focus-within:opacity-100',
             )}
           >
             {formattedTime ? (

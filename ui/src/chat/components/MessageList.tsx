@@ -82,11 +82,13 @@ export function MessageList({
           const gap =
             idx === 0 ? '' : afterUser ? 'mt-0.5' : prev?.role === 'assistant' && m.role === 'user' ? 'mt-6' : 'mt-4'
           return (
+            // Named group: an unnamed `group` here would also trigger every `group-hover:` of the cards
+            // inside the message (file names underlined while the pointer is anywhere on the message).
             <div
               key={m.id}
               data-message-id={m.id}
               data-message-role={m.role}
-              className={cn('group relative w-full flex flex-col transition-opacity', gap, m.archived && 'opacity-[0.88]')}
+              className={cn('group/message relative w-full flex flex-col transition-opacity', gap, m.archived && 'opacity-[0.88]')}
             >
               {m.archived ? (
                 <p className="mb-1 px-5 text-[0.643em] font-medium uppercase tracking-wide text-muted-foreground/70">

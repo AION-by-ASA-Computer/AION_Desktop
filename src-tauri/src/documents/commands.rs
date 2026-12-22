@@ -3,15 +3,14 @@
 //! - `documents_restore_backup` ("Ripristina originale"): `apply_file` copied the user's original
 //!   into the chat's `.backups/` before replacing it (`documents/apply.rs`); this puts that copy
 //!   back, with the same atomic replacement and the same "open in another program" detection.
-//! - `documents_save_copy` (the card itself, "Scarica"): saves a copy of a document `apply_file`
-//!   wrote where the user picks. Only documents recorded in `applied_documents` can be saved, so
-//!   the WebView cannot use it to copy an arbitrary file of the computer.
+//! - `documents_open` (the card itself, "Apri"): opens a document `apply_file` wrote, or shows it in
+//!   Finder / File Explorer. Only documents recorded in `applied_documents` can be opened, so the
+//!   WebView cannot use it on an arbitrary file of the computer.
 
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_dialog::DialogExt;
 
 use super::apply::{self, ApplyError};
 use crate::layout;
@@ -48,39 +47,19 @@ pub async fn documents_restore_backup(
   .map_err(|e| StoreError::new("internal", e.to_string()))?
 }
 
-/// Asks where to save a copy of the applied document `document_id` and copies it there.
+/// Opens the applied document `document_id` with its default app, or shows it in its folder when it
+/// cannot be opened ([`crate::files::open_or_reveal`]).
 ///
-/// Returns the path chosen, or `None` when the user closed the dialog. Errors: `not_found` (no such
-/// document for this chat), `file_missing` (moved or deleted since), `save_failed`.
+/// Errors: `not_found` (no such document for this chat), `file_missing` (moved or deleted since).
 #[tauri::command]
-pub async fn documents_save_copy(
-  app: AppHandle,
-  conversation_id: String,
-  document_id: String,
-) -> Result<Option<String>> {
-  let source = {
+pub async fn documents_open(app: AppHandle, conversation_id: String, document_id: String) -> Result<()> {
+  let path = {
     let index = app.state::<IndexState>();
     applied_path(&index, &conversation_id, &document_id)?
   };
-  let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-  let handle = app.clone();
-  // The dialog blocks its thread until the user answers; modal over AION.
-  let picked = tauri::async_runtime::spawn_blocking(move || {
-    let mut dialog = handle.dialog().file().set_file_name(name);
-    if let Some(window) = handle.get_webview_window("main") {
-      dialog = dialog.set_parent(&window);
-    }
-    dialog.blocking_save_file()
-  })
-  .await
-  .map_err(|e| StoreError::new("internal", e.to_string()))?;
-  let Some(picked) = picked else { return Ok(None) };
-  let target = picked.into_path().map_err(|e| StoreError::new("invalid_input", e.to_string()))?;
-  // Saving over the document itself: nothing to copy.
-  if target != source {
-    std::fs::copy(&source, &target).map_err(|e| StoreError::new("save_failed", e.to_string()))?;
-  }
-  Ok(Some(target.display().to_string()))
+  // The open allow-list looks at the extension: check it on the real file, not on a link to it.
+  let real = std::fs::canonicalize(&path).map_err(|e| StoreError::new("file_missing", e.to_string()))?;
+  crate::files::open_or_reveal(&app, &real)
 }
 
 /// The file of the applied document `document_id`, if it belongs to `conversation_id` (or to a
@@ -187,10 +166,10 @@ mod tests {
     assert_eq!(restore(&d.0, &index, "c1", "b1").unwrap_err().code, "backup_missing");
   }
 
-  /// Scenario: only a document recorded for this chat can be downloaded, and only while it exists.
+  /// Scenario: only a document recorded for this chat can be opened, and only while it exists.
   #[test]
-  fn only_recorded_documents_can_be_saved() {
-    let d = Tmp::new("save-copy");
+  fn only_recorded_documents_can_be_opened() {
+    let d = Tmp::new("open");
     let index = IndexState::open(&d.0.join("index.db"));
     let file = d.0.join("Nuovo.docx");
     write_docx(&file, "x");

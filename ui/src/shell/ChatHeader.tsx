@@ -8,6 +8,8 @@
  * for narrow windows, because on wide ones the sidebar already carries its own toggle. Desktop
  * addition: the "Browser" pill (`BrowserDockButton`) that opens the agent screen in the dock. The
  * project badge (a link back to `/projects/<slug>`) shows before the title for a chat of a project.
+ * Also differs in layout: the header sizes itself on its own width (container queries), not the
+ * window's, because the sidebar and the dock can leave it very narrow on a wide window.
  *
  * Used by the chat screen (Phase 4) through the shell's header slot; in Phase 3 `MainShell` renders
  * it for every route, so the frame matches the web layout.
@@ -102,15 +104,14 @@ export function ChatHeader({
 
   return (
     <header
-      className={cn(
-        "grid shrink-0 gap-3 border-b border-black/[0.06] dark:border-white/[0.08] bg-background/70 dark:bg-background/50 px-4 py-2 backdrop-blur-xl z-30 transition-all duration-300",
-        "grid-cols-1 items-start sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,auto)] sm:items-center"
-      )}
+      // `@container`: the buttons drop their labels based on the header width (`@md:`), see below.
+      className="@container flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.06] dark:border-white/[0.08] bg-background/70 dark:bg-background/50 px-4 py-2 backdrop-blur-xl z-30 transition-all duration-300"
     >
       {/* Left: pill with the title, preceded by the drawer button on narrow windows */}
-      <div className="flex items-center gap-2 min-w-0">
+      {/* It is the only side that shrinks (the title truncates), so it never runs under the buttons. */}
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         {hideTitle && !onOpenSidebar ? null : (
-        <div className="flex items-center gap-1.5 rounded-full border border-black/[0.08] dark:border-white/[0.08] bg-card/60 dark:bg-card/40 px-2 py-1 backdrop-blur-md shadow-2xs">
+        <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-black/[0.08] dark:border-white/[0.08] bg-card/60 dark:bg-card/40 px-2 py-1 backdrop-blur-md shadow-2xs">
           {onOpenSidebar && (
             <button
               type="button"
@@ -143,7 +144,7 @@ export function ChatHeader({
               onKeyDown={handleKeyDown}
               onBlur={handleSave}
               maxLength={100}
-              className="w-36 sm:w-56 px-2.5 py-0.5 text-xs font-semibold text-foreground bg-muted/50 border border-primary/40 rounded-full focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all"
+              className="w-36 @md:w-56 min-w-0 px-2.5 py-0.5 text-xs font-semibold text-foreground bg-muted/50 border border-primary/40 rounded-full focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all"
             />
           ) : (
             <div
@@ -151,7 +152,7 @@ export function ChatHeader({
               className="group flex items-center gap-1.5 min-w-0 cursor-pointer px-1.5 py-0.5 rounded-full hover:bg-muted/40 transition-colors"
               title={t("header.edit_title")}
             >
-              <span className="truncate text-xs sm:text-sm font-semibold text-foreground select-none max-w-[12rem] sm:max-w-[18rem]">
+              <span className="truncate text-xs sm:text-sm font-semibold text-foreground select-none max-w-[18rem]">
                 {title || t("header.new_conversation")}
               </span>
             </div>
@@ -162,20 +163,20 @@ export function ChatHeader({
 
       {/* Right: export PDF and dock toggle, two separate pills so they read
           as two different actions. The export pill carries a short label
-          (hidden on narrow screens, where the icon + tooltip remain). */}
-      <div className="flex items-center gap-2 sm:justify-end">
+          (hidden when the header is narrow, where the icon + tooltip remain). */}
+      <div className="flex shrink-0 items-center gap-2">
         {/* Agent screen: opens the browser tab of the dock (chat routes only, where the dock exists). */}
         {conversationId && onToggleDock ? <BrowserDockButton /> : null}
         {conversationId && canExport && exporter ? (
           <button
             type="button"
             onClick={() => setExportOpen(true)}
-            className="focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-full border border-black/[0.08] dark:border-white/[0.08] bg-card/60 dark:bg-card/40 py-1.5 pl-2 pr-2 sm:pr-3 text-xs font-medium text-muted-foreground backdrop-blur-xl shadow-2xs transition-all duration-200 hover:text-foreground hover:bg-muted/60"
+            className="focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-full border border-black/[0.08] dark:border-white/[0.08] bg-card/60 dark:bg-card/40 py-1.5 pl-2 pr-2 @md:pr-3 text-xs font-medium text-muted-foreground backdrop-blur-xl shadow-2xs transition-all duration-200 hover:text-foreground hover:bg-muted/60"
             title={t("chat_export.action")}
             aria-label={t("chat_export.action")}
           >
             <FileDown size={15} aria-hidden />
-            <span className="hidden sm:inline">{t("chat_export.button")}</span>
+            <span className="hidden @md:inline">{t("chat_export.button")}</span>
           </button>
         ) : null}
         {onToggleDock && (

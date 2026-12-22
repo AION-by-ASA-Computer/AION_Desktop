@@ -208,6 +208,7 @@ export function createMemoryFiles(deps: MemoryFilesDeps): MemoryFilesAdapter {
 
     // In-memory bytes have no file on disk for an OS application to open.
     openExternal: null,
+    localPaths: null,
 
     // No native dialog in the browser: the UI uses a plain `<a download>` on the object URL instead.
     saveCopy: null,

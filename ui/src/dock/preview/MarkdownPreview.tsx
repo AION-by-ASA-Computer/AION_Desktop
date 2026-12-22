@@ -5,50 +5,82 @@
  * (`UserMarkdown`: GFM tables, KaTeX math, shiki code, mermaid), so a report the agent wrote looks
  * in the dock exactly as it would in the conversation. Citation markers mean nothing outside a
  * message, so the citation formatter is the identity.
+ * The toggle is portaled into the floating view bar, to leave the whole height to the document.
  * Used by: `dock/FilePreview.tsx`.
  */
-import { useState } from 'react'
-import { Code2, Eye } from 'lucide-react'
+import { useCallback, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Code2 } from 'lucide-react'
 
 import { UserMarkdown, useMarkdownLink } from '@/chat/components/ChatMarkdown'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
+import { PREVIEW_ICON_BUTTON } from './preview-ui'
 import { TextPreview } from './TextPreview'
+import { useDomSearch } from './useDomSearch'
+import type { PreviewControls } from './usePreviewControls'
 
 /** Markdown files carry no chat citations: leave the text untouched. */
 const noCitations = (text: string) => text
 
-/** @param text the decoded markdown source */
-export function MarkdownPreview({ text }: { text: string }) {
-  const t = useT()
-  const renderLink = useMarkdownLink()
-  const [source, setSource] = useState(false)
+type Props = {
+  /** The decoded markdown source. */
+  text: string
+  controls: PreviewControls
+}
 
-  const tab = (active: boolean) =>
-    cn(
-      'flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
-      active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-    )
+export function MarkdownPreview({ text, controls }: Props) {
+  const t = useT()
+  const [source, setSource] = useState(false)
+  const label = t(source ? 'dock.file.view_rendered' : 'dock.file.view_source')
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-1 border-b border-border/60 px-3 py-1">
-        <button type="button" className={tab(!source)} aria-pressed={!source} onClick={() => setSource(false)}>
-          <Eye size={12} />
-          {t('dock.file.view_rendered')}
-        </button>
-        <button type="button" className={tab(source)} aria-pressed={source} onClick={() => setSource(true)}>
-          <Code2 size={12} />
-          {t('dock.file.view_source')}
-        </button>
-      </div>
-      {source ? (
-        <TextPreview text={text} />
-      ) : (
-        <div className="prose-chat min-h-0 flex-1 overflow-auto px-4 py-3" data-testid="markdown-preview">
-          <UserMarkdown content={text} renderMarkdownLink={renderLink} formatTextWithCitations={noCitations} />
-        </div>
-      )}
+      {controls.headerSlot
+        ? createPortal(
+            <button
+              type="button"
+              className={cn(PREVIEW_ICON_BUTTON, source && 'bg-primary/10 text-primary')}
+              aria-pressed={source}
+              aria-label={label}
+              title={label}
+              onClick={() => setSource((v) => !v)}
+            >
+              <Code2 size={16} />
+            </button>,
+            controls.headerSlot,
+          )
+        : null}
+      {source ? <TextPreview text={text} controls={controls} /> : <RenderedMarkdown text={text} controls={controls} />}
     </>
+  )
+}
+
+/** The rendered view; a component of its own so each view runs its own text search. */
+function RenderedMarkdown({ text, controls }: Props) {
+  const renderLink = useMarkdownLink()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const getArea = useCallback(
+    () =>
+      contentRef.current && scrollRef.current && wrapperRef.current
+        ? { content: contentRef.current, scroller: scrollRef.current, wrapper: wrapperRef.current }
+        : null,
+    [],
+  )
+  useDomSearch(controls, getArea)
+
+  return (
+    <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto p-4 pb-16">
+      <div className="preview-sheet min-h-full bg-card px-5 py-6">
+        {/* CSS `zoom` (not font size): the prose spacing is in rem and must scale with the text. */}
+        <div ref={wrapperRef} className="flow-root">
+          <div ref={contentRef} className="prose-chat flow-root" style={{ zoom: controls.zoom }} data-testid="markdown-preview">
+            <UserMarkdown content={text} renderMarkdownLink={renderLink} formatTextWithCitations={noCitations} />
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }

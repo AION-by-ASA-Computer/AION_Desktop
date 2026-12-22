@@ -170,7 +170,7 @@ export function UserMessage({
             'mt-1 flex items-center justify-end gap-2 pr-2 select-none transition-opacity duration-150',
             isLast || hasBranches
               ? 'opacity-100'
-              : 'opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 focus-within:opacity-100',
+              : 'opacity-100 lg:opacity-0 lg:group-hover/message:opacity-100 lg:group-focus-within/message:opacity-100 focus-within:opacity-100',
           )}
         >
           {!streaming ? (

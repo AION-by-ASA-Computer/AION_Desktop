@@ -936,6 +936,8 @@
     "new_conversation": "Nuova conversazione"
   },
   "chat": {
+    "reveal_path": "Mostra nella cartella",
+    "reveal_path_failed": "File non trovato: forse è stato spostato o eliminato",
     "pii": {
       "review_label": "Revisione PII",
       "tags_menu": "Tag PII",
@@ -1895,12 +1897,17 @@
     "close": "Chiudi pannello",
     "file_unavailable": "File non ancora salvato su disco: anteprima e download arrivano con lo storage locale.",
     "file": {
-      "prev_page": "Pagina precedente",
-      "next_page": "Pagina successiva",
       "page_number": "Numero pagina",
       "zoom_in": "Aumenta zoom (Ctrl +)",
       "zoom_out": "Riduci zoom (Ctrl −)",
       "zoom_reset": "Reimposta zoom (Ctrl 0)",
+      "search": "Cerca nel documento (Ctrl F)",
+      "search_placeholder": "Cerca nel documento…",
+      "search_prev": "Risultato precedente (Maiusc Invio)",
+      "search_next": "Risultato successivo (Invio)",
+      "search_close": "Chiudi ricerca (Esc)",
+      "search_no_results": "Nessun risultato",
+      "search_no_text": "Nessun testo ricercabile",
       "open_external": "Apri con app di sistema",
       "open_external_failed": "Impossibile aprire questo file con un'app esterna.",
       "save_failed": "Impossibile salvare il file.",
@@ -3033,16 +3040,15 @@
         "backup_missing": "La copia dell'originale non esiste più.",
         "generic": "Non è stato possibile ripristinare l'originale.",
         "file_missing": "Il documento è stato spostato o eliminato.",
-        "save_failed": "Non è stato possibile salvare la copia.",
-        "download": "Non è stato possibile scaricare il documento."
+        "open": "Non è stato possibile aprire il file: forse è stato spostato o eliminato."
       },
       "created": "Nuovo documento",
       "replaced": "Documento aggiornato",
       "download": "Scarica",
-      "downloading": "Salvataggio…",
-      "saved": "Salvato in {{path}}",
-      "noDownload": "Non scaricabile da qui: il documento è stato creato con una versione precedente.",
-      "in": "In {{folder}}"
+      "in": "In {{folder}}",
+      "open": "Apri",
+      "preview": "Anteprima di {{name}}",
+      "noOpen": "Non apribile da qui: il documento è stato creato con una versione precedente."
     }
   }
 }

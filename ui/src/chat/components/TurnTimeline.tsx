@@ -25,8 +25,12 @@ import { GeneratedFileCard } from "@/chat/components/GeneratedFileCard";
 import { isUserFacingGeneratedFile } from "@/lib/session-file-paths";
 import { artifactLanguage } from "@/lib/artifacts";
 import { isScriptLikeTitle } from "@/domain/sse/filePreviewTools";
-import { sessionDownloadUrl, sessionSaveCopy } from "@/chat/api-shim";
+import { sessionDownloadUrl, sessionOpenFile, sessionSaveCopy } from "@/chat/api-shim";
 import { markdownCodeComponents } from "@/chat/markdown/markdownCodeComponents";
+import { rehypeBreakableCells } from "@/chat/markdown/rehypeBreakableCells";
+import { LOCAL_PATH_TAG, rehypeLocalPaths } from "@/chat/markdown/rehypeLocalPaths";
+import { markdownUrlTransform } from "@/chat/markdown/localPathLinks";
+import { LocalPathText } from "@/chat/components/LocalPathText";
 import { SafeErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { ChartBlock } from "@/chat/components/SessionCharts";
 import { AgentStepLabel, agentStepLabelPositions } from "@/chat/components/AgentStepLabel";
@@ -115,6 +119,11 @@ export function TurnTimeline({
                       seg.savedPath && conversationId && onOpenFile
                         ? () => onOpenFile(conversationId, seg.savedPath as string)
                         : undefined
+                    }
+                    onOpenExternal={
+                      (seg.savedPath && conversationId
+                        ? sessionOpenFile(conversationId, seg.savedPath)
+                        : undefined) ?? undefined
                     }
                   />
                 </div>
@@ -356,6 +365,11 @@ export function TurnTimeline({
                       ? () => onOpenFile(conversationId, seg.savedPath as string)
                       : undefined
                   }
+                  onOpenExternal={
+                    (seg.savedPath && conversationId
+                      ? sessionOpenFile(conversationId, seg.savedPath)
+                      : undefined) ?? undefined
+                  }
                 />
               </div>
             );
@@ -435,9 +449,14 @@ const TextSegment = memo(function TextSegment({
     ),
     ...markdownCodeComponents({ streaming: streaming && isLast }),
     ...(renderMarkdownLink ? { a: renderMarkdownLink } : {}),
+    [LOCAL_PATH_TAG]: LocalPathText,
   }), [streaming, isLast, renderMarkdownLink]);
 
-  const katexPlugins = useMemo(() => [[rehypeKatex, { throwOnError: false, strict: false }]] as any, []);
+  // Long-path table cells are marked first, before KaTeX expands the math.
+  const rehypePlugins = useMemo(
+    () => [rehypeBreakableCells, rehypeLocalPaths, [rehypeKatex, { throwOnError: false, strict: false }]] as any,
+    [],
+  );
 
   return (
     <SafeErrorBoundary
@@ -449,9 +468,10 @@ const TextSegment = memo(function TextSegment({
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={katexPlugins}
+        rehypePlugins={rehypePlugins}
         disallowedElements={["script"]}
         unwrapDisallowed
+        urlTransform={markdownUrlTransform}
         components={components}
       >
         {formatTextWithCitations(content)}
