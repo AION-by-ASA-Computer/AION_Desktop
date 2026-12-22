@@ -52,13 +52,18 @@ pub async fn documents_restore_backup(
 ///
 /// Errors: `not_found` (no such document for this chat), `file_missing` (moved or deleted since).
 #[tauri::command]
-pub async fn documents_open(app: AppHandle, conversation_id: String, document_id: String) -> Result<()> {
+pub async fn documents_open(
+  app: AppHandle,
+  conversation_id: String,
+  document_id: String,
+) -> Result<()> {
   let path = {
     let index = app.state::<IndexState>();
     applied_path(&index, &conversation_id, &document_id)?
   };
   // The open allow-list looks at the extension: check it on the real file, not on a link to it.
-  let real = std::fs::canonicalize(&path).map_err(|e| StoreError::new("file_missing", e.to_string()))?;
+  let real =
+    std::fs::canonicalize(&path).map_err(|e| StoreError::new("file_missing", e.to_string()))?;
   crate::files::open_or_reveal(&app, &real)
 }
 

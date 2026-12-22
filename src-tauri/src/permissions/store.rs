@@ -109,17 +109,19 @@ mod tests {
     GrantKind::Command { command: text.into() }
   }
 
-  /// Scenario: a new chat asks for everything; mode and grants then belong to that chat only and
-  /// other settings saved in the metadata are left alone.
+  /// Scenario: a new chat starts in Auto with nothing enabled; mode and grants then belong to that
+  /// chat only and other settings saved in the metadata are left alone.
   #[test]
   fn permissions_belong_to_one_chat() {
     let conn = open_in_memory().unwrap();
-    assert_eq!(load(&conn, "c1").unwrap(), ChatPermissions::default());
+    let fresh = load(&conn, "c1").unwrap();
+    assert_eq!((fresh.mode, fresh.grants.len()), (Mode::Auto, 0));
     conversations::update_metadata(&conn, "c1", &json!({ "favorite": true })).unwrap();
-    set_mode(&conn, "c1", Mode::Auto).unwrap();
+    // Not the default, so the check below proves that the mode was saved.
+    set_mode(&conn, "c1", Mode::Ask).unwrap();
     add_grant(&conn, "c1", folder("/x", Access::Read)).unwrap();
     let perms = load(&conn, "c1").unwrap();
-    assert_eq!((perms.mode, perms.grants.len()), (Mode::Auto, 1));
+    assert_eq!((perms.mode, perms.grants.len()), (Mode::Ask, 1));
     assert_eq!(conversations::get(&conn, "c1").unwrap().unwrap()["metadata"]["favorite"], true);
     assert_eq!(load(&conn, "c2").unwrap(), ChatPermissions::default());
 
@@ -177,7 +179,8 @@ mod tests {
     assert_eq!(load(&conn, id).unwrap(), load(&conn, "c1").unwrap());
   }
 
-  /// Scenario: damaged or future content counts as "ask"; a single damaged grant is lost alone.
+  /// Scenario: damaged or future content counts as the default mode, never as full access; a single
+  /// damaged grant is lost alone.
   #[test]
   fn damaged_content_is_safe() {
     let conn = open_in_memory().unwrap();
@@ -196,7 +199,7 @@ mod tests {
       { "id": "b", "kind": "command", "command": "ls" },
     ]}));
     let perms = load(&conn, "c1").unwrap();
-    assert_eq!((perms.mode, perms.grants.len()), (Mode::Ask, 1));
+    assert_eq!((perms.mode, perms.grants.len()), (Mode::Auto, 1));
   }
 
   /// Scenario: the WebView cannot give itself permissions through the generic metadata command.

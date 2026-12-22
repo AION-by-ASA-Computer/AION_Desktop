@@ -390,7 +390,8 @@ mod tests {
   }
 
   /// Scenario: a chat created inside a project starts in "auto"; the call is idempotent and never
-  /// resets a mode the user changed afterwards, and a classic chat keeps the "ask" default.
+  /// resets a mode the user changed afterwards. The mode is saved with the chat, while a classic
+  /// chat has nothing saved and follows the global default (also "auto").
   #[test]
   fn project_chats_start_in_auto_mode() {
     use crate::permissions::{Mode, store as perms};
@@ -398,11 +399,17 @@ mod tests {
     let p = project(&conn, "P");
     create_conversation(&conn, &p, "c1", None).unwrap();
     assert_eq!(perms::load(&conn, "c1").unwrap().mode, Mode::Auto);
+    // Both chats load as "auto", so only the saved metadata tells the two cases apart.
+    let saved = |id: &str| {
+      conversations::get(&conn, id).unwrap().unwrap()["metadata"][perms::KEY]["mode"].clone()
+    };
+    assert_eq!(saved("c1"), "auto");
     perms::set_mode(&conn, "c1", Mode::Full).unwrap();
     create_conversation(&conn, &p, "c1", None).unwrap();
     assert_eq!(perms::load(&conn, "c1").unwrap().mode, Mode::Full);
     conversations::ensure(&conn, "classic").unwrap();
-    assert_eq!(perms::load(&conn, "classic").unwrap().mode, Mode::Ask);
+    assert!(saved("classic").is_null());
+    assert_eq!(perms::load(&conn, "classic").unwrap().mode, Mode::Auto);
   }
 
   /// Scenario: a project chat is listed only in its project, not in the classic list; its branch
