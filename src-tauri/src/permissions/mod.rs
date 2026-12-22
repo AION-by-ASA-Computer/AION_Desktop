@@ -32,11 +32,11 @@ use paths::{Places, Target};
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-  /// Everything that writes or runs asks. Where every new chat starts.
+  /// Writing in the chat's workspace and in attached folders, and known read-only commands, pass;
+  /// the rest asks. Where every new chat starts.
   #[default]
   Auto,
-  /// Writing in the chat's workspace and in attached folders, and known read-only commands, pass;
-  /// the rest asks.
+  /// Everything that writes or runs asks.
   Ask,
   /// Nothing asks.
   Full,

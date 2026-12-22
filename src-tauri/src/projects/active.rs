@@ -37,9 +37,8 @@ pub fn scan_project(
   Ok(scan)
 }
 
-/// Writes `active-project.json` for the chat about to answer: `null` without a project, else the
-/// project's name, folder, instructions and documents. Fails with `project_folder_missing` when the
-/// folder cannot be found, so no turn runs with a working folder that does not exist.
+/// Test shortcut: [`write_active_project_in`] on the main pi's folder.
+#[cfg(test)]
 pub fn write_active_project(
   data: &Path,
   project: Option<&ProjectRow>,
@@ -49,7 +48,10 @@ pub fn write_active_project(
   write_active_project_in(&layout::pi_aion_dir(data), project, queue, env)
 }
 
-/// [`write_active_project`] targeting `dir` (the shared folder or a per-run one).
+/// Writes `active-project.json` for the chat about to answer into `dir` (the folder of its pi
+/// process): `null` without a project, else the project's name, folder, instructions and documents.
+/// Fails with `project_folder_missing` when the folder cannot be found, so no turn runs with a
+/// working folder that does not exist.
 pub fn write_active_project_in(
   dir: &Path,
   project: Option<&ProjectRow>,

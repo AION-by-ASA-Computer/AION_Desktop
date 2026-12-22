@@ -15,9 +15,10 @@ Stato: esistono `aion-permissions`, `aion-prompt`, `aion-plugins` e `aion-mcp`.
   dall'ambiente di `bash`. Gli handler di `session_start` non devono aspettare la shell: pi legge stdin solo dopo. Vedi
   `docs/architettura.md`, «Permessi dell'agente».
 - `aion-prompt` aggiunge al prompt di sistema le istruzioni dell'agente della chat e, se ce ne sono, l'elenco delle
-  cartelle che l'utente le ha allegato (sezione `attached_folders`). La shell la include nell'app (`include_str!` in
+  cartelle che l'utente le ha allegato (sezione `attached_folders`), il progetto e, in un thread, il passaggio da cui nasce (`side_thread`). La shell la include nell'app (`include_str!` in
   `src-tauri/src/pi.rs`), la scrive in `<dati app>/pi/aion/` all'avvio di pi e le passa i file da leggere con
-  `AION_AGENT_PROMPT_FILE` e `AION_ATTACHED_FOLDERS_FILE`.
+  `AION_AGENT_PROMPT_FILE`, `AION_ATTACHED_FOLDERS_FILE`, `AION_ACTIVE_PROJECT_FILE` e `AION_ACTIVE_SIDE_THREAD_FILE`.
+  I processi pi dei thread leggono copie proprie, in `<dati app>/pi/aion-side/<n>/`.
 - `aion-plugins` sostituisce a ogni turno le skill di pi con quelle dei plugin attivi per l'agente della chat, lette da
   `active-plugins.json` (`AION_ACTIVE_PLUGINS_FILE`, scritto da `profile_activate`). pi parte con `--no-skills`, così le
   skill dell'utente in `~/.agents/skills` non entrano nell'app.
@@ -25,7 +26,9 @@ Stato: esistono `aion-permissions`, `aion-prompt`, `aion-plugins` e `aion-mcp`.
   vuoto e un archivio `credentials` che scrive i token OAuth nel portachiavi. A ogni messaggio chiede alla shell i server
   attivi dell'agente (canale privato `ctx.ui.input("aion-mcp:<nonce>")`, intercettato da `src-tauri/src/mcp_bridge.rs` e
   mai inoltrato alla WebView) ed espone il comando
-  `/aion-mcp` che la pagina Plugin usa per provare un server o accedere. Senza `AION_MCP_NONCE` non fa nulla. Vedi
+  `/aion-mcp` che la pagina Plugin usa per provare un server o accedere. Senza `AION_MCP_NONCE` non fa nulla. Più processi pi
+  condividono i token salvati, quindi ne rinnova uno solo sotto lucchetto (`aion-mcp-lock.ts`, testato in
+  `ui/src/pi-extensions/`). Vedi
   `docs/architettura.md`, «Server MCP dei plugin».
 
 - `aion-plan` è la modalità Piano: derivata dall'esempio MIT `plan-mode` di pi, con `aion-plan-utils.ts` per la logica

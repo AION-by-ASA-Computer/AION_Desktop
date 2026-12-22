@@ -3,7 +3,7 @@
  *
  * Role: state behind `PermissionModeMenu` and the folder chips of `Composer`. The shell owns the truth; here is only its latest copy, read when
  * the chat opens and again whenever the shell reports a change (an answer given on a card, for example).
- * Nothing is remembered for other chats, on purpose: a new chat starts from "ask", or from "auto" when it is created inside a project (decided by the shell).
+ * Nothing is remembered for other chats, on purpose: a new chat starts from "auto" (decided by the shell).
  * Used by: `ChatView`, which hands the result to `Composer`.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'

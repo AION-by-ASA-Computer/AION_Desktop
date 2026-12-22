@@ -1,23 +1,24 @@
 /**
- * In-memory implementation of the `conversations` and `folders` ports.
+ * In-memory implementation of the `conversations`, `folders` and `sideThreads` ports.
  *
  * Role: fallback implementation used when the app does NOT run inside the Tauri shell (browser
  * preview with `vite`, and the vitest suites); in the shell the SQLite-backed `adapters/shell/*`
  * adapters are used instead (composition root: `data/index.ts`). Both implementations honour the
- * same port interfaces (`data/conversations.ts`, `data/folders.ts`) so the UI never notices which
+ * same port interfaces (`data/conversations.ts`, `data/folders.ts`, `data/sideThreads.ts`) so the UI never notices which
  * one it got, and this one doubles as the executable reference of the rules the Rust store must
  * follow. The pi chat adapter writes the user and assistant messages here when a turn runs.
  *
- * Limitation: everything is lost on reload (nothing is persisted). Behaviour of folders and
- * branches follows the AION server (`src/api/chat_folders.py`, `docs/clients/chat-folders.md`).
+ * Limitation: everything is lost on reload (nothing is persisted). Side threads follow
+ * `store/side_threads.rs`. Behaviour of folders and branches follows the AION server (`src/api/chat_folders.py`, `docs/clients/chat-folders.md`).
  * Started from `ui/legacy/backend/local/store.ts`.
  *
  * Used by: the composition root outside Tauri, the pi chat adapter and the tests.
  */
-import type { ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary } from '@/domain/entities'
+import type { ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SideThreadAnchor, SideThreadSummary } from '@/domain/entities'
 import type { TurnSegment } from '@/domain/sse/types'
 import type { ConversationsPort, ForkResult } from '@/data/conversations'
 import { FolderError, type FoldersPort } from '@/data/folders'
+import type { SideThreadsPort } from '@/data/sideThreads'
 import { LOCAL_PROFILE_SLUG } from './profiles'
 
 /** Max title length derived from the first user message, mirroring a sidebar-friendly width. */
@@ -26,6 +27,14 @@ const TITLE_MAX_CHARS = 60
 /** Max folder name length and folder count: the limits the AION server enforces. */
 const FOLDER_NAME_MAX = 128
 const MAX_FOLDERS = 200
+
+/** Limits of a side thread, in characters (the ones of `store/side_threads.rs`). */
+const QUOTE_MAX = 2000
+const AFFIX_MAX = 64
+const THREAD_TITLE_MAX = 80
+
+/** Chat settings a side thread starts from (permissions live in their own adapter here). */
+const INHERITED_KEYS = ['agent_mode', 'plan_mode', 'thinking_enabled', 'reasoning_effort', 'llm_provider_name']
 
 /** Internal record of one conversation (a superset of the summary the ports expose). */
 interface StoredConversation {
@@ -41,12 +50,15 @@ interface StoredConversation {
   forkedFromId: string | null
   rootId: string | null
   forkSeq: number | null
+  /** Side threads only: the chat, message and passage the thread was opened from. */
+  thread: { parentId: string; messageId: string; anchor: SideThreadAnchor } | null
 }
 
-/** Both ports, backed by the same state. */
+/** The ports, backed by the same state. */
 export interface MemoryStore {
   conversations: ConversationsPort
   folders: FoldersPort
+  sideThreads: SideThreadsPort
   /** Drop everything (tests, "reset app data"). */
   reset(): void
 }
@@ -79,6 +91,7 @@ export function createMemoryStore(newId: () => string = () => crypto.randomUUID(
         forkedFromId: null,
         rootId: null,
         forkSeq: null,
+        thread: null,
       }
       conversations.set(id, conv)
     }
@@ -87,6 +100,24 @@ export function createMemoryStore(newId: () => string = () => crypto.randomUUID(
 
   /** Is this chat a branch (it appears nested under its parent, never in a folder count). */
   const isBranch = (c: StoredConversation) => c.forkedFromId !== null
+
+  /** Threads opened from a chat, oldest first (a Map keeps the insertion order). */
+  const threadsOf = (parentId: string) => [...conversations.values()].filter((c) => c.thread?.parentId === parentId)
+
+  /** Row of a side thread, as the `sideThreads` port exposes it. */
+  function threadSummaryOf(c: StoredConversation, thread: NonNullable<StoredConversation['thread']>): SideThreadSummary {
+    return structuredClone({
+      id: c.id,
+      title: c.title,
+      parent_conversation_id: thread.parentId,
+      parent_message_id: thread.messageId,
+      anchor: thread.anchor,
+      message_count: c.messages.length,
+      profile_slug: c.profileSlug,
+      created_at: c.createdAt,
+      updated_at: c.updatedAt,
+    })
+  }
 
   /** Row of the sidebar for one conversation. */
   function summaryOf(c: StoredConversation): ConversationSummary {
@@ -101,6 +132,15 @@ export function createMemoryStore(newId: () => string = () => crypto.randomUUID(
       folder_id: c.folderId,
       forked_from_id: c.forkedFromId,
       root_conversation_id: c.rootId,
+      thread_count: threadsOf(c.id).length,
+      parent_conversation_id: c.thread?.parentId ?? null,
+      ...(c.thread
+        ? {
+            parent_message_id: c.thread.messageId,
+            parent_title: conversations.get(c.thread.parentId)?.title ?? null,
+            anchor: c.thread.anchor,
+          }
+        : {}),
     })
   }
 
@@ -142,14 +182,14 @@ export function createMemoryStore(newId: () => string = () => crypto.randomUUID(
     }
   }
 
-  /** Every conversation of a branch tree rooted at `id` (the chat itself first). */
+  /** Everything deleted with `id`: the chat itself first, then its branches and side threads. */
   function subtree(id: string): StoredConversation[] {
     const out: StoredConversation[] = []
     const visit = (cid: string) => {
       const c = conversations.get(cid)
       if (!c) return
       out.push(c)
-      for (const child of conversations.values()) if (child.forkedFromId === cid) visit(child.id)
+      for (const child of conversations.values()) if (child.forkedFromId === cid || child.thread?.parentId === cid) visit(child.id)
     }
     visit(id)
     return out
@@ -176,7 +216,8 @@ export function createMemoryStore(newId: () => string = () => crypto.randomUUID(
   const conversationsPort: ConversationsPort = {
     async list(opts) {
       return [...conversations.values()]
-        .filter((c) => c.messages.length > 0)
+        // Threads are listed under their parent, never by themselves.
+        .filter((c) => c.messages.length > 0 && !c.thread)
         .filter((c) => !opts?.folderId || c.folderId === opts.folderId)
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .map(summaryOf)
@@ -202,7 +243,7 @@ export function createMemoryStore(newId: () => string = () => crypto.randomUUID(
     },
 
     async delete(id) {
-      // A chat is deleted together with its branches, like on the server.
+      // A chat is deleted together with its branches and threads, like on the server.
       const doomed = subtree(id)
       doomed.forEach((c) => conversations.delete(c.id))
       return doomed.map((c) => c.id)
@@ -316,9 +357,42 @@ export function createMemoryStore(newId: () => string = () => crypto.randomUUID(
     },
   }
 
+  const sideThreadsPort: SideThreadsPort = {
+    async list(conversationId) {
+      return threadsOf(conversationId).map((c) => threadSummaryOf(c, c.thread!))
+    },
+
+    async create({ conversationId, parentMessageId, anchor }) {
+      const quote = anchor.quote.trim().slice(0, QUOTE_MAX)
+      if (!quote) throw new Error('empty_quote')
+      const parent = conversations.get(conversationId)
+      if (!parent) throw new Error('not_found')
+      // One level only, as upstream.
+      if (parent.thread) throw new Error('thread_nested')
+      if (!parent.messages.some((m) => m.id === parentMessageId)) throw new Error('not_found')
+      // The same passage of the same message has one thread: opening it twice finds the first.
+      const found = threadsOf(conversationId).find((c) => c.thread!.messageId === parentMessageId && c.thread!.anchor.quote === quote)
+      if (found) return { ...threadSummaryOf(found, found.thread!), created: false }
+
+      const thread = ensure(newId())
+      const title = quote.replace(/\s+/g, ' ')
+      thread.title = title.length <= THREAD_TITLE_MAX ? title : `${title.slice(0, THREAD_TITLE_MAX - 1).trimEnd()}…`
+      thread.profileSlug = parent.profileSlug
+      thread.metadata = { source: 'side_thread' }
+      for (const key of INHERITED_KEYS) if (parent.metadata[key] != null) thread.metadata[key] = structuredClone(parent.metadata[key])
+      thread.thread = {
+        parentId: conversationId,
+        messageId: parentMessageId,
+        anchor: { quote, prefix: (anchor.prefix ?? '').slice(-AFFIX_MAX), suffix: (anchor.suffix ?? '').slice(0, AFFIX_MAX) },
+      }
+      return { ...threadSummaryOf(thread, thread.thread), created: true }
+    },
+  }
+
   return {
     conversations: conversationsPort,
     folders: foldersPort,
+    sideThreads: sideThreadsPort,
     reset() {
       conversations.clear()
       folders = []

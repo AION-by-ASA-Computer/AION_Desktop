@@ -91,7 +91,8 @@ pub fn branch_info(conn: &Connection, id: &str, seq: i64) -> Result<Option<Value
 /// replaced by `new_content`. Returns the UI's `ForkResult`.
 ///
 /// The branch copies title, profile, metadata, folder and project of the source (a branch of a
-/// project chat works in the same project folder) and starts without a pi
+/// project chat works in the same project folder; a branch of a side thread is an ordinary chat, as
+/// in AION_Agents, so the parent link is not copied) and starts without a pi
 /// session or `pi_entry_id`s: pi's own `fork` creates the session the first time the branch runs.
 pub fn fork(
   conn: &Connection,

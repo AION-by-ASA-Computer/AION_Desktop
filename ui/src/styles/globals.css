@@ -429,7 +429,7 @@ html[data-theme="light"] .agent-shimmer-text {
 
 
 /* Side threads: the ::highlight(side-thread*) rules are injected at runtime by
-   lib/side-thread/use-side-thread-highlights.ts (Lightning CSS rejects ::highlight()). */
+   chat/side-thread/use-side-thread-highlights.ts (Lightning CSS rejects ::highlight()). */
 [data-thread-hover] {
   cursor: pointer;
 }

@@ -4,7 +4,7 @@
  * Role: markup of the vendor `ChatWorkspace` assistant branch and of its "live turn" block, built on
  * `TurnTimeline`. A stored message renders from its saved timeline; the live block renders the
  * `TurnState` of the running turn from `turn-store`, so the transition from live to stored looks
- * the same. Pruned vs the web chat: memorization notes, plan execution, side threads, post-turn
+ * the same. Pruned vs the web chat: memorization notes, plan execution, post-turn
  * generated-file listing (no workspace files adapter on the desktop yet).
  * Used by: `MessageList`.
  */
@@ -40,6 +40,9 @@ type StoredProps = {
   renderMarkdownLink: MarkdownLinkRenderer
   onRate: (messageId: string, rating: MessageRating | null) => void
   onRegenerate: () => void
+  /** Side threads opened from this message (0 hides the chip) and how to open them. */
+  threadCount: number
+  onOpenThreads: (messageId: string) => void
   /** Opens a generated file in the right dock's file tab (Phase 5). */
   onOpenFile: (conversationId: string, relativePath: string) => void
 }
@@ -55,6 +58,8 @@ export function AssistantMessage({
   renderMarkdownLink,
   onRate,
   onRegenerate,
+  threadCount,
+  onOpenThreads,
   onOpenFile,
 }: StoredProps) {
   const t = useT()
@@ -132,6 +137,8 @@ export function AssistantMessage({
               onRate={onRate}
               onRegenerate={onRegenerate}
               showRegenerate={isLast}
+              threadCount={threadCount}
+              onOpenThreads={() => onOpenThreads(m.id)}
               pinned
             />
           </div>

@@ -1,17 +1,17 @@
 # Manifest di porting della chat-ui
 
 > Generato da `ui/scripts/port-closure.mjs`: non modificare a mano (rigenerare).
-> Sorgente: `vendor/aion-agent/chat-ui` al commit `c860fcd`. Piano: vedi la sezione "Frontend desktop" di `architettura.md`.
+> Sorgente: `vendor/aion-agent/chat-ui` al commit `9edec8a`. Piano: vedi la sezione "Frontend desktop" di `architettura.md`.
 
 ## Riepilogo
 
 | Disposizione | File | Righe |
 | --- | ---: | ---: |
 | identical | 12 | 2664 |
-| prune | 94 | 22500 |
-| rewrite | 6 | 11056 |
-| drop | 23 | 5522 |
-| **da portare (senza drop)** | **112** | **36220** |
+| prune | 94 | 22550 |
+| rewrite | 7 | 11349 |
+| drop | 22 | 5184 |
+| **da portare (senza drop)** | **113** | **36563** |
 
 Le righe contano i file così come sono nel vendor: dopo la potatura il totale scende (stima 25–30k).
 
@@ -54,7 +54,7 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `components/chat/ReasoningDisclosure.tsx` | 55 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
 | `components/chat/SessionCharts.tsx` | 360 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
 | `components/chat/ShimmerText.tsx` | 32 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/StatusProgressCard.tsx` |
-| `components/chat/side-thread/SelectionThreadPopover.tsx` | 78 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
+| `components/chat/side-thread/SelectionThreadPopover.tsx` | 78 | prune | ported → ui/src/chat/side-thread/ (imports only) | `components/chat/ChatWorkspace.tsx` |
 | `components/chat/StatusProgressCard.tsx` | 39 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
 | `components/chat/SubagentCard.tsx` | 431 | drop | sub-agent tab out of v1 | `components/chat/TurnTimeline.tsx` |
 | `components/chat/TurnTimeline.tsx` | 481 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
@@ -65,9 +65,9 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `components/dock/PlanDockPanel.tsx` | 99 | drop | not ported: the desktop has its own `ui/src/dock/PlanDockPanel.tsx` (Plan Mode via the `aion-plan` pi extension; the vendor panel needs the server orchestrator) | `components/plan/PlanPanel.tsx` |
 | `components/dock/ProjectFilesSection.tsx` | 408 | drop | auth/projects dependency: chat-files sections cover the desktop use case (dead props in the kept copy) | `components/chat/ChatWorkspace.tsx` |
 | `components/dock/PromptDebugPanel.tsx` | 371 | drop | prompt debug is not in v1 | `components/chat/ChatWorkspace.tsx` |
-| `components/dock/SideThreadPanel.tsx` | 338 | drop | plan/sub-agent/side-thread tabs out of v1: no server orchestrator, pi has no sub-agents; side threads (Track B) not approved (D-B) | `components/chat/ChatWorkspace.tsx` |
+| `components/dock/SideThreadPanel.tsx` | 338 | prune | ported → ui/src/dock/SideThreadPanel.tsx (data from ports; compact composer; permission cards) | `components/chat/ChatWorkspace.tsx` |
 | `components/dock/StreamingContentPreview.tsx` | 56 | prune | artifact tab preview pane: pruned copy → ui/src/dock/StreamingContentPreview.tsx (imports unchanged: local api-shim/reducer/types) | `components/dock/ArtifactsPanel.tsx` |
-| `components/dock/SubagentPanel.tsx` | 287 | drop | plan/sub-agent/side-thread tabs out of v1: no server orchestrator, pi has no sub-agents; side threads (Track B) not approved (D-B) | `components/chat/ChatWorkspace.tsx` |
+| `components/dock/SubagentPanel.tsx` | 287 | drop | plan/sub-agent tabs out of v1: no server orchestrator, pi has no sub-agents | `components/chat/ChatWorkspace.tsx` |
 | `components/layout/AppShell.tsx` | 209 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/MainShell.tsx` |
 | `components/layout/CapabilitiesChip.tsx` | 95 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ContextBudgetBar.tsx` |
 | `components/layout/ChatHeader.tsx` | 206 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `(entry)` |
@@ -115,11 +115,11 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `lib/hooks/use-breakpoint.ts` | 23 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/MainShell.tsx` |
 | `lib/i18n/i18n-store.ts` | 166 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `lib/i18n/use-t.ts` |
 | `lib/i18n/locale-options.ts` | 18 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/SidebarProfileMenu.tsx` |
-| `lib/i18n/locales/de.json` | 1869 | prune | keep it/en and only the used keys | `lib/i18n/i18n-store.ts` |
-| `lib/i18n/locales/en.json` | 1869 | prune | keep it/en and only the used keys | `lib/i18n/i18n-store.ts` |
-| `lib/i18n/locales/es.json` | 1869 | prune | keep it/en and only the used keys | `lib/i18n/i18n-store.ts` |
-| `lib/i18n/locales/fr.json` | 1869 | prune | keep it/en and only the used keys | `lib/i18n/i18n-store.ts` |
-| `lib/i18n/locales/it.json` | 1869 | prune | keep it/en and only the used keys | `lib/i18n/i18n-store.ts` |
+| `lib/i18n/locales/de.json` | 1870 | prune | keep it/en and only the used keys | `lib/i18n/i18n-store.ts` |
+| `lib/i18n/locales/en.json` | 1870 | prune | keep it/en and only the used keys | `lib/i18n/i18n-store.ts` |
+| `lib/i18n/locales/es.json` | 1870 | prune | keep it/en and only the used keys | `lib/i18n/i18n-store.ts` |
+| `lib/i18n/locales/fr.json` | 1870 | prune | keep it/en and only the used keys | `lib/i18n/i18n-store.ts` |
+| `lib/i18n/locales/it.json` | 1870 | prune | keep it/en and only the used keys | `lib/i18n/i18n-store.ts` |
 | `lib/i18n/sync-language.ts` | 24 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/SidebarProfileMenu.tsx` |
 | `lib/i18n/use-t.ts` | 32 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/ThreadSidebar.tsx` |
 | `lib/layout/dock-tab.ts` | 17 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/ChatHeader.tsx` |
@@ -138,10 +138,10 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `lib/shell/use-collapsed-sections.ts` | 69 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/ThreadSidebar.tsx` |
 | `lib/shell/use-conversation-threads.ts` | 127 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `lib/shell/shell-context.tsx` |
 | `lib/shell/use-sidebar-projects.ts` | 538 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/ThreadSidebar.tsx` |
-| `lib/side-thread/anchor.ts` | 165 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `lib/side-thread/use-text-selection-anchor.ts` |
-| `lib/side-thread/use-side-thread-chat.ts` | 293 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
-| `lib/side-thread/use-side-thread-highlights.ts` | 275 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
-| `lib/side-thread/use-text-selection-anchor.ts` | 134 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
+| `lib/side-thread/anchor.ts` | 165 | prune | ported → ui/src/chat/side-thread/ (imports only) | `lib/side-thread/use-text-selection-anchor.ts` |
+| `lib/side-thread/use-side-thread-chat.ts` | 293 | rewrite | rewritten → ui/src/chat/side-thread/use-side-thread-chat.ts on `useConversation` + `useChatTurn` (no HTTP, no SSE) | `components/chat/ChatWorkspace.tsx` |
+| `lib/side-thread/use-side-thread-highlights.ts` | 275 | prune | ported → ui/src/chat/side-thread/ (imports only) | `components/chat/ChatWorkspace.tsx` |
+| `lib/side-thread/use-text-selection-anchor.ts` | 134 | prune | ported → ui/src/chat/side-thread/ (imports only) | `components/chat/ChatWorkspace.tsx` |
 | `lib/sidebar/branch-tree.ts` | 64 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/ThreadSidebar.tsx` |
 | `lib/sse/citations.ts` | 47 | identical | pure reducer/types: the contract with every renderer | `components/chat/ChatWorkspace.tsx` |
 | `lib/sse/coalesceTurnSegments.ts` | 71 | identical | pure reducer/types: the contract with every renderer | `components/chat/TurnTimeline.tsx` |

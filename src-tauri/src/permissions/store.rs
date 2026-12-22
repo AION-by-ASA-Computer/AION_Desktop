@@ -4,8 +4,9 @@
 //! branches the right behaviour for free: a branch continues the same chat in the same workspace, and
 //! `store/branches.rs` copies the metadata, so it inherits mode and grants.
 //!
-//! Reading never fails on bad content: anything missing or damaged counts as "ask, nothing enabled",
-//! the safe side. Called by [`super::commands`] (menu and attached folders) and [`super::gate`] (cards).
+//! Reading never fails on bad content: anything missing or damaged counts as the defaults of a new
+//! chat, "auto, nothing enabled" (never full access). Called by [`super::commands`] (menu and
+//! attached folders) and [`super::gate`] (cards).
 
 use rusqlite::Connection;
 use serde_json::{Value, json};

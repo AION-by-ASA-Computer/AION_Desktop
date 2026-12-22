@@ -2,8 +2,8 @@
  * Capability registry of the right dock (docs/piano-fase-5-dock.md, Traccia A / T1).
  *
  * Role: the only place that knows which dock tabs the desktop product ships today. The tab bar
- * (`dock/DockShell.tsx`) renders whatever `getAvailableTabs` returns, so a tab that ships later
- * (side threads, when decision D-B lands) is added here without touching the tab-bar code.
+ * (`dock/DockShell.tsx`) renders whatever `getAvailableTabs` returns, so a new tab is added here
+ * without touching the tab-bar code.
  * Used by: `dock/useDockState.tsx`, `dock/DockShell.tsx`.
  */
 import type { DockTab } from '@/lib/layout/dock-tab'
@@ -15,7 +15,7 @@ import type { DockTab } from '@/lib/layout/dock-tab'
 export type DockTabCapability = {
   id: Exclude<DockTab, 'none'>
   labelKey: string
-  icon: 'artifacts' | 'file' | 'browser' | 'plan'
+  icon: 'artifacts' | 'file' | 'browser' | 'plan' | 'thread'
   available: boolean
 }
 
@@ -32,7 +32,14 @@ export const DOCK_TAB_CAPABILITIES: DockTabCapability[] = [
   { id: 'browser', labelKey: 'dock.tab_browser', icon: 'browser', available: true },
   // Plan Mode (pi extension `aion-plan`): gated by the chat having a plan (useDockState `hasPlan`).
   { id: 'plan', labelKey: 'dock.tab_plan', icon: 'plan', available: false },
+  // Side threads: gated by one being selected (useDockState `hasThread`).
+  { id: 'thread', labelKey: 'sideThread.tab', icon: 'thread', available: false },
 ]
+
+/** i18n key of a tab title (`dock/DockShell.tsx`): not every key follows the `dock.tab_*` pattern. */
+export function dockTabLabelKey(id: Exclude<DockTab, 'none'>): string {
+  return DOCK_TAB_CAPABILITIES.find((c) => c.id === id)?.labelKey ?? `dock.tab_${id}`
+}
 
 /** The tab ids currently offered, in tab-bar order. */
 export function getAvailableTabs(): Array<Exclude<DockTab, 'none'>> {

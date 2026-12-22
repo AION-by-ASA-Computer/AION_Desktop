@@ -83,4 +83,22 @@ describe('PiClient', () => {
     emit('pi://record', { type: 'agent_settled' })
     expect(seen).toHaveBeenCalledTimes(1)
   })
+
+  /** Scenario: a side lane uses its own events and names itself, so two pi processes never mix. */
+  it('keeps the records of a side lane apart from the main one', async () => {
+    const main = await freshClient()
+    const side = new (await import('./client')).PiClient('side-1')
+    const [onMain, onSide] = [vi.fn(), vi.fn()]
+    main.subscribe(onMain)
+    side.subscribe(onSide)
+    await side.send({ type: 'abort' })
+    await main.send({ type: 'abort' })
+    expect(invoke.mock.calls).toEqual([
+      ['pi_send', { command: { type: 'abort' }, lane: 'side-1' }],
+      ['pi_send', { command: { type: 'abort' } }],
+    ])
+    emit('pi://record/side-1', { type: 'agent_start' })
+    expect(onSide).toHaveBeenCalledTimes(1)
+    expect(onMain).not.toHaveBeenCalled()
+  })
 })

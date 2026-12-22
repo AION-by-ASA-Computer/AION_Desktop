@@ -25,7 +25,7 @@
 //!
 //! Waiting for the user: a handoff (sign-in, CAPTCHA) or "Prendo io il controllo" holds the tool call
 //! open until the user is done, up to [`CONTROL_WAIT`]; the server declares a long `timeout` in
-//! `.mcp.json` for that. The chat's Stop ends every wait at once: `pi.rs` calls [`cancel_all`]
+//! `.mcp.json` for that. The chat's Stop ends every wait at once: `pi.rs` calls [`cancel_calls`]
 //! when the UI sends `abort`, and an MCP `notifications/cancelled` does the same.
 //!
 //! Tool calls run one at a time ([`CALLS`]): they share one tab.
@@ -43,6 +43,7 @@ use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter};
 
 use super::{bridge, files};
+use crate::lane::Caller;
 
 /// Name of the server in `pi/plugins/aion/.mcp.json`.
 pub const SERVER_NAME: &str = "browser";
@@ -75,8 +76,31 @@ const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11
 /// Where the server listens and the token pi must send. Set once by [`start`].
 static ENDPOINT: OnceLock<(String, String)> = OnceLock::new();
 
-/// Bumped by every Stop: a wait that sees it change ends.
-static CANCEL: AtomicU64 = AtomicU64::new(0);
+/// Bumped by every Stop, one counter per pi that can call the browser: a wait that sees its own
+/// caller's counter change ends. Separate counters because a side thread and its parent chat answer
+/// at the same time, and stopping one must not end the browser work of the other.
+static CANCEL: [AtomicU64; Caller::COUNT] = [const { AtomicU64::new(0) }; Caller::COUNT];
+
+/// Header in which pi's MCP client says which pi it is ([`Caller::id`]), set by [`resolved_config`].
+const CALLER_HEADER: &str = "x-aion-caller";
+
+/// The Stop counter of a caller as it was when a call started.
+#[derive(Clone, Copy)]
+struct Epoch {
+  caller: Caller,
+  value: u64,
+}
+
+impl Epoch {
+  fn now(caller: Caller) -> Self {
+    Self { caller, value: CANCEL[caller.index()].load(Ordering::SeqCst) }
+  }
+
+  /// True when the caller was stopped after this epoch was taken.
+  fn stopped(self) -> bool {
+    CANCEL[self.caller.index()].load(Ordering::SeqCst) != self.value
+  }
+}
 
 /// Serializes tool calls (one tab).
 static CALLS: Mutex<()> = Mutex::new(());
@@ -116,7 +140,7 @@ pub fn start(app: &AppHandle) -> std::io::Result<()> {
       // One thread per connection: a cancel must get through while a call waits for the user.
       let _ = std::thread::Builder::new().name("browser-mcp-conn".into()).spawn(move || {
         let auth = Auth { token: &token, port };
-        serve(conn, &auth, &|message| handle(&app, message));
+        serve(conn, &auth, &|caller, message| handle(&app, caller, message));
       });
     }
   })?;
@@ -138,21 +162,25 @@ pub fn endpoint() -> Option<(String, String)> {
 /// pi's config for the server, built from the one resolved from `.mcp.json`: the real URL and the
 /// token header replace the placeholders. Called by `mcp_bridge.rs` for the built-in plugin's
 /// `browser` server only; `None` when the server did not start (the tools are then missing).
-pub fn resolved_config(declared: &Value) -> Option<Value> {
+/// `caller` is the pi the config is for: its calls carry the name, so a Stop finds them.
+pub fn resolved_config(declared: &Value, caller: Caller) -> Option<Value> {
   let (url, token) = endpoint()?;
   let mut config = declared.as_object().cloned().unwrap_or_default();
   config.insert("url".into(), json!(url));
   // `$` never occurs in the token (hex), so pi's own `$` expansion cannot touch it.
-  config.insert("headers".into(), json!({ "Authorization": format!("Bearer {token}") }));
+  config.insert(
+    "headers".into(),
+    json!({ "Authorization": format!("Bearer {token}"), CALLER_HEADER: caller.id() }),
+  );
   // A server with its own token needs no sign-in.
   config.remove("oauth");
   Some(Value::Object(config))
 }
 
-/// Ends every wait for the user (confirmation, handoff, user in control). Called when the chat is
-/// stopped (`pi.rs`, on `abort`) and on an MCP `notifications/cancelled`.
-pub fn cancel_all() {
-  CANCEL.fetch_add(1, Ordering::SeqCst);
+/// Ends every wait for the user (confirmation, handoff, user in control) of one caller. Called when
+/// its chat is stopped (`pi.rs`, on `abort`) and on an MCP `notifications/cancelled`.
+pub fn cancel_calls(caller: Caller) {
+  CANCEL[caller.index()].fetch_add(1, Ordering::SeqCst);
 }
 
 /// The answer of the user to confirmation `id`. Called by the `browser_confirm_answer` command;
@@ -190,10 +218,13 @@ struct Auth<'a> {
   port: u16,
 }
 
+/// Answers one JSON-RPC message of a caller; `None` for a notification.
+type Handler<'a> = &'a dyn Fn(Caller, &Value) -> Option<Value>;
+
 /// Serves the requests of one connection (keep-alive). Generic over the stream and the message
 /// handler so it is unit-tested without sockets or a browser. `handle` returns `None` for a
 /// notification (answered `202`).
-fn serve<S: Read + Write>(stream: S, auth: &Auth, handle: &dyn Fn(&Value) -> Option<Value>) {
+fn serve<S: Read + Write>(stream: S, auth: &Auth, handle: Handler) {
   let mut reader = BufReader::new(stream);
   loop {
     let request = match read_request(&mut reader) {
@@ -274,11 +305,7 @@ fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, u16> {
 }
 
 /// Checks a request and runs its JSON-RPC message: (status, JSON body).
-fn route(
-  request: &Request,
-  auth: &Auth,
-  handle: &dyn Fn(&Value) -> Option<Value>,
-) -> (u16, Option<Value>) {
+fn route(request: &Request, auth: &Auth, handle: Handler) -> (u16, Option<Value>) {
   if request.path != PATH {
     return (404, None);
   }
@@ -306,7 +333,7 @@ fn route(
     Ok(m) => m,
     Err(e) => return (400, Some(rpc_error(Value::Null, -32700, &format!("parse error: {e}")))),
   };
-  match handle(&message) {
+  match handle(Caller::from_id(request.header(CALLER_HEADER)), &message) {
     Some(answer) => (200, Some(answer)),
     None => (202, None),
   }
@@ -364,17 +391,21 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 }
 
 /// Answers one JSON-RPC message; `None` for notifications.
-fn handle(app: &AppHandle, message: &Value) -> Option<Value> {
-  rpc(message, &|name, args| call_tool(app, name, args))
+fn handle(app: &AppHandle, caller: Caller, message: &Value) -> Option<Value> {
+  rpc(caller, message, &|name, args| call_tool(app, caller, name, args))
 }
 
 /// The MCP methods, with the tool runner as a parameter (tests use a fake one).
-fn rpc(message: &Value, call: &dyn Fn(&str, &Map<String, Value>) -> ToolOutcome) -> Option<Value> {
+fn rpc(
+  caller: Caller,
+  message: &Value,
+  call: &dyn Fn(&str, &Map<String, Value>) -> ToolOutcome,
+) -> Option<Value> {
   let method = message["method"].as_str().unwrap_or_default();
   let Some(id) = message.get("id").cloned() else {
     // A notification. A cancelled request (the chat was stopped) ends the waits for the user.
     if method == "notifications/cancelled" {
-      cancel_all();
+      cancel_calls(caller);
     }
     return None;
   };
@@ -616,10 +647,10 @@ fn tool_list() -> Value {
 /// and pi sends them together; they queue here. On Stop pi cancels all of them, but the queued ones
 /// used to read the epoch only once their turn came, after the Stop, and so ran anyway: the browser
 /// kept clicking and navigating after the user pressed Stop.
-fn take_turn() -> Result<(MutexGuard<'static, ()>, u64), String> {
-  let epoch = CANCEL.load(Ordering::SeqCst);
+fn take_turn(caller: Caller) -> Result<(MutexGuard<'static, ()>, Epoch), String> {
+  let epoch = Epoch::now(caller);
   let turn = CALLS.lock().unwrap_or_else(|e| e.into_inner());
-  if CANCEL.load(Ordering::SeqCst) != epoch {
+  if epoch.stopped() {
     return Err(STOPPED.into());
   }
   Ok((turn, epoch))
@@ -630,8 +661,13 @@ fn take_turn() -> Result<(MutexGuard<'static, ()>, u64), String> {
 /// File transfers (`files.rs`) are woven in: while the system file picker is open the call waits
 /// for the user (the page is waiting for the file too), and what happened meanwhile (files the
 /// user chose, downloads started or finished) is appended to the result.
-fn call_tool(app: &AppHandle, name: &str, args: &Map<String, Value>) -> ToolOutcome {
-  let (_one_at_a_time, epoch) = match take_turn() {
+fn call_tool(
+  app: &AppHandle,
+  caller: Caller,
+  name: &str,
+  args: &Map<String, Value>,
+) -> ToolOutcome {
+  let (_one_at_a_time, epoch) = match take_turn(caller) {
     Ok(turn) => turn,
     Err(stopped) => return ToolOutcome::fail(stopped),
   };
@@ -653,7 +689,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Map<String, Value>) -> ToolOutc
 
 /// Waits while a system file picker is open (see [`call_tool`]); [`STOPPED`] on Stop. The picker
 /// itself stays open: it belongs to the user, who may still pick a file for the page.
-fn wait_for_picker(epoch: u64) -> Result<(), String> {
+fn wait_for_picker(epoch: Epoch) -> Result<(), String> {
   while files::picker_open() {
     pause(Duration::from_millis(200), epoch)?;
   }
@@ -661,7 +697,7 @@ fn wait_for_picker(epoch: u64) -> Result<(), String> {
 }
 
 /// Runs the tool `name` (see [`call_tool`]).
-fn run_tool(app: &AppHandle, epoch: u64, name: &str, args: &Map<String, Value>) -> ToolOutcome {
+fn run_tool(app: &AppHandle, epoch: Epoch, name: &str, args: &Map<String, Value>) -> ToolOutcome {
   let run = |method: &str, params: Value| bridge::dispatch(app, method, &params);
   let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
   // The screenshot carries an image, not just text.
@@ -826,7 +862,7 @@ fn neutralize_tags(text: &str) -> String {
 /// repeats the call, so the agent simply resumes.
 fn call_agent(
   app: &AppHandle,
-  epoch: u64,
+  epoch: Epoch,
   run: &Run,
   method: &str,
   params: Value,
@@ -834,7 +870,7 @@ fn call_agent(
   loop {
     // Every step of a call (a retry after the user gave the browser back, the confirmed repeat
     // of an action) first checks that the user did not press Stop meanwhile.
-    if CANCEL.load(Ordering::SeqCst) != epoch {
+    if epoch.stopped() {
       return Err(STOPPED.into());
     }
     let answer = run(method, params.clone())?;
@@ -868,10 +904,10 @@ enum Wait {
 const STOPPED: &str = "Stopped by the user.";
 
 /// Sleeps `total`, waking early when the chat is stopped: `Err` then.
-fn pause(total: Duration, epoch: u64) -> Result<(), String> {
+fn pause(total: Duration, epoch: Epoch) -> Result<(), String> {
   let end = Instant::now() + total;
   while Instant::now() < end {
-    if CANCEL.load(Ordering::SeqCst) != epoch {
+    if epoch.stopped() {
       return Err(STOPPED.into());
     }
     std::thread::sleep(Duration::from_millis(100));
@@ -884,7 +920,7 @@ fn pause(total: Duration, epoch: u64) -> Result<(), String> {
 /// not keep asking the user. Returns the outcome and the last `control_status` answer.
 fn wait_for_user(
   _app: &AppHandle,
-  epoch: u64,
+  epoch: Epoch,
   run: &Run,
   handoff: Option<u64>,
 ) -> Result<(Wait, Value), String> {
@@ -923,7 +959,7 @@ fn wait_for_user(
 /// Runs a page action, asking the user first when the browser's rules require it.
 fn act(
   app: &AppHandle,
-  epoch: u64,
+  epoch: Epoch,
   run: &Run,
   method: &str,
   params: Value,
@@ -946,7 +982,7 @@ fn act(
 
 /// Shows the confirmation card and waits for the answer: `Ok(true)` allowed, `Ok(false)` refused or
 /// unanswered, `Err` when the chat was stopped.
-fn ask_user(app: &AppHandle, summary: &str, epoch: u64) -> Result<bool, String> {
+fn ask_user(app: &AppHandle, summary: &str, epoch: Epoch) -> Result<bool, String> {
   let (tx, rx) = mpsc::channel();
   let card =
     ConfirmCard { id: NEXT_CONFIRM.fetch_add(1, Ordering::SeqCst), summary: summary.into() };
@@ -955,7 +991,7 @@ fn ask_user(app: &AppHandle, summary: &str, epoch: u64) -> Result<bool, String> 
   let _ = app.emit(CONFIRM_EVENT, Some(&card));
   let deadline = Instant::now() + CONFIRM_WAIT;
   let outcome = loop {
-    if CANCEL.load(Ordering::SeqCst) != epoch {
+    if epoch.stopped() {
       break Err(STOPPED.to_string());
     }
     if Instant::now() >= deadline {
@@ -996,7 +1032,7 @@ fn action_result(answer: &Value) -> String {
 /// Hands the browser to the user and waits until they are done.
 fn handoff(
   app: &AppHandle,
-  epoch: u64,
+  epoch: Epoch,
   run: &Run,
   reason: &str,
   kind: Option<&str>,
@@ -1025,6 +1061,7 @@ fn handoff(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::lane::Lane;
   use std::io::Cursor;
 
   /// In-memory stream: reads the given bytes, collects what the server writes.
@@ -1049,6 +1086,10 @@ mod tests {
 
   const PORT: u16 = 4242;
 
+  /// The main chat and a side thread, as callers of the browser.
+  const CHAT: Caller = Caller::Lane(Lane::MAIN);
+  const SIDE: Caller = Caller::Lane(Lane::SIDE_1);
+
   /// A POST to the server with `headers` added to the right Host and token.
   fn post(body: &str, extra: &str) -> String {
     format!(
@@ -1061,7 +1102,7 @@ mod tests {
   fn exchange(requests: &str) -> String {
     let mut stream = Duplex { input: Cursor::new(requests.as_bytes().to_vec()), output: vec![] };
     let auth = Auth { token: "secret", port: PORT };
-    serve(&mut stream, &auth, &|m| rpc(m, &|name, _| ToolOutcome::ok(format!("ran {name}"))));
+    serve(&mut stream, &auth, &|c, m| rpc(c, m, &|name, _| ToolOutcome::ok(format!("ran {name}"))));
     String::from_utf8(stream.output).unwrap()
   }
 
@@ -1134,10 +1175,11 @@ mod tests {
   fn resolved_config_fills_url_and_token() {
     ensure_test_endpoint();
     let declared = json!({ "url": "http://127.0.0.1/aion-browser", "oauth": {}, "timeout": 1900, "exposure": "direct" });
-    let config = resolved_config(&declared).unwrap();
+    let config = resolved_config(&declared, SIDE).unwrap();
     let (url, token) = endpoint().unwrap();
     assert_eq!(config["url"], url);
     assert_eq!(config["headers"]["Authorization"], format!("Bearer {token}"));
+    assert_eq!(config["headers"][CALLER_HEADER], SIDE.id());
     assert!(config.get("oauth").is_none());
     assert_eq!(config["exposure"], "direct");
   }
@@ -1145,10 +1187,10 @@ mod tests {
   /// Scenario: a Stop during a wait ends it at once with the "stopped" error.
   #[test]
   fn stop_ends_a_pause() {
-    let epoch = CANCEL.load(Ordering::SeqCst);
+    let epoch = Epoch::now(CHAT);
     let t = std::thread::spawn(move || pause(Duration::from_secs(30), epoch));
     std::thread::sleep(Duration::from_millis(150));
-    cancel_all();
+    cancel_calls(CHAT);
     assert_eq!(t.join().unwrap(), Err(STOPPED.to_string()));
   }
 
@@ -1166,7 +1208,7 @@ mod tests {
         let conn = conn.unwrap();
         std::thread::spawn(move || {
           let auth = Auth { token: "probe-token", port };
-          serve(conn, &auth, &|m| rpc(m, &|name, _| ToolOutcome::ok(format!("ran {name}"))));
+          serve(conn, &auth, &|c, m| rpc(c, m, &|name, _| ToolOutcome::ok(format!("ran {name}"))));
         });
       }
     });
@@ -1209,9 +1251,9 @@ mod tests {
         let conn = conn.unwrap();
         std::thread::spawn(move || {
           let auth = Auth { token: "probe-token", port };
-          serve(conn, &auth, &|m| {
+          serve(conn, &auth, &|c, m| {
             println!("REQUEST {}", m["method"]);
-            rpc(m, &|name, _| ToolOutcome::ok(format!("ran {name}")))
+            rpc(c, m, &|name, _| ToolOutcome::ok(format!("ran {name}")))
           });
         });
       }
@@ -1240,22 +1282,34 @@ mod tests {
   /// the queue; the user presses Stop. The queued ones must not run once their turn comes.
   #[test]
   fn stop_drops_queued_calls() {
-    let (first, _) = take_turn().unwrap();
-    let queued = std::thread::spawn(|| take_turn().map(|_| ()));
+    let (first, _) = take_turn(CHAT).unwrap();
+    let queued = std::thread::spawn(|| take_turn(CHAT).map(|_| ()));
     // Let the second call reach the queue, then Stop, then free the queue.
     std::thread::sleep(Duration::from_millis(200));
-    cancel_all();
+    cancel_calls(CHAT);
     drop(first);
     assert_eq!(queued.join().unwrap(), Err(STOPPED.to_string()));
     // Calls that start after the Stop run normally.
-    assert!(take_turn().is_ok());
+    assert!(take_turn(CHAT).is_ok());
+  }
+
+  /// Scenario: a side thread is stopped while its parent chat waits in the browser queue: the
+  /// parent's call still runs.
+  #[test]
+  fn stop_of_one_caller_spares_the_others() {
+    let epoch = Epoch::now(Caller::Automation);
+    cancel_calls(SIDE);
+    assert!(!epoch.stopped());
+    let side = Epoch::now(SIDE);
+    cancel_calls(SIDE);
+    assert!(side.stopped());
   }
 
   /// Scenario: a screenshot reaches the model as an MCP image block after its text.
   #[test]
   fn screenshot_is_an_image_block() {
     let message = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"screenshot","arguments":{}}});
-    let answer = rpc(&message, &|_, _| ToolOutcome {
+    let answer = rpc(CHAT, &message, &|_, _| ToolOutcome {
       text: "shot".into(),
       image: Some(("QUJD".into(), "image/jpeg".into())),
       error: false,

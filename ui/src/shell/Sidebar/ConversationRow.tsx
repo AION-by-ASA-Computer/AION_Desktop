@@ -1,11 +1,10 @@
 /**
- * One conversation row of the sidebar: title link, branch dropdown, "..." menu (pin, rename, folder,
+ * One conversation row of the sidebar: title link, dropdown of its side threads and branches, "..." menu (pin, rename, folder,
  * export, delete), inline rename / delete confirmation, drag source and "running" beacon.
  *
  * Ported from AION_Agents chat-ui (`components/layout/ThreadSidebar.tsx`, commit c860fcd, Apache-2.0);
- * see docs/ui-port-manifest.md. Changes: extracted into its own file; side threads are not listed
- * (no `sideThreads` adapter yet, see docs/ui-dock-feasibility.md); WhatsApp / Telegram badges removed
- * (no channels in the desktop); the streaming state comes from the local `stream-activity` store;
+ * see docs/ui-port-manifest.md. Changes: extracted into its own file; the nested side threads are in
+ * `SideThreadRows`; WhatsApp / Telegram badges removed (no channels in the desktop); the streaming state comes from the local `stream-activity` store;
  * "Export" appears only when the shell provides a `ChatExporter`.
  */
 import { useState, type ReactNode } from "react";
@@ -32,6 +31,7 @@ import { useConversationStreaming } from "@/lib/stream-activity";
 import type { ChatExporter } from "@/shell/chat-export";
 import { ExportChatDialog } from "@/shell/ExportChatDialog";
 import { FolderSubmenu } from "./FolderSubmenu";
+import { SideThreadRows } from "./SideThreadRows";
 import type { RowFolderCtx } from "./helpers";
 
 /** Props shared by the row and its inner part. */
@@ -56,7 +56,7 @@ type ConversationRowProps = {
 };
 
 /**
- * Draws one chat row with the dropdown of its branches below it.
+ * Draws one chat row with one dropdown for its side threads and, below them, its branches.
  *
  * The dropdown opens on its own while it holds the open chat (`autoExpand`); a user click pins the
  * choice only for the `autoExpand` value it was made against.
@@ -67,9 +67,9 @@ export function ConversationRow({
   branchCount = 0,
   ...props
 }: ConversationRowProps & {
-  /** Open the dropdown by default: it holds the open chat (a branch of this row). */
+  /** Open the dropdown by default: it holds the open chat (a thread or a branch of this row). */
   autoExpand?: boolean;
-  /** Rendered branch rows (`renderRow` recursion). */
+  /** Rendered branch rows (`renderRow` recursion), drawn below the threads. */
   branches?: ReactNode;
   /** Number of direct branches (rows in `branches`), for the toggle count. */
   branchCount?: number;
@@ -83,9 +83,25 @@ export function ConversationRow({
   // forked) or out, the row follows `autoExpand` again.
   const [choice, setChoice] = useState<{ open: boolean; auto: boolean } | null>(null);
   const expanded = choice && choice.auto === autoExpand ? choice.open : autoExpand;
+  const threadCount = conv.thread_count ?? 0;
+  const total = threadCount + branchCount;
+
+  // Labels name only what the dropdown holds (threads, branches or both).
+  const toggleLabel =
+    branchCount === 0
+      ? t(expanded ? "sideThread.sidebar.collapse" : "sideThread.sidebar.expand")
+      : threadCount === 0
+        ? t(expanded ? "sidebar.branches_collapse" : "sidebar.branches_expand")
+        : t(expanded ? "sidebar.nested_collapse" : "sidebar.nested_expand");
+  const toggleTitle =
+    branchCount === 0
+      ? t("sideThread.sidebar.count", { count: threadCount })
+      : threadCount === 0
+        ? t("sidebar.branches_count", { count: branchCount })
+        : t("sidebar.nested_count", { threads: threadCount, branches: branchCount });
 
   const toggle =
-    branchCount > 0 ? (
+    total > 0 ? (
       <button
         type="button"
         onClick={(e) => {
@@ -93,11 +109,11 @@ export function ConversationRow({
           setChoice({ open: !expanded, auto: autoExpand });
         }}
         aria-expanded={expanded}
-        aria-label={t(expanded ? "sidebar.branches_collapse" : "sidebar.branches_expand")}
-        title={t("sidebar.branches_count", { count: branchCount })}
+        aria-label={toggleLabel}
+        title={toggleTitle}
         className="flex shrink-0 items-center gap-0.5 rounded-md px-1 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
       >
-        {branchCount}
+        {total}
         <ChevronRight
           className={cn("h-3 w-3 transition-transform duration-200", expanded && "rotate-90")}
           aria-hidden
@@ -108,8 +124,11 @@ export function ConversationRow({
   return (
     <div>
       <ConversationRowInner {...props} threadToggle={toggle} processing={processing} />
+      {expanded && threadCount > 0 ? (
+        <SideThreadRows parent={conv} currentId={props.currentId} onSelectConversation={props.onSelectConversation} />
+      ) : null}
       {expanded && branches ? (
-        // Indented under the parent's title; each branch row carries its own corner arrow.
+        // Below the threads, without their guide line. Indented under the parent's title; each branch row carries its own corner arrow.
         <div className="ml-3 mt-0.5 space-y-0.5">{branches}</div>
       ) : null}
     </div>
@@ -125,7 +144,7 @@ function isFreshBranch(createdAt?: string | null): boolean {
   return Number.isFinite(created) && Date.now() - created < FRESH_BRANCH_MS;
 }
 
-/** The row proper (everything except the branch dropdown). */
+/** The row proper (everything except the dropdown). */
 function ConversationRowInner({
   conv,
   currentId,

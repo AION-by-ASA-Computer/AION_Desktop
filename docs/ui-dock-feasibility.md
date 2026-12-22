@@ -24,7 +24,7 @@ anything unsupported; this file is the result.
 `toolcall_*` and the fire-and-forget extension UI methods (`setStatus`, `setWidget`, `setTitle`,
 `set_editor_text`).
 
-It emits **none** of: `orchestration_plan_pending`, `orchestration_task_status`, `plan_phase`,
+At the time of this study it emitted **none** of: `orchestration_plan_pending`, `orchestration_task_status`, `plan_phase`,
 `plan_progress`, `subagent_*`, or any side-thread conversation.
 
 ## Verdicts
@@ -33,7 +33,7 @@ It emits **none** of: `orchestration_plan_pending`, `orchestration_task_status`,
 |---|---|---|
 | Plan | **Supported** (via the `aion-plan` pi extension) | The vendor tab is driven by the server orchestrator, which does not exist here; the desktop ships its own `PlanDockPanel` fed by our extension (see below). |
 | Sub-agent | **Not supported** today | The tab is driven by `subagent_*` tool events attached to the `delegate_to_agent` tool segment. pi has no built-in sub-agents, so there is nothing to translate. |
-| Side thread | **Not supported** today (partly feasible later) | Needs child conversations anchored to a message. pi has no such concept in the protocol; only session forks (see below). |
+| Side thread | **Supported** (own pi processes, own store) | pi has no such concept in the protocol, and it is not needed: a thread is a conversation of ours that runs in another pi process (see below). |
 
 ### Plan
 
@@ -67,21 +67,22 @@ It emits **none** of: `orchestration_plan_pending`, `orchestration_task_status`,
 
 ### Side thread
 
-- chat-ui's side thread is a child conversation anchored to a message of the parent, with its own
-  history. In the desktop app the conversation store is ours (`SideThreadsPort`, no adapter yet), so
-  the *store* side is easy: a child conversation with `forked_from_id` and an anchor.
-- The *run* side maps onto pi only if a side-thread turn can run in an isolated session. pi offers
-  `new_session`, `fork {entryId}`, `clone`, `switch_session`, `get_tree`, `get_fork_messages`. The
-  adapter already allows one pi session at a time (`new_session` on conversation change), so a side
-  thread would be "a normal conversation whose first prompt carries the anchored excerpt as context".
-  That needs no new translator events, but it is a product decision (how the excerpt is injected,
-  and that the parent turn cannot run concurrently because of the single-turn lock).
-- Therefore: the Side thread tab is feasible later **without** pi changes, provided the port gets an
-  adapter and the single-turn lock is accepted. It is not implemented in Phase 2.
+**Status: implemented**, without changes to pi and without new translator events:
+
+- *Store*: a child conversation with `parent_conversation_id`, the message and the anchor
+  (`src-tauri/src/store/side_threads.rs`, `SideThreadsPort`).
+- *Run*: this file first assumed that a thread and its parent could not run together, because one pi process
+  runs one turn at a time. The shell now starts up to three more pi processes ("lanes") for threads, so
+  both answer at once (`src-tauri/src/lane.rs`, `ui/src/data/adapters/pi/lanes.ts`).
+- *Context*: the passage and the messages around it go into the system prompt at every turn through the
+  `aion-prompt` extension; they are never stored as a message.
+
+See `docs/architettura.md`, "Thread".
 
 ## Consequences for the next phases
 
-- The Plan tab is now offered (only while the chat has a plan). Do not render the Sub-agent tab as
+- The Plan tab is now offered (only while the chat has a plan), and so is the Thread tab (only while a thread
+  is selected). Do not render the Sub-agent tab as
   functional in the first release; hide it behind a capability check (the data layer exposes no
   sub-agent operations).
 - If the Sub-agent tab is wanted, the work is: (1) an AION pi extension that publishes plan / sub-agent

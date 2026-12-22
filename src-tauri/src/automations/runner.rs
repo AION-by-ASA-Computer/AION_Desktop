@@ -5,9 +5,9 @@
 //! `automation_runs`. The scheduler (later step), "run now" and the catch-up at startup all call
 //! [`execute`]; nothing here knows about the UI or the tray.
 //!
-//! Why a dedicated pi and not the shared `PiState`: the shared process serves one open chat at a
-//! time, writes the global `pi/aion/active-*` files and forwards every event to the UI. A run that
-//! fired while the user is typing would corrupt that chat. A run therefore starts its own pi, with
+//! Why a dedicated pi and not the shared `PiState`: its processes belong to the open chats and
+//! side threads: they read the `active-*` files of their lane and forward every event to the UI. A run
+//! that fired while the user is typing would corrupt that chat. A run therefore starts its own pi, with
 //! its files in `pi/aion-runs/<run_id>/` (removed afterwards), a sink instead of the UI stream and
 //! a gate that refuses every permission question (nobody is there to answer).
 //!

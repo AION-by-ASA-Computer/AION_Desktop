@@ -1,7 +1,7 @@
 /**
  * Keeps pi's session in step with the conversation the user is looking at (Phase 6, T4).
  *
- * Role: pi runs as ONE process but keeps one JSONL session file per conversation (the model's
+ * Role: a pi process (a "lane", see `lanes.ts`) serves many conversations but keeps one JSONL session file per conversation (the model's
  * context, persisted by pi; the shell owns where the files live: `src-tauri/src/session.rs`).
  * Before every prompt the chat adapter calls {@link SessionSync.ensureSession}, which
  *  1. puts pi on the conversation's session (`switch_session`), creating a branch's session with
@@ -12,7 +12,9 @@
  *     surplus user message. Without this the discarded exchange would stay in the model's context.
  *  3. activates the chat's agent: the shell writes its instructions where pi's `aion-prompt` extension
  *     reads them at the start of the run (`src-tauri/src/profiles.rs`). Done before every prompt
- *     because pi is shared by all chats and the agent may have been edited since the last turn.
+ *     because a lane is shared by many chats and the agent may have been edited since the last turn.
+ *     Each lane has its own copy of those files, so activating a side thread's agent does not change
+ *     the one of the chat that is answering at the same time.
  * After the turn settles, {@link SessionTurn.recordEntry} stores the entry id pi gave the prompt
  * (`msg_set_pi_entry`) so the next turn can tell which pi messages the transcript still has.
  *
@@ -32,6 +34,10 @@
  * Why no cache of "which session pi holds": a provider-key change restarts pi without a
  * `pi://exit`, so the only reliable source is `get_state.sessionFile`, read before every prompt.
  *
+ * Two lanes and one session file: {@link createSessionSync} does not reopen a file pi already holds,
+ * and a pi never notices that another process appended to it. A conversation must therefore not
+ * alternate between lanes that both keep it open: `lanes.ts` guarantees it.
+ *
  * pi semantics relied on (pi/bin/pi/docs/rpc-commands.md): `fork(entryId)` creates a new session
  * file from the history BEFORE that user message and makes it active (same cwd); `get_fork_messages`
  * lists the user messages of the active branch in order. `switch_session`, `get_state` and the
@@ -46,6 +52,7 @@
  */
 import * as ipc from '../shell/ipc'
 import type { SessionInfo } from '../shell/ipc'
+import type { PiLane } from './client'
 import type { PiTransport } from './transport'
 
 /** Shell side of the sessions: the three commands of `session.rs` plus `profile_activate` (a fake in tests). */
@@ -58,9 +65,18 @@ export interface SessionStore {
   activateProfile(conversationId: string): Promise<void>
 }
 
-/** The store backed by the Tauri commands. */
-export function createShellSessionStore(): SessionStore {
-  return { session: ipc.convSession, setSession: ipc.convSetSession, setPiEntry: ipc.msgSetPiEntry, activateProfile: ipc.profileActivate }
+/**
+ * The store backed by the Tauri commands.
+ *
+ * @param lane pi process whose `active-*` files `activateProfile` writes; the rest is lane independent
+ */
+export function createShellSessionStore(lane: PiLane = 'main'): SessionStore {
+  return {
+    session: ipc.convSession,
+    setSession: ipc.convSetSession,
+    setPiEntry: ipc.msgSetPiEntry,
+    activateProfile: (conversationId) => ipc.profileActivate(conversationId, lane),
+  }
 }
 
 /** Handle of the turn being started; used after pi settles. */

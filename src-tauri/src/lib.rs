@@ -20,6 +20,7 @@ mod browser;
 mod documents;
 mod files;
 mod git_bash;
+mod lane;
 mod layout;
 mod lifecycle;
 mod log_redact;
@@ -275,6 +276,8 @@ pub fn run() {
       store::commands::folder_update,
       store::commands::folder_delete,
       store::commands::folder_move,
+      store::side_threads::side_thread_list,
+      store::side_threads::side_thread_create,
       session::conv_session,
       session::conv_set_session,
       session::msg_set_pi_entry,

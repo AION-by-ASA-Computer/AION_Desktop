@@ -13,6 +13,7 @@ import { useData } from '@/data/data-context'
 import type { ConversationSummary } from '@/domain/entities'
 import { randomUUID } from '@/lib/uuid'
 import { usePathname, useRouter } from '@/router'
+import { stopTurnsOfChat } from './stop-turns-of-chat'
 
 /** Id of the conversation open at `/c/:id`, or "" on any other route. */
 export function conversationIdFromPath(pathname: string): string {
@@ -45,11 +46,12 @@ export function useConversationIdFromPath(): string {
  * Load the conversation list from the `conversations` port and expose the sidebar actions.
  *
  * Mutations refresh the list afterwards; errors are logged, never thrown, so one failed rename
- * cannot break the sidebar. Deleting the open chat (or a branch removed with it) navigates to a
+ * cannot break the sidebar. Deleting a chat first stops the answers in progress in it and in what is
+ * deleted with it; when the open chat (or a branch or thread removed with it) goes, the app moves to a
  * fresh `/c/<uuid>`.
  */
 export function useConversationThreads() {
-  const { conversations } = useData()
+  const { chat, conversations } = useData()
   const router = useRouter()
   const pathname = usePathname()
   const currentId = useConversationIdFromPath()
@@ -85,9 +87,10 @@ export function useConversationThreads() {
   const handleDeleteConversation = useCallback(
     async (idToDelete: string) => {
       try {
+        await stopTurnsOfChat(chat, conversations, idToDelete)
         const deletedIds = await conversations.delete(idToDelete)
         await refreshThreads()
-        // The open chat may be a branch removed together with the deleted one.
+        // The open chat may be a branch or a thread removed together with the deleted one.
         if (currentId === idToDelete || deletedIds.includes(currentId)) {
           router.push(`/c/${randomUUID()}`)
         }
@@ -95,7 +98,7 @@ export function useConversationThreads() {
         console.error('Error deleting conversation:', err)
       }
     },
-    [conversations, currentId, refreshThreads, router],
+    [chat, conversations, currentId, refreshThreads, router],
   )
 
   const handleRenameConversation = useCallback(
