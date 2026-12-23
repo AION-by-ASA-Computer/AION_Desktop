@@ -40,9 +40,10 @@
  *
  * pi semantics relied on (pi/bin/pi/docs/rpc-commands.md): `fork(entryId)` creates a new session
  * file from the history BEFORE that user message and makes it active (same cwd); `get_fork_messages`
- * lists the user messages of the active branch in order. `switch_session`, `get_state` and the
- * header-only session were verified against the real pi (docs/piano-fase-6-storage.md, T0);
- * `fork`/`get_fork_messages` after a real turn still need a manual check with a provider key.
+ * lists the user messages of the active branch in order. All of it is checked against the real pi by the
+ * test `regenerating_rewinds_the_session_and_keeps_the_chat` in `src-tauri/src/pi.rs`.
+ * A fork at the FIRST message keeps nothing, and pi does not write such a file: it only names it. The
+ * shell then binds an empty session instead (`set_session` in `session.rs`), at another path.
  *
  * Legacy / degraded chats: a chat whose user messages have no recorded entry id (created before
  * Phase 6, or its turns were rejected before running) cannot be realigned: pi simply continues on
@@ -147,8 +148,7 @@ export function createSessionSync(deps: { client: PiTransport; store: SessionSto
    * Why the extra `switch_session`: pi wrote the fork into the staging folder and the shell moves
    * it into the chat's folder when binding it, so pi still points at the old path. Switching
    * (a no-op when the shell did not move it) makes pi's active session the stored one before
-   * anything else reads or writes it. ASSUMPTION to confirm by hand with a provider key: pi can
-   * `switch_session` to a file that was moved after the fork.
+   * anything else reads or writes it.
    */
   async function forkAndBind(conversationId: string, entryId: string): Promise<void> {
     const res = await client.request<{ cancelled?: boolean }>({ type: 'fork', entryId })

@@ -21,9 +21,9 @@
 //! (`conv_set_session`) and which entry each user prompt became (`msg_set_pi_entry`). These three
 //! commands are deliberately not part of the UI ports.
 //!
-//! ASSUMPTION TO CONFIRM BY HAND (spike T0 was not completed): where pi writes the file made by
-//! its `fork` command when `PI_CODING_AGENT_SESSION_DIR` is set. [`set_session`] therefore accepts
-//! both outcomes, a file in the staging folder (it is moved into the chat's `.pi/`) and a file
+//! pi writes the file made by its `fork` command in the staging folder, and only once the session holds
+//! an answer (checked with the real pi in `pi.rs`). [`set_session`] moves it into the chat's `.pi/`, makes
+//! an empty session when there is no file yet, and also accepts a file
 //! already in the chat's `.pi/`. After a move the adapter MUST `switch_session` to the path that
 //! `conv_set_session` returns, because pi still points at the old location.
 //!
@@ -287,7 +287,13 @@ fn move_file(from: &Path, to: &Path) -> Result<()> {
 /// Binds the session file pi created (via `fork` or realignment) to the conversation and returns
 /// the FINAL canonical path of that file.
 ///
-/// `path` must be an existing `.jsonl` that, after `canonicalize` (so a symlink cannot lead out),
+/// pi writes a session to disk only once it holds an answer, so a `fork` at the first message of a chat
+/// (its first exchange was regenerated, or a branch edits it) reports a file that is not there yet. The
+/// chat then gets an empty session of its own, which is what that fork holds, and pi never writes the
+/// reported file because the adapter moves it away. In the rare fork that keeps only questions without an
+/// answer, those questions leave the model's context; the transcript still has them.
+///
+/// Otherwise `path` must be an existing `.jsonl` that, after `canonicalize` (so a symlink cannot lead out),
 /// sits either in the staging folder `sessions/_pi/` or in the `.pi/` folder of THIS chat's own
 /// root folder; anything else is refused with `invalid_input`. A file found in staging is MOVED
 /// into the chat's `.pi/` (a free name is picked there), so every context of a chat group ends up
@@ -317,11 +323,18 @@ pub fn set_session(
   let own_context = sessions_root.join(&row.session_dir).join(layout::CONTEXT_DIR);
   let staging = sessions_root.join(layout::STAGING_DIR);
 
-  let canonical = std::fs::canonicalize(path)
-    .map_err(|_| StoreError::new("invalid_input", "pi session file does not exist"))?;
+  let reported = Path::new(path);
+  // A file pi has not written yet is judged by its folder, which does exist. Nothing is ever read or
+  // written at that path, so a dangling symlink gains nothing.
+  let written = std::fs::canonicalize(reported).ok();
+  let canonical = match (&written, reported.parent(), reported.file_name()) {
+    (Some(file), _, _) => file.clone(),
+    (None, Some(dir), Some(name)) => canon(dir).join(name),
+    _ => PathBuf::new(),
+  };
   let parent = canonical.parent().map(Path::to_path_buf).unwrap_or_default();
   let in_staging = parent == staging;
-  if !canonical.is_file()
+  if (written.is_some() && !canonical.is_file())
     || !is_context_location(&sessions_root, &canonical)
     || !(in_staging || parent == own_context)
   {
@@ -332,7 +345,11 @@ pub fn set_session(
   }
 
   // A file pi wrote in staging is adopted: moved next to the other contexts of the chat group.
-  let final_path = if in_staging {
+  let final_path = if written.is_none() {
+    let cwd = chat_cwd(conn, data_dir, conversation_id, &row.session_dir)?;
+    let stamp = conversations::now(conn)?;
+    create_session_file(data_dir, &row.session_dir, conversation_id, &cwd, &stamp)?
+  } else if in_staging {
     std::fs::create_dir_all(&own_context)?;
     let stem = canonical
       .file_stem()
@@ -591,7 +608,28 @@ mod tests {
     let _ = std::fs::remove_dir_all(&data);
   }
 
-  /// Scenario: paths outside sessions/, in another chat's `.pi/`, in the workspace, missing files and unsafe ids are all refused and nothing is touched.
+  /// Scenario: the first exchange was regenerated: pi names a fork it has not written. The chat gets an
+  /// empty session of its own instead of an error, and the discarded exchange's file is removed.
+  #[test]
+  fn set_session_starts_empty_when_pi_has_not_written_the_fork() {
+    let data = data_dir("unwritten");
+    let conn = open_in_memory().unwrap();
+    let first = session_info(&conn, &data, "c1", false).unwrap();
+    let old = first.session_path.unwrap();
+    let staging = data.join("sessions/_pi");
+    std::fs::create_dir_all(&staging).unwrap();
+    let missing = staging.join("fork.jsonl");
+    let path = set_session(&conn, &data, "c1", &missing.display().to_string()).unwrap();
+    assert_eq!(Path::new(&path).parent().unwrap(), canon(&data.join("sessions")).join("c1/.pi"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    let header: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(header["cwd"].as_str(), Some(first.cwd.as_str()));
+    assert!(!missing.exists() && !Path::new(&old).exists());
+    assert_eq!(session_info(&conn, &data, "c1", false).unwrap().session_path, Some(path));
+    let _ = std::fs::remove_dir_all(&data);
+  }
+
+  /// Scenario: paths outside sessions/, in another chat's `.pi/`, in the workspace, missing files elsewhere and unsafe ids are all refused and nothing is touched.
   #[test]
   fn set_session_refuses_paths_outside_this_chats_folders() {
     let data = data_dir("refuse");
@@ -602,9 +640,13 @@ mod tests {
     let other_chat = write_session(&data.join("sessions/c2/.pi/x.jsonl"));
     let in_workspace = write_session(&data.join("sessions/c1/workspace/x.jsonl"));
     let not_jsonl = write_session(&data.join("sessions/_pi/notes.txt"));
-    for bad in
-      [&outside, &other_chat, &in_workspace, &not_jsonl, &data.join("sessions/_pi/missing.jsonl")]
-    {
+    for bad in [
+      &outside,
+      &other_chat,
+      &in_workspace,
+      &not_jsonl,
+      &data.join("sessions/c2/.pi/missing.jsonl"),
+    ] {
       assert_eq!(
         set_session(&conn, &data, "c1", &bad.display().to_string()).unwrap_err().code,
         "invalid_input",

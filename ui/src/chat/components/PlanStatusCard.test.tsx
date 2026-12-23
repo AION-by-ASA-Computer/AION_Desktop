@@ -21,7 +21,7 @@ const plan = (status: PlanExecutionState['status'], done: number): PlanExecution
 
 async function mount(p: PlanExecutionState | null, onOpen = vi.fn()) {
   const host = document.createElement('div')
-  await act(async () => createRoot(host).render(<PlanStatusCard plan={p} onOpen={onOpen} />))
+  await act(async () => createRoot(host).render(<PlanStatusCard plan={p} onOpen={onOpen} onAnswer={() => {}} busy={false} />))
   return { host, onOpen }
 }
 

@@ -14,6 +14,8 @@
  * Must stay free of pi imports and of Node-only APIs.
  */
 
+import { ASK_TOOL, type UserQuestion } from "./aion-ask-utils.ts";
+
 // Destructive commands blocked in plan mode
 const DESTRUCTIVE_PATTERNS = [
 	/\brm\b/i,
@@ -225,6 +227,11 @@ export interface PlanState {
 	steps: TodoItem[];
 	/** Bumped on every change of the draft so the UI can detect conflicts with its local edits. */
 	revision: number;
+	/**
+	 * Questions the agent asked while planning (`ask_user`): the user answers them after reading the plan
+	 * and before approving it. Dropped at the next user message, which either answers them or moves on.
+	 */
+	questions?: UserQuestion[];
 }
 
 /** Fresh state: normal mode, no plan. */
@@ -390,6 +397,8 @@ export function planToolVerdict(
 		return { block: true, reason: `Plan mode: "${toolName}" is disabled while planning. Describe the change in the plan instead.` };
 	}
 	if (PLAN_READONLY_BUILTINS.has(toolName)) return { block: false };
+	// Asking changes nothing: in plan mode the questions are kept and shown with the plan.
+	if (toolName === ASK_TOOL) return { block: false };
 	if (toolName === PLAN_STEP_TOOL) {
 		// Explicit reason: the generic "not marked read-only" message would confuse the model.
 		return { block: true, reason: `Plan mode: "${PLAN_STEP_TOOL}" can only be used while executing an approved plan, not while planning.` };
@@ -454,6 +463,8 @@ export interface PlanPayload {
 	steps: TodoItem[];
 	revision: number;
 	markdown: string;
+	/** Questions to answer before approving; present only in `review` and never empty. */
+	questions?: UserQuestion[];
 }
 
 /** Numbered markdown list of the steps (with checkboxes once executing), for text-only consumers. */
@@ -467,7 +478,9 @@ export function stepsToMarkdown(steps: TodoItem[], withChecks: boolean): string 
  * (state is already back to normal at that point).
  */
 export function buildPlanPayload(state: PlanState, forceDone = false): PlanPayload | undefined {
-	if (state.steps.length === 0) return undefined;
+	const questions = state.mode === "plan" && !forceDone ? (state.questions ?? []) : [];
+	// Questions without a plan are published too: the agent may be unable to plan before the answers.
+	if (state.steps.length === 0 && questions.length === 0) return undefined;
 	let status: PlanStatus;
 	if (forceDone) status = "done";
 	else if (state.mode === "execute") status = "executing";
@@ -480,5 +493,6 @@ export function buildPlanPayload(state: PlanState, forceDone = false): PlanPaylo
 		steps: state.steps,
 		revision: state.revision,
 		markdown: stepsToMarkdown(state.steps, status !== "review"),
+		...(questions.length > 0 ? { questions } : {}),
 	};
 }

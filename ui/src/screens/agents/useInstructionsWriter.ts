@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { resolveComposerSettings } from '@/chat/lib/composer-settings'
+import { pickModel, resolveComposerSettings } from '@/chat/lib/composer-settings'
 import { AgentWriterError } from '@/data/agent-writer'
 import { useData } from '@/data/data-context'
 import type { AgentProfileInput, ModelOption } from '@/domain/entities'
@@ -40,14 +40,6 @@ export interface InstructionsWriter {
   undo: () => void
   /** Forget the outcome and stop a running request: the instructions were changed in another way. */
   reset: () => void
-}
-
-/**
- * Model for the rewrite: the one last chosen in the chats when it is available, else the runtime's current one,
- * else the first. `null` when the list is empty.
- */
-export function pickModel(models: ModelOption[], lastChosen: string | null): ModelOption | null {
-  return models.find((m) => m.slug === lastChosen) ?? models.find((m) => m.is_default) ?? models[0] ?? null
 }
 
 /** Text shown for a failed rewrite. The reason given by the provider is added as is: often only it tells what to fix. */

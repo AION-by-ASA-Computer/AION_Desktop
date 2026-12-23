@@ -25,6 +25,7 @@ import { ChatHeader } from '@/shell/ChatHeader'
 import { GitBashNotice } from '@/shell/GitBashNotice'
 import { UpdateNotice } from '@/shell/UpdateNotice'
 import { AppShell } from '@/shell/AppShell'
+import { useAgentNotifications } from '@/shell/notifications/agent-notifications'
 import { ShellProvider } from '@/shell/ShellProvider'
 import { VersionTag } from '@/shell/VersionTag'
 import { Sidebar } from '@/shell/Sidebar/Sidebar'
@@ -86,6 +87,8 @@ function MainShellInner({ children }: { children: ReactNode }) {
   const sidebarOpen = useSidebarOpen()
   const isLgUp = useIsLgUp()
   const t = useT()
+  // System notifications of every chat, whatever page is open.
+  useAgentNotifications()
 
   // Below lg the sidebar is a drawer, not a rail: only wide windows can be "collapsed".
   const sidebarCollapsed = !sidebarOpen && isLgUp

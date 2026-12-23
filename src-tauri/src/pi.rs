@@ -13,9 +13,9 @@
 //! Windows Job Objects come later (architecture doc, "Ciclo di vita di pi"). Protocol reference:
 //! `pi/bin/pi/docs/rpc.md`.
 //!
-//! Two other modules run a pi of their own next to these: `agent_writer.rs` (short-lived) and
-//! `automations/runner.rs` (one per run, through [`PiProcess::start_run`]). They share the binary
-//! lookup, the environment ([`pi_environment`]) and the keys ([`provider_env`]).
+//! Other modules run a pi of their own next to these: `agent_writer.rs` and
+//! `command_explainer.rs` (short-lived), `automations/runner.rs` (one per run, through
+//! [`PiProcess::start_run`]). They share the binary lookup, the environment ([`pi_environment`]) and the keys ([`provider_env`]).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -71,7 +71,7 @@ const SIDE_CHECK: Duration = Duration::from_secs(15);
 /// `sandbox_install` and `apply_file` are registered by the `aion-permissions` extension (Python
 /// packages for the chat, `python/packages.rs`; documents of the user, `documents/`): pi 1.10
 /// declares an extension's tool only when `--tools` names it.
-const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,plan_step_done,render_chart,mcp__*";
+const PI_TOOLS: &str = "read,bash,edit,write,grep,find,ls,codemode,sandbox_install,apply_file,plan_step_done,render_chart,ask_user,mcp__*";
 
 /// Source of the `aion-prompt` extension, which adds the instructions of the chat's agent to the system
 /// prompt. Embedded in the binary and written to disk at every start, so the extension always matches
@@ -120,6 +120,19 @@ const AION_CHARTS_EXTENSION: &str = include_str!("../../pi/extensions/aion-chart
 /// Pure helpers of `aion-charts`, imported by it as `./aion-charts-utils.ts`: written next to the
 /// extension under exactly that name; not an extension, so no `--extension` flag.
 const AION_CHARTS_UTILS: &str = include_str!("../../pi/extensions/aion-charts-utils.ts");
+
+/// Source of the `aion-ask` extension (the `ask_user` tool: questions to the user as a card in the
+/// chat). Embedded like the other extensions.
+const AION_ASK_EXTENSION: &str = include_str!("../../pi/extensions/aion-ask.ts");
+
+/// Pure helpers of `aion-ask`, imported by it and by `aion-plan` as `./aion-ask-utils.ts`: written next
+/// to the extensions under exactly that name; not an extension, so no `--extension` flag.
+const AION_ASK_UTILS: &str = include_str!("../../pi/extensions/aion-ask-utils.ts");
+
+/// Tells `aion-ask` whether somebody can answer: `1` for an automation run, where the agent gets no
+/// `ask_user` tool and is told to decide by itself. Always set, so a value inherited from the
+/// environment of the app never counts.
+const UNATTENDED_ENV: &str = "AION_UNATTENDED";
 
 /// Environment variable through which `aion-plugins` finds the JSON file of the active skills.
 const ACTIVE_PLUGINS_FILE_ENV: &str = "AION_ACTIVE_PLUGINS_FILE";
@@ -505,6 +518,7 @@ impl PiProcess {
     command.env(mcp_bridge::NONCE_ENV, &nonce);
     let gate_nonce = mcp_bridge::new_nonce();
     command.env(gate::NONCE_ENV, &gate_nonce);
+    command.env(UNATTENDED_ENV, if interactive { "0" } else { "1" });
     let mut child = command.spawn().map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
 
     // All three streams are piped by `rpc_command`, so they are always present here.
@@ -723,13 +737,13 @@ fn locate_binary(
   }
 }
 
-/// Writes the six AION extensions (plus the helper modules `aion-plan-utils.ts`,
-/// `aion-charts-utils.ts` and `aion-mcp-lock.ts`) and, if missing, the files they read.
+/// Writes the seven AION extensions (plus the helper modules `aion-plan-utils.ts`,
+/// `aion-charts-utils.ts`, `aion-ask-utils.ts` and `aion-mcp-lock.ts`) and, if missing, the files they read.
 ///
 /// Returns the extension paths for `--extension`. The files are created here because
 /// `aion-prompt` treats a missing instructions file as an error; existing ones are kept, since pi can
 /// be restarted between the activation of an agent and its prompt (a provider key was saved).
-fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[PathBuf; 6]> {
+fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[PathBuf; 7]> {
   let dir = layout::pi_aion_dir(data_dir);
   std::fs::create_dir_all(&dir)?;
   let prompt = dir.join("aion-prompt.ts");
@@ -749,6 +763,10 @@ fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[Path
   std::fs::write(&charts, AION_CHARTS_EXTENSION)?;
   // Helper module imported by `aion-charts.ts` via `./aion-charts-utils.ts`; not passed to pi.
   std::fs::write(dir.join("aion-charts-utils.ts"), AION_CHARTS_UTILS)?;
+  let ask = dir.join("aion-ask.ts");
+  std::fs::write(&ask, AION_ASK_EXTENSION)?;
+  // Helper module imported by `aion-ask.ts` and by the two `aion-plan` files; not passed to pi.
+  std::fs::write(dir.join("aion-ask-utils.ts"), AION_ASK_UTILS)?;
   // The extensions are identical for every pi and stay in the shared folder; only the files
   // they read live in `aion_dir`, which is private for a side lane and for an automation run.
   std::fs::create_dir_all(aion_dir)?;
@@ -773,7 +791,7 @@ fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[Path
   if !skills.exists() {
     std::fs::write(&skills, NO_ACTIVE_SKILLS)?;
   }
-  Ok([prompt, plugins, mcp, plan, charts, permissions])
+  Ok([prompt, plugins, mcp, plan, charts, ask, permissions])
 }
 
 /// Applies to `cmd` what every pi process of the app needs, whatever its mode: folders (created here),
@@ -850,6 +868,7 @@ pub(crate) fn rpc_command_in(
     mcp_extension,
     plan_extension,
     charts_extension,
+    ask_extension,
     permissions_extension,
   ] = install_extensions(data_dir, aion_dir)?;
 
@@ -895,6 +914,9 @@ pub(crate) fn rpc_command_in(
     // the permission gate does not matter; the gate lets the tool through (`ALWAYS_ALLOWED`).
     .arg("--extension")
     .arg(charts_extension)
+    // Questions to the user: the `ask_user` tool. Like the charts, the gate lets it through.
+    .arg("--extension")
+    .arg(ask_extension)
     // Permissions: loaded last, so its check sees the arguments as they will really run. Its
     // nonce is added by `PiProcess::start`; without one it blocks every tool.
     .arg("--extension")
@@ -1202,7 +1224,7 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&data_dir);
   }
 
-  /// Scenario: pi is started with the six AION extensions (`aion-plan` before `aion-permissions`, its utils file beside it), `--no-mcp`, `--no-skills`, and the
+  /// Scenario: pi is started with the seven AION extensions (`aion-plan` before `aion-permissions`, its utils file beside it), `--no-mcp`, `--no-skills`, and the
   /// files they read, all on disk; a restart refreshes the extensions but keeps what was already activated.
   #[test]
   fn pi_starts_with_the_aion_extensions() {
@@ -1223,9 +1245,14 @@ pub(crate) mod tests {
     );
     // The chart tool must be in the `--tools` selection or the model never sees it.
     assert!(PI_TOOLS.split(',').any(|t| t == "render_chart"), "render_chart must be in PI_TOOLS");
-    let [prompt, plugins, mcp, plan, charts, permissions] = extensions[..] else {
-      panic!("six --extension flags expected")
+    // Same for the tool that asks the user questions.
+    assert!(PI_TOOLS.split(',').any(|t| t == "ask_user"), "ask_user must be in PI_TOOLS");
+    let [prompt, plugins, mcp, plan, charts, ask, permissions] = extensions[..] else {
+      panic!("seven --extension flags expected")
     };
+    assert_eq!(std::fs::read_to_string(ask).unwrap(), AION_ASK_EXTENSION);
+    let ask_utils = ask.with_file_name("aion-ask-utils.ts");
+    assert_eq!(std::fs::read_to_string(ask_utils).unwrap(), AION_ASK_UTILS);
     assert_eq!(std::fs::read_to_string(charts).unwrap(), AION_CHARTS_EXTENSION);
     let charts_utils = charts.with_file_name("aion-charts-utils.ts");
     assert_eq!(std::fs::read_to_string(&charts_utils).unwrap(), AION_CHARTS_UTILS);
@@ -1819,8 +1846,10 @@ pub(crate) mod tests {
           if reader_bridge.intercept(&record) || reader_gate.intercept(&record) {
             continue;
           }
-          // The WebView cancels text questions: none of the app's own features uses them.
-          if record["type"] == "extension_ui_request" && record["method"] == "input" {
+          // The WebView cancels text questions, except those of `ask_user`, which the test answers.
+          let of_agent =
+            record["title"].as_str().is_some_and(|title| title.starts_with("aion-question:"));
+          if record["type"] == "extension_ui_request" && record["method"] == "input" && !of_agent {
             let id = &record["id"];
             let no =
               serde_json::json!({ "type": "extension_ui_response", "id": id, "cancelled": true });
@@ -1950,6 +1979,92 @@ pub(crate) mod tests {
       let _ = self.child.kill();
       let _ = self.child.wait();
     }
+  }
+
+  /// Scenario (real pi, fake model): `ask_user` in a normal chat sends the question to the WebView with
+  /// the 5 minutes of timeout, waits, and gives the model the answer in the same run. Five questions in
+  /// one request still go through (the limit of 4 is soft) but the model is told to stop asking.
+  /// In Plan Mode nothing is asked during the run: the questions are published with the plan widget and
+  /// the next user message clears them.
+  #[test]
+  fn the_agent_asks_the_user() {
+    if resolve_dev_binary().is_err() {
+      eprintln!("skipped: pi binary not found");
+      return;
+    }
+    let root = std::env::temp_dir().join(format!("aion-pi-ask-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    let pi = McpPi::start(&root, &[]);
+    pi.gate.activate(CHAT, CHAT, None).unwrap();
+    let ask = |n: usize| {
+      let questions: Vec<Value> = (0..n)
+        .map(|i| {
+          serde_json::json!({ "question": format!("Which format {i}?"),
+            "options": [{ "label": "PDF" }, { "label": "Word" }] })
+        })
+        .collect();
+      pi.script
+        .lock()
+        .unwrap()
+        .push_back(vec![("ask_user".to_string(), serde_json::json!({ "questions": questions }))]);
+    };
+    // Last request the model received: it holds the result of the tool.
+    let last_body = || {
+      let mut last = None;
+      while let Ok(body) = pi.seen.recv_timeout(Duration::from_millis(500)) {
+        last = Some(body);
+      }
+      last.expect("the model was called")
+    };
+
+    for n in [1, 5] {
+      ask(n);
+      pi.send(r#"{"id":"p","type":"prompt","message":"do it"}"#);
+      pi.wait_for("a question", &|r| {
+        if r["type"] != "extension_ui_request" || r["method"] != "input" {
+          return false;
+        }
+        assert_eq!(r["timeout"], 300_000, "{r}");
+        let answers = vec![serde_json::json!({ "selected": ["Word"], "text": "in A4" }); n];
+        let value = serde_json::json!({ "answers": answers }).to_string();
+        let reply =
+          serde_json::json!({ "type": "extension_ui_response", "id": r["id"], "value": value });
+        write_record(&pi.stdin, &reply).unwrap();
+        true
+      });
+      pi.wait_for("agent_settled", &|r| r["type"] == "agent_settled");
+      let body = last_body();
+      assert!(body.contains("Word") && body.contains("in A4"), "{body}");
+      assert_eq!(body.contains("You have asked 5 questions"), n == 5, "{body}");
+    }
+
+    pi.send(r#"{"id":"mode","type":"prompt","message":"/aion-plan mode plan"}"#);
+    ask(1);
+    pi.send(r#"{"id":"p","type":"prompt","message":"plan it"}"#);
+    let published = std::cell::Cell::new(false);
+    pi.wait_for("agent_settled", &|r| {
+      assert_ne!(r["method"], "input", "no card while planning: {r}");
+      if r["widgetKey"] == "aion-plan" && r["widgetLines"].to_string().contains("Which format 0?") {
+        published.set(true);
+      }
+      r["type"] == "agent_settled"
+    });
+    assert!(published.get(), "the questions are published with the plan");
+    assert!(last_body().contains("Recorded. The user will answer after reading the plan"));
+
+    // The answers arrive as a normal message: the open questions are gone.
+    pi.send(r#"{"id":"p","type":"prompt","message":"Word"}"#);
+    let cleared = std::cell::Cell::new(false);
+    pi.wait_for("agent_settled", &|r| {
+      if r["widgetKey"] == "aion-plan" {
+        cleared.set(!r["widgetLines"].to_string().contains("Which format"));
+      }
+      r["type"] == "agent_settled"
+    });
+    assert!(cleared.get(), "the next message clears the questions");
+    drop(pi);
+    let _ = std::fs::remove_dir_all(&root);
   }
 
   /// Installs plugin `acme` with one local server (`fake`, the script of `tests/fake-mcp.mjs`) that
@@ -2241,6 +2356,20 @@ pub(crate) mod tests {
     assert!(body.contains("nousersite=1") && body.contains("keys=0"), "{body}");
     assert!(layout::tmp_dir(&pi.data_dir, CHAT).unwrap().join("probe").is_file(), "{body}");
 
+    // The model is told to describe its commands, and the card gets the description. A command
+    // without one (above, and here from a script) still runs or asks: the shell sees no description.
+    assert!(body.contains("The agent asks permission to"), "{body}");
+    pi.chats.set_mode(CHAT, Mode::Ask);
+    let described = serde_json::json!({ "command": "touch x", "description": "Create the file x" });
+    let (_, asked) = pi.run(agent, vec![vec![("bash", described)]], &|_| Some("deny"));
+    assert_eq!(asked[0]["description"], "Create the file x");
+    assert_eq!(asked[0]["command"], "touch x");
+    let code = "return await tools.bash({ command: 'touch from-script' });";
+    let (_, asked) = pi.run_code(agent, code, &|_| Some("deny"));
+    assert_eq!(asked[0]["command"], "touch from-script");
+    assert!(asked[0]["description"].is_null(), "{asked:?}");
+    pi.chats.set_mode(CHAT, Mode::Full);
+
     // A licence-blocked package is refused even in full access, without a card.
     let install = |pkgs: Value| ("sandbox_install", serde_json::json!({ "packages": pkgs }));
     let (body, _) = pi.run(agent, vec![vec![install(serde_json::json!(["PyMuPDF"]))]], &never);
@@ -2254,6 +2383,135 @@ pub(crate) mod tests {
     assert_eq!(asked[0]["kind"], "packages");
     assert_eq!(asked[0]["packages"], serde_json::json!(["seaborn"]));
     assert!(body.contains("uv is not available"), "{body}");
+    drop(pi);
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  /// End-to-end with the real pi binary: regenerating answers, with the same steps as `session-sync.ts`.
+  /// First the only exchange of a chat (pi has not written that empty fork), then the last of two (pi
+  /// writes the fork in staging and the shell moves it). The discarded exchange must leave the model's
+  /// context and the kept one must stay, also after pi reopens the file as it does when the app restarts.
+  #[test]
+  fn regenerating_rewinds_the_session_and_keeps_the_chat() {
+    if resolve_dev_binary().is_err() {
+      eprintln!("skipped: pi binary not found");
+      return;
+    }
+    let root = std::env::temp_dir().join(format!("aion-pi-regen-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let pi = McpPi::start(&root, &[]);
+    let conn = crate::store::open_in_memory().unwrap();
+
+    // Sends a command and returns the data of its answer.
+    let request = |mut command: Value| -> Value {
+      command["id"] = "q".into();
+      pi.send(&command.to_string());
+      let data = std::cell::RefCell::new(Value::Null);
+      pi.wait_for("an answer", &|r| {
+        let mine = r["type"] == "response" && r["id"] == "q";
+        if mine {
+          assert_eq!(r["success"], true, "{r}");
+          *data.borrow_mut() = r["data"].clone();
+        }
+        mine
+      });
+      data.into_inner()
+    };
+    let switch = |path: &str| {
+      request(serde_json::json!({ "type": "switch_session", "sessionPath": path }));
+    };
+    // One turn; returns what the model received.
+    let ask = |text: &str| -> String {
+      pi.activate(crate::store::DEFAULT_PROFILE);
+      // Like the app: an empty session does not remember the model.
+      request(serde_json::json!({ "type": "set_model", "provider": "fake", "modelId": "m" }));
+      while pi.seen.try_recv().is_ok() {}
+      pi.send(&serde_json::json!({ "id": "p", "type": "prompt", "message": text }).to_string());
+      pi.wait_for("agent_settled", &|r| r["type"] == "agent_settled");
+      pi.seen.recv_timeout(Duration::from_secs(5)).expect("the model was called")
+    };
+    // Rewinds the chat to before its user message number `at`; returns the file pi named and the bound one.
+    let rewind = |at: usize| -> (bool, String) {
+      let messages = request(serde_json::json!({ "type": "get_fork_messages" }));
+      let entry = messages["messages"][at]["entryId"].clone();
+      request(serde_json::json!({ "type": "fork", "entryId": entry }));
+      let state = request(serde_json::json!({ "type": "get_state" }));
+      let file = state["sessionFile"].as_str().unwrap().to_string();
+      let written = Path::new(&file).exists();
+      let bound = crate::session::set_session(&conn, &pi.data_dir, CHAT, &file).unwrap();
+      switch(&bound);
+      (written, bound)
+    };
+
+    let info = crate::session::session_info(&conn, &pi.data_dir, CHAT, false).unwrap();
+    switch(&info.session_path.unwrap());
+    ask("FIRST-QUESTION");
+    let (written, bound) = rewind(0);
+    assert!(!written, "pi names a file it has not written: the case this test is for");
+    let body = ask("SECOND-QUESTION");
+    assert!(body.contains("SECOND-QUESTION") && !body.contains("FIRST-QUESTION"), "{body}");
+    assert!(std::fs::read_to_string(&bound).unwrap().contains("SECOND-QUESTION"), "saved");
+
+    ask("THIRD-QUESTION");
+    let (written, bound) = rewind(1);
+    assert!(written, "a fork that keeps an answer is on disk");
+    let body = ask("FOURTH-QUESTION");
+    assert!(body.contains("SECOND-QUESTION") && !body.contains("THIRD-QUESTION"), "{body}");
+
+    // Leave the chat and reopen it from the file the index holds.
+    request(serde_json::json!({ "type": "new_session" }));
+    let info = crate::session::session_info(&conn, &pi.data_dir, CHAT, false).unwrap();
+    assert_eq!((info.created, info.session_path.as_deref()), (false, Some(bound.as_str())));
+    switch(&bound);
+    let body = ask("FIFTH-QUESTION");
+    assert!(body.contains("SECOND-QUESTION") && body.contains("FOURTH-QUESTION"), "{body}");
+    drop(pi);
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  /// End-to-end with the real pi binary: "Spiegami meglio" while a command waits for its permission. The
+  /// agent stays paused during the explanation, which comes from a pi of its own that reads the script;
+  /// after the answer the same turn goes on, and nothing of the explanation is in the chat's context.
+  #[test]
+  fn a_command_can_be_explained_while_the_agent_waits() {
+    let Ok(bin) = resolve_dev_binary() else {
+      eprintln!("skipped: pi binary not found");
+      return;
+    };
+    let root = std::env::temp_dir().join(format!("aion-pi-explain-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let pi = McpPi::start(&root, &[]);
+    std::fs::write(pi.workspace.join("job.sh"), "# SCRIPT-MARKER\ntouch done.txt\n").unwrap();
+    let input: crate::command_explainer::ExplainInput = serde_json::from_value(serde_json::json!({
+      "conversationId": CHAT, "model": "fake/m", "command": "bash job.sh", "language": "it",
+    }))
+    .unwrap();
+    let places =
+      gate::chat_places(&pi.data_dir, &root.join("home"), CHAT, None, Vec::new()).unwrap();
+    let done = || pi.workspace.join("done.txt").exists();
+    let sent = std::cell::RefCell::new(Vec::new());
+
+    let turn = vec![vec![("bash", serde_json::json!({ "command": "bash job.sh" }))]];
+    let (body, asked) = pi.run(crate::store::DEFAULT_PROFILE, turn, &|_| {
+      while pi.seen.try_recv().is_ok() {}
+      let job = crate::agent_writer::Job::new("e");
+      let text =
+        crate::command_explainer::explain(&job, &bin, &pi.data_dir, &[], &input, &places, &|_| {});
+      assert_eq!(text.unwrap(), "ok");
+      while let Ok(body) = pi.seen.try_recv() {
+        sent.borrow_mut().push(body);
+      }
+      assert!(!done(), "the command waits for the answer");
+      Some("once")
+    });
+    assert_eq!(asked.len(), 1, "the explanation asks nothing: {asked:?}");
+    assert!(done(), "the agent went on after the answer: {body}");
+    let sent = sent.into_inner();
+    assert_eq!(sent.len(), 1, "only the explanation reached the model meanwhile");
+    assert!(sent[0].contains("SCRIPT-MARKER") && sent[0].contains("explain a computer command"));
+    assert!(!body.contains("SCRIPT-MARKER") && !body.contains("explain a computer command"));
     drop(pi);
     let _ = std::fs::remove_dir_all(&root);
   }

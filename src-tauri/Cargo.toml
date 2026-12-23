@@ -35,10 +35,10 @@ tauri-plugin-single-instance = "2"
 # Opens a link in the system browser (the "download Git for Windows" notice). The WebView ignores
 # target="_blank"; the capability allows only the Git for Windows URLs. MIT/Apache-2.0, official.
 tauri-plugin-opener = "2"
-# Native notification at the end of an automation run (automations/notify.rs) and launch at login
+# System notifications (notifications.rs; clicks on desktop need >= 2.6) and launch at login
 # (lifecycle.rs). Both are used from Rust only, so no WebView permission is granted for them.
 # MIT/Apache-2.0, official Tauri plugins.
-tauri-plugin-notification = "2"
+tauri-plugin-notification = "2.6"
 tauri-plugin-autostart = "2"
 # In-app updates (src/updater.rs): checks the signed `latest.json` of the GitHub Release, verifies the
 # minisign signature and replaces the installed app. MIT/Apache-2.0, official Tauri plugin.
@@ -81,6 +81,8 @@ chrono-tz = "0.10.4"
 # the IT policy under `HKLM\SOFTWARE\Policies` (browser/managed.rs).
 # MIT/Apache-2.0, already in the dependency tree through Tauri.
 [target.'cfg(windows)'.dependencies]
+# Notifications with AION's logo and button (notifications/toast.rs): the WinRT toast API.
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
 windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   # WinHTTP's proxy resolver: the PAC / WPAD proxy of a corporate PC, for uv (`python/proxy.rs`).

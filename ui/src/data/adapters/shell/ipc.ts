@@ -16,6 +16,7 @@
  */
 import { invoke, type Channel } from '@tauri-apps/api/core'
 import type { ConnectorStatus, McpActionResult, PluginConfigValue, AgentProfile, AgentProfileInput, AttachmentRef, ImportPreview, MarketView, PluginInfo, SkillContent, SkillInput, ChatFolder, ChatHistoryMessage, ChatMessageInput, ConversationSummary, SessionFileRow, SideThreadAnchor, SideThreadSummary } from '@/domain/entities'
+import type { ExplainCommandInput } from '@/data/permissions'
 import type { ChatPermissions, PermissionMode, PluginRule } from '@/domain/permissions'
 import type { TurnSegment } from '@/domain/sse/types'
 import { AgentWriterError, type AgentWriterErrorCode, type AgentWriterInput } from '@/data/agent-writer'
@@ -232,6 +233,10 @@ export const agentImproveCancel = (requestId: string) => call<void>('agent_impro
 export const permissionsGet = (conversationId: string) => call<ChatPermissions>('permissions_get', { conversationId })
 export const permissionsSetMode = (conversationId: string, mode: PermissionMode) =>
   call<ChatPermissions>('permissions_set_mode', { conversationId, mode })
+/** Explains the command of a permission card (`src-tauri/src/command_explainer.rs`). Errors: the `writer_*` codes. */
+export const permissionExplain = (requestId: string, input: ExplainCommandInput, onEvent: Channel<WriterEvent>) =>
+  call<string>('permission_explain', { requestId, input, onEvent })
+export const permissionExplainCancel = (requestId: string) => call<void>('permission_explain_cancel', { requestId })
 /** Opens the native folder dialog in the shell and attaches the pick to the chat. Null when cancelled. */
 export const permissionsAttachFolder = (conversationId: string) =>
   call<ChatPermissions | null>('permissions_attach_folder', { conversationId })

@@ -10,6 +10,7 @@
  */
 import type { ChatChunk } from '@/domain/sse/types'
 import type { AttachmentRef, ThinkingLevel } from '@/domain/entities'
+import type { QuestionAnswer } from '@/domain/questions'
 
 /** Everything needed to start one turn. */
 export interface RunTurnInput {
@@ -50,8 +51,15 @@ export type PlanCommand =
   | { type: 'update'; steps: { text: string; completed?: boolean }[] }
   | { type: 'discard' }
 
-/** What a user answered on an approval card. */
-export type ElicitationAnswer = { action: 'accept'; choice: string } | { action: 'decline' }
+/**
+ * What a user answered on a card: `accept` / `decline` for approvals; `respond` (one answer per question)
+ * or `skip` (the agent decides) for the agent's own questions.
+ */
+export type ElicitationAnswer =
+  | { action: 'accept'; choice: string }
+  | { action: 'decline' }
+  | { action: 'respond'; answers: QuestionAnswer[] }
+  | { action: 'skip' }
 
 /** Port `chat`. */
 export interface ChatPort {
@@ -71,7 +79,7 @@ export interface ChatPort {
    */
   stop(conversationId?: string): Promise<void>
   /**
-   * Answer an approval card of the running turn.
+   * Answer an approval or question card of the running turn.
    *
    * @throws when the runtime can no longer accept the answer (the card expired)
    */

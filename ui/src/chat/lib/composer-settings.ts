@@ -9,7 +9,7 @@
  * small `read/write` helpers, which swallow storage failures (private mode, quota).
  * Used by: `useComposerSettings`, `Composer`, `ChatView`.
  */
-import type { ThinkingLevel } from '@/domain/entities'
+import type { ModelOption, ThinkingLevel } from '@/domain/entities'
 import type { AgentMode } from '@/chat/types'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
 
@@ -101,6 +101,14 @@ export function resolveComposerSettings(metadata: Record<string, unknown> | unde
     // Only the chat's own metadata decides: anything but 'plan' is the normal chat.
     agentMode: metadata?.[METADATA_KEYS.agentMode] === 'plan' ? 'plan' : 'normal',
   }
+}
+
+/**
+ * Model for a request made outside a chat turn: the one last chosen when it is available, else the runtime's
+ * current one, else the first. `null` when the list is empty.
+ */
+export function pickModel(models: ModelOption[], lastChosen: string | null): ModelOption | null {
+  return models.find((m) => m.slug === lastChosen) ?? models.find((m) => m.is_default) ?? models[0] ?? null
 }
 
 /** Remember a settings change as "the last choice" for new chats. */

@@ -34,6 +34,10 @@ import { LocalPathText } from "@/chat/components/LocalPathText";
 import { SafeErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { AgentStepLabel, agentStepLabelPositions } from "@/chat/components/AgentStepLabel";
 import { ElicitationCard } from "@/chat/components/ElicitationCard";
+import { QuestionCard } from "@/chat/components/QuestionCard";
+import { appliedDocuments } from "@/chat/lib/applied-documents";
+import type { DocumentPreview } from "@/chat/lib/chat-message";
+import { pathKey, samePath } from "@/chat/lib/workspace-path";
 import { AppliedDocuments } from "@/chat/components/AppliedDocuments";
 import { resolveTurnOutcomeMessage } from "@/domain/sse/turnOutcomeMessage";
 
@@ -55,6 +59,8 @@ type Props = {
    * the file in the right dock's file tab. Threaded from `ChatView` (dockState.openFilePreview).
    */
   onOpenFile?: (conversationId: string, relativePath: string) => void;
+  /** Desktop addition: files that preview the applied documents (absent in a live turn: not listed yet). */
+  documentPreviews?: Record<string, DocumentPreview>;
 };
 
 export function TurnTimeline({
@@ -67,13 +73,22 @@ export function TurnTimeline({
   formatTextWithCitations = (t) => t,
   messageId,
   onOpenFile,
+  documentPreviews,
 }: Props) {
   const t = useT();
   const displaySegments = coalesceTurnSegments(segments);
   if (!displaySegments.length) return null;
 
+  // Desktop addition: a file the agent wrote and then put in place with `apply_file` is the same document as
+  // the card of `AppliedDocuments`, so it does not get a second one.
+  const appliedSources = appliedDocuments(displaySegments).flatMap((d) => (d.source ? [pathKey(d.source)] : []));
+  const isAppliedSource = (savedPath?: string | null) =>
+    Boolean(savedPath) && appliedSources.some((source) => samePath(source, pathKey(savedPath as string)));
+
   const isCompact = toolsView === "compact";
   const lastSeg = displaySegments[displaySegments.length - 1];
+  // While a question waits for the user the agent is not "thinking": no working shimmer under the card.
+  const waitingForUser = lastSeg?.kind === "elicitation" && Boolean(lastSeg.questions) && lastSeg.status === "pending";
 
   // Compact mode: process trail (reasoning/tools + interleaved working notes) vs final answer.
   if (isCompact) {
@@ -103,7 +118,7 @@ export function TurnTimeline({
                 seg.buffer,
               )
               : false;
-            if (planCheck) return null;
+            if (planCheck || isAppliedSource(seg.savedPath)) return null;
             if (isUserFacingGeneratedFile(seg.savedPath || seg.title)) {
               return (
                 <div key={seg.id} className="mt-2.5 max-w-xl">
@@ -157,6 +172,7 @@ export function TurnTimeline({
             return seg.chart ? <ChartSegmentBlock key={seg.id} chart={seg.chart} /> : null;
           }
           if (seg.kind === "elicitation") {
+            if (seg.questions) return <QuestionCard key={seg.id} seg={{ ...seg, questions: seg.questions }} conversationId={conversationId} />;
             return (
               <ElicitationCard key={seg.id} seg={seg} conversationId={conversationId} toolsView={toolsView} />
             );
@@ -177,11 +193,17 @@ export function TurnTimeline({
           return null;
         })}
 
-        {/* Documents of the user replaced in this turn, with "Ripristina originale". */}
-        <AppliedDocuments segments={displaySegments} conversationId={conversationId} />
+        {/* Documents put in place in this turn: one card each to read, open, save and restore. */}
+        <AppliedDocuments
+          segments={displaySegments}
+          conversationId={conversationId}
+          previews={documentPreviews}
+          onOpenFile={onOpenFile}
+        />
 
         {streaming &&
           prepSegments.length === 0 &&
+          !waitingForUser &&
           (!lastSeg || lastSeg.kind !== "text" || !lastSeg.content) ? (
           <AgentWorkingShimmer label={t("chat.agent_status.thinking")} className="mt-1" />
         ) : null}
@@ -208,11 +230,17 @@ export function TurnTimeline({
           </Fragment>
         );
       })}
-      {/* Documents of the user replaced in this turn, with "Ripristina originale". */}
-      <AppliedDocuments segments={displaySegments} conversationId={conversationId} />
+      {/* Documents put in place in this turn: one card each to read, open, save and restore. */}
+      <AppliedDocuments
+          segments={displaySegments}
+          conversationId={conversationId}
+          previews={documentPreviews}
+          onOpenFile={onOpenFile}
+        />
       {streaming &&
         displaySegments.length > 0 &&
-        (!lastSeg || lastSeg.kind !== "text" || !lastSeg.content) ? (
+        !waitingForUser &&
+          (!lastSeg || lastSeg.kind !== "text" || !lastSeg.content) ? (
         <AgentWorkingShimmer label={t("chat.agent_status.thinking")} className="mt-1" />
       ) : null}
     </div>
@@ -245,6 +273,7 @@ export function TurnTimeline({
           return seg.chart ? <ChartSegmentBlock key={seg.id} chart={seg.chart} /> : null;
         }
         if (seg.kind === "elicitation") {
+          if (seg.questions) return <QuestionCard key={seg.id} seg={{ ...seg, questions: seg.questions }} conversationId={conversationId} />;
           return <ElicitationCard key={seg.id} seg={seg} conversationId={conversationId} toolsView={toolsView} />;
         }
         if (seg.kind === "status") {
@@ -348,7 +377,7 @@ export function TurnTimeline({
               seg.buffer,
             )
             : false;
-          if (planCheck) return null;
+          if (planCheck || isAppliedSource(seg.savedPath)) return null;
           if (isUserFacingGeneratedFile(seg.savedPath || seg.title)) {
             return (
               <div key={seg.id} className="mt-2.5 max-w-xl">

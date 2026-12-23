@@ -923,6 +923,24 @@ mod tests {
     assert!(!layout::active_instructions_file(&b.dir).exists());
   }
 
+  /// Scenario (real pi, fake model): nobody attends an automation, so the agent has no `ask_user` tool,
+  /// is told to decide by itself, and a model that calls the tool anyway does not block the run.
+  #[test]
+  fn a_run_never_asks_questions() {
+    let script = Arc::new(Mutex::new(std::collections::VecDeque::from([vec![(
+      "ask_user".to_string(),
+      json!({ "questions": [{ "question": "Which one?" }] }),
+    )]])));
+    let Some((run, bodies, _b)) = run_with_real_pi("e2e3", "scheduler", script) else {
+      eprintln!("skipped: pi binary not found");
+      return;
+    };
+    assert_eq!(run.status, "success", "{:?}", run.error_message);
+    let first: Value = serde_json::from_str(&bodies[0]).unwrap();
+    assert!(!first["tools"].to_string().contains("ask_user"), "{first}");
+    assert!(bodies[0].contains("nobody is present and nobody can answer"), "{first}");
+  }
+
   /// Scenario (real pi, fake model): the model calls `write` in the "ask" permission mode. Nobody
   /// can confirm, so the call is refused and the run ends as `needs_confirmation`, naming the tool;
   /// the file is not written.

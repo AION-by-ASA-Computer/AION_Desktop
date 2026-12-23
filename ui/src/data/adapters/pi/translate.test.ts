@@ -210,6 +210,7 @@ describe('extension approvals', () => {
     ['broken JSON', { ...ask({ kind: 'command', options: ['once'] }), title: 'aion-permission:{oops' }],
     ['unknown kind', ask({ kind: 'other', tool: 'x', options: ['once', 'deny'] })],
     ['missing command', ask({ kind: 'command', tool: 'bash', options: ['once', 'deny'] })],
+    ['a description that is not text', ask({ kind: 'command', tool: 'bash', command: 'ls', description: {}, options: ['once', 'deny'] })],
     ['no packages', ask({ kind: 'packages', tool: 'sandbox_install', packages: [], options: ['once', 'deny'] })],
     ['packages that are not text', ask({ kind: 'packages', tool: 'sandbox_install', packages: [1], options: ['once', 'deny'] })],
     ['a replacement without its source', ask({ kind: 'apply', tool: 'apply_file', path: '/u/a.docx', warnings: [], options: ['once', 'deny'] })],

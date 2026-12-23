@@ -6,7 +6,7 @@
  * creates a new file holding the entries BEFORE `entryId` and activates it, `prompt` appends an
  * entry, `get_fork_messages` lists the active file's entries. The simulated shell store keeps the
  * conversation rows the three `session.rs` commands would keep. The real pi `fork` semantics are
- * NOT verified by these tests (no provider key in CI): see docs/piano-fase-6-storage.md, T4.
+ * verified by `regenerating_rewinds_the_session_and_keeps_the_chat` in `src-tauri/src/pi.rs`.
  */
 import { describe, expect, it } from 'vitest'
 import type { SessionInfo } from '../shell/ipc'

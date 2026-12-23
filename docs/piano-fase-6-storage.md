@@ -331,7 +331,8 @@ Due comportamenti di pi non sono stati provati con il binario reale. Servono `pn
 1. **`read` con percorso assoluto fuori dalla `cwd`.** Gli upload sono in `sessions/<dir>/uploads/…`, fuori da `workspace/`.
    Passi: nuova chat, allegare un `.md`, chiedere di citarne il contenuto. Se pi rifiuta il percorso, alternative: percorso
    relativo `../uploads/…` oppure copiare gli upload in `workspace/`.
-2. **Dove pi scrive il file di `fork`.** Passi: chat con due scambi, modificare il primo messaggio (nuovo ramo), poi
+2. **Dove pi scrive il file di `fork`.** (Verificato: in `_pi/`, e solo se la sessione contiene una risposta; test
+   `regenerating_rewinds_the_session_and_keeps_the_chat` in `pi.rs`.) Passi: chat con due scambi, modificare il primo messaggio (nuovo ramo), poi
    `ls sessions/_pi sessions/<dir>/.pi` per vedere dove compare il nuovo `.jsonl`; inviare un messaggio nel ramo e controllare
    che `get_state.sessionFile` coincida con il file in `.pi/` (cioè che `switch_session` funzioni dopo lo spostamento da
    `_pi/`). `set_session` accetta entrambi i casi (file in `_pi/` o già in `.pi/`), quindi il codice non dipende dall'esito.

@@ -5,6 +5,7 @@
  * control and no system dialog: it only keeps what the menu and the folder chips set, so they can be tried and
  * tested.
  */
+import { AgentWriterError } from '@/data/agent-writer'
 import type { PermissionsPort } from '@/data/permissions'
 import type { ChatPermissions, PermissionGrant } from '@/domain/permissions'
 
@@ -46,6 +47,8 @@ export function createMemoryPermissions(options: { pick?: () => Promise<string |
         grants: grants.filter((g) => g.id !== grantId && !(g.kind === 'path' && inside(g.path))),
       })
     },
+    // No pi outside the desktop app, so no model to ask.
+    explainCommand: () => Promise.reject(new AgentWriterError('writer_unavailable')),
     subscribe(onChange) {
       listeners.add(onChange)
       return () => void listeners.delete(onChange)

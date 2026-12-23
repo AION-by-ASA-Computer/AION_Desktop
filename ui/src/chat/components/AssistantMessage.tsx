@@ -85,6 +85,7 @@ export function AssistantMessage({
               formatTextWithCitations={formatTextWithCitations}
               messageId={m.id}
               onOpenFile={onOpenFile}
+              documentPreviews={m.documentPreviews}
             />
           </div>
         ) : null}

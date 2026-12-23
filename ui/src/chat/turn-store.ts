@@ -11,7 +11,8 @@
  * views re-read it when a record turns `done`.
  * Also owns the sidebar spinner contract: `markConversationStreaming(id, true)` when a turn starts
  * and `false` in a `finally` (otherwise the spinner would stick after an error).
- * Used by: `useChatTurn` (start/stop/subscribe) and, through it, `ChatView`.
+ * Used by: `useChatTurn` (start/stop/subscribe) and, through it, `ChatView`;
+ * `shell/notifications/agent-notifications.ts` watches all the turns.
  */
 import { useSyncExternalStore } from 'react'
 
@@ -39,6 +40,8 @@ export type TurnRecord = {
   finishedAt?: number
   /** Bumped when a new turn replaces the previous one, to remount the live timeline. */
   epoch: number
+  /** The user stopped the turn (or deleted its chat): its end is no news to them. */
+  stopped?: boolean
   /** Transport-level failure (the iterable threw); stream errors are segments in `state`. */
   failure?: string
 }
@@ -70,6 +73,11 @@ export function getTurn(conversationId: string): TurnRecord | undefined {
 /** Facts about a finished turn (duration, reasoning hint), looked up by assistant message id. */
 export function getTurnMeta(assistantMessageId: string): TurnMeta | undefined {
   return metaByAssistantId.get(assistantMessageId)
+}
+
+/** Every record: the running turns and the finished ones not released yet (system notifications). */
+export function allTurns(): TurnRecord[] {
+  return [...records.values()]
 }
 
 /** Ids of the conversations with a running turn. */
@@ -164,6 +172,8 @@ export async function runStoredTurn(
 /** Stop the running turn of a conversation (the adapter ends the stream when pi settles). */
 export async function stopStoredTurn(chat: ChatPort, conversationId: string): Promise<void> {
   if (records.get(conversationId)?.status !== 'running') return
+  // Before the stop itself: the turn may end while we wait for it.
+  patch(conversationId, { stopped: true })
   // Named, because a side thread and its parent chat may be answering at the same time.
   await chat.stop(conversationId)
 }
