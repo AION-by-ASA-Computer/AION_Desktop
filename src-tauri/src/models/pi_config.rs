@@ -223,8 +223,8 @@ mod tests {
     );
   }
 
-  /// Scenario: pi's documentation names a provider key → it is in the removal list, so a pi update
-  /// that adds a provider fails here instead of letting a key of the user's shell reach it.
+  /// Scenario: pi's documentation names a provider key → it is in the removal list, so a new pinned
+  /// pi that adds a provider fails here instead of letting a key of the user's shell reach it.
   /// Skipped where pi has not been downloaded.
   #[test]
   fn every_documented_provider_key_is_removed() {
