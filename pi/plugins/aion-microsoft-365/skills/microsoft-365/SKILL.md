@@ -1,13 +1,13 @@
 ---
 name: microsoft-365
-description: Read the user's Microsoft 365 work account (Outlook mail, calendar, contacts, OneDrive files, To Do and Planner tasks) through the microsoft365 MCP server. Use whenever the user asks about their Outlook messages, meetings, OneDrive files or tasks.
+description: Work with the user's Microsoft 365 work account (read, write and send Outlook mail, read shared mailboxes, calendar, contacts, OneDrive files, To Do and Planner tasks) through the microsoft365 MCP server. Use whenever the user asks about their Outlook messages, a shared mailbox, meetings, OneDrive files or tasks.
 ---
 
 # Using Microsoft 365
 
-The tools of the `microsoft365` server read the account of the user who signed in. By default the connection is read-only: there are no tools to send mail, create events or change files. When the user asks for that, prepare the text and tell them to send or save it themselves.
+The tools of the `microsoft365` server act on the account of the user who signed in. By default they read everything, and write and send only the user's own mail. The user can allow more or less: rely on the tools you have. If one is missing (for example `create-calendar-event`), prepare the text and tell the user to save it themselves.
 
-When the user has allowed writing, those tools are in the list (`send-mail`, `create-draft-email`, `create-calendar-event`…). Then:
+Before you write:
 
 - Draft first: use `create-draft-email` and show the text, unless the user clearly asked to send now.
 - Before sending, inviting people, sharing or deleting, state exactly what will happen (recipients, subject, date, file) and act only on what the user approved. Never guess an address.
@@ -17,7 +17,14 @@ When the user has allowed writing, those tools are in the list (`send-mail`, `cr
 
 1. **Search narrowly.** `list-mail-messages` accepts `search` or `filter`, never both in one call. Keep `top` small and use `select` for the fields you need.
 2. **Read the text** with `read-mail-text`, which returns clean text. Do not answer from the preview when the user asks what a message says.
-3. Messages in other folders need `list-mail-folders` and then `list-mail-folder-messages`.
+3. To answer a message use `create-reply-draft` or `reply-mail-message`, so the conversation stays together.
+4. Messages in other folders need `list-mail-folders` and then `list-mail-folder-messages`.
+
+## Shared mailboxes
+
+- The tools named `…-shared-mailbox-…` read a mailbox shared with the user, such as `info@company.com`. Pass its full address as `user-id`. If you do not know it, ask: there is no list of the shared mailboxes.
+- By default they only read. If the user wants to answer from the shared address, prepare the text; do not send it from their own address without asking.
+- "Access denied" there usually means the user has no right on that mailbox in Exchange: an administrator has to give it.
 
 ## Calendar
 

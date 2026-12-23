@@ -16,6 +16,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::launch;
 use super::manifest::{self, FoundSkill, Loaded};
 use super::mcp::{self, Problem, ServerDef};
 use super::skill::{self, SkillInput};
@@ -195,6 +196,8 @@ fn info(data: &Path, id: &str, registry: &Registry) -> Result<PluginInfo> {
       plugin.has_scripts = super::import::folder_has_scripts(&root);
       plugin.source = source;
       plugin.permission = config::rule(data, id);
+      // Installed, so the user may have changed what a server runs or calls.
+      plugin.mcp_servers = loaded.mcp_servers.iter().map(|d| launch::info(data, id, d)).collect();
       Ok(plugin)
     }
     Err(e) => Ok(PluginInfo {
@@ -504,7 +507,8 @@ fn resolve_one(
     values: &values,
     blank_env,
   };
-  mcp::resolve(&ctx, def)
+  // The one place where a server gets its command: the user's change, if any, applies here.
+  mcp::resolve(&ctx, &launch::effective(data, &r.plugin, def))
 }
 
 #[cfg(test)]
@@ -831,6 +835,32 @@ mod tests {
     let out = resolve_refs(&d.0, &clash, None, &blank, &kc);
     assert!(out[0].outcome.is_ok());
     assert_eq!(out[1].outcome.as_ref().unwrap_err().code, "name_clash");
+  }
+
+  /// Scenario: the command the user typed is what pi gets, and the list shows it; the plugin's files
+  /// do not change, and uninstalling forgets it.
+  #[test]
+  fn changed_command_reaches_pi() {
+    let d = Tmp::new("resolve-launch");
+    write_mcp_plugin(&d);
+    let kc = Fake::default();
+    let root = d.0.join("plugins/acme");
+    let before = std::fs::read_to_string(root.join(".mcp.json")).unwrap();
+    let loaded = manifest::load(&root).unwrap();
+    let exe = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+    let typed = format!("\"{exe}\" --mine \"a b\"");
+    let (servers, fields) = (&loaded.mcp_servers, &loaded.config_fields);
+    launch::set(&d.0, "acme", servers, fields, "local", Some(&typed)).unwrap();
+    let refs = [ServerRef { plugin: "acme".into(), server: "local".into() }];
+    let out = resolve_refs(&d.0, &refs, Some("/work"), &[], &kc);
+    let config = out[0].outcome.as_ref().unwrap();
+    assert_eq!(config["command"], exe.as_str());
+    assert_eq!(config["args"], serde_json::json!(["--mine", "a b"]));
+    let listed = get(&d.0, "acme").unwrap();
+    assert!(listed.mcp_servers.iter().any(|s| s.name == "local" && s.original.is_some()));
+    assert_eq!(std::fs::read_to_string(root.join(".mcp.json")).unwrap(), before);
+    uninstall(&d.0, &kc, &kc, "acme").unwrap();
+    assert!(config::launch(&d.0, "acme", "local").is_none());
   }
 
   /// Scenario: uninstalling deletes the saved values, secrets, OAuth tokens, "always allow" choices

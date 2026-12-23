@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { createMemoryPlugins } from '@/data/adapters/store/plugins'
 import type { MarketPlugin, MarketView } from '@/domain/entities'
-import { categoriesOf, DEFAULT_MARKETPLACE_ID, flattenMarkets, isInstallable, marketLabel, needsRefresh, searchEntries, STALE_AFTER_SECONDS } from './market-catalog'
+import { AION_MARKETPLACE_ID, categoriesOf, DEFAULT_MARKETPLACE_ID, flattenMarkets, installedOf, isInstallable, marketLabel, needsRefresh, searchEntries, splitVerified, STALE_AFTER_SECONDS } from './market-catalog'
 
 const entry = (name: string, extra: Partial<MarketPlugin> = {}): MarketPlugin => ({
   name,
@@ -48,9 +48,10 @@ describe('market catalog helpers', () => {
     expect(categoriesOf(all)).toEqual(['dev', 'design'])
   })
 
-  // Only GitHub sources are installable; the others are shown with their reason.
+  // GitHub sources, and local folders in development, are installable; the others are shown with their reason.
   it('tells installable entries apart', () => {
     expect(isInstallable(entry('a'))).toBe(true)
+    expect(isInstallable(entry('l', { source: { kind: 'local', path: 'C:\\\\catalog\\\\plugins\\\\l' } }))).toBe(true)
     expect(isInstallable(entry('b', { source: { kind: 'unsupported', reason: 'command' } }))).toBe(false)
   })
 
@@ -59,6 +60,22 @@ describe('market catalog helpers', () => {
     expect(needsRefresh([view('m', [], 1000)], 1000 + STALE_AFTER_SECONDS - 1)).toBe(false)
     expect(needsRefresh([view('m', [], 1000)], 1000 + STALE_AFTER_SECONDS + 1)).toBe(true)
     expect(needsRefresh([{ id: 'm', repo: 'a/b', builtin: false }], 0)).toBe(true)
+  })
+})
+
+describe('AION catalog', () => {
+  // AION's catalog leaves the marketplace list, and its card counts as installed only for a plugin that came from it:
+  // one with the same name from another source must not get the verified mark.
+  it('is separate and vouches only for its own plugins', async () => {
+    const port = createMemoryPlugins()
+    const { verified, others } = splitVerified(await port.marketplaceList())
+    expect(others.map((m) => m.id)).toEqual([DEFAULT_MARKETPLACE_ID])
+    const [clickup] = flattenMarkets([verified!])
+    const preview = await port.marketInspect(AION_MARKETPLACE_ID, 'clickup')
+    await port.importInstall(preview.stagingId, [])
+    const installed = await port.list()
+    expect(installedOf(clickup, installed)?.id).toBe('clickup')
+    expect(installedOf(clickup, installed.map((p) => ({ ...p, source: undefined })))).toBeUndefined()
   })
 })
 

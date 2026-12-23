@@ -33,6 +33,7 @@ export function createShellPlugins(): PluginsPort {
     deleteSkill: ipc.skillDelete,
     configGet: ipc.pluginConfigGet,
     configSet: ipc.pluginConfigSet,
+    setLaunch: ipc.pluginLaunchSet,
     mcpAction: ipc.mcpAction,
     mcpCancel: ipc.mcpCancel,
     connectorStatus: ipc.connectorStatus,

@@ -77,8 +77,15 @@ pub struct ServerInfo {
   pub name: String,
   /// `stdio`, `http` or `other`.
   pub transport: String,
-  /// The command line or URL exactly as declared, so the user can see what will run or be called.
+  /// The command line or URL that will run or be called: the declared one, or the user's own when
+  /// they changed it (`launch.rs`).
   pub target: String,
+  /// The command line or URL the plugin declares, only when the user changed it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub original: Option<String>,
+  /// The plugin was updated since the user's change and now declares something else.
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  pub original_updated: bool,
   /// Why it cannot run here (`unsupported_transport:sse`, `auth`, `headers_helper`,
   /// `oauth_client_secret`, `oauth_cimd`, `no_command_or_url`).
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -212,23 +219,19 @@ pub fn servers_changed(old: &[ServerDef], new: &[ServerDef]) -> bool {
 /// The UI description of a server: transport and the command line or URL as declared.
 pub fn info_of(def: &ServerDef) -> ServerInfo {
   let cfg = &def.raw;
-  let (transport, target) = if let Some(cmd) = cfg.get("command").and_then(Value::as_str) {
-    let args: Vec<&str> = cfg
-      .get("args")
-      .and_then(Value::as_array)
-      .map(|a| a.iter().filter_map(Value::as_str).collect())
-      .unwrap_or_default();
-    let line = std::iter::once(cmd).chain(args).collect::<Vec<_>>().join(" ");
-    ("stdio", line)
-  } else if let Some(url) = cfg.get("url").and_then(Value::as_str) {
-    ("http", url.to_string())
+  let transport = if cfg.get("command").is_some_and(Value::is_string) {
+    "stdio"
+  } else if cfg.get("url").is_some_and(Value::is_string) {
+    "http"
   } else {
-    ("other", String::new())
+    "other"
   };
   ServerInfo {
     name: def.name.clone(),
     transport: transport.to_string(),
-    target,
+    target: super::launch::text_of(def),
+    original: None,
+    original_updated: false,
     unsupported: def.unsupported.clone(),
     missing: missing_program(def),
   }
@@ -398,6 +401,23 @@ fn segments(s: &str) -> Vec<Segment<'_>> {
     out.push(Segment::Text(rest));
   }
   out
+}
+
+/// The first `${...}` of `text` that [`resolve`] could not fill in: a setting the plugin does not have,
+/// a variable nobody asks the user for, or an unknown form. `None` when every reference is known.
+pub(super) fn unknown_reference(text: &str, fields: &[ConfigField]) -> Option<String> {
+  let known = |key: &str| fields.iter().any(|f| f.key == key);
+  segments(text).into_iter().find_map(|segment| match segment {
+    Segment::Var(Var::User(key)) if !known(key) => Some(format!("${{user_config.{key}}}")),
+    Segment::Var(Var::Env { name, default: None })
+      if !known(name) && !PLAIN_ENV.contains(&name) =>
+    {
+      Some(format!("${{{name}}}"))
+    }
+    // The scanner leaves what it does not understand as text.
+    Segment::Text(t) => t.find("${").map(|at| t[at..].to_string()),
+    Segment::Var(_) => None,
+  })
 }
 
 /// Everything [`resolve`] needs to know about one plugin and one chat.

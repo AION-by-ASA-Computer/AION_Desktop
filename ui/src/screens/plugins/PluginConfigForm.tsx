@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useData } from '@/data/data-context'
 import type { PluginConfigField, PluginConfigValue, PluginInfo } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
+import { cn } from '@/lib/cn'
 import { configUpdate, missingRequired, pluginErrorText } from './plugin-form'
 import { ReaderSection, saveBtn } from './reader-parts'
 
@@ -129,10 +130,10 @@ export function PluginConfigForm({
           e.preventDefault()
           void save()
         }}
-        className={bare ? 'space-y-5' : 'max-w-[560px] space-y-5'}
+        className={bare ? 'space-y-5' : 'pl-panel space-y-5 p-5'}
       >
         {/* Fields as wide as the card go two by two; labels and inputs line up even when only one has a hint. */}
-        <div className={bare ? 'grid gap-x-5 gap-y-5 @[960px]:grid-cols-2' : 'grid gap-y-4'}>
+        <div className={cn('grid gap-x-5 gap-y-5', fields.length > 1 ? '@[820px]:grid-cols-2' : 'max-w-[560px]')}>
           {fields.map((field) => (
             <div key={field.key} className="flex flex-col gap-1">
               <label htmlFor={`plugin-config-${field.key}`} className="flex flex-wrap items-baseline gap-x-2 text-[13px] font-medium">

@@ -55,15 +55,15 @@ const CONNECTORS: PluginInfo[] = [
     ...BUILTIN,
     id: MICROSOFT_PLUGIN_ID,
     name: 'Microsoft 365',
-    description: 'Read mail, calendar, contacts, files and tasks.',
+    description: 'Read, write and send mail; read calendar, contacts, files and tasks.',
     skills: [{ name: 'microsoft-365', title: 'Using Microsoft 365', description: 'Read mail, meetings, files and tasks.' }],
-    mcpServers: [{ name: 'microsoft365', transport: 'stdio', target: 'npx -y @softeria/ms-365-mcp-server --org-mode --read-only' }],
+    mcpServers: [{ name: 'microsoft365', transport: 'stdio', target: 'npx -y @softeria/ms-365-mcp-server --org-mode --no-delete' }],
     configFields: [
       { key: 'client_id', kind: 'string', title: 'Application (client) ID', description: '', required: true, default: null, sensitive: false },
       { key: 'tenant', kind: 'string', title: 'Directory (tenant) ID', description: '', required: true, default: null, sensitive: false },
       { key: 'client_secret', kind: 'string', title: 'Client secret', description: '', required: false, default: null, sensitive: true },
-      { key: 'command', kind: 'string', title: 'command', description: '', required: false, default: 'npx -y @softeria/ms-365-mcp-server@0.207.2 --org-mode --read-only --preset mail,calendar,contacts,files,tasks', sensitive: false },
-      { key: 'scopes', kind: 'string', title: 'scopes', description: '', required: false, default: 'User.Read Mail.Read Calendars.Read Contacts.Read Files.Read Tasks.Read', sensitive: false },
+      { key: 'command', kind: 'string', title: 'command', description: '', required: false, default: 'npx -y @softeria/ms-365-mcp-server@0.207.2 --org-mode --no-delete --preset mail,calendar,contacts,files,tasks,work', sensitive: false },
+      { key: 'scopes', kind: 'string', title: 'scopes', description: '', required: false, default: 'User.Read Mail.ReadWrite Mail.Send Mail.Read.Shared Calendars.Read Contacts.Read Files.Read Tasks.Read', sensitive: false },
     ],
   },
 ]
@@ -95,6 +95,21 @@ const DEMO_CATALOG: MarketCatalog = {
     { name: 'sentry', description: 'Find and fix production errors with Sentry issues and traces.', category: 'monitoring', author: 'Sentry', tags: [], source: { kind: 'github', repo: 'getsentry/sentry-for-claude', commit: '0000000000000000000000000000000000000001', path: '' } },
     { name: 'figma', description: 'Bring Figma designs into code: frames, components and variables.', category: 'design', author: 'Figma', tags: [], source: { kind: 'github', repo: 'figma/mcp-server-guide', commit: '0000000000000000000000000000000000000002', path: '' } },
     { name: 'xcode-tools', description: 'Build and test Apple apps with Xcode.', category: 'development', author: 'Apple', tags: [], source: { kind: 'unsupported', reason: 'command' } },
+  ],
+}
+
+/** Demo stand-in of AION's own catalog, listed under "Verified by AION" (`AION_ID` in the shell's `marketplace.rs`). */
+const DEMO_AION_CATALOG: MarketCatalog = {
+  id: 'aion-plugins',
+  repo: 'AION-by-ASA-Computer/AION_Plugins',
+  commit: '0000000000000000000000000000000000000003',
+  fetchedAt: Math.floor(Date.now() / 1000),
+  name: 'aion-plugins',
+  description: 'Plugins and MCP servers selected and configured by AION',
+  owner: 'AION',
+  renames: {},
+  plugins: [
+    { name: 'clickup', displayName: 'ClickUp', description: 'Search, create and update ClickUp tasks and docs.', version: '0.1.0', category: 'productivity', author: 'AION', tags: [], source: { kind: 'github', repo: 'AION-by-ASA-Computer/AION_Plugins', commit: '0000000000000000000000000000000000000003', path: 'plugins/clickup' } },
   ],
 }
 
@@ -163,7 +178,7 @@ export function createMemoryPlugins(options: MemoryPluginsOptions = {}): Plugins
   const staged = new Map<string, { plugin: PluginInfo; bodies: Record<string, string> }>()
   const importedBodies = new Map<string, Record<string, string>>()
   // Followed marketplaces of the demo: the official one, as in a fresh install.
-  let markets: MarketView[] = [{ id: DEMO_CATALOG.id, repo: DEMO_CATALOG.repo, catalog: DEMO_CATALOG, builtin: true }]
+  let markets: MarketView[] = [{ id: DEMO_CATALOG.id, repo: DEMO_CATALOG.repo, catalog: DEMO_CATALOG, builtin: true }, { id: DEMO_AION_CATALOG.id, repo: DEMO_AION_CATALOG.repo, catalog: DEMO_AION_CATALOG, builtin: true }]
   // Configuration the user typed, per plugin. Like the shell, a sensitive value is never given back.
   const config = new Map<string, Record<string, string>>()
   /** Connectors with a (pretend) signed-in account. */
@@ -256,7 +271,7 @@ export function createMemoryPlugins(options: MemoryPluginsOptions = {}): Plugins
       throw new PluginError('download_failed', 'not available in the browser demo')
     },
     async marketplaceRemove(id) {
-      // Same rule as the shell: the official marketplace is always followed.
+      // Same rule as the shell: the built-in marketplaces are always followed.
       if (markets.some((m) => m.id === id && m.builtin)) throw new PluginError('marketplace_builtin')
       markets = markets.filter((m) => m.id !== id)
     },
@@ -346,6 +361,18 @@ export function createMemoryPlugins(options: MemoryPluginsOptions = {}): Plugins
       config.set(id, stored)
       // As in the shell: a sign-in covers only the permissions it was given for.
       if ('scopes' in values) signedIn.delete(id)
+    },
+    async setLaunch(id, server, text) {
+      if (id === BUILTIN_PLUGIN_ID || isConnector(id)) throw new PluginError('plugin_builtin')
+      const plugin = imported.get(id)
+      const found = plugin?.mcpServers.find((s) => s.name === server && !s.unsupported)
+      if (!plugin || !found) throw new PluginError(plugin ? 'server_not_found' : 'plugin_not_found')
+      const { original = found.target, ...rest } = found
+      const typed = text?.trim()
+      if (typed === '' || (typed !== undefined && found.transport === 'http' && !/^https?:\/\/\S+$/.test(typed))) throw new PluginError('launch_invalid')
+      // Like the shell: the original text typed again counts as a reset.
+      const next = typed === undefined || typed === original ? { ...rest, target: original } : { ...rest, target: typed, original }
+      imported.set(id, { ...plugin, mcpServers: plugin.mcpServers.map((s) => (s === found ? next : s)) })
     },
     // No MCP runtime in a plain browser: a declared server "connects" with no tools, so the screens can be tried.
     async mcpAction(action, plugin, server): Promise<McpActionResult> {

@@ -1,34 +1,34 @@
 /**
  * The detail page of an installed plugin, and the reader of its skills.
  *
- * Role: opened from a card of the gallery. A *plugin* page has a header (icon, name, origin and version,
- * description), a main column with what the plugin adds (its skills, its MCP servers with their check and sign-in
- * actions, the settings form; for Gmail and Microsoft 365 the account, the app and the server, `ConnectorSetup`) and a
- * side column: the switches of the agents that use it, then the details (source repository and commit, scripts,
- * programs it needs that are missing, ignored parts). A *skill* opens in `SkillDocument` (title, "when it is used",
- * full instructions as text or raw `SKILL.md`, outline). The switches turn the whole plugin on or
- * off for an agent; single skills and servers are chosen in the agent editor. Actions: new/edit/delete for personal skills, uninstall for imported plugins.
- * Used by: `PluginsPage.tsx`.
+ * Role: opened from a row of the gallery. A *plugin* page opens with a panel (`Hero`: logo, name, what it does, and
+ * the agents that use it, which is the first thing to decide), then what the plugin adds, each as a section as wide
+ * as the page: its skills, its MCP servers with their check and sign-in actions, when its tools ask, the settings
+ * form; for Gmail and Microsoft 365 the account, the app and the server come first (`ConnectorSetup`). The details
+ * (source repository and commit, scripts, missing programs, ignored parts) close the page. A *skill* opens in
+ * `SkillDocument`, with the agents that use that skill only. The user's own skills have no switch for all of them:
+ * their page has the agents under each skill (`SkillAgentRows.tsx`). Actions: new/edit/delete for personal skills,
+ * uninstall for imported plugins. Used by: `PluginsPage.tsx`.
  */
-import { ChevronRight, Pencil, Plus, Sparkles, Trash2, TriangleAlert } from 'lucide-react'
+import { ChevronRight, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
 
-import { primaryBtn } from '@/components/ui/ModalShell'
 import { useData } from '@/data/data-context'
 import { BUILTIN_PLUGIN_ID, isConnector, PERSONAL_PLUGIN_ID } from '@/data/plugins'
 import type { AgentProfile, PluginInfo } from '@/domain/entities'
 import type { PluginRule } from '@/domain/permissions'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
-import { isSkillOn } from '../agents/skill-selection'
-import { AgentSwitches } from './AgentSwitches'
+import { AgentPicker } from './AgentSwitches'
+import { BrowserEffect } from './BrowserEffect'
 import { compatibilityOf } from './compatibility'
 import { ConnectorSetup } from './ConnectorSetup'
-import { DEFAULT_MARKETPLACE_REPO, marketLabel, shortCommit } from './market-catalog'
+import { AION_MARKETPLACE_ID, DEFAULT_MARKETPLACE_REPO, marketLabel, shortCommit } from './market-catalog'
 import { McpServerList } from './McpServerList'
 import { PluginConfigForm } from './PluginConfigForm'
 import { PluginGlyph } from './PluginGlyph'
 import { PluginPermission } from './PluginPermission'
-import { AgentChips, Bar, barBtn, Fact, Facts, PAGE, ReaderColumns, ReaderSection, SideBlock, SkillList } from './reader-parts'
+import { Bar, barBtn, Fact, Facts, Hero, PAGE, ReaderSection, saveBtn, SkillList } from './reader-parts'
+import { SkillAgentRows } from './SkillAgentRows'
 import { SkillDocument } from './SkillDocument'
 import { useConnector } from './use-connector'
 import { verifiedOf } from './verified-catalog'
@@ -73,6 +73,7 @@ function PluginView({
   onNewSkill,
   onAgentChanged,
   onRuleChanged,
+  onLaunchChanged,
 }: {
   plugin: PluginInfo
   icon?: string
@@ -83,17 +84,23 @@ function PluginView({
   onNewSkill: () => void
   onAgentChanged: (agent: AgentProfile) => void
   onRuleChanged: (rule: PluginRule) => void
+  onLaunchChanged: () => void
 }) {
   const t = useT()
   const personal = plugin.id === PERSONAL_PLUGIN_ID
-  const origin = plugin.origin === 'builtin' ? t('desktop.plugins.builtin') : personal ? t('desktop.plugins.originPersonal') : t('desktop.plugins.imported')
-  const verified = verifiedOf(plugin.id)
-  const lead = personal ? t('desktop.plugins.personalHint') : verified ? t(`desktop.plugins.catalog.${verified.id}`) : plugin.description
+  const brand = verifiedOf(plugin.id)
+  // Downloaded from AION's own catalog: that says more than "imported".
+  const fromAion = plugin.source?.marketplace === AION_MARKETPLACE_ID
+  const origin = plugin.origin === 'builtin' ? t('desktop.plugins.builtin') : personal ? t('desktop.plugins.originPersonal') : t(fromAion ? 'desktop.plugins.verifiedBadge' : 'desktop.plugins.imported')
+  const lead = personal ? t('desktop.plugins.personalHint') : brand ? t(`desktop.plugins.catalog.${brand.id}`) : plugin.description
   const connector = useConnector(isConnector(plugin.id) ? plugin.id : null)
   const { programs } = compatibilityOf(plugin)
   const name = pluginLabel(plugin, t)
   // The app's own plugin is not configurable: the agent browser has its questions, on the actions that matter.
   const rule = plugin.mcpServers.length > 0 && plugin.id !== BUILTIN_PLUGIN_ID ? <PluginPermission plugin={plugin} onChanged={onRuleChanged} /> : null
+  const settings = <PluginConfigForm plugin={plugin} />
+  // Its servers do not start without these values: they come before the servers, not at the bottom.
+  const settingsFirst = plugin.configFields.some((f) => f.required)
   const hasDetails = plugin.source !== undefined || programs.length > 0 || plugin.hasScripts || plugin.unsupported.length > 0
 
   return (
@@ -102,14 +109,9 @@ function PluginView({
         onBack={onBack}
         actions={
           plugin.origin === 'import' ? (
-            <button type="button" onClick={onUninstall} className={cn(barBtn, 'hover:border-destructive/40 hover:text-destructive')}>
-              <Trash2 className="h-4 w-4" aria-hidden />
+            <button type="button" onClick={onUninstall} className={cn(barBtn, 'del')}>
+              <Trash2 aria-hidden />
               {t('desktop.plugins.uninstall')}
-            </button>
-          ) : personal && plugin.skills.length > 0 ? (
-            <button type="button" onClick={onNewSkill} className={barBtn}>
-              <Plus className="h-4 w-4" aria-hidden />
-              {t('desktop.plugins.newSkill')}
             </button>
           ) : null
         }
@@ -118,87 +120,92 @@ function PluginView({
           {name}
         </span>
       </Bar>
-      <div className={cn(PAGE, 'pb-20 pt-9 @max-[720px]:pt-6')}>
-        <header className="flex items-start gap-5 @max-[720px]:gap-4">
-          <PluginGlyph plugin={plugin} icon={icon} size="lg" />
-          <div className="min-w-0 max-w-[72ch]">
-            <h1 className="text-balance text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] @max-[720px]:text-[23px]">{name}</h1>
-            <p className="mt-1.5 text-[13px] text-muted-foreground">
+      <div className={cn(PAGE, 'pb-20 pt-6')}>
+        <Hero
+          glyph={<PluginGlyph plugin={plugin} icon={icon} size="xl" />}
+          title={name}
+          verified={brand !== undefined || fromAion}
+          byline={
+            <>
               {origin}
               {plugin.version ? <span className="tabular-nums"> · v{plugin.version}</span> : null}
-            </p>
-            {lead ? <p className="mt-3 text-pretty text-[15px] leading-relaxed text-muted-foreground">{lead}</p> : null}
-          </div>
-        </header>
+            </>
+          }
+          lead={lead}
+        >
+          {personal ? (
+            <button type="button" onClick={onNewSkill} className={cn(saveBtn, 'tall')}>
+              <Plus aria-hidden />
+              {t('desktop.plugins.newSkill')}
+            </button>
+          ) : plugin.error ? null : (
+            <AgentPicker plugin={plugin} agents={agents} onChanged={onAgentChanged} />
+          )}
+        </Hero>
 
-        {plugin.error ? (
-          <div role="alert" className="mt-8 flex max-w-[72ch] gap-[9px] rounded-xl border border-amber-500/35 bg-amber-500/10 px-[13px] py-[11px] text-[13px] text-amber-800 dark:text-amber-200">
-            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <p>{t('desktop.plugins.damagedDetail', { error: plugin.error })}</p>
-          </div>
-        ) : (
-          <ReaderColumns
-            aside={
-              <>
-                <SideBlock title={t('desktop.plugins.agentsTitle')}>
-                  <AgentSwitches pluginId={plugin.id} agents={agents} onChanged={onAgentChanged} />
-                </SideBlock>
-                {hasDetails ? (
-                  <SideBlock title={t('desktop.plugins.detailsTitle')}>
-                    <Facts>
-                      {plugin.source ? <SourceFact source={plugin.source} /> : null}
-                      {programs.length > 0 ? (
-                        <Fact label={t('desktop.plugins.requiresLabel')}>
-                          <span className="text-amber-800 dark:text-amber-200">{t('desktop.plugins.requiresMissing', { names: programs.join(', ') })}</span>
-                        </Fact>
-                      ) : null}
-                      {plugin.hasScripts ? (
-                        <Fact label={t('desktop.plugins.scripts')}>
-                          <span className="text-amber-800 dark:text-amber-200">{t('desktop.plugins.warnScripts')}</span>
-                        </Fact>
-                      ) : null}
-                      {plugin.unsupported.length > 0 ? (
-                        <Fact label={t('desktop.plugins.ignored')}>
-                          <span className="text-muted-foreground">{t('desktop.plugins.ignoredHint', { names: plugin.unsupported.join(', ') })}</span>
-                        </Fact>
-                      ) : null}
-                    </Facts>
-                  </SideBlock>
-                ) : null}
-              </>
-            }
-            main={
-              <>
-                {/* A connector is useless until an account is connected: that comes first. */}
-                {connector ? <ConnectorSetup plugin={plugin} connector={connector} /> : null}
-                {connector ? rule : null}
-                {plugin.skills.length > 0 ? (
-                  <ReaderSection title={t('desktop.plugins.skillsTitle')} count={plugin.skills.length} lead={t('desktop.plugins.skillsLead')}>
-                    <SkillList skills={plugin.skills} onOpen={onOpenSkill} />
-                  </ReaderSection>
-                ) : personal ? (
-                  <section className="flex flex-col items-start gap-2 rounded-2xl border border-dashed border-border px-6 py-8">
-                    <Sparkles className="h-5 w-5 text-muted-foreground" aria-hidden />
-                    <p className="text-sm font-semibold">{t('desktop.plugins.skillsEmpty')}</p>
-                    <p className="max-w-md text-[13px] leading-relaxed text-muted-foreground">{t('desktop.plugins.skillsEmptyHint')}</p>
-                    <button type="button" onClick={onNewSkill} className={cn(primaryBtn, 'focus-ring mt-1 h-9')}>
-                      {t('desktop.plugins.newSkill')}
-                    </button>
-                  </section>
-                ) : plugin.mcpServers.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">{t('desktop.plugins.emptyPlugin')}</p>
-                ) : null}
-                {connector ? null : (
-                  <>
-                    <McpServerList plugin={plugin} />
-                    {rule}
-                    <PluginConfigForm plugin={plugin} />
-                  </>
-                )}
-              </>
-            }
-          />
-        )}
+        <div className="mt-10">
+          {plugin.error ? (
+            <div role="alert" className="flex gap-2.5 rounded-[20px] bg-amber-500/12 px-5 py-4 text-[13.5px] text-amber-900 dark:text-amber-100">
+              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <p className="max-w-[72ch]">{t('desktop.plugins.damagedDetail', { error: plugin.error })}</p>
+            </div>
+          ) : personal ? (
+            plugin.skills.length > 0 ? (
+              <ReaderSection title={t('desktop.plugins.skillsTitle')} count={plugin.skills.length} lead={t('desktop.plugins.personalAgentsLead')}>
+                <SkillAgentRows plugin={plugin} agents={agents} onOpen={onOpenSkill} onChanged={onAgentChanged} />
+              </ReaderSection>
+            ) : (
+              // The button to create one is in the panel above.
+              <ReaderSection title={t('desktop.plugins.skillsEmpty')} lead={t('desktop.plugins.skillsEmptyHint')}>
+                {null}
+              </ReaderSection>
+            )
+          ) : (
+            <>
+              {/* A connector is useless until an account is connected: that comes first. */}
+              {connector ? <ConnectorSetup plugin={plugin} connector={connector} /> : null}
+              {connector ? rule : null}
+              {connector || !settingsFirst ? null : settings}
+              {plugin.skills.length > 0 ? (
+                <ReaderSection title={t('desktop.plugins.skillsTitle')} count={plugin.skills.length} lead={t('desktop.plugins.skillsLead')}>
+                  <SkillList skills={plugin.skills} onOpen={onOpenSkill} />
+                </ReaderSection>
+              ) : plugin.mcpServers.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t('desktop.plugins.emptyPlugin')}</p>
+              ) : null}
+              {connector ? null : (
+                <>
+                  <McpServerList plugin={plugin} onChanged={onLaunchChanged} />
+                  {rule}
+                  {plugin.id === BUILTIN_PLUGIN_ID && plugin.mcpServers.some((s) => s.name === 'browser') ? <BrowserEffect /> : null}
+                  {settingsFirst ? null : settings}
+                </>
+              )}
+              {hasDetails ? (
+                <ReaderSection title={t('desktop.plugins.detailsTitle')}>
+                  <Facts across>
+                    {plugin.source ? <SourceFact source={plugin.source} /> : null}
+                    {programs.length > 0 ? (
+                      <Fact label={t('desktop.plugins.requiresLabel')}>
+                        <span className="text-amber-800 dark:text-amber-200">{t('desktop.plugins.requiresMissing', { names: programs.join(', ') })}</span>
+                      </Fact>
+                    ) : null}
+                    {plugin.hasScripts ? (
+                      <Fact label={t('desktop.plugins.scripts')}>
+                        <span className="text-amber-800 dark:text-amber-200">{t('desktop.plugins.warnScripts')}</span>
+                      </Fact>
+                    ) : null}
+                    {plugin.unsupported.length > 0 ? (
+                      <Fact label={t('desktop.plugins.ignored')}>
+                        <span className="text-muted-foreground">{t('desktop.plugins.ignoredHint', { names: plugin.unsupported.join(', ') })}</span>
+                      </Fact>
+                    ) : null}
+                  </Facts>
+                </ReaderSection>
+              ) : null}
+            </>
+          )}
+        </div>
       </div>
     </>
   )
@@ -207,6 +214,7 @@ function PluginView({
 /** Reader of one skill of an installed plugin: `SkillDocument` with the plugin's facts and personal-skill actions. */
 function SkillView({
   plugin,
+  icon,
   skillName,
   agents,
   refreshToken,
@@ -214,8 +222,10 @@ function SkillView({
   onOpenPlugin,
   onEdit,
   onDelete,
+  onAgentChanged,
 }: {
   plugin: PluginInfo
+  icon?: string
   skillName: string
   agents: AgentProfile[]
   /** Changes when the skill may have been edited, to force a re-read. */
@@ -224,16 +234,19 @@ function SkillView({
   onOpenPlugin: () => void
   onEdit: () => void
   onDelete: () => void
+  onAgentChanged: (agent: AgentProfile) => void
 }) {
   const t = useT()
   const { plugins } = useData()
   const skill = plugin.skills.find((s) => s.name === skillName)
   if (!skill) return null
   const personal = plugin.id === PERSONAL_PLUGIN_ID
-  const using = agents.filter((a) => isSkillOn(a.plugins, plugin.id, skill.name))
   return (
     <SkillDocument
       skill={skill}
+      glyph={<PluginGlyph plugin={plugin} icon={icon} size="xl" />}
+      // A damaged plugin is not used by anyone.
+      lead={plugin.error ? null : <AgentPicker plugin={plugin} skill={skill.name} agents={agents} onChanged={onAgentChanged} />}
       loadKey={`${plugin.id}/${skill.name}/${refreshToken}`}
       load={() => plugins.readSkill(plugin.id, skill.name)}
       onBack={onBack}
@@ -255,17 +268,14 @@ function SkillView({
               <Pencil className="h-4 w-4" aria-hidden />
               <span className="@max-[720px]:sr-only">{t('myProfilesPage.edit')}</span>
             </button>
-            <button type="button" onClick={onDelete} aria-label={t('myProfilesPage.delete')} title={t('myProfilesPage.delete')} className={cn(barBtn, 'w-8 px-0 hover:border-destructive/40 hover:text-destructive')}>
-              <Trash2 className="h-4 w-4" aria-hidden />
+            <button type="button" onClick={onDelete} aria-label={t('myProfilesPage.delete')} title={t('myProfilesPage.delete')} className={cn(barBtn, 'sq del')}>
+              <Trash2 aria-hidden />
             </button>
           </>
         ) : null
       }
       details={
         <Facts>
-          <Fact label={t('desktop.plugins.activeIn')}>
-            <AgentChips agents={using} />
-          </Fact>
           <Fact label={t('desktop.plugins.pluginLabel')}>
             <button type="button" onClick={onOpenPlugin} className="focus-ring cursor-pointer rounded text-left underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground">
               {pluginLabel(plugin, t)}
@@ -301,12 +311,15 @@ export function PluginReader(props: {
   onAgentChanged: (agent: AgentProfile) => void
   /** The user chose when the plugin asks. */
   onRuleChanged: (rule: PluginRule) => void
+  /** The user changed what a server runs or calls: the plugin has to be read again. */
+  onLaunchChanged: () => void
 }) {
   const { plugin, skillName, agents } = props
   if (skillName && plugin.skills.some((s) => s.name === skillName)) {
     return (
       <SkillView
         plugin={plugin}
+        icon={props.icon}
         skillName={skillName}
         agents={agents}
         refreshToken={props.refreshToken}
@@ -314,8 +327,9 @@ export function PluginReader(props: {
         onOpenPlugin={props.onOpenPlugin}
         onEdit={() => props.onEditSkill(skillName)}
         onDelete={() => props.onDeleteSkill(skillName)}
+        onAgentChanged={props.onAgentChanged}
       />
     )
   }
-  return <PluginView plugin={plugin} icon={props.icon} agents={agents} onBack={props.onBack} onOpenSkill={props.onOpenSkill} onUninstall={props.onUninstall} onNewSkill={props.onNewSkill} onAgentChanged={props.onAgentChanged} onRuleChanged={props.onRuleChanged} />
+  return <PluginView plugin={plugin} icon={props.icon} agents={agents} onBack={props.onBack} onOpenSkill={props.onOpenSkill} onUninstall={props.onUninstall} onNewSkill={props.onNewSkill} onAgentChanged={props.onAgentChanged} onRuleChanged={props.onRuleChanged} onLaunchChanged={props.onLaunchChanged} />
 }

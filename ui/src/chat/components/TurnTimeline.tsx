@@ -2,7 +2,7 @@
  * Ported from AION_Agents chat-ui (`components/chat/TurnTimeline.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
  */
-import { Fragment, memo, useMemo } from "react";
+import { lazy, Suspense, Fragment, memo, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -28,7 +28,6 @@ import { isScriptLikeTitle } from "@/domain/sse/filePreviewTools";
 import { sessionDownloadUrl } from "@/chat/api-shim";
 import { markdownCodeComponents } from "@/chat/markdown/markdownCodeComponents";
 import { SafeErrorBoundary } from "@/components/ui/ErrorBoundary";
-import { ChartBlock } from "@/chat/components/SessionCharts";
 import { AgentStepLabel, agentStepLabelPositions } from "@/chat/components/AgentStepLabel";
 import { ElicitationCard } from "@/chat/components/ElicitationCard";
 import { AppliedDocuments } from "@/chat/components/AppliedDocuments";
@@ -395,11 +394,19 @@ export function TurnTimeline({
 
 export { AgentWorkingShimmer } from "@/chat/components/ShimmerText";
 
-/** Chart segment: isolated in an error boundary so a malformed payload never breaks the turn. */
+/** The chart library is large and most chats have no chart: loaded with the first one. */
+const ChartBlock = lazy(() => import("@/chat/components/SessionCharts").then((m) => ({ default: m.ChartBlock })));
+
+/**
+ * Chart segment: isolated in an error boundary so a malformed payload never breaks the turn. While the library loads
+ * an empty box of about the same size holds its place, so the text below does not jump.
+ */
 function ChartSegmentBlock({ chart }: { chart: NonNullable<Extract<TurnSegment, { kind: "chart" }>["chart"]> }) {
   return (
     <SafeErrorBoundary fallback={null}>
-      <ChartBlock chart={chart} className="my-2" />
+      <Suspense fallback={<div aria-hidden className="my-2 aspect-[2/1] max-h-[420px] min-h-[220px] w-full" />}>
+        <ChartBlock chart={chart} className="my-2" />
+      </Suspense>
     </SafeErrorBoundary>
   );
 }

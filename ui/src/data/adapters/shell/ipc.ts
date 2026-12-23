@@ -64,6 +64,8 @@ const PLUGIN_CODES: readonly string[] = [
   'invalid_id',
   'config_unknown_field',
   'config_invalid',
+  'launch_invalid',
+  'launch_unknown_variable',
   'keychain',
   'mcp_action_unknown',
   'server_not_found',
@@ -229,7 +231,8 @@ export const permissionsDetachFolder = (conversationId: string, grantId: string)
 
 export const pluginList = () => call<PluginInfo[]>('plugin_list')
 /** Opens the native file dialog in the shell; the WebView never handles a path. Null when cancelled. */
-export const pluginImportInspect = () => call<ImportPreview | null>('plugin_import_inspect')
+/** Opens the system dialog for a folder or a file: one dialog cannot offer both on Windows. */
+export const pluginImportInspect = (kind: 'folder' | 'file') => call<ImportPreview | null>('plugin_import_inspect', { kind })
 export const pluginImportMcp = (name: string, config: string) => call<ImportPreview>('plugin_import_mcp', { name, config })
 /** Downloads the plugin at a pasted GitHub link and stages it like an import. */
 export const pluginLinkInspect = (link: string) => call<ImportPreview>('plugin_link_inspect', { link })
@@ -248,6 +251,7 @@ export const pluginUninstall = (id: string) => call<void>('plugin_uninstall', { 
 // Read-only, any plugin. Tauri maps `pluginId` to the Rust parameter `plugin_id`.
 export const pluginConfigGet = (id: string) => call<Record<string, PluginConfigValue>>('plugin_config_get', { id })
 export const pluginConfigSet = (id: string, values: Record<string, string | null>) => call<void>('plugin_config_set', { id, values })
+export const pluginLaunchSet = (id: string, server: string, text: string | null) => call<void>('plugin_launch_set', { id, server, text })
 export const mcpAction = (action: string, plugin: string, server: string) => call<McpActionResult>('mcp_action', { action, plugin, server })
 export const mcpCancel = () => call<void>('mcp_cancel')
 // Gmail and Microsoft 365: signed in by the shell itself (`src-tauri/src/connectors/`).

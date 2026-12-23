@@ -1,7 +1,7 @@
 /**
  * "What it can do" form of a connector: the command that starts its server and the permissions asked for at sign-in.
  *
- * Role: shows the exact texts in force, always editable, with a shortcut to allow writing (Microsoft) and a way back
+ * Role: shows the exact texts in force, always editable, with shortcuts to allow writing (Microsoft) and a way back
  * to the defaults. Two consequences are spelled out because they are easy to miss: writing lets agents
  * act on the account, asking first only as the plugin's rule says (`PluginPermission.tsx`); and new
  * permissions must also be added to the company app and need a new sign-in.
@@ -13,8 +13,11 @@ import { useState } from 'react'
 import { Switch } from '@/components/ui/Switch'
 import type { PluginConfigValue, PluginInfo } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
-import { accessOf, accessUpdate, withWriting, writes, type Access } from './connector-access'
+import { accessOf, accessUpdate, withWriting, writes, type Access, type WriteArea } from './connector-access'
 import { barBtn, saveBtn } from './reader-parts'
+
+/** The "allow writing" switches, in display order. */
+const WRITE_AREAS: WriteArea[] = ['mail', 'other']
 
 /** Rows that show the whole text, with one free for adding a line. */
 const rowsOf = (text: string) => text.split('\n').length + 1
@@ -74,8 +77,18 @@ export function ConnectorAccess({
     >
       {access.command !== null ? (
         <div className="border-b border-border px-5 py-4">
-          <Switch checked={writes(access)} onChange={(on) => edit(withWriting(access, on))} label={t('desktop.plugins.connector.writeTitle')} description={t('desktop.plugins.connector.writeHint')} />
-          {writes(access) ? (
+          <div className="space-y-4">
+            {WRITE_AREAS.map((area) => (
+              <Switch
+                key={area}
+                checked={writes(access, area)}
+                onChange={(on) => edit(withWriting(access, area, on))}
+                label={t(`desktop.plugins.connector.write_${area}Title`)}
+                description={t(`desktop.plugins.connector.write_${area}Hint`)}
+              />
+            ))}
+          </div>
+          {WRITE_AREAS.some((area) => writes(access, area)) ? (
             <p className="mt-3 flex max-w-[68ch] items-start gap-2 text-[13px] leading-relaxed text-amber-800 dark:text-amber-200">
               <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               {t('desktop.plugins.connector.writeWarning')}

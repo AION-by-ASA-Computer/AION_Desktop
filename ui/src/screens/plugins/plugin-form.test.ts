@@ -5,7 +5,7 @@ import { createMemoryProfiles } from '@/data/adapters/store/profiles'
 import { PluginError, SKILL_LIMITS } from '@/data/plugins'
 import type { PluginConfigField, PluginInfo } from '@/domain/entities'
 import { t } from '@/i18n/i18n-store'
-import { agentsUsing, configUpdate, emptySkill, enableForAgents, importWarningText, missingRequired, pluginErrorText, skillCanSave, skillIsDirty, skillNameProblem, unsupportedReasonKey } from './plugin-form'
+import { agentUses, assignSkill, configUpdate, emptySkill, importWarningText, missingRequired, pluginErrorText, skillCanSave, skillIsDirty, skillNameProblem, unsupportedReasonKey } from './plugin-form'
 
 const skill = { name: 'my-skill', description: 'Does a thing', body: 'Steps.' }
 
@@ -108,7 +108,7 @@ describe('in-memory plugins port', () => {
     const plugin: PluginInfo = { id: 'acme', name: 'Acme', version: '1.0.0', description: '', origin: 'import', kind: 'plugin', skills: [{ name: 's', title: 'Esse', description: 'd' }], mcpServers: [], configFields: [], unsupported: [], hasScripts: false }
     const port = createMemoryPlugins({ nextImport: { plugin, bodies: { s: '# Esse\n\nTesto' } } })
     await port.createSkill({ name: 'mine', description: 'My', body: '# Mia\n\nCiao' })
-    const preview = await port.importInspect()
+    const preview = await port.importInspect('file')
     await port.importInstall(preview!.stagingId, [])
     expect(await port.readSkill('acme', 's')).toMatchObject({ title: 'Esse', body: '# Esse\n\nTesto' })
     const mine = await port.readSkill('personal', 'mine')
@@ -127,7 +127,7 @@ describe('in-memory plugins port', () => {
       configFields: [field({ key: 'TOKEN', sensitive: true }), field({ key: 'DIR' })],
     }
     const port = createMemoryPlugins({ nextImport: { plugin } })
-    const preview = await port.importInspect()
+    const preview = await port.importInspect('file')
     await port.importInstall(preview!.stagingId, [])
     await port.configSet('acme', { TOKEN: 's3cret', DIR: '/data' })
     expect(await port.configGet('acme')).toEqual({ TOKEN: { value: null, set: true }, DIR: { value: '/data', set: true } })
@@ -142,7 +142,7 @@ describe('in-memory plugins port', () => {
   it('stages an import and refuses to remove the built-in plugin', async () => {
     const plugin: PluginInfo = { id: 'acme', name: 'Acme', version: '1.0.0', description: '', origin: 'import', kind: 'plugin', skills: [{ name: 's', title: 'S', description: 'd' }], mcpServers: [], configFields: [], unsupported: [], hasScripts: false }
     const port = createMemoryPlugins({ nextImport: { plugin, warnings: ['w'] } })
-    const preview = await port.importInspect()
+    const preview = await port.importInspect('file')
     expect(preview?.warnings).toEqual(['w'])
     await port.importInstall(preview!.stagingId, [])
     expect((await port.list()).map((p) => p.id)).toEqual(['aion', 'personal', 'aion-gmail', 'aion-microsoft-365', 'acme'])
@@ -150,23 +150,38 @@ describe('in-memory plugins port', () => {
     await expect(port.uninstall('aion-gmail')).rejects.toMatchObject({ code: 'plugin_builtin' })
     await port.uninstall('acme')
     expect((await port.list()).map((p) => p.id)).toEqual(['aion', 'personal', 'aion-gmail', 'aion-microsoft-365'])
-    expect(await createMemoryPlugins().importInspect()).toBeNull()
+    expect(await createMemoryPlugins().importInspect('file')).toBeNull()
   })
 })
 
 describe('agents and plugins', () => {
-  /** Scenario: enabling a plugin writes the choice of the chosen agents only, and counts follow. */
-  it('enables a plugin for the chosen agents', async () => {
+  /**
+   * Scenario: a new skill goes to the chosen agent only. That agent gets none of the other personal skills, and an
+   * agent that already uses personal skills does not get the new one by itself.
+   */
+  it('gives a new skill to the chosen agents and to no other', async () => {
     const profiles = createMemoryProfiles()
+    const port = createMemoryPlugins()
+    await port.createSkill({ ...skill, name: 'old' })
     const a = await profiles.create({ name: 'A', description: '', instructions: 'a' })
-    const b = await profiles.create({ name: 'B', description: '', instructions: 'b' })
-    await enableForAgents(profiles, [a, b], [a.slug], 'personal')
+    const b = await profiles.create({ name: 'B', description: '', instructions: 'b', plugins: { personal: { enabled: true, disabledSkills: [] } } })
+    await port.createSkill({ ...skill, name: 'new' })
+    const personal = (await port.list()).find((p) => p.id === 'personal')!
+    await assignSkill(profiles, [a.slug], personal, 'new')
+
     const agents = await profiles.list()
-    expect(agentsUsing('personal', agents)).toBe(1)
-    // The other fields of the agent are untouched, and the built-in plugin stays on.
-    const saved = agents.find((x) => x.slug === a.slug)!
-    expect(saved.instructions).toBe('a')
-    expect(saved.plugins).toEqual({ aion: { enabled: true, disabledSkills: [] }, personal: { enabled: true, disabledSkills: [] } })
-    expect(agentsUsing('aion', agents)).toBe(agents.length)
+    const saved = (slug: string) => agents.find((x) => x.slug === slug)!
+    expect(saved(a.slug).instructions).toBe('a')
+    expect(saved(a.slug).plugins).toEqual({ aion: { enabled: true, disabledSkills: [] }, personal: { enabled: true, disabledSkills: ['old'] } })
+    expect(saved(b.slug).plugins).toEqual({ personal: { enabled: true, disabledSkills: ['new'] } })
+    expect(agents.filter((x) => agentUses(x, personal)).map((x) => x.name)).toEqual(['A', 'B'])
+  })
+
+  /** Scenario: an agent whose last personal skill was taken away no longer counts as using them. */
+  it('does not count an agent with everything switched off', () => {
+    const plugin = { id: 'personal', skills: [{ name: 's', title: 's', description: '' }], mcpServers: [] } as unknown as PluginInfo
+    const agent = (disabledSkills: string[]) => ({ plugins: { personal: { enabled: true, disabledSkills } } }) as unknown as Parameters<typeof agentUses>[0]
+    expect(agentUses(agent([]), plugin)).toBe(true)
+    expect(agentUses(agent(['s']), plugin)).toBe(false)
   })
 })

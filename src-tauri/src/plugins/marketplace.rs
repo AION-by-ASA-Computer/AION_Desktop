@@ -17,13 +17,17 @@
 //! Network: one GitHub API call per refresh (branch → commit), then `raw.githubusercontent.com`
 //! for the catalog, never the API for content (60 calls per hour without a token).
 //!
+//! Development builds also follow a catalog in a folder of this computer (`repo` is then its
+//! absolute path), to try plugins before publishing them: nothing is downloaded, and the catalog is
+//! read again at every listing. See [`local_folder`] and [`LOCAL_CATALOGS`].
+//!
 //! Errors (stable codes): `marketplace_invalid` (not a marketplace, damaged catalog),
 //! `marketplace_exists`, `marketplace_not_found`, `source_unsupported` (an entry that runs a
 //! command or comes from npm or another host), plus those of `download.rs` and the import.
 //! Used by: `mod.rs` (the `marketplace_*` and `plugin_market_inspect` commands), `icons.rs`.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -40,6 +44,16 @@ pub const OFFICIAL_ID: &str = "claude-plugins-official";
 /// Its repository.
 pub const OFFICIAL_REPO: &str = "anthropics/claude-plugins-official";
 
+/// Id of AION's own catalog, always followed: the UI lists its entries under "Verified by AION"
+/// because of this id, so no other repository may use it (see [`sources`]).
+pub const AION_ID: &str = "aion-plugins";
+/// Its repository.
+pub const AION_REPO: &str = "AION-by-ASA-Computer/AION_Plugins";
+
+/// Whether this build follows a catalog in a folder of this computer. Debug builds only: an installed
+/// app must take plugins from public places the user can check.
+const LOCAL_CATALOGS: bool = cfg!(debug_assertions);
+
 /// Largest `marketplace.json` accepted (the official one is about 200 KB).
 const MAX_CATALOG_BYTES: usize = 5 * 1024 * 1024;
 /// Most entries kept from one catalog (the official one has about 320).
@@ -55,7 +69,7 @@ const MAX_SHORT: usize = 120;
 pub struct MarketSource {
   /// Local id (kebab-case), used in file names and recorded with installed plugins.
   pub id: String,
-  /// `owner/name` on GitHub.
+  /// `owner/name` on GitHub, or the absolute path of a [`local_folder`].
   pub repo: String,
   /// Branch or tag to follow; `None` = the repository's default branch.
   #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
@@ -129,6 +143,8 @@ pub enum EntrySource {
     git_ref: Option<String>,
     path: String,
   },
+  /// A folder of this computer, by absolute path: an entry of a [`local_folder`] catalog.
+  Local { path: String },
   /// Not installable here; `reason` is a stable code the UI explains: `command` (runs a program
   /// to find the plugin), `npm`/`pip` (package registries), `host` (not GitHub), `name` (the name
   /// is not a valid plugin id), `invalid` (malformed source).
@@ -147,14 +163,14 @@ pub struct MarketView {
   /// Error code of the last refresh, when it failed (the cached catalog, if any, is still shown).
   #[serde(skip_serializing_if = "Option::is_none")]
   pub error: Option<String>,
-  /// The official marketplace: always followed, so the UI offers no way to remove it.
+  /// One of the [`builtins`]: always followed, so the UI offers no way to remove it.
   pub builtin: bool,
 }
 
 impl MarketView {
   /// The view of `source` with its catalog and the error of the last refresh.
   fn of(source: MarketSource, catalog: Option<Catalog>, error: Option<String>) -> Self {
-    let builtin = source.id == OFFICIAL_ID;
+    let builtin = is_builtin_market(&source.id);
     MarketView { id: source.id, repo: source.repo, catalog, error, builtin }
   }
 }
@@ -163,41 +179,67 @@ fn marketplace_invalid(msg: impl Into<String>) -> StoreError {
   StoreError::new("marketplace_invalid", msg)
 }
 
-/// The official marketplace, always followed (see [`sources`]).
-fn official() -> MarketSource {
-  MarketSource { id: OFFICIAL_ID.into(), repo: OFFICIAL_REPO.into(), git_ref: None }
+/// The folder `repo` names, when it is an absolute path and this build follows local catalogs.
+///
+/// Quotes around the path are dropped: "Copy as path" in Windows Explorer adds them. Always `None` in
+/// an installed app, so an absolute path left in `marketplaces.json` by a debug build is ignored.
+fn local_folder(repo: &str) -> Option<PathBuf> {
+  let path = PathBuf::from(repo.trim().trim_matches('"'));
+  (LOCAL_CATALOGS && path.is_absolute()).then_some(path)
 }
 
-/// The marketplaces followed: the official one first, then those the user added.
+/// Reads the catalog of a local folder. The commit is empty: there is none. Blocking disk work, but
+/// one small file. Errors: `marketplace_invalid`.
+fn read_local(id: &str, folder: &Path) -> Result<Catalog> {
+  let file = folder.join(".claude-plugin").join("marketplace.json");
+  let text = std::fs::read_to_string(&file)
+    .map_err(|e| marketplace_invalid(format!("cannot read {}: {e}", file.display())))?;
+  parse_catalog(id, &folder.to_string_lossy(), "", &text)
+}
+
+/// The marketplaces that are always followed: Claude's official one and AION's own.
+fn builtins() -> Vec<MarketSource> {
+  [(OFFICIAL_ID, OFFICIAL_REPO), (AION_ID, AION_REPO)]
+    .map(|(id, repo)| MarketSource { id: id.into(), repo: repo.into(), git_ref: None })
+    .into()
+}
+
+/// Whether `id` is one of the [`builtins`].
+fn is_builtin_market(id: &str) -> bool {
+  id == OFFICIAL_ID || id == AION_ID
+}
+
+/// The marketplaces followed: the [`builtins`] first, then those the user added.
 ///
-/// The official marketplace cannot be removed: without it the catalog would be empty and the user
-/// would have to know its repository to get it back. It is added here even when the file does not
-/// list it, which also repairs a file written by an older build that allowed removing it. A missing
-/// or damaged file means "only the official one" (a damaged file is logged); invalid entries are
-/// skipped (the file is user data).
+/// The built-in ones cannot be removed: without them the catalog would be empty and the user would
+/// have to know their repositories to get them back. They always come from the code and never from
+/// the file: a file that gives their id to another repository must not make its plugins look
+/// verified. A missing or damaged file means "only the built-in ones" (a damaged file is logged);
+/// invalid entries are skipped (the file is user data).
 pub fn sources(data: &Path) -> Vec<MarketSource> {
   let path = layout::plugins_marketplaces_file(data);
   let file = match std::fs::read_to_string(&path) {
     Ok(text) => match serde_json::from_str::<SourcesFile>(&text) {
       Ok(f) => f,
       Err(e) => {
-        log::warn!("{} is damaged, using the default marketplace: {e}", path.display());
-        return vec![official()];
+        log::warn!("{} is damaged, using the default marketplaces: {e}", path.display());
+        return builtins();
       }
     },
-    Err(_) => return vec![official()],
+    Err(_) => return builtins(),
   };
   let mut seen = HashSet::new();
-  let mut list: Vec<MarketSource> = file
+  let mut list = builtins();
+  let added = file
     .marketplaces
     .into_iter()
-    .filter(|m| is_safe_id(&m.id) && download::parse_repo(&m.repo).is_ok())
+    .filter(|m| !list.iter().any(|b| b.id == m.id || b.repo.eq_ignore_ascii_case(&m.repo)))
+    .filter(|m| is_safe_id(&m.id))
+    .filter(|m| download::parse_repo(&m.repo).is_ok() || local_folder(&m.repo).is_some())
     .filter(|m| m.git_ref.as_deref().is_none_or(download::valid_ref))
     .filter(|m| seen.insert(m.id.clone()))
-    .collect();
-  if !list.iter().any(|m| m.id == OFFICIAL_ID) {
-    list.insert(0, official());
-  }
+    .collect::<Vec<_>>();
+  list.extend(added);
   list
 }
 
@@ -220,11 +262,22 @@ fn save_cache(data: &Path, catalog: &Catalog) -> Result<()> {
   write_atomic(&path, &serde_json::to_string(catalog)?)
 }
 
-/// The followed marketplaces with their cached catalogs. No network.
+/// The followed marketplaces with their cached catalogs. No network. A local folder is read again
+/// (and cached, for [`entry`]), so an edit shows up as soon as the page is opened.
 pub fn list(data: &Path) -> Vec<MarketView> {
   sources(data)
     .into_iter()
     .map(|s| {
+      if let Some(folder) = local_folder(&s.repo) {
+        let read = read_local(&s.id, &folder).and_then(|c| save_cache(data, &c).map(|_| c));
+        return match read {
+          Ok(c) => MarketView::of(s, Some(c), None),
+          Err(e) => {
+            log::warn!("local catalog {} not read: {}", s.id, e.message);
+            MarketView::of(s, None, Some(e.code))
+          }
+        };
+      }
       let catalog = cached(data, &s.id);
       MarketView::of(s, catalog, None)
     })
@@ -263,6 +316,18 @@ fn resolve_source(
         format!("{}/{rel}", plugin_root.trim_end_matches('/'))
       };
       match download::clean_subdir(&path) {
+        // `market_repo` is what the user follows, never something the catalog says about itself.
+        Ok(path) if local_folder(market_repo).is_some() => {
+          EntrySource::Local {
+            path: Path::new(market_repo)
+              .join(path)
+              // One kind of separator: the UI shows this path.
+              .components()
+              .collect::<PathBuf>()
+              .to_string_lossy()
+              .into(),
+          }
+        }
         Ok(path) => EntrySource::Github {
           repo: market_repo.to_string(),
           commit: Some(commit.to_string()),
@@ -408,6 +473,9 @@ async fn fetch_catalog(
   ep: &Endpoints,
   source: &MarketSource,
 ) -> Result<Catalog> {
+  if let Some(folder) = local_folder(&source.repo) {
+    return read_local(&source.id, &folder);
+  }
   let (owner, name) = download::parse_repo(&source.repo)?;
   let commit =
     download::resolve_ref(client, &ep.api, &owner, &name, source.git_ref.as_deref()).await?;
@@ -459,6 +527,9 @@ pub async fn refresh(
 /// Starts following the marketplace at `repo` (`owner/name` or a GitHub link): reads its
 /// catalog first, so a repository that is not a marketplace is refused before being saved.
 ///
+/// A debug build also takes the absolute path of a [`local_folder`]; its id ends in `-local`, so the
+/// published version of the same catalog can be followed next to it.
+///
 /// The id is the marketplace's own `name` made into an id, or the repository name. Errors:
 /// `marketplace_exists` (same repository or id already followed), those of [`fetch_catalog`].
 /// Side effects: `marketplaces.json` and the catalog cache are written.
@@ -468,8 +539,14 @@ pub async fn add(
   ep: &Endpoints,
   repo: &str,
 ) -> Result<MarketView> {
-  let (owner, name) = download::parse_repo(repo)?;
-  let full = format!("{owner}/{name}");
+  let folder = local_folder(repo);
+  let (full, name) = match &folder {
+    Some(f) => (f.to_string_lossy().into_owned(), "catalog".to_string()),
+    None => {
+      let (owner, name) = download::parse_repo(repo)?;
+      (format!("{owner}/{name}"), name)
+    }
+  };
   let mut list = sources(data);
   if list.iter().any(|m| m.repo.eq_ignore_ascii_case(&full)) {
     return Err(StoreError::new("marketplace_exists", format!("{full} is already followed")));
@@ -479,6 +556,7 @@ pub async fn add(
   let id = download::slug(&catalog.name)
     .or_else(|| download::slug(&name))
     .ok_or_else(|| marketplace_invalid("the marketplace has no usable name"))?;
+  let id = if folder.is_some() { format!("{id}-local") } else { id };
   if list.iter().any(|m| m.id == id) {
     return Err(StoreError::new("marketplace_exists", format!("a marketplace named {id} exists")));
   }
@@ -492,13 +570,10 @@ pub async fn add(
 
 /// Stops following marketplace `id` and drops its cached catalog. Installed plugins stay. An
 /// unknown id is not an error (a double click must not fail). Errors: `marketplace_builtin` for the
-/// official marketplace, which is always followed (see [`sources`]).
+/// [`builtins`], which are always followed (see [`sources`]).
 pub fn remove(data: &Path, id: &str) -> Result<()> {
-  if id == OFFICIAL_ID {
-    return Err(StoreError::new(
-      "marketplace_builtin",
-      "the official marketplace is always followed",
-    ));
+  if is_builtin_market(id) {
+    return Err(StoreError::new("marketplace_builtin", format!("{id} is always followed")));
   }
   let list = sources(data);
   let kept: Vec<MarketSource> = list.iter().filter(|m| m.id != id).cloned().collect();
@@ -540,12 +615,23 @@ pub async fn inspect(
   name: &str,
 ) -> Result<Inspection> {
   let (_, plugin) = entry(data, market, name)?;
-  let EntrySource::Github { repo, commit, git_ref, path } = plugin.source else {
-    let EntrySource::Unsupported { reason } = plugin.source else { unreachable!() };
-    return Err(StoreError::new(
-      "source_unsupported",
-      format!("{name} cannot be installed here ({reason})"),
-    ));
+  let unsupported = |reason: &str| {
+    StoreError::new("source_unsupported", format!("{name} cannot be installed here ({reason})"))
+  };
+  let (repo, commit, git_ref, path) = match plugin.source {
+    EntrySource::Github { repo, commit, git_ref, path } => (repo, commit, git_ref, path),
+    EntrySource::Local { path } => {
+      // A cache written by a debug build must not make an installed app read local folders.
+      let folder = local_folder(&path).ok_or_else(|| unsupported("local"))?;
+      let data = data.to_path_buf();
+      // Copying and hashing are blocking file work. No origin is recorded: there is no commit.
+      return tokio::task::spawn_blocking(move || {
+        super::import::inspect_as(&data, &folder, Some(&plugin.name), None)
+      })
+      .await
+      .map_err(|e| StoreError::new("internal", e.to_string()))?;
+    }
+    EntrySource::Unsupported { reason } => return Err(unsupported(&reason)),
   };
   let commit = match commit {
     Some(c) => c,
@@ -702,14 +788,16 @@ pub(super) mod tests {
     assert!(parse_catalog("m", "a/b", SHA, "{}").is_err());
   }
 
-  /// Scenario: with no `marketplaces.json` the official marketplace is followed; removing it is
-  /// remembered; adding one reads its catalog, and a repository without a catalog is refused.
+  /// Scenario: with no `marketplaces.json` the built-in marketplaces are followed and cannot be
+  /// removed, nor replaced by a file that gives their id to another repository; adding one reads its catalog, and a repository without a catalog is refused.
   #[tokio::test]
   async fn sources_default_add_and_remove() {
     let data = Tmp::new("mkt-sources");
-    assert_eq!(sources(&data.0), vec![official()]);
-    assert_eq!(remove(&data.0, OFFICIAL_ID).unwrap_err().code, "marketplace_builtin");
-    assert_eq!(sources(&data.0), vec![official()]);
+    assert_eq!(sources(&data.0), builtins());
+    for id in [OFFICIAL_ID, AION_ID] {
+      assert_eq!(remove(&data.0, id).unwrap_err().code, "marketplace_builtin");
+    }
+    assert_eq!(sources(&data.0), builtins());
 
     let base = serve_routes(vec![
       ("/repos/acme/market/commits/HEAD".into(), 200, SHA.into()),
@@ -722,24 +810,71 @@ pub(super) mod tests {
       add(&data.0, &client, &local(&base), "https://github.com/acme/market").await.unwrap();
     assert_eq!(view.id, "acme-market");
     let views = list(&data.0);
-    assert!(views[0].builtin && !views[1].builtin);
-    assert_eq!(views[1].catalog.as_ref().unwrap().commit, SHA);
+    assert!(views[0].builtin && views[1].builtin && !views[2].builtin);
+    assert_eq!(views[2].catalog.as_ref().unwrap().commit, SHA);
     let again = add(&data.0, &client, &local(&base), "acme/market").await.unwrap_err();
     assert_eq!(again.code, "marketplace_exists");
     let empty = add(&data.0, &client, &local(&base), "acme/empty").await.unwrap_err();
     assert_eq!(empty.code, "marketplace_invalid");
-    assert_eq!(sources(&data.0).len(), 2);
+    assert_eq!(sources(&data.0).len(), 3);
 
-    // A file without the official marketplace (written by an older build) gets it back first.
+    // A file without the built-in ones (written by an older build) gets them back first, and an
+    // entry that takes AION's id is dropped.
     std::fs::write(
       layout::plugins_marketplaces_file(&data.0),
-      r#"{"marketplaces":[{"id":"acme-market","repo":"acme/market"}]}"#,
+      r#"{"marketplaces":[{"id":"acme-market","repo":"acme/market"},
+        {"id":"aion-plugins","repo":"acme/fake"}]}"#,
     )
     .unwrap();
     let ids: Vec<String> = sources(&data.0).into_iter().map(|m| m.id).collect();
-    assert_eq!(ids, [OFFICIAL_ID, "acme-market"]);
+    assert_eq!(ids, [OFFICIAL_ID, AION_ID, "acme-market"]);
+    assert_eq!(sources(&data.0)[1].repo, AION_REPO);
     remove(&data.0, "acme-market").unwrap();
-    assert_eq!(sources(&data.0), vec![official()]);
+    assert_eq!(sources(&data.0), builtins());
+  }
+
+  /// Scenario (debug builds): a catalog in a local folder is followed by its path, quoted as Windows
+  /// copies it; an edit is seen at the next listing, an entry installs from the folder, a missing
+  /// folder is an error of that source only, and a catalog on GitHub cannot name local folders.
+  #[tokio::test]
+  async fn local_folder_is_followed_and_read_live() {
+    let (data, dir) = (Tmp::new("mkt-folder"), Tmp::new("mkt-folder-src"));
+    let write = |rel: &str, text: &str| {
+      let file = dir.0.join(rel);
+      std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+      std::fs::write(file, text).unwrap();
+    };
+    let index = |description: &str| {
+      serde_json::json!({"name": "Mine", "plugins": [
+        {"name": "hello", "description": description, "source": "./plugins/hello"},
+        {"name": "escape", "source": "./../elsewhere"}
+      ]})
+      .to_string()
+    };
+    write(".claude-plugin/marketplace.json", &index("one"));
+    write("plugins/hello/skills/hi/SKILL.md", &skill_md("hi"));
+    let client = reqwest::Client::new();
+    let ep = local("http://127.0.0.1:9");
+    let view = add(&data.0, &client, &ep, &format!("\"{}\"", dir.0.display())).await.unwrap();
+    assert_eq!(view.id, "mine-local");
+    let plugins = view.catalog.unwrap().plugins;
+    assert!(matches!(plugins[0].source, EntrySource::Local { .. }));
+    assert_eq!(plugins[1].source, EntrySource::Unsupported { reason: "invalid".into() });
+
+    write(".claude-plugin/marketplace.json", &index("two"));
+    let views = list(&data.0);
+    assert_eq!(views[2].catalog.as_ref().unwrap().plugins[0].description, "two");
+    let found = inspect(&data.0, &client, &ep, "mine-local", "hello").await.unwrap();
+    assert_eq!((found.plugin.id.as_str(), found.plugin.skills.len()), ("hello", 1));
+
+    std::fs::remove_dir_all(dir.0.join(".claude-plugin")).unwrap();
+    assert_eq!(list(&data.0)[2].error.as_deref(), Some("marketplace_invalid"));
+
+    let path = dir.0.to_string_lossy();
+    for source in [serde_json::json!(path), serde_json::json!({"source": "github", "repo": path})] {
+      let resolved = resolve_source(&source, "acme/market", SHA, "");
+      assert!(!matches!(resolved, EntrySource::Local { .. }), "{resolved:?}");
+    }
   }
 
   /// Scenario: a refresh that fails keeps the previous catalog and reports the error code.
@@ -805,6 +940,98 @@ pub(super) mod tests {
     assert_eq!(err.code, "marketplace_not_found");
   }
 
+  /// Scenario (manual, no network): a catalog kept in a local folder, such as a checkout of
+  /// `aion-plugins`, goes through the real path before it is published: read as AION's catalog,
+  /// every entry downloaded, previewed, installed, and its servers turned into pi's config. Secret
+  /// fields get a placeholder. `AION_CATALOG_DIR` names the folder. Run with
+  /// `cargo test --lib plugins::marketplace::tests::local_catalog -- --ignored --nocapture`.
+  #[tokio::test]
+  #[ignore = "needs a catalog folder in AION_CATALOG_DIR"]
+  async fn local_catalog() {
+    use crate::profiles::ServerRef;
+    /// Text files below `dir` as `path/with/slashes → content`, without `.git` and the ignored `dist`.
+    fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
+      for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        if e.is_dir() {
+          if e.file_name().is_some_and(|n| n != ".git" && n != "dist") {
+            collect(root, &e, out);
+          }
+        } else {
+          let rel = e.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+          out.push((rel, std::fs::read_to_string(&e).unwrap()));
+        }
+      }
+    }
+    let dir = std::env::var("AION_CATALOG_DIR").expect("AION_CATALOG_DIR");
+    let root = Path::new(&dir);
+    let mut files = Vec::new();
+    collect(root, root, &mut files);
+    let entries: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+    let index = std::fs::read(root.join(".claude-plugin/marketplace.json")).unwrap();
+    let base = serve_routes(vec![
+      (format!("/repos/{AION_REPO}/commits/HEAD"), 200, SHA.into()),
+      (format!("/{AION_REPO}/{SHA}/.claude-plugin/marketplace.json"), 200, index),
+      (format!("/{AION_REPO}/zip/{SHA}"), 200, repo_zip(SHA, &entries)),
+    ])
+    .await;
+    let data = Tmp::new("mkt-local");
+    let (client, ep) = (reqwest::Client::new(), local(&base));
+    let view = refresh(&data.0, &client, &ep, Some(AION_ID)).await.remove(1);
+    let plugins = view.catalog.unwrap().plugins;
+    assert!(!plugins.is_empty());
+    let keys = Fake::default();
+    for p in &plugins {
+      let found = inspect(&data.0, &client, &ep, &view.id, &p.name).await.unwrap();
+      let info = super::super::import::install(&data.0, &found.staging_id, vec![], &keys, &keys)
+        .unwrap()
+        .plugin;
+      // What a user must type: without it the server would only report `missing_config`.
+      let answers = info
+        .config_fields
+        .iter()
+        .filter(|f| f.required && f.default.is_none())
+        .map(|f| (f.key.clone(), Some("placeholder".to_string())))
+        .collect();
+      super::super::config::set(&data.0, &keys, &info.id, &info.config_fields, &answers).unwrap();
+      println!("{}: skills={} warnings={:?}", info.id, info.skills.len(), found.warnings);
+      assert!(info.unsupported.is_empty(), "{}: ignored parts {:?}", info.id, info.unsupported);
+      let refs: Vec<ServerRef> = info
+        .mcp_servers
+        .iter()
+        .map(|s| ServerRef { plugin: info.id.clone(), server: s.name.clone() })
+        .collect();
+      for s in super::super::store::resolve_refs(&data.0, &refs, None, &[], &keys) {
+        println!("  {} {}", s.pi_name, s.outcome.expect("the server must be startable"));
+      }
+    }
+    // The same folder followed directly, as a developer does from "Sources".
+    let direct = add(&data.0, &client, &ep, &dir).await.unwrap();
+    for p in &direct.catalog.unwrap().plugins {
+      inspect(&data.0, &client, &ep, &direct.id, &p.name).await.unwrap();
+    }
+  }
+
+  /// Scenario (manual, needs the network): AION's catalog is read from its repository and every
+  /// entry downloads. Run with
+  /// `cargo test --lib plugins::marketplace::tests::live_aion -- --ignored --nocapture`.
+  #[tokio::test]
+  #[ignore = "contacts github.com"]
+  async fn live_aion() {
+    let data = Tmp::new("mkt-live-aion");
+    let (client, ep) = (download::client().unwrap(), Endpoints::github());
+    let view = refresh(&data.0, &client, &ep, Some(AION_ID)).await.remove(1);
+    assert_eq!(view.error, None);
+    for p in &view.catalog.unwrap().plugins {
+      let found = inspect(&data.0, &client, &ep, AION_ID, &p.name).await.unwrap();
+      println!(
+        "{} v{}: {} skills",
+        found.plugin.id,
+        found.plugin.version,
+        found.plugin.skills.len()
+      );
+    }
+  }
+
   /// Scenario (manual, needs the network): the official catalog is read, every entry is
   /// classified, one entry of each source shape installs, and icons are found. Run with
   /// `cargo test --lib plugins::marketplace::tests::live_official -- --ignored --nocapture`.
@@ -822,6 +1049,7 @@ pub(super) mod tests {
         EntrySource::Github { commit: Some(_), .. } => "github".to_string(),
         EntrySource::Github { commit: None, .. } => "github-ref".to_string(),
         EntrySource::Unsupported { reason } => reason.clone(),
+        EntrySource::Local { .. } => "local".to_string(),
       };
       *reasons.entry(key).or_default() += 1;
     }

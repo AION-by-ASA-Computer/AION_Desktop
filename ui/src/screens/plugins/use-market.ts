@@ -1,8 +1,8 @@
 /**
  * State of the plugin marketplaces for the Plugins screen: the followed catalogs, their refresh, and the icons.
  *
- * Role: `PluginsPage.tsx` calls it once and hands the pieces to the gallery (installed cards reuse the icons of
- * the entries they were installed from) and to `MarketSection.tsx`. On mount it shows the cached catalogs at once
+ * Role: `PluginsPage.tsx` calls it once and hands the pieces to the gallery and its section pages (installed
+ * plugins reuse the icons of the entries they were installed from). On mount it shows the cached catalogs at once
  * and, when one is missing or older than a day, reads them again in the background. Icons are asked for lazily,
  * a batch per marketplace, only for entries not asked before in this visit; the shell caches them on disk.
  */
@@ -18,8 +18,11 @@ export interface MarketState {
   markets: MarketView[] | null
   /** A refresh from GitHub is running. */
   refreshing: boolean
-  /** Read the catalogs again from GitHub (all of them). Errors are per marketplace, in `MarketView.error`. */
-  refresh: () => Promise<void>
+  /**
+   * Read the catalogs again from GitHub (all of them). Errors are per marketplace, in `MarketView.error`; null when
+   * the call itself failed (the cached catalogs stay).
+   */
+  refresh: () => Promise<MarketView[] | null>
   /** Replace the list after the user added or removed a marketplace. */
   setMarkets: (markets: MarketView[]) => void
   /** Icons found so far, by entry key `<marketplace>/<name>`. */
@@ -40,9 +43,12 @@ export function useMarket(): MarketState {
   const refresh = useCallback(async () => {
     setRefreshing(true)
     try {
-      setMarkets(await plugins.marketplaceRefresh())
+      const list = await plugins.marketplaceRefresh()
+      setMarkets(list)
+      return list
     } catch {
       // The shell reports failures per marketplace; a failure of the call itself keeps the cached list.
+      return null
     } finally {
       setRefreshing(false)
     }

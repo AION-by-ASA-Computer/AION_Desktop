@@ -7,7 +7,7 @@
  * gets the icon of what it contains (a sparkle for the user's own skills, a server for an MCP-only plugin, a package
  * otherwise, a warning when damaged) and a marketplace entry a lettered tile tinted from its name.
  * Purely presentational.
- * Used by: `PluginGallery.tsx`, `PluginReader.tsx`.
+ * Used by: `PluginTiles.tsx`, `PluginReader.tsx`.
  */
 import { Package, Server, Sparkles, TriangleAlert } from 'lucide-react'
 
@@ -17,8 +17,8 @@ import { cn } from '@/lib/cn'
 import { isMcpOnly } from './plugin-tree'
 import { verifiedOf, type VerifiedPlugin } from './verified-catalog'
 
-/** Tile sizes: 40px in the gallery cards, 52px in the detail header. */
-const SIZE = { md: 'h-10 w-10 rounded-xl [&>svg]:h-5 [&>svg]:w-5', lg: 'h-[52px] w-[52px] rounded-[14px] [&>svg]:h-6 [&>svg]:w-6' } as const
+/** Tile sizes: 40px on the installed shelf, 52px in the boxes to discover, 64px at the top of a page. */
+const SIZE = { md: 'h-10 w-10 rounded-xl [&>svg]:h-5 [&>svg]:w-5', lg: 'h-[52px] w-[52px] rounded-[14px] [&>svg]:h-6 [&>svg]:w-6', xl: 'h-16 w-16 rounded-[18px] text-[24px] [&>svg]:h-8 [&>svg]:w-8' } as const
 
 /** A downloaded icon (a `data:` URL from the shell) on a white tile, so transparent logos read in dark mode. */
 function ImageTile({ src, size }: { src: string; size: keyof typeof SIZE }) {

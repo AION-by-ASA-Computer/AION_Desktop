@@ -3,7 +3,8 @@
 //! Role: the plugin declares what it needs (an API key, a folder, a region…, see
 //! [`ConfigField`]); this module stores what the user answered.
 //! * Ordinary values live in `<data>/plugins/.config/<plugin>.json`.
-//! * Next to them, when the plugin's tools ask before running ([`rule`]).
+//! * Next to them, when the plugin's tools ask before running ([`rule`]) and the commands or
+//!   addresses the user changed ([`launch`]).
 //! * Sensitive values live **only** in the OS keychain ([`PLUGIN_SECRETS_SERVICE`]); the JSON file
 //!   keeps just the *names* of the secrets that are set, because a keychain cannot be listed and
 //!   uninstalling must know what to delete. No secret is ever returned to the UI: [`view`] says
@@ -20,6 +21,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::AION_PLUGIN;
+use super::launch::Launch;
 use super::mcp::ConfigField;
 use super::store::write_atomic;
 use crate::layout;
@@ -43,6 +45,9 @@ struct Stored {
   /// When the plugin's tools ask before running.
   #[serde(default)]
   permission: PluginRule,
+  /// What the user wants some servers to run or call instead of what the plugin declares, by server.
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  launch: BTreeMap<String, Launch>,
 }
 
 fn read(data: &Path, plugin: &str) -> Result<Stored> {
@@ -210,8 +215,27 @@ pub fn set_rule(data: &Path, plugin: &str, rule: PluginRule) -> Result<()> {
   write(data, plugin, &stored)
 }
 
+/// What the user wants `server` of `plugin` to run or call, when they changed it. See `launch.rs`.
+pub fn launch(data: &Path, plugin: &str, server: &str) -> Option<Launch> {
+  read(data, plugin).unwrap_or_default().launch.remove(server)
+}
+
+/// Saves the change of `server`, or forgets it (`None`). `launch::set` checks it first.
+pub fn set_launch(data: &Path, plugin: &str, server: &str, launch: Option<Launch>) -> Result<()> {
+  let mut stored = read(data, plugin)?;
+  match launch {
+    Some(l) => {
+      stored.launch.insert(server.to_string(), l);
+    }
+    None => {
+      stored.launch.remove(server);
+    }
+  }
+  write(data, plugin, &stored)
+}
+
 /// Deletes the secrets a plugin saved (keychain entries and their names) and a "never ask" rule,
-/// keeping ordinary values. Used when an update changes what the plugin's servers run or call: a secret entered for the old
+/// keeping ordinary values and the user's own commands. Used when an update changes what the plugin's servers run or call: a secret entered for the old
 /// target must not be handed to the new one, nor the trust given to it.
 pub fn clear_secrets(data: &Path, secrets: &dyn KeyStore, plugin: &str) -> Result<()> {
   let mut stored = read(data, plugin)?;

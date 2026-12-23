@@ -2,7 +2,7 @@
  * "When to ask" section of a plugin's page: the rule of its tools, for every chat and agent.
  *
  * Role: by default a plugin follows the mode chosen in the chat (reading passes, changing asks unless the chat has full
- * access); here the user makes one plugin stricter or looser. The choice is saved at once. The shell applies it at the
+ * access); here the user makes one plugin stricter or looser, choosing between three boxes side by side. The choice is saved at once. The shell applies it at the
  * next tool call (`decide_mcp` in `src-tauri/src/permissions/mod.rs`).
  * Used by: `PluginReader.tsx`, for plugins with MCP servers other than the app's own (the browser has its questions).
  */
@@ -13,7 +13,6 @@ import { GMAIL_PLUGIN_ID } from '@/data/plugins'
 import { PLUGIN_RULES, type PluginRule } from '@/domain/permissions'
 import type { PluginInfo } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
-import { cn } from '@/lib/cn'
 import { pluginErrorText } from './plugin-form'
 import { ReaderSection } from './reader-parts'
 
@@ -41,13 +40,13 @@ export function PluginPermission({ plugin, onChanged }: { plugin: PluginInfo; on
 
   return (
     <ReaderSection title={t('desktop.plugins.rule.title')} lead={t(plugin.id === GMAIL_PLUGIN_ID ? 'desktop.plugins.rule.leadGmail' : 'desktop.plugins.rule.lead')}>
-      <div role="radiogroup" aria-label={t('desktop.plugins.rule.title')} className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+      <div role="radiogroup" aria-label={t('desktop.plugins.rule.title')} className="grid gap-3 @[820px]:grid-cols-3">
         {PLUGIN_RULES.map((rule) => (
-          <label key={rule} className={cn('flex cursor-pointer items-start gap-3 px-5 py-3.5 transition-colors hover:bg-foreground/[0.035] has-[:focus-visible]:bg-foreground/[0.06]', current === rule && 'bg-foreground/[0.035]')}>
+          <label key={rule} className="pl-choice">
             <input type="radio" name="plugin-rule" value={rule} checked={current === rule} disabled={saving !== null} onChange={() => void choose(rule)} className="mt-0.5 h-4 w-4 shrink-0 accent-primary" />
             <span className="min-w-0">
-              <span className="block text-[13.5px] font-medium">{t(`desktop.plugins.rule.${rule}`)}</span>
-              <span className="mt-0.5 block max-w-[68ch] text-[12.5px] leading-snug text-muted-foreground">{t(`desktop.plugins.rule.${rule}Hint`)}</span>
+              <span className="block text-[14px] font-semibold">{t(`desktop.plugins.rule.${rule}`)}</span>
+              <span className="mt-1 block max-w-[68ch] text-[13px] leading-normal text-muted-foreground">{t(`desktop.plugins.rule.${rule}Hint`)}</span>
             </span>
           </label>
         ))}

@@ -70,10 +70,12 @@ pub struct Client {
 
 impl Client {
   /// Identity of the app, stored with its tokens. Changed permissions are part of it: tokens keep
-  /// the ones they were given, so the user has to sign in again to grant the new list.
+  /// the ones they were given, so the user has to sign in again to grant the new list. For
+  /// Microsoft that also holds for the defaults, which a new version of the app may change.
   fn key(&self) -> String {
     let app = format!("{}|{}", self.id, self.tenant.as_deref().unwrap_or(""));
-    if self.custom_scopes { format!("{app}|{}", self.scopes) } else { app }
+    let with_scopes = self.custom_scopes || self.provider == Provider::Microsoft;
+    if with_scopes { format!("{app}|{}", self.scopes) } else { app }
   }
 
   /// Everything to ask for at sign-in.
@@ -691,7 +693,10 @@ pub(crate) mod tests {
     let mut other = ms.clone();
     other.tenant = Some("fabrikam.com".into());
     assert!(signed_in(&s, c, &other).is_none());
-    // Neither do tokens given for another list of permissions.
+    // Neither do tokens given for another list of permissions, even if both are defaults: the
+    // defaults changed in an update.
+    let updated = Client { scopes: "User.Read Mail.Send".into(), ..ms.clone() };
+    assert!(signed_in(&s, c, &updated).is_none());
     let wider = Client { scopes: "Mail.Send".into(), custom_scopes: true, ..ms.clone() };
     assert!(signed_in(&s, c, &wider).is_none());
     let (url, _form) = endpoint("400 Bad Request", r#"{"error":"invalid_grant"}"#);

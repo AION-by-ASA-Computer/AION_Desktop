@@ -15,7 +15,7 @@ import { ModalShell, fieldCls, primaryBtn, secondaryBtn } from '@/components/ui/
 import { useData } from '@/data/data-context'
 import type { MarketView } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
-import { marketLabel } from './market-catalog'
+import { DEFAULT_MARKETPLACE_ID, marketLabel } from './market-catalog'
 import { pluginErrorText } from './plugin-form'
 
 export function MarketplacesDialog({
@@ -89,12 +89,12 @@ export function MarketplacesDialog({
                   <p className="truncate text-[13.5px] font-semibold">{marketLabel(m.id, m.catalog?.name, t)}</p>
                   <p className="truncate text-xs text-muted-foreground">
                     {/* The default catalog is described, not identified by its repository (see `marketLabel`). */}
-                    {m.builtin ? t('desktop.plugins.marketDefaultText') : m.repo}
+                    {m.id === DEFAULT_MARKETPLACE_ID ? t('desktop.plugins.marketDefaultText') : m.repo}
                     {m.catalog ? ` · ${t(m.catalog.plugins.length === 1 ? 'desktop.plugins.sourcesCount_one' : 'desktop.plugins.sourcesCount_many', { count: m.catalog.plugins.length })}` : ''}
                   </p>
                 </div>
                 {m.builtin ? (
-                  // The official marketplace is always followed: a label instead of the remove button.
+                  // A built-in marketplace is always followed: a label instead of the remove button.
                   <span className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">{t('desktop.plugins.sourcesBuiltin')}</span>
                 ) : (
                   <button

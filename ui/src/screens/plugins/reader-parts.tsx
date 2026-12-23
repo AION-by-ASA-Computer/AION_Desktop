@@ -2,30 +2,26 @@
  * Building blocks shared by the detail pages of the Plugins screen: the installed plugin page and its skill
  * reader (`PluginReader.tsx`), and the catalog entry page with its skill preview (`MarketEntryView.tsx`).
  *
- * Role: one layout for every detail page so they read as one product: a sticky breadcrumb bar, a wide main
- * column with titled sections, and a "Details" column on the right that drops under the header when the page
- * is narrow (`@container` rules follow the Plugins page width, not the window). Presentational only.
+ * Role: one layout for every detail page, in the same language as the gallery: a sticky breadcrumb bar, a panel at
+ * the top with the logo, what it is and the one thing to decide (`Hero`), then titled sections as wide as the page
+ * made of borderless tinted surfaces (`plugins.css`, `pl-*`). Only the skill text keeps a side column, for its
+ * outline (`ReaderColumns`). `@container` rules follow the Plugins page width, not the window. Presentational only.
  */
-import { ArrowLeft, ChevronRight, FileText } from 'lucide-react'
+import { ArrowLeft, BadgeCheck, ChevronRight } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 
-import type { AgentProfile, SkillSummary } from '@/domain/entities'
+import type { SkillSummary } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 
-/** Outline button of the top bar (32px high). */
-export const barBtn =
-  'focus-ring inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-border bg-background px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
+/** Ordinary button of the detail pages. Add `sq` for an icon alone, `del` for an action that removes something. */
+export const barBtn = 'pl-btn'
 
-/** Primary button of a form inside a detail page. */
-export const saveBtn =
-  'focus-ring inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50'
+/** The main button of a form or of a page. */
+export const saveBtn = 'pl-btn pri'
 
-/** Horizontal frame of every detail page: same width and gutters as the gallery. */
-export const PAGE = 'mx-auto w-full max-w-[1180px] px-8 @max-[720px]:px-4'
-
-/** Background colours of the initials chips (decorative: the name always follows). */
-const CHIP_COLORS = ['bg-red-700', 'bg-sky-700', 'bg-emerald-700', 'bg-violet-700', 'bg-amber-700']
+/** Horizontal frame of every page below the gallery: same width and gutters as the gallery. */
+export const PAGE = 'mx-auto w-full max-w-[1140px] px-8 @max-[820px]:px-5'
 
 /**
  * Sticky top bar: a "Plugins" crumb that goes back to the gallery, the rest of the breadcrumb, then the page's
@@ -67,14 +63,44 @@ export function Bar({ onBack, children, actions }: { onBack: () => void; childre
 }
 
 /**
- * Main column plus the "Details" column. On a wide page the details sit on the right and stay in view while the
- * main column scrolls. On a narrow one they go under the content (what the page is about comes first), unless
- * `asideFirst`: the skill reader keeps them above its text, where they would otherwise be lost after a long read.
+ * The panel that opens a detail page: logo, name, where it comes from, what it does and, below, `children` (who uses
+ * it, or the button to install it). The logo is there twice, the second time large and cropped by the corner, as in
+ * the boxes of the gallery that lead here.
+ *
+ * @param glyph the logo tile, size `xl`
+ * @param verified shows the "verified by AION" mark next to the name
  */
-export function ReaderColumns({ main, aside, asideFirst = false }: { main: ReactNode; aside: ReactNode; asideFirst?: boolean }) {
+export function Hero({ glyph, title, verified = false, byline, lead, children }: { glyph: ReactNode; title: string; verified?: boolean; byline?: ReactNode; lead?: string; children?: ReactNode }) {
+  const t = useT()
   return (
-    <div className="mt-8 grid gap-x-12 gap-y-10 @[960px]:grid-cols-[minmax(0,1fr)_272px]">
-      <aside className={cn('min-w-0', asideFirst ? '@[960px]:order-last' : 'order-last @max-[959px]:border-t @max-[959px]:border-border @max-[959px]:pt-8')}>
+    <header className="pl-hero">
+      <span aria-hidden className="pl-ghost">
+        {glyph}
+      </span>
+      <div className="flex items-start gap-5 @max-[600px]:flex-col @max-[600px]:gap-4">
+        {glyph}
+        <div className="min-w-0 max-w-[68ch] flex-1">
+          <h1 className="text-balance text-[28px] font-bold leading-[1.15] tracking-[-0.025em] [overflow-wrap:anywhere]">
+            {title}
+            {verified ? <BadgeCheck className="ml-2 inline h-5 w-5 align-[-2px] text-primary" aria-label={t('desktop.plugins.verifiedBadge')} /> : null}
+          </h1>
+          {byline ? <p className="mt-1 text-[13px] text-muted-foreground">{byline}</p> : null}
+          {lead ? <p className="mt-3 text-pretty text-[15px] leading-relaxed text-foreground/80">{lead}</p> : null}
+        </div>
+      </div>
+      {children ? <div className="mt-7">{children}</div> : null}
+    </header>
+  )
+}
+
+/**
+ * Text of a skill plus a side column (details and outline) that stays in view while the text scrolls. On a narrow
+ * page the column goes above the text, where it would otherwise be lost after a long read.
+ */
+export function ReaderColumns({ main, aside }: { main: ReactNode; aside: ReactNode }) {
+  return (
+    <div className="mt-10 grid gap-x-14 gap-y-9 @[960px]:grid-cols-[minmax(0,1fr)_260px]">
+      <aside className="min-w-0 @[960px]:order-last">
         <div className="@[960px]:sticky @[960px]:top-[76px]">{aside}</div>
       </aside>
       <div className="min-w-0">{main}</div>
@@ -82,16 +108,16 @@ export function ReaderColumns({ main, aside, asideFirst = false }: { main: React
   )
 }
 
-/** A titled section of the main column: heading, optional count and one line of explanation. */
+/** A titled section of a page: heading, optional count and one line of explanation. */
 export function ReaderSection({ title, count, lead, children }: { title: string; count?: number; lead?: ReactNode; children: ReactNode }) {
   return (
-    <section className="mt-10 first:mt-0">
-      <div className="mb-3">
-        <h2 className="flex items-baseline gap-2 text-[15px] font-semibold tracking-[-0.01em]">
+    <section className="mt-11 first:mt-0">
+      <div className="mb-4">
+        <h2 className="flex items-baseline gap-2 text-[18px] font-semibold tracking-[-0.015em]">
           {title}
-          {count !== undefined ? <span className="text-[13px] font-normal tabular-nums text-muted-foreground">{count}</span> : null}
+          {count !== undefined ? <span className="text-[14px] font-normal tabular-nums text-muted-foreground">{count}</span> : null}
         </h2>
-        {lead ? <p className="mt-1 max-w-[72ch] text-[13px] text-muted-foreground">{lead}</p> : null}
+        {lead ? <p className="mt-1 max-w-[72ch] text-[13.5px] text-muted-foreground">{lead}</p> : null}
       </div>
       {children}
     </section>
@@ -101,16 +127,16 @@ export function ReaderSection({ title, count, lead, children }: { title: string;
 /** A block of the details column: small heading, then label/value rows (`Fact`) or free content. */
 export function SideBlock({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="border-t border-border pt-4 first:border-t-0 first:pt-0 [&+&]:mt-5">
+    <section className="mt-7 first:mt-0">
       <h2 className="mb-3 text-[13px] font-semibold">{title}</h2>
       {children}
     </section>
   )
 }
 
-/** Label/value rows of a details block. */
-export function Facts({ children }: { children: ReactNode }) {
-  return <dl className="space-y-3 text-[13px]">{children}</dl>
+/** Label/value pairs: one under the other in a side column, or side by side (`across`) at the foot of a page. */
+export function Facts({ children, across = false }: { children: ReactNode; across?: boolean }) {
+  return <dl className={across ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-x-8 gap-y-5 text-[13px]' : 'space-y-3 text-[13px]'}>{children}</dl>
 }
 
 /** One label/value row: the label above its value, so long values (repositories, agent lists) wrap cleanly. */
@@ -123,52 +149,19 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
   )
 }
 
-/** Agents that use something, as small chips; "No agent" when none does. */
-export function AgentChips({ agents }: { agents: AgentProfile[] }) {
-  const t = useT()
-  if (agents.length === 0) return <span className="text-muted-foreground">{t('desktop.plugins.noAgents')}</span>
-  return (
-    <>
-      {agents.map((a) => (
-        <span key={a.slug} className="inline-flex items-center gap-1.5">
-          <span
-            aria-hidden
-            className={cn(
-              'flex h-[18px] w-[18px] items-center justify-center rounded-full text-[8px] font-bold uppercase text-white',
-              CHIP_COLORS[[...a.slug].reduce((n, c) => n + c.charCodeAt(0), 0) % CHIP_COLORS.length],
-            )}
-          >
-            {a.name.slice(0, 2)}
-          </span>
-          {a.name}
-        </span>
-      ))}
-    </>
-  )
-}
-
 /**
- * The skills of a plugin as one list: each row shows the title, its "when it is used" text on up to two lines
- * and the technical name, and opens the skill reader. Two lines of description (not one truncated line) because
- * the description is what tells skills apart.
+ * The skills of a plugin: one box each, which opens the skill. The description gets three lines because it is what
+ * tells skills apart. A single skill takes the whole width.
  */
 export function SkillList({ skills, onOpen }: { skills: SkillSummary[]; onOpen: (name: string) => void }) {
   return (
-    <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+    <ul className="pl-tiles">
       {skills.map((s) => (
-        <li key={s.name}>
-          <button
-            type="button"
-            onClick={() => onOpen(s.name)}
-            className="focus-ring group flex w-full cursor-pointer items-start gap-3 px-4 py-3.5 text-left transition-colors hover:bg-foreground/[0.035]"
-          >
-            <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        <li key={s.name} className="pl-skill">
+          <button type="button" onClick={() => onOpen(s.name)} className="pl-hit group flex w-full items-start gap-3 text-left">
             <span className="min-w-0 flex-1">
-              <span className="flex min-w-0 items-baseline gap-2">
-                <span className="truncate text-[13.5px] font-semibold">{s.title}</span>
-                {s.title !== s.name ? <code className="truncate font-mono text-[11.5px] text-muted-foreground">{s.name}</code> : null}
-              </span>
-              {s.description ? <span className="mt-1 line-clamp-2 block text-[13px] leading-snug text-muted-foreground">{s.description}</span> : null}
+              <span className="block truncate text-[15px] font-semibold tracking-[-0.01em]">{s.title}</span>
+              {s.description ? <span className="mt-1.5 line-clamp-3 block max-w-[80ch] text-[13px] leading-normal text-muted-foreground">{s.description}</span> : null}
             </span>
             <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 ease-out group-hover:translate-x-0.5" aria-hidden />
           </button>

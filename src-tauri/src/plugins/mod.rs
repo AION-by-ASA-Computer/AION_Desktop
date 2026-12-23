@@ -10,6 +10,7 @@
 //! ```text
 //! manifest.rs  reads a plugin folder (manifest, skills, MCP servers, ignored parts)
 //! mcp.rs       MCP declarations (Claude format) and their conversion to pi's server config
+//! launch.rs    the user's own command or address for a plugin's server
 //! config.rs    values the user entered for a plugin's servers (secrets in the keychain)
 //! skill.rs     SKILL.md frontmatter: parse, validate, write keeping unknown fields
 //! store.rs     registry, listing, personal skills CRUD, uninstall, active skills and servers
@@ -22,7 +23,8 @@
 //! Wire format: every struct is serialized in `camelCase`. Errors are
 //! [`StoreError`](crate::store::StoreError) with a stable `code` (`plugin_not_found`,
 //! `plugin_invalid`, `plugin_reserved_id`, `plugin_too_large`, `plugin_unsafe_path`,
-//! `plugin_unsafe_mcp`, `plugin_builtin`, `config_unknown_field`, `config_invalid`, `keychain`, `skill_invalid`, `skill_name_invalid`,
+//! `plugin_unsafe_mcp`, `plugin_builtin`, `config_unknown_field`, `config_invalid`, `keychain`, `launch_invalid`,
+//! `launch_unknown_variable`, `skill_invalid`, `skill_name_invalid`,
 //! `skill_description_required`, `skill_too_long`, `skill_exists`, `skill_not_found`, `invalid_id`,
 //! `source_invalid`, `download_failed`, `download_too_large`, `marketplace_invalid`,
 //! `marketplace_exists`, `marketplace_not_found`, `marketplace_builtin`, `source_unsupported`)
@@ -35,6 +37,7 @@ pub(crate) mod config;
 mod download;
 mod icons;
 mod import;
+mod launch;
 pub(crate) mod manifest;
 mod marketplace;
 pub mod mcp;
@@ -156,6 +159,10 @@ pub struct Inspection {
 pub struct InstallResult {
   pub plugin: PluginInfo,
   pub agents: Vec<String>,
+  /// Name of the skill when a lone skill was added to the personal ones: only that skill is then
+  /// switched on for `agents`, not the whole collection.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub skill: Option<String>,
 }
 
 /// The skills of the plugins present on disk, as [`profiles`] needs them to activate an agent.
@@ -377,8 +384,15 @@ pub async fn plugin_import_install(
   let now = state.with(conversations::now)?;
   blocking(move || {
     let done = import::install(&data, &staging_id, agents, &secrets_store(), &oauth_store())?;
-    // For a lone skill the id is `personal`: that is the plugin the skill was added to.
-    profiles::enable_plugin(&data, &done.agents, &done.plugin.id, &now)?;
+    match &done.skill {
+      // A lone skill joins the user's own: it goes to the chosen agents only, and brings none of the
+      // other personal skills along.
+      Some(skill) => {
+        let all: Vec<String> = done.plugin.skills.iter().map(|s| s.name.clone()).collect();
+        profiles::assign_skill(&data, &done.agents, &done.plugin.id, skill, &all, &now)?;
+      }
+      None => profiles::enable_plugin(&data, &done.agents, &done.plugin.id, &now)?,
+    }
     Ok(done)
   })
   .await
@@ -436,6 +450,26 @@ pub async fn plugin_config_set(
   blocking(move || {
     crate::connectors::check_settings(&id, &values)?;
     config::set(&data, &secrets_store(), &id, &plugin_fields(&data, &id)?, &values)
+  })
+  .await
+}
+
+/// Changes what server `server` of plugin `id` runs or calls, or goes back to the plugin's own
+/// (`text` null). The plugin's files are not touched; counts from the next message. See
+/// [`launch::set`] for the checks. Errors: `plugin_not_found`, `plugin_builtin`, `server_not_found`,
+/// `launch_invalid`, `launch_unknown_variable`.
+#[tauri::command]
+pub async fn plugin_launch_set(
+  app: AppHandle,
+  id: String,
+  server: String,
+  text: Option<String>,
+) -> Result<()> {
+  let data = data_dir(&app)?;
+  blocking(move || {
+    store::get(&data, &id)?;
+    let loaded = manifest::load(&layout::plugin_dir(&data, &id)?)?;
+    launch::set(&data, &id, &loaded.mcp_servers, &loaded.config_fields, &server, text.as_deref())
   })
   .await
 }
