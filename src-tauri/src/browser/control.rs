@@ -16,15 +16,20 @@
 //! second: a bridge call never blocks for minutes, and the user's Stop in the chat (an aborted tool
 //! call) ends the wait at once (`handoff_end`).
 //!
-//! The state is process-wide ([`CONTROL`]): there is one agent browser and one agent at a time.
+//! Each chat has its own state ([`CONTROLS`], by [`Session`]): several agents work at the same time on
+//! tabs of their own, so taking the browser in one chat, or a sign-in it waits for, never stops another.
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
-/// Tauri event telling the UI the current mode ([`ControlView`]).
+use super::commands::{BrowserState, session_of};
+use super::session::Session;
+
+/// Tauri event telling the UI the mode of a chat ([`SessionControl`]).
 pub const CONTROL_EVENT: &str = "browser://control";
 
 /// Consecutive identical "done" samples needed before a handoff ends by itself. With one sample a
@@ -45,7 +50,7 @@ pub enum HandoffKind {
   Other,
 }
 
-/// The mode as the UI sees it (payload of [`CONTROL_EVENT`] and of `browser_control_get`).
+/// The mode as the UI sees it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 pub enum ControlView {
@@ -56,6 +61,13 @@ pub enum ControlView {
     kind: HandoffKind,
   },
   User,
+}
+
+/// Payload of [`CONTROL_EVENT`], and one line of `browser_control_get`: who drives in a chat.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SessionControl {
+  pub session: Session,
+  pub control: ControlView,
 }
 
 /// What the page shows, sampled while the user is in control ([`crate::browser::tab::Tab::sample`]).
@@ -302,22 +314,51 @@ pub fn looks_like_sign_in(url: &str) -> bool {
   path.split(['/', '.']).any(|s| SEGMENTS.contains(&s))
 }
 
-/// The process-wide state (module docs).
-static CONTROL: Mutex<Control> = Mutex::new(Control { mode: Mode::Agent, next_id: 1, ended: None });
+/// The state of every chat that used the browser (module docs).
+static CONTROLS: Mutex<Option<HashMap<Session, Control>>> = Mutex::new(None);
 
-/// Runs `f` on the state, then tells the UI the mode if it changed.
-pub fn with<R>(app: Option<&AppHandle>, f: impl FnOnce(&mut Control) -> R) -> R {
-  let mut control = CONTROL.lock().unwrap_or_else(|e| e.into_inner());
+fn controls() -> MutexGuard<'static, Option<HashMap<Session, Control>>> {
+  CONTROLS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs `f` on the state of a chat, then tells the UI the mode if it changed.
+pub fn with<R>(app: Option<&AppHandle>, session: &Session, f: impl FnOnce(&mut Control) -> R) -> R {
+  let mut all = controls();
+  let control = all.get_or_insert_default().entry(session.clone()).or_default();
   let before = control.view();
-  let result = f(&mut control);
+  let result = f(control);
   let after = control.view();
-  drop(control);
+  drop(all);
   if before != after
     && let Some(app) = app
   {
-    let _ = app.emit(CONTROL_EVENT, &after);
+    let _ = app.emit(CONTROL_EVENT, SessionControl { session: session.clone(), control: after });
   }
   result
+}
+
+/// The chats whose browser the user holds (a handoff or "Prendo io il controllo").
+fn held_sessions() -> Vec<SessionControl> {
+  let all = controls();
+  let held = all.iter().flatten().filter(|(_, c)| !c.agent_drives());
+  held.map(|(s, c)| SessionControl { session: s.clone(), control: c.view() }).collect()
+}
+
+/// The user holds the browser in this chat.
+pub fn held(session: &Session) -> bool {
+  held_sessions().iter().any(|h| h.session == *session)
+}
+
+/// The user holds the browser in another chat.
+pub fn held_elsewhere(session: &Session) -> bool {
+  held_sessions().iter().any(|h| h.session != *session)
+}
+
+/// Drops the state of a deleted chat.
+pub fn forget(session: &Session) {
+  if let Some(all) = controls().as_mut() {
+    all.remove(session);
+  }
 }
 
 /// Bridge answer for an agent call made while the user drives: the extension waits, then retries.
@@ -337,22 +378,28 @@ pub fn status_answer(status: &Status) -> Value {
   }
 }
 
-/// Current mode, for a panel that opens while a handoff is running.
+/// The chats the user drives now, for a UI that mounts while a handoff is running. In every other chat
+/// the agent drives.
 #[tauri::command]
-pub fn browser_control_get() -> ControlView {
-  with(None, |c| c.view())
+pub fn browser_control_get() -> Vec<SessionControl> {
+  held_sessions()
 }
 
-/// "Prendo io il controllo".
+/// "Prendo io il controllo", in one chat.
 #[tauri::command]
-pub fn browser_control_take(app: AppHandle) {
-  with(Some(&app), Control::take);
+pub async fn browser_control_take(app: AppHandle, conversation_id: String) {
+  let session = session_of(&app, &conversation_id);
+  with(Some(&app), &session, Control::take);
 }
 
-/// "Ho finito" / "Restituisci ad AION" (`cancelled` false) or "Annulla" (true).
+/// "Ho finito" / "Restituisci ad AION" (`cancelled` false) or "Annulla" (true). The agent goes on from
+/// the tab the user left on screen.
 #[tauri::command]
-pub fn browser_control_release(app: AppHandle, cancelled: bool) {
-  with(Some(&app), |c| c.release(cancelled));
+pub async fn browser_control_release(app: AppHandle, conversation_id: String, cancelled: bool) {
+  let session = session_of(&app, &conversation_id);
+  // Before the agent may act again, or its waiting call could run on the previous tab.
+  app.state::<BrowserState>().tabs.with(&session, |g| g.give_back());
+  with(Some(&app), &session, |c| c.release(cancelled));
 }
 
 #[cfg(test)]
@@ -460,6 +507,21 @@ mod tests {
     assert!(!control.agent_drives(), "another id: ignored");
     control.end_handoff(id);
     assert!(control.agent_drives());
+  }
+
+  /// Scenario: the user takes the browser in one chat while another chat works: only the first one
+  /// waits, and deleting it leaves nothing behind.
+  #[test]
+  fn each_chat_has_its_own_control() {
+    let (a, b) = (Session::new("control-a"), Session::new("control-b"));
+    with(None, &a, Control::take);
+    assert!(held(&a) && !held(&b));
+    assert!(held_elsewhere(&b));
+    assert!(with(None, &b, |c| c.agent_drives()));
+    with(None, &b, |c| c.release(false));
+    assert!(held(&a), "giving back in one chat does not release the other");
+    forget(&a);
+    assert!(!held(&a));
   }
 
   /// Sign-in addresses: hosts and path segments, not ordinary pages that merely contain the words.

@@ -28,6 +28,7 @@ const BROWSER_TOOLS = new Set([
   'wait',
   'video',
   'dialog',
+  'tab',
   'handoff',
 ])
 

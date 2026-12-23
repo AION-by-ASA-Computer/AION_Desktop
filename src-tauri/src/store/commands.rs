@@ -70,6 +70,14 @@ pub async fn conv_delete(
   if let Ok(data_dir) = app.path().app_data_dir() {
     remove_artifacts(&data_dir, &outcome);
   }
+  // Closing tabs talks to the browser: not on this thread, and nobody waits for it.
+  let ids = outcome.ids.clone();
+  std::thread::spawn(move || {
+    let browser = app.state::<crate::browser::commands::BrowserState>();
+    for id in ids {
+      browser.forget(&crate::browser::session::Session::new(id));
+    }
+  });
   Ok(outcome.ids)
 }
 

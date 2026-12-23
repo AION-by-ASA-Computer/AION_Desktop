@@ -798,6 +798,12 @@ pub async fn profile_activate(
   // What a side thread was opened from; empty for any other chat, so it never leaks into the next.
   let thread = state.with(|c| crate::store::side_threads::context(c, &data, &conversation_id))?;
   write_atomic(&layout::active_side_thread_file_in(&dir), &thread)?;
+  // The browser tools this lane calls from now on work on the tabs of this chat.
+  let session = crate::browser::commands::session_of(&app, &conversation_id);
+  app
+    .state::<crate::browser::commands::BrowserState>()
+    .tabs
+    .begin_turn(crate::lane::Caller::Lane(lane), &session);
 
   // With no pi process there is nothing to guard: sending the prompt reports that by itself.
   let Some(gate) = app.state::<PiState>().running_gate(lane) else { return Ok(()) };

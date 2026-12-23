@@ -294,6 +294,25 @@ fn prior_turns(conn: &Connection, parent_id: &str, before: i64) -> Result<Vec<(S
   Ok(turns)
 }
 
+/// The chat a conversation belongs to: for a side thread the one it was opened from (threads of threads
+/// included), for any other chat, or one not stored, itself. A branch is a chat of its own.
+/// Used by the agent browser: a thread works on the tabs of its chat.
+pub fn root_chat(conn: &Connection, conversation_id: &str) -> Result<String> {
+  // UNION (not UNION ALL) drops repeated rows, so a malformed cycle in stored data still ends.
+  let root = conn
+    .query_row(
+      "WITH RECURSIVE up(id, parent) AS (
+         SELECT id, parent_conversation_id FROM conversations WHERE id = ?1
+         UNION
+         SELECT c.id, c.parent_conversation_id FROM conversations c JOIN up ON c.id = up.parent
+       ) SELECT id FROM up WHERE parent IS NULL LIMIT 1",
+      [conversation_id],
+      |r| r.get(0),
+    )
+    .optional()?;
+  Ok(root.unwrap_or_else(|| conversation_id.to_string()))
+}
+
 /// `<side-thread-context>` block for the turn about to start in `conversation_id`: the passage, the
 /// answer it comes from, the messages before it and the parent's files. Empty for any other chat.
 ///
@@ -455,6 +474,10 @@ mod tests {
     assert_eq!(row["anchor"]["quote"], "Sales   fell");
     let session = crate::store::sessions::get_row(&conn, id).unwrap().unwrap();
     assert_eq!(session.session_dir, "a");
+    // It works on the browser tabs of its chat; a chat not stored yet has its own.
+    assert_eq!(root_chat(&conn, id).unwrap(), "a");
+    assert_eq!(root_chat(&conn, "a").unwrap(), "a");
+    assert_eq!(root_chat(&conn, "not-stored").unwrap(), "not-stored");
   }
 
   /// Scenario: the same passage of the same message opens the same thread; another passage opens

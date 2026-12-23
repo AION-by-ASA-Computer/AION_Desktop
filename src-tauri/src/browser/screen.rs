@@ -31,13 +31,12 @@
 //!   back to back, Chrome dropped link activations: measured), but only for [`INPUT_TIMEOUT`]: a
 //!   click that opens `alert()` gets no answer until the dialog is closed, and waiting the default
 //!   30 s per event used to freeze the screen.
-//! - **Dialogs.** `Page.javascriptDialogOpening` is forwarded to the UI, which shows its own card
+//! - **Dialogs.** A JavaScript dialog is part of the state sent to the UI, which shows its own card
 //!   and answers with `browser_dialog`; until then the page is blocked (Chrome's own dialog is
 //!   drawn in the off-screen window and never appears in the stream).
-//! - **Popups follow.** A tab the streamed page opens (`target=_blank`, `window.open`, sign-in
-//!   popups) becomes the streamed tab; when it closes, the screen goes back to its opener.
-//! - **Crashes.** A dead renderer (`Inspector.targetCrashed`) is reported so the panel can offer a
-//!   reload instead of showing a frozen frame.
+//! - **One stream, the shown tab.** Only the tab on screen is streamed, whatever the number of tabs and
+//!   chats. Which one it is, its address, dialogs and crashes come from `session.rs`, which follows
+//!   every tab also when no panel is open; the stream thread notices a change and moves.
 //!
 //! File choosers and downloads are handled for the whole browser by `files.rs`. Not covered yet
 //! (plan 2.6-2.8): IME composition, native `<select>` popups opened by the user, the cursor shape.
@@ -54,6 +53,7 @@ use serde_json::{Value, json};
 
 use super::BrowserError;
 use super::cdp::{CdpClient, CdpEvent};
+use super::session::{ScreenState, Session, Tabs};
 use super::tab::Tab;
 
 /// JPEG quality of the stream: 80 is visually clean for text at ~10-40 KB per frame (spike: q70
@@ -63,6 +63,9 @@ const JPEG_QUALITY: u32 = 80;
 /// How long one input event may wait for Chrome's answer before the queue moves on. Normal events
 /// are answered in milliseconds; only a page blocked by a dialog (or hung) takes longer.
 const INPUT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How often the stream looks at which tab is shown and at its state while the page paints nothing.
+const STATE_POLL: Duration = Duration::from_millis(50);
 
 /// Size of the streamed viewport, in CSS pixels, plus the device scale factor of the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -89,25 +92,11 @@ impl Viewport {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ScreenEvent {
-  /// URL or title of the streamed tab changed.
-  Page { url: String, title: String },
-  /// The main frame started or stopped loading (spinner in the address bar).
-  Loading { loading: bool },
-  /// The tab or the browser went away; the UI offers to restart.
+  /// The shown tab, or something the panel says about it, changed: address, title, loading, a
+  /// JavaScript dialog that blocks the page until `browser_dialog` answers it, a crash.
+  State(ScreenState),
+  /// The last tab or the browser went away; the UI offers to restart.
   Closed,
-  /// A JavaScript dialog blocks the page until `browser_dialog` answers it.
-  #[serde(rename_all = "camelCase")]
-  Dialog {
-    /// `alert`, `confirm`, `prompt` or `beforeunload`.
-    dialog_type: String,
-    message: String,
-    /// Prefilled value of a `prompt()`.
-    default_prompt: String,
-  },
-  /// The dialog was answered (by the panel or by the page itself navigating away).
-  DialogClosed,
-  /// The page's renderer process died; the panel offers a reload.
-  Crashed,
 }
 
 /// One user input event from the panel. Only these shapes are accepted: the UI can never send
@@ -261,8 +250,7 @@ pub fn normalize_address(input: &str) -> String {
   format!("https://www.google.com/search?q={query}")
 }
 
-/// Sets the tab viewport to `viewport` and keeps the page "focused" although its window is off
-/// screen (caret blinking, `:focus` styles, focus events behave as in a foreground window).
+/// Sets the tab viewport to `viewport` (the page counts as focused already, see `Tab::attach`).
 pub fn apply_viewport(tab: &Tab, viewport: Viewport) -> Result<(), BrowserError> {
   tab.call(
     "Emulation.setDeviceMetricsOverride",
@@ -273,7 +261,6 @@ pub fn apply_viewport(tab: &Tab, viewport: Viewport) -> Result<(), BrowserError>
       "mobile": false,
     }),
   )?;
-  tab.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }))?;
   Ok(())
 }
 
@@ -294,30 +281,6 @@ pub fn start_screencast(tab: &Tab, viewport: Viewport) -> Result<(), BrowserErro
     }),
   )?;
   Ok(())
-}
-
-/// Screen state shared between the Tauri commands and the stream threads: which tab is shown and
-/// at which viewport. The stream threads switch `tab` when a popup opens or closes, so commands
-/// (address bar, history, dialogs) always act on the tab the user is looking at.
-#[derive(Default)]
-pub struct ScreenShared {
-  pub tab: Mutex<Option<Arc<Tab>>>,
-  pub viewport: Mutex<Option<Viewport>>,
-  /// Tabs that opened the current one (popups), newest last: where to return when it closes.
-  pub openers: Mutex<Vec<Arc<Tab>>>,
-}
-
-impl ScreenShared {
-  /// The tab currently shown, if any.
-  pub fn current(&self) -> Option<Arc<Tab>> {
-    lock(&self.tab).clone()
-  }
-
-  /// Forgets every tab (the browser restarted).
-  pub fn reset(&self) {
-    lock(&self.tab).take();
-    lock(&self.openers).clear();
-  }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -402,50 +365,55 @@ impl FrameSlot {
   }
 }
 
-/// A running stream of the shared screen to the UI. Dropping it stops its threads; call
+/// A running stream of the shown tab of one chat to the UI. Dropping it stops its threads; call
 /// [`Screencast::stop`] to also stop the browser side.
 pub struct Screencast {
-  shared: Arc<ScreenShared>,
+  /// The tab the frames come from. Input goes there: it is the page the user sees.
+  streaming: Streaming,
   stop: Arc<AtomicBool>,
   /// Input queue to the tab; `None` once stopped. Behind a mutex so `browser_input` (sync command
   /// on the main thread) only takes a short lock.
   input: Mutex<Option<Sender<InputEvent>>>,
 }
 
+type Streaming = Arc<Mutex<Option<Arc<Tab>>>>;
+
 impl Screencast {
-  /// Starts streaming the current tab of `shared` (its viewport and screencast are applied by the
-  /// caller, or right after: frames arrive whenever Chrome paints). `on_frame` receives framed
-  /// JPEGs ([`frame_message`]) and returns `false` when the UI is gone; `on_event` receives the
-  /// [`ScreenEvent`]s. The browser connection must have `Target.setDiscoverTargets` on, or popups
-  /// and title changes are not seen.
+  /// Starts streaming the shown tab of `session`, and follows it when it changes (the user picks a tab,
+  /// the agent moves, a popup opens or closes). `on_frame` receives framed JPEGs ([`frame_message`])
+  /// and returns `false` when the UI is gone; `on_event` receives the [`ScreenEvent`]s, the first one
+  /// right away.
   pub fn start(
     client: &CdpClient,
-    shared: Arc<ScreenShared>,
+    tabs: Arc<Tabs>,
+    session: Session,
     on_frame: impl Fn(Vec<u8>) -> bool + Send + 'static,
     on_event: impl Fn(ScreenEvent) -> bool + Send + 'static,
   ) -> Screencast {
     let stop = Arc::new(AtomicBool::new(false));
+    let streaming = Streaming::default();
     // Subscribe before anything can produce frames, or the first ones are lost.
     let events = client.subscribe();
     {
-      let (client, shared, stop) = (client.clone(), shared.clone(), stop.clone());
+      let (stop, streaming) = (stop.clone(), streaming.clone());
       thread::Builder::new()
         .name("browser-screencast".into())
         .spawn(move || {
+          let source = Source { tabs, session, streaming };
           let sinks = Sinks { on_frame: Box::new(on_frame), on_event: Box::new(on_event) };
-          frame_loop(&events, &client, &shared, &stop, &sinks);
+          frame_loop(&events, &source, &stop, &sinks);
         })
         .expect("failed to spawn the screencast thread");
     }
     let (tx, rx) = mpsc::channel();
     {
-      let shared = shared.clone();
+      let streaming = streaming.clone();
       thread::Builder::new()
         .name("browser-input".into())
-        .spawn(move || input_loop(&rx, &shared))
+        .spawn(move || input_loop(&rx, &streaming))
         .expect("failed to spawn the browser input thread");
     }
-    Screencast { shared, stop, input: Mutex::new(Some(tx)) }
+    Screencast { streaming, stop, input: Mutex::new(Some(tx)) }
   }
 
   /// Queues one input event for the shown tab. Never blocks.
@@ -459,7 +427,7 @@ impl Screencast {
   pub fn stop(&self) {
     self.stop.store(true, Ordering::Relaxed);
     lock(&self.input).take();
-    if let Some(tab) = self.shared.current() {
+    if let Some(tab) = lock(&self.streaming).take() {
       let _ = tab.notify("Page.stopScreencast", json!({}));
     }
   }
@@ -471,126 +439,88 @@ impl Drop for Screencast {
   }
 }
 
+/// What a stream shows: the shown tab of a chat.
+struct Source {
+  tabs: Arc<Tabs>,
+  session: Session,
+  streaming: Streaming,
+}
+
 /// The two outputs of the stream thread.
 struct Sinks {
   on_frame: Box<dyn Fn(Vec<u8>) -> bool + Send>,
   on_event: Box<dyn Fn(ScreenEvent) -> bool + Send>,
 }
 
-/// Moves the stream from the shown tab to `to`: stops the old screencast, sizes and starts the new
-/// one, and tells the UI the new URL/title.
-fn switch_to(shared: &ScreenShared, to: Arc<Tab>, sinks: &Sinks) {
-  if let Some(from) = lock(&shared.tab).replace(to.clone()) {
-    let _ = from.notify("Page.stopScreencast", json!({}));
-  }
-  if let Some(viewport) = *lock(&shared.viewport) {
-    let started = apply_viewport(&to, viewport).and_then(|()| start_screencast(&to, viewport));
-    if let Err(e) = started {
-      log::warn!("agent screen: cannot stream the new tab: {e}");
+/// Moves the stream to `to`: stops the old screencast, sizes the new tab as the panel and starts its own.
+fn switch_to(source: &Source, to: &Arc<Tab>, stop: &AtomicBool) {
+  {
+    let mut streaming = lock(&source.streaming);
+    // Checked under the lock: `Screencast::stop` sets the flag first, then takes the tab, so a tab
+    // whose screencast nobody would stop is never put here.
+    if stop.load(Ordering::Relaxed) {
+      return;
+    }
+    if let Some(from) = streaming.replace(to.clone()) {
+      let _ = from.notify("Page.stopScreencast", json!({}));
     }
   }
-  if let Ok(page) = to.evaluate("[location.href, document.title]") {
-    (sinks.on_event)(ScreenEvent::Page {
-      url: page[0].as_str().unwrap_or_default().to_string(),
-      title: page[1].as_str().unwrap_or_default().to_string(),
-    });
+  if let Some(viewport) = source.tabs.with(&source.session, |g| g.viewport()) {
+    let started = apply_viewport(to, viewport).and_then(|()| start_screencast(to, viewport));
+    if let Err(e) = started {
+      log::warn!("agent screen: cannot stream the tab: {e}");
+    }
+  }
+  // Stopped during the calls above: the screencast may have started after its stop.
+  if stop.load(Ordering::Relaxed) {
+    let _ = to.notify("Page.stopScreencast", json!({}));
   }
 }
 
-/// Stream thread: forwards frames of the shown tab and acks them; reports URL/title/loading,
-/// dialogs and crashes; follows popups. Exits on stop, when the UI channel is gone, or when the
-/// browser closes.
-fn frame_loop(
-  events: &Receiver<CdpEvent>,
-  client: &CdpClient,
-  shared: &ScreenShared,
-  stop: &AtomicBool,
-  sinks: &Sinks,
-) {
+/// Stream thread: forwards the frames of the shown tab and acks them, reports its state
+/// (`session.rs` keeps it) and changes tab when the shown one changes. Exits on stop, when the UI
+/// channel is gone, or when the last tab or the browser closes.
+fn frame_loop(events: &Receiver<CdpEvent>, source: &Source, stop: &AtomicBool, sinks: &Sinks) {
   let base64 = base64::engine::general_purpose::STANDARD;
+  let mut reported: Option<ScreenState> = None;
   while !stop.load(Ordering::Relaxed) {
-    let event = match events.recv_timeout(Duration::from_millis(200)) {
-      Ok(event) => event,
-      Err(RecvTimeoutError::Timeout) => continue,
-      Err(RecvTimeoutError::Disconnected) => {
-        (sinks.on_event)(ScreenEvent::Closed);
-        return;
-      }
+    let Some((tab, state)) = source.tabs.shown(&source.session) else {
+      (sinks.on_event)(ScreenEvent::Closed);
+      return;
     };
-    let Some(tab) = shared.current() else { continue };
-    let ours = event.session_id.as_deref() == Some(tab.session_id());
-    let params = &event.params;
-    let ui_alive = match event.method.as_str() {
-      "Page.screencastFrame" if ours => {
-        let Some(data) = params["data"].as_str() else { continue };
+    let same_tab = lock(&source.streaming).as_ref().is_some_and(|t| Arc::ptr_eq(t, &tab));
+    if !same_tab {
+      switch_to(source, &tab, stop);
+    }
+    let mut ui_alive = true;
+    if reported.as_ref() != Some(&state) {
+      ui_alive = (sinks.on_event)(ScreenEvent::State(state.clone()));
+      reported = Some(state);
+    }
+    match events.recv_timeout(STATE_POLL) {
+      Ok(event)
+        if event.method == "Page.screencastFrame"
+          && event.session_id.as_deref() == Some(tab.session_id()) =>
+      {
+        let params = &event.params;
         let width = params["metadata"]["deviceWidth"].as_f64().unwrap_or(0.0).round() as u32;
         let height = params["metadata"]["deviceHeight"].as_f64().unwrap_or(0.0).round() as u32;
-        let delivered = match base64.decode(data) {
-          Ok(jpeg) => (sinks.on_frame)(frame_message(width, height, &jpeg)),
-          Err(e) => {
-            log::warn!("screencast: bad frame data: {e}");
-            true
-          }
-        };
+        match base64.decode(params["data"].as_str().unwrap_or_default()) {
+          Ok(jpeg) => ui_alive &= (sinks.on_frame)(frame_message(width, height, &jpeg)),
+          Err(e) => log::warn!("screencast: bad frame data: {e}"),
+        }
         // Ack even a bad frame, or Chrome stops sending. Not awaited: see the module docs.
         let _ = tab.notify("Page.screencastFrameAck", json!({ "sessionId": params["sessionId"] }));
-        delivered
       }
-      // Browser-level target updates carry the new URL and title of the shown tab.
-      "Target.targetInfoChanged" if params["targetInfo"]["targetId"] == tab.target_id() => {
-        let info = &params["targetInfo"];
-        (sinks.on_event)(ScreenEvent::Page {
-          url: info["url"].as_str().unwrap_or_default().to_string(),
-          title: info["title"].as_str().unwrap_or_default().to_string(),
-        })
-      }
-      // The main frame's id is the target id: subframe loads do not toggle the spinner.
-      "Page.frameStartedLoading" | "Page.frameStoppedLoading"
-        if ours && params["frameId"] == tab.target_id() =>
-      {
-        let loading = event.method == "Page.frameStartedLoading";
-        (sinks.on_event)(ScreenEvent::Loading { loading })
-      }
-      "Page.javascriptDialogOpening" if ours => (sinks.on_event)(ScreenEvent::Dialog {
-        dialog_type: params["type"].as_str().unwrap_or("alert").to_string(),
-        message: params["message"].as_str().unwrap_or_default().to_string(),
-        default_prompt: params["defaultPrompt"].as_str().unwrap_or_default().to_string(),
-      }),
-      "Page.javascriptDialogClosed" if ours => (sinks.on_event)(ScreenEvent::DialogClosed),
-      "Inspector.targetCrashed" if ours => (sinks.on_event)(ScreenEvent::Crashed),
-      // A page opened by the shown tab (link with target=_blank, window.open, sign-in popup):
-      // follow it, as a normal browser would bring it to the front.
-      "Target.targetCreated"
-        if params["targetInfo"]["type"] == "page"
-          && params["targetInfo"]["openerId"] == tab.target_id() =>
-      {
-        let target_id = params["targetInfo"]["targetId"].as_str().unwrap_or_default().to_string();
-        match Tab::attach(client, target_id) {
-          Ok(popup) => {
-            lock(&shared.openers).push(tab.clone());
-            switch_to(shared, Arc::new(popup), sinks);
-          }
-          Err(e) => log::warn!("agent screen: cannot attach to the new tab: {e}"),
-        }
-        true
-      }
-      "Target.targetDestroyed" => {
-        let gone = params["targetId"].as_str().unwrap_or_default();
-        lock(&shared.openers).retain(|t| t.target_id() != gone);
-        if gone != tab.target_id() {
-          true
-        } else if let Some(opener) = lock(&shared.openers).pop() {
-          // A popup closed (e.g. after a sign-in): back to the page that opened it.
-          switch_to(shared, opener, sinks);
-          true
-        } else {
+      Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+      Err(RecvTimeoutError::Disconnected) => {
+        // The browser is gone. After a stop the panel already knows (it asked, or it is restarting).
+        if !stop.load(Ordering::Relaxed) {
           (sinks.on_event)(ScreenEvent::Closed);
-          lock(&shared.tab).take();
-          return;
         }
+        return;
       }
-      _ => true,
-    };
+    }
     if !ui_alive {
       // The panel is gone (webview reloaded or closed): stop producing frames.
       let _ = tab.notify("Page.stopScreencast", json!({}));
@@ -599,12 +529,12 @@ fn frame_loop(
   }
 }
 
-/// Input thread: replays queued events in order on the shown tab, each waiting at most
+/// Input thread: replays queued events in order on the streamed tab, each waiting at most
 /// [`INPUT_TIMEOUT`] for its answer (see the module docs).
-fn input_loop(rx: &Receiver<InputEvent>, shared: &ScreenShared) {
+fn input_loop(rx: &Receiver<InputEvent>, streaming: &Streaming) {
   while let Ok(event) = rx.recv() {
     let Some((method, params)) = event.to_cdp() else { continue };
-    let Some(tab) = shared.current() else { continue };
+    let Some(tab) = lock(streaming).clone() else { continue };
     match tab.call_with_timeout(method, params, INPUT_TIMEOUT) {
       Err(BrowserError::Cdp(super::cdp::CdpError::Closed)) => return,
       // Timeout: the page is blocked (dialog) or busy; the event was delivered, move on.
@@ -681,15 +611,21 @@ mod tests {
       <button onclick=\"document.title='CLICCATO'\">Invia</button><div id=a></div>";
     let url = format!("data:text/html,{}", html.replace('#', "%23"));
     let tab = Arc::new(browser.open_tab(&url).unwrap());
-    let shared = Arc::new(ScreenShared::default());
-    *shared.tab.lock().unwrap() = Some(tab.clone());
+    let (tabs, chat) = (Arc::new(Tabs::default()), Session::new("a"));
+    let viewport = Viewport { width: 600, height: 700, scale: 1.5 };
+    tabs.own(tab.target_id(), &chat);
+    tabs.with(&chat, |g| {
+      g.set_viewport(viewport);
+      g.add(tab.clone(), &url, None)
+    });
 
     let frames = Arc::new(AtomicUsize::new(0));
     let bytes = Arc::new(AtomicUsize::new(0));
     let (f, b) = (frames.clone(), bytes.clone());
     let cast = Screencast::start(
       browser.client(),
-      shared.clone(),
+      tabs,
+      chat,
       move |message| {
         let jpeg = &message[8..];
         assert_eq!(&jpeg[..2], &[0xFF, 0xD8], "not a JPEG");
@@ -699,9 +635,6 @@ mod tests {
       },
       |_| true,
     );
-    let viewport = Viewport { width: 600, height: 700, scale: 1.5 };
-    apply_viewport(&tab, viewport).unwrap();
-    start_screencast(&tab, viewport).unwrap();
     std::thread::sleep(Duration::from_secs(3));
     let n = frames.load(Ordering::Relaxed);
     println!(
@@ -776,23 +709,33 @@ mod tests {
     let tab = Arc::new(browser.open_tab(&format!("{base}/")).unwrap());
     let opener_id = tab.target_id().to_string();
 
-    let shared = Arc::new(ScreenShared::default());
-    *shared.tab.lock().unwrap() = Some(tab.clone());
-    let viewport = Viewport { width: 500, height: 400, scale: 1.0 };
-    *shared.viewport.lock().unwrap() = Some(viewport);
+    let (tabs, chat) = (Arc::new(Tabs::default()), Session::new("a"));
+    crate::browser::session::watch(tabs.clone(), &client);
+    tabs.own(tab.target_id(), &chat);
+    tabs.with(&chat, |g| {
+      g.set_viewport(Viewport { width: 500, height: 400, scale: 1.0 });
+      g.add(tab.clone(), "", None)
+    });
     let seen = Arc::new(Mutex::new(Vec::<ScreenEvent>::new()));
     let sink = seen.clone();
     let cast = Screencast::start(
       &client,
-      shared.clone(),
+      tabs.clone(),
+      chat.clone(),
       |_| true,
       move |e| {
         sink.lock().unwrap().push(e);
         true
       },
     );
-    apply_viewport(&tab, viewport).unwrap();
-    start_screencast(&tab, viewport).unwrap();
+    let shown = || tabs.shown(&chat).unwrap().0;
+    let last_state = || {
+      let seen = seen.lock().unwrap();
+      seen
+        .iter()
+        .rev()
+        .find_map(|e| if let ScreenEvent::State(s) = e { Some(s.clone()) } else { None })
+    };
     let click = |x: f64, y: f64| {
       // Like the panel: the pointer moves onto the element before pressing.
       for (t, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
@@ -812,7 +755,11 @@ mod tests {
     let wait_for = |what: &str, pred: &dyn Fn() -> bool| {
       let deadline = std::time::Instant::now() + Duration::from_secs(5);
       while !pred() {
-        assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(
+          std::time::Instant::now() < deadline,
+          "timed out waiting for {what}: {:?}",
+          last_state()
+        );
         thread::sleep(Duration::from_millis(50));
       }
       println!("ok: {what}");
@@ -820,34 +767,32 @@ mod tests {
 
     // 1. target=_blank: the screen follows the new tab, then returns when it closes.
     click(20.0, 40.0);
-    wait_for("popup followed", &|| shared.current().unwrap().target_id() != opener_id);
-    let popup = shared.current().unwrap();
+    wait_for("popup followed", &|| shown().target_id() != opener_id);
+    wait_for("the stream moved too", &|| last_state().is_some_and(|s| s.title == "NEW"));
+    let popup = shown();
     // The popup is attached while its page is still loading.
     wait_for("popup loaded", &|| popup.evaluate("document.title").unwrap() == "NEW");
     let (w, h) = (popup.evaluate("innerWidth").unwrap(), popup.evaluate("innerHeight").unwrap());
     assert_eq!((w, h), (json!(500), json!(400)), "popup not sized to the panel");
     popup.close();
-    wait_for("back to opener", &|| shared.current().unwrap().target_id() == opener_id);
+    wait_for("back to opener", &|| shown().target_id() == opener_id);
 
     // 2. alert(): reported to the UI, the queue is not stuck, answering unblocks the page.
     click(20.0, 120.0);
     wait_for("dialog event", &|| {
-      seen
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|e| matches!(e, ScreenEvent::Dialog { message, .. } if message == "ciao"))
+      last_state().and_then(|s| s.dialog).is_some_and(|d| d.message == "ciao")
     });
     tab.handle_dialog(true, None).unwrap();
-    wait_for("dialog closed", &|| seen.lock().unwrap().contains(&ScreenEvent::DialogClosed));
+    wait_for("dialog closed", &|| last_state().is_some_and(|s| s.dialog.is_none()));
     assert_eq!(tab.evaluate("1 + 1").unwrap(), 2);
 
     // 3. Renderer crash: reported, and a reload brings the page back.
     let _ = tab.notify("Page.crash", json!({}));
-    wait_for("crash event", &|| seen.lock().unwrap().contains(&ScreenEvent::Crashed));
+    wait_for("crash event", &|| last_state().is_some_and(|s| s.crashed));
     tab.reload().unwrap();
     thread::sleep(Duration::from_secs(1));
     assert_eq!(tab.evaluate("document.title").unwrap(), "Opener");
+    assert!(!last_state().unwrap().crashed, "the reload clears the crash");
 
     cast.stop();
     browser.close();

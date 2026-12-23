@@ -1,5 +1,10 @@
 /**
- * BrowserPanel — the agent screen: the agent browser streamed inside the right dock.
+ * BrowserPanel — the agent screen: the browser tabs of the open chat, streamed inside the right dock.
+ *
+ * Every chat has its own tabs in the one browser (session.ts); this panel shows those of its conversation
+ * and is mounted once per chat (React `key` in DockShell). Only the shown tab is streamed; the strip
+ * above the toolbar (BrowserTabs.tsx) chooses it, and the stream follows by itself. Commands about a page
+ * name the tab the user was looking at, because the agent may move the panel to another one meanwhile.
  *
  * Phase 2 of docs/piano-browser-integrato.md ("Schermo dell'agente"). The shell runs the installed
  * Chrome/Edge off screen with the agent profile and streams its tab here
@@ -32,14 +37,14 @@
  *   column and mobile sheet, one hidden by CSS), and the shell keeps a single stream, so a hidden
  *   copy that started would take the stream away from the visible one and freeze it;
  * - a crashed page shows a reload card instead of a frozen frame. Popups and `target=_blank` tabs
- *   are followed by the shell (the screen switches to them and back), nothing to do here.
+ *   are added to the strip and shown by the shell, nothing to do here.
  *
  * Not covered yet (plan 2.6-2.8): IME composition, native `<select>` popups, file choosers,
  * cursor shape.
  *
  * Rendered by `dock/DockShell.tsx` for the `browser` tab (lazy-loaded).
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, ExternalLink, Hand, Loader2, RotateCw, X } from 'lucide-react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 
@@ -48,8 +53,10 @@ import { cn } from '@/lib/cn'
 import { activityLabelKey, useAgentBrowserActivity } from './agent-activity'
 import { AgentFrame } from './AgentFrame'
 import { BrowserDownloads } from './BrowserDownloads'
+import { BrowserTabs } from './BrowserTabs'
 import { releaseControl, takeControl, useAgentHighlight, useBrowserControl, useBrowserEnabled } from './control'
 import { hasArea, mapPoint, pageRectToElement, parseFrame, toBytes, type Frame } from './frames'
+import { useBrowserSession, useBrowserTabs } from './session'
 
 /** Viewport sent to the shell: CSS pixels of the canvas area plus the device pixel ratio. */
 interface Viewport {
@@ -62,21 +69,26 @@ interface Viewport {
 interface ScreenInfo {
   browser: string
   product: string
+  /** 0 when nothing is streamed (`inWindow`). */
   generation: number
+  /** This chat's tabs are open in a real window. */
+  inWindow: boolean
+}
+
+/** The shown tab and what the panel says about it (`ScreenState` in session.rs). */
+interface ScreenState {
+  tab: string
   url: string
   title: string
+  loading: boolean
+  dialog: PendingDialog | null
+  crashed: boolean
 }
 
 /** JSON events of the stream (`ScreenEvent` in screen.rs). */
-type ScreenEvent =
-  | { type: 'page'; url: string; title: string }
-  | { type: 'loading'; loading: boolean }
-  | { type: 'closed' }
-  | { type: 'dialog'; dialogType: string; message: string; defaultPrompt: string }
-  | { type: 'dialogClosed' }
-  | { type: 'crashed' }
+type ScreenEvent = ({ type: 'state' } & ScreenState) | { type: 'closed' }
 
-/** A JavaScript dialog waiting for the user's answer. */
+/** A JavaScript dialog waiting for the user's answer (`PageDialog` in session.rs). */
 interface PendingDialog {
   /** `alert`, `confirm`, `prompt` or `beforeunload`. */
   dialogType: string
@@ -138,20 +150,39 @@ function sendInput(event: Record<string, unknown>) {
   void invoke('browser_input', { event }).catch(() => {})
 }
 
-/** The agent screen panel. */
-export function BrowserPanel() {
+/** Errors of the shell that have a text of their own; the others are shown as they are. */
+const ERROR_KEYS: Record<string, string> = {
+  tab_limit: 'browser.tab_limit',
+  browser_busy_elsewhere: 'browser.window_busy',
+  'this tab is not open any more': 'browser.tab_gone',
+}
+
+/**
+ * The agent screen panel.
+ *
+ * @param conversationId the open chat. The parent gives the panel this `key` too: nothing of a chat
+ *                       (address, dialog, error) may be seen in another
+ */
+export function BrowserPanel({ conversationId }: { conversationId: string }) {
   const t = useT()
+  const panelId = useId()
+  const session = useBrowserSession(conversationId)
+  const tabs = useBrowserTabs(session)
   const hostRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const viewportRef = useRef<Viewport | null>(null)
   /** CSS size of the page area shown by the frame on the canvas (for click mapping). */
   const frameCssRef = useRef<{ width: number; height: number } | null>(null)
-  const addressFocused = useRef(false)
+  /** The tab whose address the user is editing, null while they are not: it is the one that navigates. */
+  const addressTab = useRef<string | null>(null)
+  /** The shown tab, for the commands about its page. */
+  const tabRef = useRef('')
 
   const [phase, setPhase] = useState<Phase>('starting')
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<ScreenInfo | null>(null)
   const [address, setAddress] = useState('')
+  const [shownTab, setShownTab] = useState('')
   const [title, setTitle] = useState('')
   const [loading, setLoading] = useState(false)
   const [inWindow, setInWindow] = useState(false)
@@ -159,11 +190,11 @@ export function BrowserPanel() {
   const [promptText, setPromptText] = useState('')
   const [crashed, setCrashed] = useState(false)
   /** `driving` keeps the frame on between the tool calls of a turn, and drops at once on Stop. */
-  const { activity: agent, driving } = useAgentBrowserActivity()
-  const control = useBrowserControl()
+  const { activity: agent, driving, busyElsewhere } = useAgentBrowserActivity(session)
+  const control = useBrowserControl(session)
   // Turned off by the company's IT: the start fails anyway; say why instead of a raw error.
   const enabled = useBrowserEnabled()
-  const highlight = useAgentHighlight()
+  const highlight = useAgentHighlight(session)
   /** Screen element size and frame geometry, for outlines (state: they drive rendering). */
   const [screenSize, setScreenSize] = useState({ width: 0, height: 0 })
   const [geometry, setGeometry] = useState<FrameGeometry | null>(null)
@@ -260,34 +291,38 @@ export function BrowserPanel() {
       }
     }
 
+    /** The dialog of the last event, to recognise a new one. */
+    let reportedDialog: string | null = null
     const events = new Channel<ScreenEvent>()
     events.onmessage = (event) => {
       if (disposed) return
-      if (event.type === 'page') {
-        setTitle(event.title)
-        if (!addressFocused.current) setAddress(event.url)
-      } else if (event.type === 'loading') {
-        setLoading(event.loading)
-      } else if (event.type === 'closed') {
+      if (event.type === 'closed') {
         setPhase('closed')
-      } else if (event.type === 'dialog') {
-        setDialog({ dialogType: event.dialogType, message: event.message, defaultPrompt: event.defaultPrompt })
-        setPromptText(event.defaultPrompt)
-      } else if (event.type === 'dialogClosed') {
-        setDialog(null)
-      } else if (event.type === 'crashed') {
-        setCrashed(true)
+        return
       }
+      // Another tab: what was said about the previous one (a refused address, ...) is over.
+      if (tabRef.current !== event.tab) setError(null)
+      tabRef.current = event.tab
+      setShownTab(event.tab)
+      setTitle(event.title)
+      setLoading(event.loading)
+      setCrashed(event.crashed)
+      if (addressTab.current === null) setAddress(event.url)
+      setDialog(event.dialog)
+      // Only for a new dialog: the state is sent again when, say, the title changes, and that must not
+      // undo what the user is typing.
+      const dialogKey = event.dialog ? JSON.stringify([event.tab, event.dialog]) : null
+      if (dialogKey !== reportedDialog) setPromptText(event.dialog?.defaultPrompt ?? '')
+      reportedDialog = dialogKey
     }
 
-    const started = invoke<ScreenInfo>('browser_screen_start', { viewport, events })
+    const started = invoke<ScreenInfo>('browser_screen_start', { conversationId, viewport, events })
     started.then(
       (screen) => {
         if (disposed) return
-        void pullFrames(screen.generation)
+        setInWindow(screen.inWindow)
+        if (!screen.inWindow) void pullFrames(screen.generation)
         setInfo(screen)
-        setTitle(screen.title)
-        if (!addressFocused.current) setAddress(screen.url)
         setError(null)
         setPhase('live')
       },
@@ -303,7 +338,7 @@ export function BrowserPanel() {
       // Stop only our own generation: a newer panel may already be streaming.
       void started.then((screen) => invoke('browser_screen_stop', { generation: screen.generation })).catch(() => {})
     }
-  }, [measure, startKey, shown])
+  }, [conversationId, measure, startKey, shown])
 
   // Follow the panel size (dock resize, window resize), debounced.
   useEffect(() => {
@@ -317,7 +352,7 @@ export function BrowserPanel() {
         const prev = viewportRef.current
         if (!next || (prev && prev.width === next.width && prev.height === next.height && prev.scale === next.scale)) return
         viewportRef.current = next
-        void invoke('browser_screen_resize', { viewport: next }).catch(() => {})
+        void invoke('browser_screen_resize', { conversationId, viewport: next }).catch(() => {})
       }, RESIZE_DEBOUNCE_MS)
     })
     observer.observe(host)
@@ -325,7 +360,7 @@ export function BrowserPanel() {
       clearTimeout(timer)
       observer.disconnect()
     }
-  }, [measure, phase])
+  }, [conversationId, measure, phase])
 
   /**
    * Page coordinates (CSS pixels) of a pointer event. The frame is drawn letterboxed inside the
@@ -420,18 +455,33 @@ export function BrowserPanel() {
   const navigate = (e: FormEvent) => {
     e.preventDefault()
     const value = address.trim()
+    // Read before the blur below clears it.
+    const tab = addressTab.current ?? tabRef.current
     if (!value) return
     ;(document.activeElement as HTMLElement | null)?.blur()
     canvasRef.current?.focus()
-    void invoke('browser_navigate', { address: value }).then(
+    void invoke('browser_navigate', { conversationId, tab, address: value }).then(
       () => setError(null),
       (err: unknown) => setError(String(err)),
     )
+    // The agent moved the panel while the user was typing: show them the page they asked for.
+    if (tab !== tabRef.current) selectTab(tab)
   }
 
   const history = (action: 'back' | 'forward' | 'reload') => {
     if (action === 'reload') setCrashed(false)
-    void invoke('browser_history', { action }).catch(() => {})
+    void invoke('browser_history', { conversationId, tab: tabRef.current, action }).catch(() => {})
+  }
+
+  /** Runs a command of the tab strip; the strip itself changes when the shell says so. */
+  const tabCommand = (command: string, args: Record<string, unknown> = {}) => {
+    void invoke(command, { conversationId, ...args }).then(
+      () => setError(null),
+      (err: unknown) => setError(String(err)),
+    )
+  }
+  function selectTab(tab: string) {
+    tabCommand('browser_tab_select', { tab })
   }
 
   /** Answers the pending JavaScript dialog; the card closes on the shell's `dialogClosed`. */
@@ -440,6 +490,8 @@ export function BrowserPanel() {
     if (!pending) return
     setDialog(null)
     void invoke('browser_dialog', {
+      conversationId,
+      tab: tabRef.current,
       accept,
       promptText: pending.dialogType === 'prompt' && accept ? promptText : null,
     }).catch((err: unknown) => setError(String(err)))
@@ -449,11 +501,12 @@ export function BrowserPanel() {
   /**
    * "Apri nella finestra" and back. The agent browser runs headless (no window), so the shell
    * relaunches it with a real window on the same page, and headless again on the way back; that is
-   * a new browser, so coming back starts a new stream (`restart`).
+   * a new browser, so coming back starts a new stream (`restart`). It is the browser of every chat: not
+   * while the agent of another one is using it.
    */
   const toggleWindow = () => {
     const visible = !inWindow
-    void invoke('browser_window', { visible }).then(
+    void invoke('browser_window', { conversationId, visible }).then(
       () => (visible ? setInWindow(true) : restart()),
       (err: unknown) => setError(String(err)),
     )
@@ -471,13 +524,24 @@ export function BrowserPanel() {
   const live = phase === 'live'
   const userDrives = control.mode !== 'agent'
   const agentDrives = !userDrives && driving
-  const outline = highlight && geometry ? pageRectToElement(highlight, screenSize, geometry.bitmap, geometry.page) : null
+  // The agent may be acting on a tab that is not on screen.
+  const outline = highlight && highlight.tab === shownTab && geometry ? pageRectToElement(highlight, screenSize, geometry.bitmap, geometry.page) : null
   const bannerButton = 'shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors'
   const toolButton =
     'flex shrink-0 items-center justify-center rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent'
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="browser-panel">
+      {tabs && tabs.tabs.length > 0 && !inWindow && live ? (
+        <BrowserTabs
+          view={tabs}
+          agentDrives={driving && control.mode === 'agent'}
+          panelId={panelId}
+          onSelect={selectTab}
+          onClose={(tab) => tabCommand('browser_tab_close', { tab })}
+          onOpen={() => tabCommand('browser_tab_open')}
+        />
+      ) : null}
       {/* Toolbar: history, address bar, open in a window */}
       <div className="flex shrink-0 items-center gap-1 border-b border-border/60 px-2 py-1.5">
         <button type="button" className={toolButton} disabled={!live} onClick={() => history('back')} title={t('browser.back')} aria-label={t('browser.back')}>
@@ -494,11 +558,11 @@ export function BrowserPanel() {
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             onFocus={(e) => {
-              addressFocused.current = true
+              addressTab.current = tabRef.current
               e.target.select()
             }}
             onBlur={() => {
-              addressFocused.current = false
+              addressTab.current = null
             }}
             disabled={!live}
             placeholder={t('browser.address_placeholder')}
@@ -510,9 +574,9 @@ export function BrowserPanel() {
         <button
           type="button"
           className={cn(toolButton, inWindow && 'bg-primary/10 text-primary')}
-          disabled={!live}
+          disabled={!live || busyElsewhere}
           onClick={toggleWindow}
-          title={inWindow ? t('browser.back_to_panel') : t('browser.open_window')}
+          title={busyElsewhere ? t('browser.window_busy') : inWindow ? t('browser.back_to_panel') : t('browser.open_window')}
           aria-label={inWindow ? t('browser.back_to_panel') : t('browser.open_window')}
         >
           <ExternalLink size={14} />
@@ -531,10 +595,10 @@ export function BrowserPanel() {
               {t(control.kind === 'other' ? 'browser.handoff_hint_manual' : 'browser.handoff_hint_auto')}
             </p>
           </div>
-          <button type="button" onClick={() => void releaseControl(true).catch(() => {})} className={cn(bannerButton, 'text-muted-foreground hover:bg-muted/60')}>
+          <button type="button" onClick={() => void releaseControl(session, true).catch(() => {})} className={cn(bannerButton, 'text-muted-foreground hover:bg-muted/60')}>
             {t('browser.handoff_cancel')}
           </button>
-          <button type="button" onClick={() => void releaseControl().catch(() => {})} className={cn(bannerButton, 'bg-warning text-white hover:bg-warning/90')}>
+          <button type="button" onClick={() => void releaseControl(session).catch(() => {})} className={cn(bannerButton, 'bg-warning text-white hover:bg-warning/90')}>
             {t('browser.handoff_done')}
           </button>
         </div>
@@ -542,7 +606,7 @@ export function BrowserPanel() {
         <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-foreground" role="status">
           <Hand size={13} className="shrink-0 text-warning" aria-hidden />
           <span className="min-w-0 flex-1 truncate">{t('browser.user_in_control')}</span>
-          <button type="button" onClick={() => void releaseControl().catch(() => {})} className={cn(bannerButton, 'bg-warning text-white hover:bg-warning/90')}>
+          <button type="button" onClick={() => void releaseControl(session).catch(() => {})} className={cn(bannerButton, 'bg-warning text-white hover:bg-warning/90')}>
             {t('browser.give_back')}
           </button>
         </div>
@@ -553,13 +617,13 @@ export function BrowserPanel() {
           <span className="min-w-0 flex-1 truncate">
             {agent ? t(activityLabelKey(agent.action), { detail: agent.detail }) : t('browser.agent_driving')}
           </span>
-          <button type="button" onClick={() => void takeControl().catch(() => {})} className={cn(bannerButton, 'text-primary hover:bg-primary/15')}>
+          <button type="button" onClick={() => void takeControl(session).catch(() => {})} className={cn(bannerButton, 'text-primary hover:bg-primary/15')}>
             {t('browser.take_control')}
           </button>
         </div>
       ) : null}
       {/* Screen */}
-      <div ref={hostRef} className="relative min-h-0 flex-1 overflow-hidden bg-white">
+      <div ref={hostRef} id={panelId} className="relative min-h-0 flex-1 overflow-hidden bg-white">
         <canvas
           ref={canvasRef}
           tabIndex={0}
@@ -670,10 +734,10 @@ export function BrowserPanel() {
           </div>
         ) : null}
       </div>
-      <BrowserDownloads />
+      <BrowserDownloads session={session} />
       {phase === 'live' && error ? (
-        <p className="shrink-0 truncate border-t border-border/60 px-2 py-1 text-[11px] text-destructive" title={error}>
-          {error}
+        <p className="shrink-0 border-t border-border/60 px-2 py-1 text-[11px] text-destructive" role="status">
+          {ERROR_KEYS[error] ? t(ERROR_KEYS[error], { n: tabs?.limit ?? 0 }) : error}
         </p>
       ) : null}
     </div>

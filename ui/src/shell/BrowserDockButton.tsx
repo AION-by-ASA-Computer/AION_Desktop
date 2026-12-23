@@ -11,6 +11,9 @@
  * (the `handoff` browser tool: sign in, CAPTCHA, ...) the browser tab is shown whatever the dock showed, since
  * the agent waits for the user there; the dot then takes the warning colour.
  *
+ * It looks at the open chat only: an agent that browses in another chat works on tabs of its own, and
+ * opening the panel here for it would show the wrong page (BrowserWaitNotice.tsx says when it needs the user).
+ *
  * Hidden when the company's IT turned the agent browser off (`useBrowserEnabled`).
  *
  * Rendered by `ChatHeader` on chat routes only (the dock exists only there).
@@ -22,18 +25,20 @@ import { useT } from "@/i18n/use-t";
 import { cn } from "@/lib/cn";
 import { useAgentBrowserActivity } from "@/dock/browser/agent-activity";
 import { useBrowserControl, useBrowserEnabled } from "@/dock/browser/control";
+import { useBrowserSession } from "@/dock/browser/session";
 
-/** Header pill that toggles the browser tab of the dock. */
-export function BrowserDockButton() {
+/** Header pill that toggles the browser tab of the dock. Mounted once per chat (React `key`). */
+export function BrowserDockButton({ conversationId }: { conversationId: string }) {
   const t = useT();
+  const session = useBrowserSession(conversationId);
   const { setDockTab } = useShellActions();
   const { dockTab } = useShellChrome();
   const active = dockTab === "browser";
   // Open the panel when the agent opens a page, unless the user already shows another dock tab.
-  const { activity: agent } = useAgentBrowserActivity((activity) => {
-    if (activity.action === "navigate" && dockTab === "none") setDockTab("browser");
+  const { activity: agent } = useAgentBrowserActivity(session, (activity) => {
+    if ((activity.action === "navigate" || activity.action === "tab") && dockTab === "none") setDockTab("browser");
   });
-  const control = useBrowserControl();
+  const control = useBrowserControl(session);
   const handoff = control.mode === "handoff";
   // A handoff needs the user in the browser panel: show it when one starts.
   useEffect(() => {

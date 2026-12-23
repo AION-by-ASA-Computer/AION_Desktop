@@ -13,6 +13,8 @@ export interface BrowserDownload {
   received: number
   /** 0 when the site did not say the size. */
   total: number
+  /** The chat of the tab it came from; null when unknown, and then every chat shows it. */
+  session: string | null
 }
 
 /**

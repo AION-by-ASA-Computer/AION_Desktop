@@ -4,7 +4,7 @@
  * The agent browser runs headless, so Chrome has no download bar of its own: the shell
  * (`src-tauri/src/browser/files.rs`) saves files into the user's Downloads folder and reports each
  * change as a `browser://download` event. This strip, at the bottom of the panel, shows the
- * downloads of this session of the app: progress, then "Mostra nella cartella" once saved.
+ * downloads of the open chat since the app started: progress, then "Mostra nella cartella" once saved.
  * Downloads started by the agent and by the user in the panel look the same.
  */
 import { useEffect, useState } from 'react'
@@ -45,12 +45,12 @@ function useBrowserDownloads(): BrowserDownload[] {
 }
 
 /** The strip; renders nothing until there is a download the user has not dismissed. */
-export function BrowserDownloads() {
+export function BrowserDownloads({ session }: { session: string }) {
   const t = useT()
   const downloads = useBrowserDownloads()
   // Dismissed ids are only hidden here: the files stay in Downloads.
   const [hidden, setHidden] = useState<Set<string>>(() => new Set())
-  const shown = downloads.filter((d) => !hidden.has(d.id)).slice(0, MAX_SHOWN)
+  const shown = downloads.filter((d) => !hidden.has(d.id) && (d.session === null || d.session === session)).slice(0, MAX_SHOWN)
   if (shown.length === 0) return null
 
   return (

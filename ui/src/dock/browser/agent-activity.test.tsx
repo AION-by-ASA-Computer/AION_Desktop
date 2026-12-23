@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 /**
  * Tests of agent-activity.ts: the banner text of each browser tool action, and when the panel shows the
- * agent as driving: across the calls of a turn, after a Stop, and with two chats answering together.
+ * agent as driving: across the calls of a turn, after a Stop, with a side thread answering together, and
+ * with other chats at work on their own tabs.
  * The hook is rendered with react-dom + `act`; the shell's events are sent by hand.
  */
 import { act, useEffect } from 'react'
@@ -41,12 +42,12 @@ describe('useAgentBrowserActivity', () => {
   let root: Root
   const onStart = vi.fn()
   /** Latest value returned by the hook. */
-  const captured: { value: ReturnType<typeof useAgentBrowserActivity> } = { value: { activity: null, driving: false } }
+  const captured: { value: ReturnType<typeof useAgentBrowserActivity> } = { value: { activity: null, driving: false, busyElsewhere: false } }
   /** What the panel would show: the action in the banner (null = none) and whether the frame is on. */
   const shown = () => ({ action: captured.value.activity?.action ?? null, driving: captured.value.driving })
 
   function Probe() {
-    const value = useAgentBrowserActivity(onStart)
+    const value = useAgentBrowserActivity('chat', onStart)
     useEffect(() => {
       captured.value = value
     })
@@ -54,11 +55,11 @@ describe('useAgentBrowserActivity', () => {
   }
 
   /** A call of `caller` starts. */
-  const begin = (caller: string, action: string) => send({ caller, active: true, stopped: false, action, detail: '' })
+  const begin = (caller: string, action: string, session = 'chat') => send({ session, caller, active: true, stopped: false, action, detail: '' })
   /** The call ends by itself. */
-  const end = (caller: string, action: string) => send({ caller, active: false, stopped: false, action, detail: '' })
+  const end = (caller: string, action: string, session = 'chat') => send({ session, caller, active: false, stopped: false, action, detail: '' })
   /** The chat of `caller` is stopped. */
-  const stop = (caller: string) => send({ caller, active: false, stopped: true, action: '', detail: '' })
+  const stop = (caller: string, session = 'chat') => send({ session, caller, active: false, stopped: true, action: '', detail: '' })
   const send = (payload: AgentActivity) => act(async () => shell.emit({ payload }))
   const turn = (lane: string, running: boolean) => act(async () => markLaneStreaming(lane, running))
   const pass = (ms: number) => act(async () => vi.advanceTimersByTime(ms))
@@ -112,7 +113,7 @@ describe('useAgentBrowserActivity', () => {
     await begin('main', 'wait')
     await stop('main')
     expect(shown()).toEqual({ action: null, driving: false })
-    await send({ caller: 'main', active: false, stopped: true, action: 'wait', detail: '' })
+    await send({ session: 'chat', caller: 'main', active: false, stopped: true, action: 'wait', detail: '' })
     expect(shown()).toEqual({ action: null, driving: false })
   })
 
@@ -127,8 +128,8 @@ describe('useAgentBrowserActivity', () => {
     expect(shown().driving).toBe(false)
   })
 
-  /** Scenario: one chat is stopped while another one is using the browser: the panel still shows it. */
-  it('does not hide what another chat is doing', async () => {
+  /** Scenario: the chat is stopped while its side thread is using the browser: the panel still shows it. */
+  it('does not hide what a side thread is doing', async () => {
     await turn('main', true)
     await turn('side-1', true)
     await begin('main', 'read')
@@ -140,6 +141,25 @@ describe('useAgentBrowserActivity', () => {
     expect(shown()).toEqual({ action: 'click', driving: true })
     await stop('side-1')
     expect(shown()).toEqual({ action: null, driving: false })
+  })
+
+  /**
+   * Scenario: another chat browses on its own tabs: this panel shows nothing of it and does not open, but
+   * knows that the browser is in use until that turn ends.
+   */
+  it('ignores the other chats, except that the browser is busy', async () => {
+    await turn('side-1', true)
+    await begin('side-1', 'navigate', 'other')
+    expect(shown()).toEqual({ action: null, driving: false })
+    expect(onStart).not.toHaveBeenCalled()
+    await end('side-1', 'navigate', 'other')
+    expect(captured.value.busyElsewhere).toBe(true)
+    await turn('side-1', false)
+    expect(captured.value.busyElsewhere).toBe(false)
+    // The same pi then answers this chat.
+    await turn('side-1', true)
+    await begin('side-1', 'read')
+    expect(captured.value).toMatchObject({ driving: true, busyElsewhere: false })
   })
 
   /** Scenario: an automation has no chat turn to follow: it drives during its calls only. */

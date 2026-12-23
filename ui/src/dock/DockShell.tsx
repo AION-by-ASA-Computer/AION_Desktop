@@ -125,7 +125,7 @@ export function DockShell({ state, artifacts, conversationId, plan, threadPanel 
         ) : null}
         {dockTab === 'browser' ? (
           <Suspense fallback={null}>
-            <BrowserPanel />
+            <BrowserPanel key={conversationId} conversationId={conversationId} />
           </Suspense>
         ) : null}
         {dockTab === 'plan' && plan?.state ? (

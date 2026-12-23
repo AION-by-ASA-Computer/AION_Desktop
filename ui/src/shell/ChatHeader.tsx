@@ -166,7 +166,7 @@ export function ChatHeader({
           (hidden when the header is narrow, where the icon + tooltip remain). */}
       <div className="flex shrink-0 items-center gap-2">
         {/* Agent screen: opens the browser tab of the dock (chat routes only, where the dock exists). */}
-        {conversationId && onToggleDock ? <BrowserDockButton /> : null}
+        {conversationId && onToggleDock ? <BrowserDockButton key={conversationId} conversationId={conversationId} /> : null}
         {conversationId && canExport && exporter ? (
           <button
             type="button"

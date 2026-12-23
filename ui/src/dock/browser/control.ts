@@ -9,8 +9,11 @@
  *   "Prendo io il controllo"; the agent's browser tools wait until control is given back);
  * - `useAgentHighlight` follows `browser://highlight`: the box of the element the agent is about to
  *   click, type into or choose from, kept for a moment so the panel can outline it;
- * - `useBrowserConfirm` follows `browser://confirm`: an action the browser's safety rules hold
- *   until the user allows it (src-tauri/src/browser/mcp.rs).
+ * - `useBrowserConfirms` follows `browser://confirm`: the actions the browser's safety rules hold
+ *   until the user allows them (src-tauri/src/browser/mcp.rs).
+ *
+ * Every chat has its own state (its *session*, see session.ts), because several agents browse at the
+ * same time: the panel looks at its own, BrowserWaitNotice.tsx also points to the others.
  *
  * The agent reaches the browser through the `browser` MCP server of the built-in `aion` plugin, so
  * its tools are named `mcp__browser__<tool>` ([`BROWSER_TOOL_PREFIX`]; built-in servers keep their
@@ -34,6 +37,8 @@ export const HANDOFF_TOOL = `${BROWSER_TOOL_PREFIX}handoff`
 /** `ConfirmCard` of mcp.rs: an action waiting for the user's approval. */
 export interface BrowserConfirm {
   id: number
+  /** The chat that asks. */
+  session: string
   /** What the agent wants to do, already in the user's language. */
   summary: string
 }
@@ -44,8 +49,20 @@ export type BrowserControl =
   | { mode: 'handoff'; reason: string; kind: 'login' | 'captcha' | 'other' }
   | { mode: 'user' }
 
+/** The agent drives: the state of every chat not listed by the shell. */
+const AGENT_DRIVES: BrowserControl = { mode: 'agent' }
+
+/** `SessionControl` of control.rs. */
+interface SessionControl {
+  session: string
+  control: BrowserControl
+}
+
 /** Box of the element the agent acts on, in page CSS pixels of the viewport. */
 export interface AgentHighlight {
+  session: string
+  /** The tab the element is in. */
+  tab: string
   x: number
   y: number
   width: number
@@ -82,66 +99,78 @@ export function useBrowserEnabled(): boolean {
 }
 
 /**
- * The current control mode. The first value comes from `browser_control_get` (a panel opened
- * during a handoff must show it at once); changes arrive as events.
+ * One value per session, kept in step with the shell: `load` reads what was there before the component
+ * mounted (a panel opened during a handoff must show it at once), then `event` brings the changes.
+ *
+ * @param change the session an event is about and its new value, null = none any more. Must be stable
  */
-export function useBrowserControl(): BrowserControl {
-  const [control, setControl] = useState<BrowserControl>({ mode: 'agent' })
+function useBySession<T, E>(command: string, event: string, load: (item: never) => [string, T], change: (payload: E) => [string, T | null]) {
+  const [values, setValues] = useState<ReadonlyMap<string, T>>(new Map())
   useEffect(() => {
     let disposed = false
-    void invoke<BrowserControl>('browser_control_get').then(
-      (value) => {
-        if (!disposed) setControl(value)
-      },
-      () => {},
-    )
-    const unlisten = listen<BrowserControl>(CONTROL_EVENT, ({ payload }) => {
-      if (!disposed) setControl(payload)
+    // Sessions an event spoke about: newer than what the command answers.
+    const heard = new Set<string>()
+    const unlisten = listen<E>(event, ({ payload }) => {
+      if (disposed) return
+      const [session, value] = change(payload)
+      heard.add(session)
+      setValues((current) => {
+        const next = new Map(current)
+        if (value === null) next.delete(session)
+        else next.set(session, value)
+        return next
+      })
     })
+    void unlisten
+      .then(() => invoke<never[]>(command))
+      .then((items) => {
+        const known = items.map(load).filter(([session]) => !heard.has(session))
+        if (!disposed && known.length > 0) setValues((current) => new Map([...known, ...current]))
+      })
+      .catch(() => {})
     return () => {
       disposed = true
       void unlisten.then((stop) => stop()).catch(() => {})
     }
-  }, [])
-  return control
+  }, [command, event, load, change])
+  return values
 }
 
-/** "Prendo io il controllo": the agent's browser tools wait until control is given back. */
-export function takeControl(): Promise<void> {
-  return invoke('browser_control_take')
+const loadControl = (item: SessionControl): [string, BrowserControl] => [item.session, item.control]
+const changeControl = (item: SessionControl): [string, BrowserControl | null] => [
+  item.session,
+  item.control.mode === 'agent' ? null : item.control,
+]
+
+/** The chats whose browser the user holds (a handoff or "Prendo io il controllo"), by session. */
+export function useBrowserControls(): ReadonlyMap<string, BrowserControl> {
+  return useBySession<BrowserControl, SessionControl>('browser_control_get', CONTROL_EVENT, loadControl, changeControl)
+}
+
+/** Who drives the browser in one chat. */
+export function useBrowserControl(session: string): BrowserControl {
+  return useBrowserControls().get(session) ?? AGENT_DRIVES
+}
+
+/** "Prendo io il controllo": the browser tools of this chat's agent wait until control is given back. */
+export function takeControl(session: string): Promise<void> {
+  return invoke('browser_control_take', { conversationId: session })
 }
 
 /**
- * Gives control back to the agent: "Restituisci ad AION" / "Ho finito" (`cancelled` false), or
+ * Gives control back to the agent of a chat: "Restituisci ad AION" / "Ho finito" (`cancelled` false), or
  * "Annulla" on a handoff (the agent is told the user cancelled).
  */
-export function releaseControl(cancelled = false): Promise<void> {
-  return invoke('browser_control_release', { cancelled })
+export function releaseControl(session: string, cancelled = false): Promise<void> {
+  return invoke('browser_control_release', { conversationId: session, cancelled })
 }
 
-/**
- * The browser action waiting for the user's approval, or null. The first value comes from
- * `browser_confirm_get` (a chat opened while the agent waits must show it); changes arrive as events.
- */
-export function useBrowserConfirm(): BrowserConfirm | null {
-  const [confirm, setConfirm] = useState<BrowserConfirm | null>(null)
-  useEffect(() => {
-    let disposed = false
-    void invoke<BrowserConfirm | null>('browser_confirm_get').then(
-      (value) => {
-        if (!disposed) setConfirm(value)
-      },
-      () => {},
-    )
-    const unlisten = listen<BrowserConfirm | null>(CONFIRM_EVENT, ({ payload }) => {
-      if (!disposed) setConfirm(payload)
-    })
-    return () => {
-      disposed = true
-      void unlisten.then((stop) => stop()).catch(() => {})
-    }
-  }, [])
-  return confirm
+const loadConfirm = (card: BrowserConfirm): [string, BrowserConfirm] => [card.session, card]
+const changeConfirm = (event: { session: string; card: BrowserConfirm | null }): [string, BrowserConfirm | null] => [event.session, event.card]
+
+/** The browser actions waiting for the user's approval, by session. */
+export function useBrowserConfirms(): ReadonlyMap<string, BrowserConfirm> {
+  return useBySession<BrowserConfirm, { session: string; card: BrowserConfirm | null }>('browser_confirm_get', CONFIRM_EVENT, loadConfirm, changeConfirm)
 }
 
 /** The user's answer on the confirmation card; the shell then runs the action or tells the agent no. */
@@ -149,14 +178,14 @@ export function answerConfirm(id: number, allow: boolean): Promise<void> {
   return invoke('browser_confirm_answer', { id, allow })
 }
 
-/** The element the agent is acting on right now, or null. */
-export function useAgentHighlight(): AgentHighlight | null {
+/** The element the agent of a chat is acting on right now, or null. */
+export function useAgentHighlight(session: string): AgentHighlight | null {
   const [highlight, setHighlight] = useState<AgentHighlight | null>(null)
   useEffect(() => {
     let disposed = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const unlisten = listen<AgentHighlight>(HIGHLIGHT_EVENT, ({ payload }) => {
-      if (disposed) return
+      if (disposed || payload.session !== session) return
       clearTimeout(timer)
       setHighlight(payload)
       timer = setTimeout(() => setHighlight(null), HIGHLIGHT_MS)
@@ -166,6 +195,6 @@ export function useAgentHighlight(): AgentHighlight | null {
       clearTimeout(timer)
       void unlisten.then((stop) => stop()).catch(() => {})
     }
-  }, [])
+  }, [session])
   return highlight
 }

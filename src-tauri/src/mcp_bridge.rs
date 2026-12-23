@@ -72,6 +72,9 @@ pub struct Env<'a> {
   pub active_file: &'a Path,
   /// Which pi this is, told to the agent browser and the Gmail relay so a Stop ends only its own calls.
   pub caller: Caller,
+  /// The only chat this pi serves (an automation run); `None` for a lane, which moves between chats.
+  /// Tells the agent browser whose tabs to use.
+  pub chat: Option<&'a str>,
   /// Environment variables blanked in local servers (provider keys, see [`blank_env`]).
   pub blank_env: &'a [String],
   /// Keychain store of the values users entered for plugins.
@@ -138,7 +141,7 @@ fn describe(env: &Env, resolved: &[ActiveServer], have: &[&str]) -> (Value, Valu
     let connector = connectors::of_plugin(&s.plugin);
     let outcome = match &s.outcome {
       Ok(config) if browser => {
-        crate::browser::mcp::resolved_config(config, env.caller).ok_or_else(|| {
+        crate::browser::mcp::resolved_config(config, env.caller, env.chat).ok_or_else(|| {
           crate::plugins::mcp::Problem { code: "unavailable".into(), detail: "browser".into() }
         })
       }
@@ -269,6 +272,8 @@ pub struct Bridge {
   active_file: std::path::PathBuf,
   /// Which pi is on the other end (see [`Env::caller`]).
   caller: Caller,
+  /// See [`Env::chat`].
+  chat: Option<String>,
   blank_env: Vec<String>,
   write: Writer,
   /// Keychain stores of plugin values and of MCP sign-in state.
@@ -300,6 +305,7 @@ impl Bridge {
       data,
       active_file,
       caller: Caller::Lane(Lane::MAIN),
+      chat: None,
       blank_env,
       write,
       secrets,
@@ -310,10 +316,16 @@ impl Bridge {
 
   /// Reads the active agent's plugin choices from `file` instead of the shared one, and names the
   /// pi behind this bridge. Used by every pi whose files live in its own folder (a side lane, an
-  /// automation run).
-  pub fn for_process(mut self, file: std::path::PathBuf, caller: Caller) -> Self {
+  /// automation run, whose only chat is `chat`).
+  pub fn for_process(
+    mut self,
+    file: std::path::PathBuf,
+    caller: Caller,
+    chat: Option<String>,
+  ) -> Self {
     self.active_file = file;
     self.caller = caller;
+    self.chat = chat;
     self
   }
 
@@ -346,6 +358,7 @@ impl Bridge {
         data: &self.data,
         active_file: &self.active_file,
         caller: self.caller,
+        chat: self.chat.as_deref(),
         blank_env: &self.blank_env,
         secrets: &*self.secrets,
         oauth: &*self.oauth,
@@ -527,6 +540,7 @@ pub(crate) mod tests {
       data: &d.0,
       active_file: Box::leak(Box::new(crate::layout::active_plugins_file(&d.0))),
       caller: Caller::Lane(Lane::MAIN),
+      chat: None,
       blank_env: blank,
       secrets: s,
       oauth: o,

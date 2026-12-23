@@ -328,6 +328,7 @@ fn run_turn(
   let options = RunOptions {
     aion_dir: dir,
     interactive: false,
+    chat: chat.clone(),
     sink: Box::new(move |record| {
       let _ = tx.send(record);
     }),

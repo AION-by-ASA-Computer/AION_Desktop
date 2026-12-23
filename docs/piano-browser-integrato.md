@@ -29,6 +29,32 @@ Niente Chromium incluso nell'app e niente finestre di altri programmi agganciate
 | Upload e download (2.7): la scelta file della pagina è intercettata (`Page.setInterceptFileChooserDialog`) e apre il **selettore di file del sistema** sopra AION, sia che abbia cliccato l'agente sia l'utente nel pannello; i file scelti arrivano alla pagina con `DOM.setFileInputFiles`. Solo l'utente sceglie i file: il modello non ha tool per indicare un percorso, aspetta finché il selettore è aperto e riceve solo i nomi scelti. I download vanno nella cartella **Download** dell'utente (Windows e macOS, letta da Tauri): Chrome scarica in una cartella di appoggio di AION (`allowAndName`) e la shell sposta il file finito con un nome libero ("nota (1).txt"), perché con `allow` Chrome sovrascrive un file con lo stesso nome. Il pannello mostra avanzamento e "Mostra nella cartella"; l'agente riceve dove è stato salvato il file | `files.rs`, `BrowserDownloads.tsx` |
 | Controllo condiviso (2.4), in versione semplificata: niente modalità "Guida l'agente" con input bloccato. Bordo colorato attorno allo schermo per tutto il turno in cui l'agente usa il browser, riquadro con etichetta sull'elemento che sta per cliccare, scrivere o scegliere (la shell aspetta 0,35 s prima di agire), "Prendo io il controllo": i tool dell'agente rispondono "utente al comando" e l'estensione aspetta finché l'utente preme "Restituisci ad AION", poi riprende | `control.rs`, `BrowserPanel.tsx`, `control.ts` |
 
+### Schede per chat (23 dic 2026)
+
+Ogni chat ha il suo gruppo di schede nello stesso browser (`session.rs`), al massimo 5:
+
+- **Isolamento.** Ogni comando CDP nomina la sua scheda, e gli id (`t1`, `t2`…) si cercano solo nel gruppo di chi
+  chiama. Code, controllo dell'utente, conferme, upload e notizie sui download sono per chat: un login in attesa in
+  una non ferma le altre. Verificato da `real_two_chats_probe`: due chat aprono, cambiano, cliccano, scrivono e
+  chiudono schede insieme, e ogni pagina riceve solo le azioni della sua.
+- **Thread e automazioni.** Un thread laterale usa le schede della sua chat, con una scheda corrente propria; un ramo è
+  una chat a sé; un'automazione usa la chat della sua esecuzione.
+- **Scheda mostrata e scheda dell'agente** sono distinte. Il turno parte da quella che l'utente guarda; il pannello
+  segue l'agente finché l'utente non ne sceglie una. Se l'agente si ritrova su un'altra scheda (chiusa dall'utente,
+  popup, controllo restituito altrove), la chiamata successiva non agisce e glielo spiega.
+- **Schede in secondo piano.** `Emulation.setFocusEmulationEnabled` è attivo su ogni scheda (`Tab::attach`): senza,
+  Chrome tratta come nascoste quelle non in primo piano, che smettono di disegnare e rispondono a ogni clic dopo 2 s
+  (Chrome 159, `real_parallel_tabs_probe`).
+- **Popup.** Si seguono anche a pannello chiuso, nel gruppo di chi li apre, fino a 10 schede.
+- **Inattività.** Dopo 15 minuti le schede di una chat si chiudono; indirizzi e id restano in memoria (mai su disco) e
+  ognuna si riapre quando serve.
+- **In comune:** profilo, login e cookie. "Apri nella finestra" riavvia il browser per tutti, quindi è rifiutata mentre
+  lavora l'agente di un'altra chat.
+
+Memoria di Chrome su un Mac, con siti veri (somma degli RSS, che conta più volte la memoria condivisa: valori per
+eccesso): circa 1 GB con 1 scheda, 1,6 GB con 5, 3,3 GB con 20 (4 chat al limite), 1,4 GB dopo la sospensione delle
+schede di 3 chat su 4.
+
 Fase 1 chiusa, salvo il profilo usa e getta (1.3), escluso per scelta del prodotto: si usa solo il profilo
 persistente. Prossimi passi: casi che lo streaming non mostra ancora (2.7: menu `<select>` aperti dall'utente, IME, permessi
 e certificati), login Google nella finestra vera (2.8), misure sui tre sistemi (2.9).
@@ -105,7 +131,8 @@ Nomi dei tool del server `browser` (il modello li vede come `mcp__browser__<nome
 
 | Tool | Scopo |
 | --- | --- |
-| `navigate`, `tabs` | Aprire pagine, gestire le schede della chat |
+| `navigate` | Aprire una pagina nella scheda corrente |
+| `tabs`, `tab` | Elencare le schede della chat; aprirne, cambiarne o chiuderne una |
 | `snapshot` | Albero di accessibilità compatto con riferimenti (`e12`): lo strumento principale |
 | `click`, `type`, `select`, `press`, `scroll` | Azioni su un riferimento |
 | `read` | Testo della pagina o di una sezione, marcato come non fidato |
@@ -123,7 +150,7 @@ I tool non accettano mai password, OTP o numeri di carta come argomenti.
 | --- | --- |
 | `src-tauri/src/browser/mod.rs` | Gestore: ciclo di vita, chiusura per inattività, stato per la UI |
 | `src-tauri/src/browser/launcher.rs` | Ricerca di Edge/Chrome per sistema, avvio con profilo e flag, Job Object |
-| `src-tauri/src/browser/session.rs` | Profilo persistente e profili usa e getta, gruppi di schede per chat |
+| `src-tauri/src/browser/session.rs` | Gruppi di schede per chat, scheda mostrata e scheda dell'agente, popup, sospensione |
 | `src-tauri/src/browser/cdp.rs` | Client CDP: trasporto pipe, correlazione per `id`, eventi |
 | `src-tauri/src/browser/snapshot.rs` | Albero di accessibilità compatto e mappa dei riferimenti |
 | `src-tauri/src/browser/policy.rs` | Domini, categorie bloccate, conferme, registro delle azioni |
@@ -275,7 +302,7 @@ Con una persona sola: fasi 0 → 1 → 2 → 3 → 5 in sequenza (circa 15 setti
 | Endpoint locale per i tool | **Deciso:** server MCP HTTP nella shell su `127.0.0.1`, porta casuale e token per avvio, dichiarato dal plugin `aion` (la named pipe è stata abbandonata con il passaggio ai plugin) | Fatto |
 | Trasporto CDP su Windows | **Deciso:** pipe con handle ereditati | Fatto |
 | Client CDP | **Deciso:** client nostro (`cdp.rs`) | Fatto |
-| Un browser per tutte le chat o uno per chat | **Deciso:** uno condiviso, una scheda dell'agente mostrata nel pannello | Fatto |
+| Un browser per tutte le chat o uno per chat | **Deciso:** uno condiviso, con un gruppo di schede per chat. Più browser vorrebbe dire più profili (Chrome non ne apre uno due volte), quindi login da rifare in ogni chat | Fatto |
 | Profilo di default | **Deciso:** solo persistente; il profilo usa e getta (1.3) è escluso | Fatto |
 | Browser nelle automazioni senza finestra | Disattivato (proposta, visto che non c'è un profilo usa e getta); profilo persistente in sola lettura | Con le automazioni |
 | Schermo dell'agente come vista di default | Sì, con "Apri nella finestra" (proposta); scelta dell'utente | Fine fase 2 |

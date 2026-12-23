@@ -558,6 +558,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
                 userDisplayName={identity.currentUser().display_name}
               />
               <div className="w-full">
+                {/* Also here: another chat may be waiting for the user while they start a new one. */}
+                <BrowserWaitNotice conversationId={conversationId} />
                 {notices}
                 {composer}
               </div>
@@ -607,7 +609,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
             <div className="relative z-20 min-w-0 shrink-0 bg-transparent p-3 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4 sm:pb-6">
               <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col items-center">
                 {/* The agent waits for the user in the browser (sign-in, CAPTCHA, user in control). */}
-                <BrowserWaitNotice />
+                <BrowserWaitNotice conversationId={conversationId} />
                 {/* A connected service (Gmail) asks the user to approve what the agent is about to do. */}
                 <ConnectorApproval />
                 {notices}

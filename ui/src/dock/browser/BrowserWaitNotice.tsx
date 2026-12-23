@@ -14,23 +14,76 @@
  * "Non consentire" tells the agent no. The question comes from the shell (`browser://confirm`), so
  * it holds in every permission mode of the chat.
  *
- * Rendered by `chat/ChatView.tsx` above the composer. The control state is app-wide (one agent
- * browser), so the card shows in whichever chat is open.
+ * Several chats can wait at the same time, each in its own session (session.ts). The card belongs to the
+ * chat that waits, side threads included (they use the tabs of their chat). For the others there is one
+ * line each, with the chat's name and a button to go there: the agent waits for up to 30 minutes, and
+ * nothing else would tell the user.
+ *
+ * Rendered by `chat/ChatView.tsx` above the composer.
  */
+import { useEffect, useState } from 'react'
 import { Hand, ShieldQuestion } from 'lucide-react'
 
+import { useData } from '@/data/data-context'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
+import { Link } from '@/router'
 import { useShellActions, useShellChrome } from '@/shell/shell-context'
-import { answerConfirm, releaseControl, useBrowserConfirm, useBrowserControl } from './control'
+import { answerConfirm, releaseControl, useBrowserConfirms, useBrowserControls, type BrowserConfirm, type BrowserControl } from './control'
+import { useBrowserSession } from './session'
 
 const button = 'shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition-colors'
 
-/** The waiting card, or nothing while the agent drives. */
-export function BrowserWaitNotice() {
+/** The card of the open chat, and a line for each other chat whose agent waits for the user. */
+export function BrowserWaitNotice({ conversationId }: { conversationId: string }) {
+  const session = useBrowserSession(conversationId)
+  const controls = useBrowserControls()
+  const confirms = useBrowserConfirms()
+  // A chat the user took over by choice is not listed: they know, and nobody asks them for anything.
+  const waiting = new Set([...confirms.keys(), ...[...controls].filter(([, c]) => c.mode === 'handoff').map(([s]) => s)])
+  waiting.delete(session)
+  return (
+    <>
+      {[...waiting].map((other) => (
+        <WaitingElsewhere key={other} session={other} confirm={confirms.has(other)} />
+      ))}
+      <OwnNotice session={session} control={controls.get(session) ?? { mode: 'agent' }} confirm={confirms.get(session) ?? null} />
+    </>
+  )
+}
+
+/** One line about another chat that waits for the user. */
+function WaitingElsewhere({ session, confirm }: { session: string; confirm: boolean }) {
   const t = useT()
-  const control = useBrowserControl()
-  const confirm = useBrowserConfirm()
+  const { conversations } = useData()
+  const [title, setTitle] = useState<string | null>(null)
+  useEffect(() => {
+    let disposed = false
+    void conversations.get(session).then(
+      (chat) => {
+        if (!disposed) setTitle(chat?.title ?? null)
+      },
+      () => {},
+    )
+    return () => {
+      disposed = true
+    }
+  }, [conversations, session])
+  const name = title?.trim() || t('browser.elsewhere_untitled')
+  return (
+    <div role="status" className="mb-2 flex w-full items-center gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-2 text-xs text-foreground">
+      <Hand size={14} className="shrink-0 text-warning" aria-hidden />
+      <p className="min-w-0 flex-1 break-words">{t(confirm ? 'browser.elsewhere_confirm' : 'browser.elsewhere_wait', { title: name })}</p>
+      <Link href={`/c/${session}`} className={cn(button, 'text-primary hover:bg-primary/10')}>
+        {t('browser.elsewhere_open')}
+      </Link>
+    </div>
+  )
+}
+
+/** The card of the open chat, or nothing while its agent drives. */
+function OwnNotice({ session, control, confirm }: { session: string; control: BrowserControl; confirm: BrowserConfirm | null }) {
+  const t = useT()
   const { setDockTab } = useShellActions()
   const { dockTab } = useShellChrome()
   if (confirm) {
@@ -84,11 +137,11 @@ export function BrowserWaitNotice() {
           </button>
         ) : null}
         {handoff ? (
-          <button type="button" onClick={() => void releaseControl(true).catch(() => {})} className={cn(button, 'text-muted-foreground hover:bg-muted/60')}>
+          <button type="button" onClick={() => void releaseControl(session, true).catch(() => {})} className={cn(button, 'text-muted-foreground hover:bg-muted/60')}>
             {t('browser.handoff_cancel')}
           </button>
         ) : null}
-        <button type="button" onClick={() => void releaseControl().catch(() => {})} className={cn(button, 'bg-warning text-white hover:bg-warning/90')}>
+        <button type="button" onClick={() => void releaseControl(session).catch(() => {})} className={cn(button, 'bg-warning text-white hover:bg-warning/90')}>
           {t(handoff ? 'browser.handoff_done' : 'browser.give_back')}
         </button>
       </div>
