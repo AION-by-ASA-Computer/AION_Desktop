@@ -1,7 +1,7 @@
 /**
  * Lock between pi processes, used by `aion-mcp` while it renews the OAuth token of an MCP server.
  *
- * Why: several pi processes run together (the main chat, the side threads, the automations) and each
+ * Why: several pi processes run together (chats, side threads, automations) and each
  * one keeps the tokens in its own memory. Many servers accept a refresh token only once, so two
  * processes renewing at the same time would make the second one fail, and pi answers to that failure
  * by forgetting the sign-in. pi has the same lock for its own `mcp-auth.json`; `aion-mcp` replaces

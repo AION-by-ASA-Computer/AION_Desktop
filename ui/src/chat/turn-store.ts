@@ -33,6 +33,8 @@ export type TurnRecord = {
   /** The prompt, kept so the view can show the user bubble even when it mounts mid-turn. */
   prompt: string
   attachments: NonNullable<RunTurnInput['attachments']>
+  /** Approved steps when the turn runs a plan, kept so a refused turn can be sent again as it was. */
+  planExecute?: RunTurnInput['planExecute']
   /** Live reduction of the chunks received so far. */
   state: TurnState
   /** Thinking was requested for this turn. */
@@ -156,6 +158,7 @@ export async function runStoredTurn(
     assistantMessageId: input.assistantMessageId,
     prompt: input.prompt,
     attachments: input.attachments ?? [],
+    planExecute: input.planExecute,
     state: newTurn(),
     thinkingRequested: Boolean(input.thinking && input.thinking !== 'off'),
     startedAt: Date.now(),

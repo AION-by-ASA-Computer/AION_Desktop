@@ -1,10 +1,11 @@
 //! Lanes: the pi processes that serve chats at the same time.
 //!
-//! pi runs one turn per process, but a side thread must be able to answer while its parent chat is
-//! still answering. The shell therefore owns more than one pi: the `main` lane (every normal chat,
-//! always running) and a few `side-N` lanes (side threads, started on first use by
-//! [`crate::pi::PiState`] and stopped when idle). This module only names them: the validated id, the
-//! private folder of each lane, its Tauri events, and who is calling the agent browser.
+//! pi runs one turn per process, but several chats, and the side threads opened from them, must be
+//! able to answer together. The shell therefore owns more than one pi: the `main` lane, always
+//! running, and a few `side-N` lanes, started on first use by [`crate::pi::PiState`] and stopped when
+//! idle. A chat answers on `main` when it is free, else on a side lane; a side thread only on side
+//! lanes. This module only names them: the validated id, the private folder of each lane, its Tauri
+//! events, and who is calling the agent browser.
 //!
 //! The UI picks the lane of a conversation (`ui/src/data/adapters/pi/lanes.ts`) and passes it to
 //! `pi_send`, `pi_status`, `pi_restart` and `profile_activate`. The ids must match on both sides.
@@ -15,8 +16,9 @@ use serde::Deserialize;
 
 use crate::layout;
 
-/// How many side threads can answer at once. Each lane is a whole pi process (memory, plus one copy
-/// of the local MCP servers of the agent), so the number is small on purpose.
+/// How many conversations can answer besides the one on `main`. Each lane is a whole pi process
+/// (about 95 MB when idle, plus one copy of the local MCP servers of the agent), so the number is
+/// small on purpose. `SIDE_LANES` in `ui/src/data/adapters/pi/client.ts` must match.
 pub const SIDE_LANES: usize = 3;
 
 /// Every lane, `main` included.
@@ -29,7 +31,7 @@ pub const LANES: usize = SIDE_LANES + 1;
 pub struct Lane(usize);
 
 impl Lane {
-  /// The lane of normal chats, also used when a command does not name one.
+  /// The lane that is always running, also used when a command does not name one.
   pub const MAIN: Lane = Lane(0);
 
   /// The first side lane, for the tests that need one.
@@ -56,7 +58,7 @@ impl Lane {
   }
 
   /// Event that carries this lane's records. `main` keeps the plain name (every existing listener
-  /// means that lane); a side lane has its own event so its records never reach the main chat.
+  /// means that lane); a side lane has its own event so its records never reach the chat on `main`.
   pub fn event(self, base: &str) -> String {
     if self.is_main() { base.into() } else { format!("{base}/{}", self.id()) }
   }

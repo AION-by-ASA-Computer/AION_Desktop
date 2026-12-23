@@ -4,9 +4,10 @@
  * Role: the only module that touches `invoke('pi_send')` and the `pi://record` / `pi://exit`
  * events. It correlates command responses by `id` (so callers can `await request(...)`), and fans
  * every record out to subscribers (e.g. the running chat turn).
- * One client serves one "lane", that is one pi process (`src-tauri/src/lane.rs`): `main` for normal
- * chats, `side-N` for side threads. The shell gives each lane its own events, so the records of a
- * thread never reach the chat that is answering next to it. Which conversation uses which lane is
+ * One client serves one "lane", that is one pi process (`src-tauri/src/lane.rs`): `main`,
+ * always running, and `side-N`, started when more conversations answer together. The shell gives each
+ * lane its own events, so the records of a conversation never reach another one that is answering at
+ * the same time. Which conversation uses which lane is
  * decided in `lanes.ts`, not here.
  * Used by: data/adapters/pi/{chat,models,lanes}.ts (through `PiTransport`), screens/ProviderKeys. Protocol: pi/bin/pi/docs/rpc.md.
  */
@@ -36,7 +37,7 @@ export interface PiExit {
 /** Lanes of the shell. The ids must match `Lane` in `src-tauri/src/lane.rs`. */
 export type PiLane = 'main' | SideLane
 
-/** Lanes that serve side threads; the shell starts one on its first command and stops it when idle. */
+/** Lanes besides `main`, for chats and side threads; the shell starts one on its first command and stops it when idle. */
 export type SideLane = 'side-1' | 'side-2' | 'side-3'
 
 /** Every side lane, in the order they are handed out (same number as `SIDE_LANES` in Rust). */
@@ -56,7 +57,7 @@ export class PiClient {
   /** Extra `pi_send` argument naming the lane; left out for `main`, the shell's default. */
   private readonly target: { lane?: SideLane }
 
-  /** @param lane pi process this client talks to; defaults to the one of normal chats */
+  /** @param lane pi process this client talks to; defaults to `main` */
   constructor(lane: PiLane = 'main') {
     this.suffix = lane === 'main' ? '' : `/${lane}`
     this.target = lane === 'main' ? {} : { lane }
@@ -146,5 +147,5 @@ export class PiClient {
   }
 }
 
-/** The client of the `main` lane, shared by the app (normal chats, model list, provider keys). */
+/** The client of the `main` lane, shared by the app (chats, model list, provider keys). */
 export const piClient = new PiClient()

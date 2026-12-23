@@ -21,6 +21,7 @@ function scriptedChat(chunks: ChatChunk[], opts: { gate?: Promise<void>; throws?
       stops.push('stop')
     },
     async answerElicitation() {},
+    busyReason: async () => null,
     isStreaming: () => false,
     activeConversationIds: () => [],
     planCommand: async () => [],

@@ -73,8 +73,8 @@ static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
 static TURN: Mutex<()> = Mutex::new(());
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// Bumped by every Stop, one counter per pi: a wait that sees its own caller's counter change ends.
-/// Separate counters because a side thread and its parent chat answer at the same time, and stopping
-/// one must not refuse the approval the other is waiting for (same rule as `browser/mcp.rs`).
+/// Separate counters because several chats and threads answer at the same time, and stopping one must
+/// not refuse the approval another is waiting for (same rule as `browser/mcp.rs`).
 static CANCEL: [AtomicU64; Caller::COUNT] = [const { AtomicU64::new(0) }; Caller::COUNT];
 
 /// The Stop counter of a caller. A call reads it when it starts and passes it to [`ask`], so a Stop

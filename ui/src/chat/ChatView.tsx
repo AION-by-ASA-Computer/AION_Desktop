@@ -12,6 +12,9 @@
  * answers next to this chat. A thread can also be opened here as a page: it then shows where it comes
  * from, and its answers cannot open further threads (one level only).
  *
+ * Several chats can answer at the same time, up to a limit shared with the threads. Over it the turn is
+ * refused: nothing changes in the transcript, and a notice says why and offers to try again.
+ *
  * A chat opened from a project page sends its first message on its own (`chat/pending-first-message.ts`).
  * Desktop limits worth knowing: attachments are images only (pi `prompt.images`); editing a message
  * re-sends only the new text, without attachments; resend / regenerate delete the last exchange
@@ -26,7 +29,7 @@ import { Composer } from '@/chat/components/Composer'
 import { MessageList } from '@/chat/components/MessageList'
 import { setSessionDownloadUrlResolver, setSessionOpenFileHandler, setSessionSaveCopyHandler } from '@/chat/api-shim'
 import type { ChatMessage } from '@/chat/lib/chat-message'
-import { settleTurn, type RefusedTurn } from '@/chat/lib/refused-turn'
+import { keepFirstQuestion, settleTurn, type RefusedTurn } from '@/chat/lib/refused-turn'
 import { thinkingLevelFor } from '@/chat/lib/composer-settings'
 import { resendAttachments } from '@/chat/lib/resend-attachments'
 import { useChatTurn } from '@/chat/useChatTurn'
@@ -40,6 +43,7 @@ import { useConversation } from '@/chat/useConversation'
 import { useFeed } from '@/chat/lib/use-feed'
 import { attachTurnOutputFiles } from '@/chat/lib/turn-output-files'
 import { takePendingFirstAttachments, takePendingFirstMessage } from '@/chat/pending-first-message'
+import { pageStateKey, usePanelState } from '@/chat/side-thread/panel-state'
 import { SelectionThreadPopover } from '@/chat/side-thread/SelectionThreadPopover'
 import { ThreadBreadcrumb } from '@/chat/side-thread/ThreadBreadcrumb'
 import { useSideThreadHighlights } from '@/chat/side-thread/use-side-thread-highlights'
@@ -83,16 +87,24 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const [editingId, setEditingId] = useState<string | null>(null)
   // A resend was refused because an image of the message can no longer be read.
   const [resendFailed, setResendFailed] = useState(false)
-  // A turn of a thread page that found every side process busy: nothing was stored, so offer it again.
-  const [refused, setRefused] = useState<RefusedTurn | null>(null)
-  // Set while a resend deletes the old exchange: a second click must not run it twice.
+  // A turn that found every pi process busy: it is offered again. Kept outside this view, because the
+  // user leaves this chat to look at the ones that are answering.
+  const { state: pageState, patch: patchPage } = usePanelState(pageStateKey(conversationId))
+  const refused = pageState.failure
+  const setRefused = useCallback((failure: RefusedTurn | null) => patchPage(() => ({ failure })), [patchPage])
+  // Set while a resend, an edit or a retry prepares its turn: a second click must not run it twice.
   const resendingRef = useRef(false)
   // Bumped on every send / chat open to force the list to jump to the newest message.
   const [scrollKey, setScrollKey] = useState(0)
 
   // Once a turn settles, re-read the stored transcript (the adapter persisted both messages).
   const turnApi = useChatTurn(conversationId, async (turn) => {
-    setRefused(await settleTurn(turn, convo.reload, conversations))
+    let outcome = await settleTurn(turn, convo.reload, conversations)
+    if (outcome) {
+      outcome = await keepFirstQuestion(turn, outcome, conversations)
+      if (outcome.action?.kind === 'regenerate') await convo.reload()
+    }
+    setRefused(outcome)
     refreshThreads()
   })
   const { turn, streaming, send, stop } = turnApi
@@ -285,17 +297,18 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       setScrollKey((k) => k + 1)
       startTurn(prompt, { attachments: forTurn })
     },
-    [attachments, startTurn, streaming],
+    [attachments, startTurn, streaming, setRefused],
   )
 
   /** "Esegui piano": run a turn that fixes the (possibly hand-edited) steps and executes them. */
   const executePlan = useCallback(
     (steps: { text: string }[]) => {
       if (streaming) return
+      setRefused(null)
       setScrollKey((k) => k + 1)
       startTurn(t('plan.execute_prompt'), { planExecute: steps })
     },
-    [streaming, startTurn, t],
+    [streaming, startTurn, t, setRefused],
   )
 
   /** Plan panel actions. `savePlan`/`discardPlan` reject with `plan_busy` while a turn runs (shown by the panel). */
@@ -362,16 +375,25 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   /**
    * Edit a user message = branch: fork the chat before it with the new text, open the branch and
    * run the turn there. The adapter's user upsert is idempotent on `forkRes.message_id`.
+   * With no pi process free nothing is created: a branch with a question and no answer is no use.
    */
   const handleSaveEdit = useCallback(
     async (messageId: string, text: string) => {
       const newText = text.trim()
       setEditingId(null)
-      if (!newText || streaming) return
-      const idx = convo.messages.findIndex((m) => m.id === messageId)
-      // Optimistic: the old branch visibly ends before the edited message while the fork is made.
-      if (idx >= 0) convo.setMessages((prev) => prev.slice(0, idx))
+      if (!newText || streaming || resendingRef.current) return
+      resendingRef.current = true
       try {
+        // No id: the turn runs in the branch, a normal chat that does not exist yet.
+        const busy = await chat.busyReason()
+        if (busy !== null) {
+          setRefused({ error: busy, input: newText, action: { kind: 'edit', messageId } })
+          return
+        }
+        setRefused(null)
+        const idx = convo.messages.findIndex((m) => m.id === messageId)
+        // Optimistic: the old branch visibly ends before the edited message while the fork is made.
+        if (idx >= 0) convo.setMessages((prev) => prev.slice(0, idx))
         const res = await conversations.fork(conversationId, messageId, newText)
         // Start the turn first so the new view mounts with the live record already in the store.
         startTurn(newText, { userMessageId: res.message_id }, res.conversation_id)
@@ -380,15 +402,17 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       } catch {
         // Fork failed: restore the stored transcript.
         void convo.reload()
+      } finally {
+        resendingRef.current = false
       }
     },
-    [conversations, conversationId, convo, refreshThreads, router, startTurn, streaming],
+    [chat, conversations, conversationId, convo, refreshThreads, router, setRefused, startTurn, streaming],
   )
 
   /**
    * Send the last user message again, with its attachments: drop the last exchange from the
    * transcript and ask again, in this chat (no branch). Used by "reload" under the message and by
-   * "regenerate" under the answer.
+   * "regenerate" under the answer. With no pi process free the exchange stays as it is.
    */
   const handleRegenerate = useCallback(async () => {
     if (streaming || resendingRef.current) return
@@ -406,6 +430,13 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     resendingRef.current = true
     setResendFailed(false)
     try {
+      // Before deleting anything: a refused turn must not cost the user the answer they have.
+      const busy = await chat.busyReason(conversationId)
+      if (busy !== null) {
+        setRefused({ error: busy, input: prompt, action: { kind: 'regenerate' } })
+        return
+      }
+      setRefused(null)
       // Read the image bytes before deleting anything: if one is gone the chat must stay as it is.
       let forTurn: Awaited<ReturnType<typeof resendAttachments>>
       try {
@@ -427,7 +458,32 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     } finally {
       resendingRef.current = false
     }
-  }, [conversations, conversationId, convo, files, startTurn, streaming])
+  }, [chat, conversations, conversationId, convo, files, setRefused, startTurn, streaming])
+
+  /** "Try again" of the notice: repeat the refused action as it was, leaving the composer alone. */
+  const handleRetry = useCallback(async () => {
+    if (!refused || streaming || resendingRef.current) return
+    const { input, action } = refused
+    if (action?.kind === 'regenerate') return handleRegenerate()
+    if (action?.kind === 'edit') return handleSaveEdit(action.messageId, input)
+    resendingRef.current = true
+    setResendFailed(false)
+    try {
+      let forTurn: Awaited<ReturnType<typeof resendAttachments>>
+      try {
+        forTurn = await resendAttachments(conversationId, action?.attachments, files)
+      } catch {
+        // The notice stays, so the text is not lost with the image.
+        setResendFailed(true)
+        return
+      }
+      setRefused(null)
+      setScrollKey((k) => k + 1)
+      startTurn(input, { attachments: forTurn, planExecute: action?.planExecute })
+    } finally {
+      resendingRef.current = false
+    }
+  }, [conversationId, files, handleRegenerate, handleSaveEdit, refused, setRefused, startTurn, streaming])
 
   const handleRate = useCallback(
     (messageId: string, rating: MessageRating | null) => {
@@ -459,6 +515,31 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     />
   )
 
+  // Problems of the last send, above the composer. Shown in an empty chat too: the first question of a
+  // new chat is the one most likely to find every process busy.
+  const notices = (
+    <>
+      {resendFailed ? (
+        <p role="alert" className="mb-2 w-full rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+          {t('chat.actions.resend_attachment_error')}
+        </p>
+      ) : null}
+      {refused ? (
+        <div role="alert" className="mb-2 w-full rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+          <p className="break-words">{t('sideThread.panel.error', { msg: refused.error })}</p>
+          <div className="mt-1 flex gap-3">
+            <button type="button" onClick={() => void handleRetry()} className="focus-ring rounded font-semibold underline-offset-2 hover:underline">
+              {t('sideThread.panel.retry')}
+            </button>
+            <button type="button" onClick={() => setRefused(null)} className="focus-ring rounded underline-offset-2 hover:underline">
+              {t('sideThread.panel.dismiss')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </>
+  )
+
   return (
     <ChatDragDrop onFilesDropped={attachments.add}>
       <div
@@ -476,7 +557,10 @@ export function ChatView({ conversationId }: { conversationId: string }) {
                 profileName={agent.active?.name}
                 userDisplayName={identity.currentUser().display_name}
               />
-              <div className="w-full">{composer}</div>
+              <div className="w-full">
+                {notices}
+                {composer}
+              </div>
             </div>
           </div>
         ) : (
@@ -526,24 +610,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
                 <BrowserWaitNotice />
                 {/* A connected service (Gmail) asks the user to approve what the agent is about to do. */}
                 <ConnectorApproval />
-                {resendFailed ? (
-                  <p role="alert" className="mb-2 w-full rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-                    {t('chat.actions.resend_attachment_error')}
-                  </p>
-                ) : null}
-                {refused ? (
-                  <div role="alert" className="mb-2 w-full rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-                    <p className="break-words">{t('sideThread.panel.error', { msg: refused.error })}</p>
-                    <div className="mt-1 flex gap-3">
-                      <button type="button" onClick={() => handleSend(refused.input)} className="focus-ring rounded font-semibold underline-offset-2 hover:underline">
-                        {t('sideThread.panel.retry')}
-                      </button>
-                      <button type="button" onClick={() => setRefused(null)} className="focus-ring rounded underline-offset-2 hover:underline">
-                        {t('sideThread.panel.dismiss')}
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
+                {notices}
                 {/* Plan Mode: proposed/running plan summary with a shortcut to the dock's Piano tab. */}
                 <PlanStatusCard plan={dockTab === 'plan' ? null : planApi.plan} onOpen={() => dockState.openTab('plan')} />
                 {composer}

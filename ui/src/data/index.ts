@@ -87,8 +87,9 @@ export function createAppData(): AppData {
     // One queue for both adapters: moving a chat must not overtake that chat's pending writes.
     const queue = createWriteQueue()
     const conversations = createShellConversations(queue)
-    // One pi process ("lane") for normal chats and up to three for side threads. Each lane has its
-    // own client, model selection and session sync, because each pi has its own open session.
+    // Up to four pi processes ("lanes"), shared by chats and side threads: `main`, always there, and
+    // three side ones started on demand (`lanes.ts` picks one per turn). Each lane has its own
+    // client, model selection and session sync, because each pi has its own open session.
     // No `files` dep: upload bytes are already on disk, nothing to mirror for the dock.
     // `session`: one pi session file per chat, switched and realigned before every prompt.
     const chatOn = (lane: PiLane, client = new PiClient(lane)) =>
