@@ -15,7 +15,7 @@ export const AGENT_EVENT = 'browser://agent'
 
 /**
  * Payload of the event. `action` is the bridge method: `navigate`, `read`, `snapshot`,
- * `screenshot`, `tabs`, `click`, `type`, `select`, `press`, `scroll`, `wait` or `dialog`
+ * `screenshot`, `tabs`, `click`, `type`, `select`, `press`, `scroll`, `wait`, `video` or `dialog`
  * (the last two kinds of look and answer show the generic "looking" label).
  */
 export interface AgentActivity {
@@ -41,6 +41,7 @@ export function activityLabelKey(action: string): string {
     case 'press':
     case 'scroll':
     case 'wait':
+    case 'video':
       return `browser.agent_${action}`
     default:
       return 'browser.agent_looking'

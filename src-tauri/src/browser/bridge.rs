@@ -7,7 +7,7 @@
 //! model, it only drives the browser.
 //!
 //! Methods: `navigate`, `read`, `snapshot`, `tabs` (reading) and `click`, `type`, `select`,
-//! `press`, `scroll`, `wait` (acting), plus `handoff`, `control_status`, `handoff_end` (handing the
+//! `press`, `scroll`, `wait`, `video` (acting), plus `handoff`, `control_status`, `handoff_end` (handing the
 //! browser to the user, see `control.rs`).
 //!
 //! Security:
@@ -39,6 +39,7 @@ use super::BrowserError;
 use super::cdp::{CdpClient, CdpError};
 use super::commands::BrowserState;
 use super::control::{self, HandoffKind, PageSample};
+use super::media::{self, Playback};
 use super::policy::{self, Action, Decision};
 use super::screen;
 use super::tab::{Rect, Settled, Tab};
@@ -79,7 +80,7 @@ const ACTION_LOG: &str = "browser-actions.jsonl";
 pub struct AgentActivity {
   pub active: bool,
   /// The bridge method: `navigate`, `read`, `snapshot`, `tabs`, `click`, `type`, `select`, `press`,
-  /// `scroll` or `wait`.
+  /// `scroll`, `wait` or `video`.
   pub action: String,
   /// What the action is about (the address for `navigate`, the key for `press`), shown by the panel.
   pub detail: String,
@@ -96,7 +97,7 @@ pub(crate) fn dispatch(app: &AppHandle, method: &str, params: &Value) -> Result<
     "navigate" => params["url"].as_str().unwrap_or_default().to_string(),
     "press" => params["key"].as_str().unwrap_or_default().to_string(),
     "read" | "snapshot" | "tabs" | "screenshot" | "dialog" | "click" | "type" | "select"
-    | "scroll" | "wait" => String::new(),
+    | "scroll" | "wait" | "video" => String::new(),
     other => return Err(format!("unknown method {other}")),
   };
   // While the user drives, the agent does not act: `mcp.rs` waits and retries.
@@ -385,6 +386,124 @@ fn answer_dialog(tab: &Tab, params: &Value, guard: &Guard) -> Result<Value, Brow
   Ok(answer)
 }
 
+/// Lines about the page's videos, put on top of the snapshot: players without native controls and
+/// players inside frames leave no line in the outline (see `media.rs`). Empty without videos. Best
+/// effort: a failure here must not cost the model the snapshot.
+fn media_outline(tab: &Tab, host: &str) -> String {
+  let lines = match media::find(tab) {
+    Ok(found) => media::describe_all(&found.media, host),
+    Err(e) => {
+      log::debug!("agent browser: media of the page not read: {e}");
+      return String::new();
+    }
+  };
+  if lines.is_empty() {
+    return String::new();
+  }
+  format!("- media (use the video tool to play or pause)\n  - {}\n", lines.join("\n  - "))
+}
+
+/// The `video` method: `status`, `play` or `pause` of a video or audio of the page, also inside
+/// frames (`media.rs`). `number` picks one of the list; without it the main player is meant.
+///
+/// The safety rules are asked for the page and for the site of the player's frame: a video embedded
+/// from a site the company blocks is not started either.
+fn control_media(
+  tab: &Tab,
+  params: &Value,
+  guard: &Guard,
+  show: &dyn Fn(Value),
+) -> Result<Value, BrowserError> {
+  let action = params["action"].as_str().unwrap_or("status");
+  if !matches!(action, "status" | "play" | "pause") {
+    return Err(BrowserError::Action("action must be play, pause or status".into()));
+  }
+  let page = page_info(tab);
+  let url = page["url"].as_str().unwrap_or_default().to_string();
+  let host = policy::host_of(&url);
+  let found = media::find(tab)?;
+  let lines = media::describe_all(&found.media, &host);
+  if lines.is_empty() {
+    return Err(BrowserError::Action(
+      "no video or audio found on this page or in its frames. The player may appear only after a click: \
+       take a snapshot and click its play button or preview, then try again. If there is nothing to \
+       click, use handoff (kind other) so the user starts it"
+        .into(),
+    ));
+  }
+  if action == "status" {
+    let mut answer = page;
+    answer["done"] = json!(format!("Media on the page: {}", lines.join("; ")));
+    return Ok(answer);
+  }
+  let Some(index) = media::choose(&found.media, params["number"].as_u64(), action == "pause")
+  else {
+    return Err(BrowserError::Action(format!("no such number; there are: {}", lines.join("; "))));
+  };
+  let target = &found.media[index];
+  let element = format!("{} {}", if target.state.audio { "audio" } else { "video" }, index + 1);
+
+  // The safety rules, for the page and for the site that serves the player.
+  let hosts = if target.host == host { vec![&host] } else { vec![&host, &target.host] };
+  for site in hosts {
+    let decision = policy::decide(&Action::Media, None, site);
+    let call = Call { method: "video", params, url: &url, host: site, element: &element };
+    if let Some(ask) = apply_decision(guard, decision, &call, &page)? {
+      return Ok(ask);
+    }
+  }
+
+  if let Some(Rect { x, y, width, height }) = media::box_of(tab, target) {
+    show(
+      json!({ "x": x, "y": y, "width": width, "height": height, "action": "video", "label": element }),
+    );
+    std::thread::sleep(HIGHLIGHT_LEAD);
+  }
+  let events = tab.subscribe();
+  let done = if action == "pause" {
+    format!("Paused {element}: {}", media::describe_state(&media::pause(tab, target)?))
+  } else {
+    // A click on the player goes ahead only on what is certainly harmless: no confirmation is asked
+    // for it, and a link over the video (an advert) would leave the page.
+    let may_click = |hit: &policy::ElementInfo| {
+      hit.href.is_empty()
+        && policy::decide(&Action::Click, Some(hit), &target.host) == Decision::Allow
+    };
+    match media::play(tab, &found, index, &may_click)? {
+      Playback::Playing(state) => {
+        format!("Started {element}, checked that it advances: {}", media::describe_state(&state))
+      }
+      Playback::Buffering(state) => format!(
+        "Asked {element} to play but it does not advance yet, probably a slow network ({}); wait a few \
+         seconds and check with action status. If the position has not moved, use play again",
+        media::describe_state(&state)
+      ),
+      Playback::PausedByPage(state) => format!(
+        "Started {element} but the page paused it again ({}); look for a message or question on the \
+         page with snapshot",
+        media::describe_state(&state)
+      ),
+      Playback::NotStarted(reason) => {
+        let reason = reason.map(|r| format!(" ({r})")).unwrap_or_default();
+        return Err(BrowserError::Action(format!(
+          "{element} did not start{reason}. Something may cover the player or have to be done first: \
+           take a snapshot, close banners or click the player's own play button, then try again; \
+           otherwise use handoff (kind other) so the user starts it"
+        )));
+      }
+    }
+  };
+  let Settled { navigated, dialog, still_loading } = tab.settle(&events, &url);
+  let mut answer = if dialog.is_some() { page } else { page_info(tab) };
+  answer["done"] = json!(done);
+  answer["pageChanged"] = json!(navigated);
+  answer["stillLoading"] = json!(still_loading);
+  if let Some(message) = dialog {
+    answer["dialog"] = json!(message);
+  }
+  Ok(answer)
+}
+
 /// The browser work of each method, on `tab`. Separate from [`run`] (which needs the Tauri app)
 /// so it is tested on a real browser without the app.
 fn run_on(
@@ -407,6 +526,7 @@ fn run_on(
       act(tab, method, params, guard, show)
     }
     "dialog" => answer_dialog(tab, params, guard),
+    "video" => control_media(tab, params, guard, show),
     "screenshot" => {
       let image = tab.screenshot()?;
       let mut page = page_info(tab);
@@ -454,7 +574,8 @@ fn run_on(
     "snapshot" => {
       let snapshot = tab.snapshot()?;
       let mut page = page_info(tab);
-      page["snapshot"] = json!(snapshot.text);
+      let host = policy::host_of(page["url"].as_str().unwrap_or_default());
+      page["snapshot"] = json!(media_outline(tab, &host) + &snapshot.text);
       Ok(page)
     }
     "tabs" => {
@@ -517,7 +638,8 @@ fn act(
   let target = match action {
     Action::Click | Action::Type { .. } | Action::Select => Some(tab.element_info(reference)?),
     Action::Press { .. } => tab.focused_info()?,
-    Action::Scroll | Action::Wait => None,
+    // `Media` never comes here: `control_media` handles it.
+    Action::Scroll | Action::Wait | Action::Media => None,
   };
   let element = match (&action, &target) {
     (Action::Press { key }, _) => (*key).to_string(),
@@ -583,6 +705,7 @@ fn act(
         }
       }
     }
+    Action::Media => return Err(BrowserError::Protocol("video is not a page action".into())),
   };
 
   // 5. What happened: new page, dialog, still loading.
@@ -1020,6 +1143,199 @@ mod tests {
       ended,
       crate::browser::control::Status::Done(crate::browser::control::Outcome::Detected)
     );
+
+    browser.close();
+    let _ = std::fs::remove_dir_all(&profile);
+  }
+
+  /// Real browser (ignored by default: opens an off-screen browser): starting videos the
+  /// accessibility outline does not show. Covers: a `<video>` without controls; one in a same-site
+  /// frame; one in a frame of another site (127.0.0.1 framing localhost) that loads only when its
+  /// overlay is clicked, below the fold; the same player covered by a dangerous button and by a
+  /// banner, which must not be clicked; a streaming player that is not ready yet, or that is already
+  /// stuck "playing" without data; a page without videos. Every start is checked on the page's own
+  /// clock. Run with
+  /// `cargo test --lib browser::bridge::tests::real_video_probe -- --ignored --nocapture`.
+  #[test]
+  #[ignore]
+  fn real_video_probe() {
+    use crate::browser::{Browser, launcher};
+    // 20 s of silence as WAV: a <video> plays it like any file, and no binary fixture is needed.
+    let samples = 20 * 8_000u32;
+    let mut wav = Vec::new();
+    wav.extend(b"RIFF");
+    wav.extend((36 + samples).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    // PCM, one channel, 8000 samples and bytes per second, 1 byte per sample, 8 bits.
+    wav.extend([1u8, 0, 1, 0]);
+    wav.extend(8_000u32.to_le_bytes());
+    wav.extend(8_000u32.to_le_bytes());
+    wav.extend([1u8, 0, 8, 0]);
+    wav.extend(b"data");
+    wav.extend(samples.to_le_bytes());
+    wav.resize(wav.len() + samples as usize, 128);
+
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    // One thread per connection: Chrome opens spare connections that send nothing, and a server
+    // reading them one at a time would leave the frame waiting forever.
+    let answer = move |mut conn: std::net::TcpStream| {
+      const VIDEO: &str = "<h1>Video</h1><video src=/clip.wav style='width:480px;height:270px;background:#000'></video>";
+      // A player that sets the source on the first click on its overlay.
+      let lazy = |cover: &str| {
+        format!(
+          "<!doctype html><title>Player</title><div style='position:relative;width:480px;height:270px'>\
+           <video id=v style='width:100%;height:100%;background:#000'></video>\
+           <div style='position:absolute;inset:0' onclick=\"v.src='/clip.wav';v.play();this.remove()\"></div>{cover}</div>"
+        )
+      };
+      let mut req = [0u8; 4096];
+      let n = conn.read(&mut req).unwrap_or(0);
+      let head = String::from_utf8_lossy(&req[..n]).to_string();
+      let path = head.split(' ').nth(1).unwrap_or("/").to_string();
+      let (kind, body) = match path.as_str() {
+        "/clip.wav" => ("audio/wav", wav.clone()),
+        "/plain" => ("text/html", format!("<!doctype html><title>Lezione</title>{VIDEO}").into()),
+        "/same" => (
+          "text/html",
+          "<!doctype html><title>Stesso sito</title><iframe src=/plain width=600 height=400></iframe>"
+            .into(),
+        ),
+        "/cross" => (
+          "text/html",
+          format!(
+            "<!doctype html><title>Altro sito</title><div style=height:1500px>Corso</div>\
+             <iframe src=http://localhost:{port}/lazy width=600 height=400 style='border:7px solid;padding:9px'></iframe>"
+          )
+          .into(),
+        ),
+        "/lazy" => ("text/html", lazy("").into()),
+        // Behaves like the Vimeo player: the source is a stream its script fills only after a click on
+        // the player, so `play()` on the element leaves it "not paused" and still; a click on a
+        // player that is not paused pauses it; and clicks are lost until the script is ready.
+        "/stream" | "/stuck" => (
+          "text/html",
+          format!(
+            "<!doctype html><title>Stream</title>\
+             <video id=v style='width:480px;height:270px;background:#000'></video>\
+             <script>v.src = URL.createObjectURL(new MediaSource()); {}\
+             setTimeout(() => v.onclick = () => {{\
+               if (!v.paused) return v.pause();\
+               if (v.src.startsWith('blob:')) v.src = '/clip.wav';\
+               v.play();\
+             }}, {})</script>",
+            if path == "/stuck" { "v.muted = true; v.play();" } else { "" },
+            if path == "/stuck" { 0 } else { 2500 },
+          )
+          .into(),
+        ),
+        "/danger" => (
+          "text/html",
+          lazy("<button style='position:absolute;inset:0' onclick=\"document.title='eliminato'\">Elimina account</button>").into(),
+        ),
+        "/banner" => (
+          "text/html",
+          lazy("<div style='position:fixed;inset:0' onclick=\"document.title='banner'\">Cookie</div>").into(),
+        ),
+        _ => ("text/html", "<!doctype html><title>Vuota</title><p>niente</p>".into()),
+      };
+      let _ = write!(
+        conn,
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+      );
+      let _ = conn.write_all(&body);
+    };
+    std::thread::spawn(move || {
+      for conn in server.incoming().flatten() {
+        let answer = answer.clone();
+        std::thread::spawn(move || answer(conn));
+      }
+    });
+
+    let install = launcher::find_browser().expect("no browser installed");
+    let profile = std::env::temp_dir().join(format!("aion-browser-probe-{}", uuid::Uuid::new_v4()));
+    let browser =
+      Browser::launch(&install, profile.clone(), launcher::WindowMode::Offscreen).unwrap();
+    let tab = browser.open_tab("about:blank").unwrap();
+    let client = browser.client().clone();
+    let guard = Guard::new(None);
+    let shown = Mutex::new(Vec::<Value>::new());
+    let show = |target: Value| shown.lock().unwrap().push(target);
+    let call = |method: &str, params: Value| {
+      let answer = run_on(&tab, &client, method, &params, &guard, &show);
+      println!("{method} {params}: {answer:?}");
+      answer
+    };
+    let open = |path: &str| {
+      call("navigate", json!({ "url": format!("http://127.0.0.1:{port}{path}") })).unwrap();
+    };
+    let done = |action: &str| {
+      let answer = call("video", json!({ "action": action })).unwrap();
+      answer["done"].as_str().unwrap().to_string()
+    };
+
+    // A video without controls: named in the snapshot, started, still playing afterwards, paused.
+    open("/plain");
+    let snapshot = call("snapshot", json!({})).unwrap()["snapshot"].as_str().unwrap().to_string();
+    assert!(snapshot.contains("video 1: paused at 0:00 of 0:20"), "{snapshot}");
+    assert!(snapshot.contains("heading \"Video\""), "the outline is still there: {snapshot}");
+    assert!(done("play").contains("checked that it advances"));
+    let clock = || tab.evaluate("document.querySelector('video').currentTime").unwrap().as_f64();
+    let first = clock().unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(clock().unwrap() > first && first > 0.3, "really playing");
+    assert!(done("pause").contains("paused at"));
+    assert_eq!(tab.evaluate("document.querySelector('video').paused").unwrap(), true);
+    let missing = call("video", json!({ "action": "play", "number": 5 })).unwrap_err();
+    assert!(missing.to_string().contains("video 1"), "{missing}");
+
+    // Inside a frame of the same site.
+    open("/same");
+    assert!(done("play").contains("checked that it advances"));
+    assert!(
+      tab.evaluate("frames[0].document.querySelector('video').currentTime").unwrap().as_f64()
+        > Some(0.3)
+    );
+
+    // Inside a frame of another site, below the fold, loaded by a click on the player.
+    open("/cross");
+    let snapshot = call("snapshot", json!({})).unwrap()["snapshot"].as_str().unwrap().to_string();
+    assert!(snapshot.contains("video 1 (player of localhost): not loaded yet"), "{snapshot}");
+    assert!(done("play").contains("checked that it advances"));
+    assert!(done("status").contains("playing at"), "it keeps playing after the tool returns");
+    let outline = shown.lock().unwrap().last().cloned().unwrap();
+    let top = tab.evaluate("document.querySelector('iframe').getBoundingClientRect().top").unwrap();
+    // Border 7, padding 9, body margin 8 of the framed page.
+    assert_eq!(outline["y"].as_f64().unwrap(), top.as_f64().unwrap() + 24.0, "{outline}");
+
+    // Something else in front of a player that needs a click: it is not clicked.
+    for path in ["/danger", "/banner"] {
+      open(path);
+      let refused = call("video", json!({ "action": "play" })).unwrap_err();
+      assert!(refused.to_string().contains("did not start"), "{refused}");
+      assert_eq!(tab.evaluate("document.title").unwrap(), "Player", "{path} was clicked");
+    }
+
+    // A streaming player: started by clicking until it reacts, then paused and resumed on its data.
+    open("/stream");
+    assert!(done("play").contains("checked that it advances"));
+    assert!(clock() > Some(0.3), "really playing");
+    done("pause");
+    assert!(done("play").contains("checked that it advances"));
+
+    // Already "not paused" but without data: the state says so, and play gets it going.
+    open("/stuck");
+    assert!(done("status").contains("not advancing, waiting for data at 0:00"));
+    assert!(done("play").contains("checked that it advances"));
+    assert!(clock() > Some(0.3), "really playing");
+
+    // No video at all: a clear error, and no media line in the snapshot.
+    open("/empty");
+    assert!(call("video", json!({ "action": "play" })).is_err());
+    let snapshot = call("snapshot", json!({})).unwrap();
+    assert!(!snapshot["snapshot"].as_str().unwrap().contains("media"));
 
     browser.close();
     let _ = std::fs::remove_dir_all(&profile);

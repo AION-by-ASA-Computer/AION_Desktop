@@ -4,10 +4,11 @@
 //! stdin and forwards every record pi prints on stdout to the UI as the Tauri event
 //! `pi://record`. The UI never talks to pi directly: it goes through the `pi_send` command.
 //!
-//! Scope: one pi per *lane* (`lane.rs`). A pi process runs one turn at a time, so the `main` lane
-//! answers the normal chats and up to three `side-N` lanes answer side threads meanwhile. `main` runs
-//! for the whole life of the app; a side lane starts at its first command and is stopped when it has
-//! been idle for [`SIDE_IDLE`]. Each conversation has its own session file
+//! Scope: one pi per *lane* (`lane.rs`). A pi process runs one turn at a time, so chats
+//! and side threads that answer together are spread over the `main` lane and up to three `side-N`
+//! lanes (the UI chooses, `ui/src/data/adapters/pi/lanes.ts`). `main` runs for the whole life of the
+//! app; a side lane starts at its first command and is stopped when it has been idle for
+//! [`SIDE_IDLE`]. Each conversation has its own session file
 //! (`sessions/<chat folder>/.pi/<conversation>.jsonl`, see `session.rs`) and the UI moves a lane between
 //! them with `switch_session`. A lane can be restarted (after a crash, or when a provider key changes).
 //! Windows Job Objects come later (architecture doc, "Ciclo di vita di pi"). Protocol reference:
@@ -1125,6 +1126,24 @@ pub(crate) mod tests {
   #[test]
   fn release_without_resource_dir_is_an_error() {
     assert!(locate_binary(None, None, false).is_err());
+  }
+
+  /// Scenario: the user's shell exports provider credentials → pi starts without any of them, bearer
+  /// token of Anthropic gateways included, while the keys AION itself passes are kept.
+  #[test]
+  fn provider_credentials_of_the_shell_do_not_reach_pi() {
+    let root = std::env::temp_dir().join(format!("aion-pienv-{}", uuid::Uuid::new_v4().simple()));
+    let own = [("OPENAI_API_KEY".to_string(), "from-aion".to_string())];
+    let mut cmd = Command::new("pi");
+    pi_environment(&mut cmd, &root, &own).unwrap();
+    // What the command changes in the inherited environment: `None` = removed.
+    let envs: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+    let value = |name: &str| envs.get(std::ffi::OsStr::new(name)).copied();
+    assert_eq!(value("ANTHROPIC_AUTH_TOKEN"), Some(None));
+    assert_eq!(value("ANTHROPIC_API_KEY"), Some(None));
+    assert_eq!(value("OPENAI_API_KEY"), Some(Some(std::ffi::OsStr::new("from-aion"))));
+    assert_eq!(value("PI_OFFLINE"), Some(Some(std::ffi::OsStr::new("1"))));
+    std::fs::remove_dir_all(&root).unwrap();
   }
 
   /// Scenario: `AION_PI_BIN` wins over both the bundled pi and the repository copy, and is not
@@ -2387,89 +2406,6 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&root);
   }
 
-  /// End-to-end with the real pi binary: regenerating answers, with the same steps as `session-sync.ts`.
-  /// First the only exchange of a chat (pi has not written that empty fork), then the last of two (pi
-  /// writes the fork in staging and the shell moves it). The discarded exchange must leave the model's
-  /// context and the kept one must stay, also after pi reopens the file as it does when the app restarts.
-  #[test]
-  fn regenerating_rewinds_the_session_and_keeps_the_chat() {
-    if resolve_dev_binary().is_err() {
-      eprintln!("skipped: pi binary not found");
-      return;
-    }
-    let root = std::env::temp_dir().join(format!("aion-pi-regen-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("home")).unwrap();
-    let pi = McpPi::start(&root, &[]);
-    let conn = crate::store::open_in_memory().unwrap();
-
-    // Sends a command and returns the data of its answer.
-    let request = |mut command: Value| -> Value {
-      command["id"] = "q".into();
-      pi.send(&command.to_string());
-      let data = std::cell::RefCell::new(Value::Null);
-      pi.wait_for("an answer", &|r| {
-        let mine = r["type"] == "response" && r["id"] == "q";
-        if mine {
-          assert_eq!(r["success"], true, "{r}");
-          *data.borrow_mut() = r["data"].clone();
-        }
-        mine
-      });
-      data.into_inner()
-    };
-    let switch = |path: &str| {
-      request(serde_json::json!({ "type": "switch_session", "sessionPath": path }));
-    };
-    // One turn; returns what the model received.
-    let ask = |text: &str| -> String {
-      pi.activate(crate::store::DEFAULT_PROFILE);
-      // Like the app: an empty session does not remember the model.
-      request(serde_json::json!({ "type": "set_model", "provider": "fake", "modelId": "m" }));
-      while pi.seen.try_recv().is_ok() {}
-      pi.send(&serde_json::json!({ "id": "p", "type": "prompt", "message": text }).to_string());
-      pi.wait_for("agent_settled", &|r| r["type"] == "agent_settled");
-      pi.seen.recv_timeout(Duration::from_secs(5)).expect("the model was called")
-    };
-    // Rewinds the chat to before its user message number `at`; returns the file pi named and the bound one.
-    let rewind = |at: usize| -> (bool, String) {
-      let messages = request(serde_json::json!({ "type": "get_fork_messages" }));
-      let entry = messages["messages"][at]["entryId"].clone();
-      request(serde_json::json!({ "type": "fork", "entryId": entry }));
-      let state = request(serde_json::json!({ "type": "get_state" }));
-      let file = state["sessionFile"].as_str().unwrap().to_string();
-      let written = Path::new(&file).exists();
-      let bound = crate::session::set_session(&conn, &pi.data_dir, CHAT, &file).unwrap();
-      switch(&bound);
-      (written, bound)
-    };
-
-    let info = crate::session::session_info(&conn, &pi.data_dir, CHAT, false).unwrap();
-    switch(&info.session_path.unwrap());
-    ask("FIRST-QUESTION");
-    let (written, bound) = rewind(0);
-    assert!(!written, "pi names a file it has not written: the case this test is for");
-    let body = ask("SECOND-QUESTION");
-    assert!(body.contains("SECOND-QUESTION") && !body.contains("FIRST-QUESTION"), "{body}");
-    assert!(std::fs::read_to_string(&bound).unwrap().contains("SECOND-QUESTION"), "saved");
-
-    ask("THIRD-QUESTION");
-    let (written, bound) = rewind(1);
-    assert!(written, "a fork that keeps an answer is on disk");
-    let body = ask("FOURTH-QUESTION");
-    assert!(body.contains("SECOND-QUESTION") && !body.contains("THIRD-QUESTION"), "{body}");
-
-    // Leave the chat and reopen it from the file the index holds.
-    request(serde_json::json!({ "type": "new_session" }));
-    let info = crate::session::session_info(&conn, &pi.data_dir, CHAT, false).unwrap();
-    assert_eq!((info.created, info.session_path.as_deref()), (false, Some(bound.as_str())));
-    switch(&bound);
-    let body = ask("FIFTH-QUESTION");
-    assert!(body.contains("SECOND-QUESTION") && body.contains("FOURTH-QUESTION"), "{body}");
-    drop(pi);
-    let _ = std::fs::remove_dir_all(&root);
-  }
-
   /// End-to-end with the real pi binary: "Spiegami meglio" while a command waits for its permission. The
   /// agent stays paused during the explanation, which comes from a pi of its own that reads the script;
   /// after the answer the same turn goes on, and nothing of the explanation is in the chat's context.
@@ -2555,6 +2491,85 @@ pub(crate) mod tests {
     let (body, _) = pi.run(agent, call(), &|_| Some("copy"));
     assert!(body.contains("Saved as a copy"), "{body}");
     assert!(desktop.join("Offerta (1).docx").is_file());
+    drop(pi);
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  /// End-to-end with the real pi binary: the rewind behind "regenerate" (the steps of
+  /// `session-sync.ts`: fork, bind, switch, prompt). Regenerating the FIRST exchange makes pi report
+  /// a session file it has not written, and the chat must still answer, without the discarded
+  /// exchange in the model's context. Regenerating the second one moves a real file and keeps the first,
+  /// also once the chat is left and reopened from the index, as after a restart of the app.
+  #[test]
+  fn regenerating_an_exchange_rewinds_the_real_pi() {
+    if resolve_dev_binary().is_err() {
+      eprintln!("skipped: pi binary not found");
+      return;
+    }
+    let root = std::env::temp_dir().join(format!("aion-pi-regen-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let pi = McpPi::start(&root, &[]);
+    let agent = crate::store::DEFAULT_PROFILE;
+    // `data` of pi's answer to an RPC command.
+    let request = |command: Value| -> Value {
+      let mut command = command;
+      command["id"] = "q".into();
+      write_record(&pi.stdin, &command).unwrap();
+      let data = std::cell::RefCell::new(Value::Null);
+      pi.wait_for("rpc response", &|r| {
+        let ours = r["type"] == "response" && r["id"] == "q";
+        if ours {
+          assert_eq!(r["success"], true, "{r}");
+          *data.borrow_mut() = r["data"].clone();
+        }
+        ours
+      });
+      data.into_inner()
+    };
+    let session_file = || {
+      let state = request(serde_json::json!({ "type": "get_state" }));
+      state["sessionFile"].as_str().unwrap().to_string()
+    };
+    // Roles of the conversation the model received (the system prompt is not of interest).
+    let roles = |body: &str| -> Vec<String> {
+      let body: Value = serde_json::from_str(body).unwrap();
+      let messages = body["messages"].as_array().unwrap().iter();
+      let roles = messages.map(|m| m["role"].as_str().unwrap().to_string());
+      roles.filter(|r| r == "user" || r == "assistant").collect()
+    };
+    let conn = crate::store::open_in_memory().unwrap();
+    crate::store::conversations::ensure(&conn, CHAT).unwrap();
+    crate::store::sessions::set_pi_session(&conn, CHAT, Some(&session_file())).unwrap();
+    // Rewinds pi to before its user message number `at`; returns whether pi had written the fork.
+    let rewind = |at: usize| -> bool {
+      let messages = request(serde_json::json!({ "type": "get_fork_messages" }));
+      let entry = messages["messages"][at]["entryId"].clone();
+      request(serde_json::json!({ "type": "fork", "entryId": entry }));
+      let forked = session_file();
+      let written = Path::new(&forked).exists();
+      let bound = crate::session::set_session(&conn, &pi.data_dir, CHAT, &forked).unwrap();
+      request(serde_json::json!({ "type": "switch_session", "sessionPath": bound }));
+      assert_eq!(session_file(), bound);
+      // An empty session remembers no model: the app chooses it again before every prompt
+      // (`applyRuntimeSettings`), and without this the test would call pi's default provider.
+      request(serde_json::json!({ "type": "set_model", "provider": "fake", "modelId": "m" }));
+      written
+    };
+
+    assert_eq!(roles(&pi.ask(agent)), ["user"]);
+    assert!(!rewind(0), "pi writes no file for a fork without messages");
+    assert_eq!(roles(&pi.ask(agent)), ["user"], "the discarded exchange is forgotten");
+    assert_eq!(roles(&pi.ask(agent)), ["user", "assistant", "user"]);
+    assert!(rewind(1), "a fork that keeps messages is written");
+    assert_eq!(roles(&pi.ask(agent)), ["user", "assistant", "user"], "the first one is kept");
+
+    // Leave the chat, then reopen the file the index holds for it.
+    request(serde_json::json!({ "type": "new_session" }));
+    let info = crate::session::session_info(&conn, &pi.data_dir, CHAT, false).unwrap();
+    assert!(!info.created, "the chat keeps its session");
+    request(serde_json::json!({ "type": "switch_session", "sessionPath": info.session_path }));
+    request(serde_json::json!({ "type": "set_model", "provider": "fake", "modelId": "m" }));
+    assert_eq!(roles(&pi.ask(agent)), ["user", "assistant", "user", "assistant", "user"]);
     drop(pi);
     let _ = std::fs::remove_dir_all(&root);
   }

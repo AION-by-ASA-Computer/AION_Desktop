@@ -11,11 +11,11 @@
  */
 import { useCallback, useMemo, useState } from 'react'
 
-import { buildFeed } from '@/chat/lib/build-feed'
 import type { ChatMessage } from '@/chat/lib/chat-message'
 import { settleTurn } from '@/chat/lib/refused-turn'
+import { useFeed } from '@/chat/lib/use-feed'
 import { usePanelState } from '@/chat/side-thread/panel-state'
-import { getTurnMeta, type TurnRecord } from '@/chat/turn-store'
+import type { TurnRecord } from '@/chat/turn-store'
 import { useChatTurn } from '@/chat/useChatTurn'
 import { useConversation } from '@/chat/useConversation'
 import { useData } from '@/data/data-context'
@@ -103,7 +103,7 @@ export function useSideThreadChat({ threadId, stateKey, settings, ensureThread }
     [threadId, streaming, pending, ensureThread, startTurn, conversations, patch, settings.model, settings.thinking, settings.profileSlug],
   )
 
-  const feed = useMemo(() => buildFeed(convo.messages, turn, getTurnMeta), [convo.messages, turn])
+  const feed = useFeed(convo.messages, turn)
   const messages = useMemo<ChatMessage[]>(
     () => (pending === null ? feed.messages : [...feed.messages, { id: PENDING_ID, role: 'user', content: pending }]),
     [feed.messages, pending],

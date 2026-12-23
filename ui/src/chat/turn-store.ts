@@ -9,6 +9,9 @@
  * rendering the running turn. Only an explicit stop aborts a turn.
  * The pi adapter persists both messages of the turn itself, so this store never writes history:
  * views re-read it when a record turns `done`.
+ * Views are told about streamed chunks at most once per frame: a chunk arrives per token, far more often
+ * than the screen can show, and each notification renders the chat. The record itself is always up to
+ * date, and what is not streamed text (start, end, failure, release) is notified at once.
  * Also owns the sidebar spinner contract: `markConversationStreaming(id, true)` when a turn starts
  * and `false` in a `finally` (otherwise the spinner would stick after an error).
  * Used by: `useChatTurn` (start/stop/subscribe) and, through it, `ChatView`;
@@ -31,6 +34,8 @@ export type TurnRecord = {
   /** The prompt, kept so the view can show the user bubble even when it mounts mid-turn. */
   prompt: string
   attachments: NonNullable<RunTurnInput['attachments']>
+  /** Approved steps when the turn runs a plan, kept so a refused turn can be sent again as it was. */
+  planExecute?: RunTurnInput['planExecute']
   /** Live reduction of the chunks received so far. */
   state: TurnState
   /** Thinking was requested for this turn. */
@@ -54,9 +59,33 @@ const metaByAssistantId = new Map<string, TurnMeta>()
 const listeners = new Set<() => void>()
 let epochCounter = 0
 
-/** Notify every subscriber (records are replaced immutably, so selectors see new objects). */
+/**
+ * Longest wait (ms) for a frame. A hidden or fully covered window gets no animation frames, yet a card
+ * waiting for the user must still be in the page when the window comes back.
+ */
+const FRAME_FALLBACK_MS = 100
+
+/** Cancels the notification waiting for the next frame, when there is one. */
+let cancelPending: (() => void) | null = null
+
+/** Notify every subscriber now (records are replaced immutably, so selectors see new objects). */
 function emit(): void {
+  // Subscribers read the current records, so this also covers a notification still waiting.
+  cancelPending?.()
   listeners.forEach((l) => l())
+}
+
+/** Notify every subscriber at the next frame; calls made before it share one notification. */
+function emitNextFrame(): void {
+  if (cancelPending) return
+  const timer = setTimeout(emit, FRAME_FALLBACK_MS)
+  // No `requestAnimationFrame` outside a page (tests in node): the timer alone does the job.
+  const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(emit) : null
+  cancelPending = () => {
+    cancelPending = null
+    clearTimeout(timer)
+    if (frame !== null) cancelAnimationFrame(frame)
+  }
 }
 
 /** Subscribe to any change of any record (the hook then selects its conversation). */
@@ -97,12 +126,16 @@ export function releaseTurn(conversationId: string, assistantMessageId?: string)
   emit()
 }
 
-/** Replace a record immutably so subscribers see a new object. */
-function patch(conversationId: string, change: Partial<TurnRecord>): void {
+/**
+ * Replace a record immutably so subscribers see a new object.
+ *
+ * @param notify how to tell the views: at once, or with the next frame for streamed chunks
+ */
+function patch(conversationId: string, change: Partial<TurnRecord>, notify: () => void = emit): void {
   const rec = records.get(conversationId)
   if (!rec) return
   records.set(conversationId, { ...rec, ...change })
-  emit()
+  notify()
 }
 
 /**
@@ -133,6 +166,7 @@ export async function runStoredTurn(
     assistantMessageId: input.assistantMessageId,
     prompt: input.prompt,
     attachments: input.attachments ?? [],
+    planExecute: input.planExecute,
     state: newTurn(),
     thinkingRequested: Boolean(input.thinking && input.thinking !== 'off'),
     startedAt: Date.now(),
@@ -147,7 +181,7 @@ export async function runStoredTurn(
       const rec = records.get(conversationId)
       if (!rec) continue
       // Reduce here (not in the view) so the state is complete whoever is watching.
-      patch(conversationId, { state: reduceChunk(rec.state, chunk) })
+      patch(conversationId, { state: reduceChunk(rec.state, chunk) }, emitNextFrame)
     }
   } catch (err) {
     patch(conversationId, { failure: err instanceof Error ? err.message : String(err) })
@@ -178,7 +212,7 @@ export async function stopStoredTurn(chat: ChatPort, conversationId: string): Pr
   await chat.stop(conversationId)
 }
 
-/** React binding: the record of `conversationId`, re-rendering on every change of it. */
+/** React binding: the record of `conversationId`, re-rendering when it changes (streamed chunks: once per frame). */
 export function useTurn(conversationId: string): TurnRecord | undefined {
   return useSyncExternalStore(
     subscribeTurns,

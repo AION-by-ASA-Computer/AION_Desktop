@@ -22,8 +22,8 @@ Scope deciso con l'utente:
 - **File su disco** in `sessions/<cartella-chat>/`: upload, file scritti dall'agente, contesto di pi, anteprima e download reali.
 - **Ripresa della sessione pi**: un solo processo pi; ogni chat ha il suo file JSONL e la sua
   cartella di lavoro; cambiare chat = `switch_session`. Il modello ricorda la chat anche dopo il riavvio.
-  **Fuori**: un processo per chat e chat in parallelo (resta il lock single-turn; i thread, aggiunti dopo,
-  hanno processi propri: `docs/architettura.md`, «Thread»).
+  **Fuori**: un processo per chat e chat in parallelo (in questa fase resta il lock single-turn; aggiunte
+  dopo, insieme ai thread: `docs/architettura.md`, «Ciclo di vita di pi»).
 - **Allegati generici**: oltre alle immagini, il composer accetta file che pi sa leggere con `read`
   (testo, markdown, CSV, JSON, codice). PDF/Office restano fuori finché non esiste `aion-extract`
   (pi `read` legge solo testo e immagini: allegarli ingannerebbe il modello).
@@ -65,14 +65,14 @@ Verificare con il binario reale (test Rust `#[ignore]`-abile come `pi_answers_ge
 | 1 | Senza `--no-session` pi crea file all'avvio? | **No.** `get_state.sessionFile` riporta un percorso, ma il file non esiste finché non c'è attività: nessun JSONL spazzatura per ogni avvio. |
 | 2 | `switch_session` verso un file creato dalla shell (solo intestazione, `cwd` = `files/A`) | **OK.** `cancelled:false`; il comando `bash` di pi prima dello switch gira in `files/_debug`, dopo lo switch in `files/A` → la `cwd` dei tool segue l'intestazione. **Il fallback (riavvio per chat) non serve.** |
 | 3a | `get_state.sessionFile` dopo lo switch | **OK**, coincide con il file indicato. |
-| 3b | `fork(entryId)` da una sessione aperta così | **Da provare con una chiave** (servono messaggi utente: `get_fork_messages` è vuoto senza turni). |
-| 4 | `get_fork_messages` dopo un turno | **Da provare con una chiave** (stesso motivo). |
+| 3b | `fork(entryId)` da una sessione aperta così | **OK** (2026-12-23, modello finto): il file nasce in `sessions/_pi/`, ma **solo se il fork conserva almeno un messaggio**. Dal primo messaggio pi riporta un percorso senza file: `set_session` crea allora una sessione vuota nella `.pi/` della chat. |
+| 4 | `get_fork_messages` dopo un turno | **OK** (2026-12-23, modello finto): restituisce l'`entryId` dei messaggi utente. |
 
 Note: dopo lo switch pi appende subito `model_change` e `thinking_level_change` al file di
 intestazione (il file non resta "solo header"); il percorso di `get_state` è su `/private/var/...`
 su macOS (il symlink `/var` è risolto), quindi **confrontare i percorsi dopo `canonicalize`**.
 Script dello spike: ricostruibile dai punti sopra (RPC `get_state`, `switch_session`, `bash pwd`).
-I punti 3b e 4 restano un controllo manuale al primo `pnpm tauri dev` con una chiave, prima di chiudere T4.
+I punti 3b e 4 sono coperti dal test `regenerating_an_exchange_rewinds_the_real_pi` (`src-tauri/src/pi.rs`).
 
 ~~Fallback se 2 fallisce: `PiState::restart_in(cwd, session)` — riavvio del processo con
 `--session <file>` e `current_dir` della chat a ogni cambio chat (più lento, stessa interfaccia
@@ -266,11 +266,12 @@ Implementato su `UI` (commit T0–T5 + T6). Deviazioni dal piano e limiti noti, 
 - **Allegati testo**: limite 1 MB (`MAX_TEXT_BYTES`), immagini 8 MB; PDF e Office rifiutati con messaggio
   dedicato finché non esiste `aion-extract`.
 - **Ripiego di T0** (riavvio di pi per chat) non necessario: `switch_session` imposta la `cwd` dei tool.
-- **Da verificare con una chiave provider**: `fork(entryId)` e `get_fork_messages` (T0 3b e 4), da cui
-  dipendono rami, rigenera e riallineamento di `session-sync.ts`.
+- **`fork(entryId)` e `get_fork_messages`** (T0 3b e 4), da cui dipendono rami, rigenera e riallineamento
+  di `session-sync.ts`: verificati il 2026-12-23 con il pi reale e un modello finto.
 - **Windows non verificato**: percorsi, `canonicalize` (prefisso `\\?\`), asset protocol e confronto dei
   percorsi di sessione sono provati solo su macOS.
-- **Fuori scope, invariato**: FTS5, chat in parallelo (un processo, lock single-turn).
+- **Fuori scope, invariato**: FTS5, chat in parallelo (un processo, lock single-turn; realizzate dopo,
+  vedi `docs/architettura.md`, «Ciclo di vita di pi»).
 - **Grep "niente rumore"**: un solo `fetch(` (`CodeArtifactBlock.tsx`, contenuto di un artifact, non rete
   verso origini sentinella); ogni comando di `generate_handler!` ha un chiamante in `shell/ipc.ts`,
   `pi/client.ts` o `pi/shell.ts`. Metodi di porto senza chiamante fuori dagli adapter: `FilesPort.toolLedger`,
@@ -326,13 +327,10 @@ e `files/<files_dir>/` (upload e file dell'agente). È stato sostituito da **una
 
 ### Da verificare a mano (spike T0 non completato)
 
-Due comportamenti di pi non sono stati provati con il binario reale. Servono `pnpm tauri dev` e una chiave provider.
+Il punto 1 non è stato provato con il binario reale: servono `pnpm tauri dev` e una chiave provider. Il punto 2 è risolto.
 
 1. **`read` con percorso assoluto fuori dalla `cwd`.** Gli upload sono in `sessions/<dir>/uploads/…`, fuori da `workspace/`.
    Passi: nuova chat, allegare un `.md`, chiedere di citarne il contenuto. Se pi rifiuta il percorso, alternative: percorso
    relativo `../uploads/…` oppure copiare gli upload in `workspace/`.
-2. **Dove pi scrive il file di `fork`.** (Verificato: in `_pi/`, e solo se la sessione contiene una risposta; test
-   `regenerating_rewinds_the_session_and_keeps_the_chat` in `pi.rs`.) Passi: chat con due scambi, modificare il primo messaggio (nuovo ramo), poi
-   `ls sessions/_pi sessions/<dir>/.pi` per vedere dove compare il nuovo `.jsonl`; inviare un messaggio nel ramo e controllare
-   che `get_state.sessionFile` coincida con il file in `.pi/` (cioè che `switch_session` funzioni dopo lo spostamento da
-   `_pi/`). `set_session` accetta entrambi i casi (file in `_pi/` o già in `.pi/`), quindi il codice non dipende dall'esito.
+2. **Dove pi scrive il file di `fork`.** Risolto il 2026-12-23 (pi 1.10.0): in `sessions/_pi/`, e solo se il fork
+   conserva almeno un messaggio (vedi T0, riga 3b). `switch_session` funziona dopo lo spostamento in `.pi/`.

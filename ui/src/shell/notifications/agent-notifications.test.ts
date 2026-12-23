@@ -42,6 +42,17 @@ function turn(conversationId: string, chunks: ChatChunk[], gate?: Promise<void>)
   n += 1
   return { chat, ended: runStoredTurn(chat, { conversationId, prompt: 'p', userMessageId: `u${n}`, assistantMessageId: `a${n}` }) }
 }
+/** Longer than the store waits before telling its watchers about streamed chunks (one frame, 100 ms at most). */
+const nextUpdate = () => new Promise((resolve) => setTimeout(resolve, 120))
+/** A turn that waits on a card for a while, as with a real user, and then ends. */
+async function askAndEnd(conversationId: string, asked: ChatChunk) {
+  let open = () => {}
+  const { ended } = turn(conversationId, [asked], new Promise((r) => (open = r)))
+  await nextUpdate()
+  open()
+  await ended
+  await flush()
+}
 const card = (over: object): ChatChunk =>
   ({ type: 'tool_event', event: { type: 'mcp_elicitation', id: 'q1', server: 'pi', tool_name: 'x', options: [], ...over } }) as ChatChunk
 const question = card({ questions: [{ question: 'Format?', options: [], multiSelect: false }] })
@@ -102,8 +113,7 @@ describe('turns', () => {
   it('announces a question while the turn waits', async () => {
     let open = () => {}
     const { ended } = turn('c1', [question, { type: 'token', content: 'a' }, { type: 'token', content: 'b' }], new Promise((r) => (open = r)))
-    await flush()
-    await flush()
+    await nextUpdate()
     expect(shown).toMatchObject([{ kind: 'attention', body: reason('question'), action: button('reply'), evenIfFocused: false }])
     open()
     await ended
@@ -113,16 +123,14 @@ describe('turns', () => {
 
   /** Scenario: the same question of a chat that is not on screen is sent even while the app has the focus. */
   it('insists when another page is open, not for a side thread of the open chat', async () => {
-    await turn('th', [question]).ended
-    await flush()
+    await askAndEnd('th', question)
     expect(shown[0]).toMatchObject({ conversationId: 'th', evenIfFocused: false })
     // The finished turn is still in the store: forget it too, or it would be announced again.
     resetTurnStore()
     resetAgentNotifications()
     shown = []
     navigate('/settings')
-    await turn('c1', [question]).ended
-    await flush()
+    await askAndEnd('c1', question)
     expect(shown[0]).toMatchObject({ kind: 'attention', evenIfFocused: true })
     expect(shown[1]).toMatchObject({ kind: 'done', evenIfFocused: false })
   })
@@ -142,12 +150,10 @@ describe('turns', () => {
   /** Scenario: each switch in Settings silences its own kind. */
   it('respects the choices of the user', async () => {
     setNotificationSettings({ done: false })
-    await turn('c1', [question]).ended
-    await flush()
+    await askAndEnd('c1', question)
     expect(shown.map((s) => s.kind)).toEqual(['attention'])
     setNotificationSettings({ done: true, attention: false })
-    await turn('c1', [card({ id: 'q2' })]).ended
-    await flush()
+    await askAndEnd('c1', card({ id: 'q2' }))
     expect(shown.map((s) => s.kind)).toEqual(['attention', 'done'])
   })
 })

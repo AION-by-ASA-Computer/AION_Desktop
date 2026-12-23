@@ -5,7 +5,8 @@
 //! - [`launcher`]: find the installed browser (Chrome → Edge → Brave → Chromium) and start it with
 //!   the CDP pipe on fds 3/4, inside a kill-on-close Job Object on Windows;
 //! - [`cdp`]: the CDP client over that pipe (no TCP port);
-//! - [`tab`] and [`snapshot`]: tabs, compact accessibility snapshot with references, real clicks.
+//! - [`tab`] and [`snapshot`]: tabs, compact accessibility snapshot with references, real clicks;
+//! - [`media`]: videos of the page and of its frames (state, play, pause).
 //!
 //! The shell is the only owner of the browser, as it is of pi; pi will reach it through the tool
 //! bridge (not written yet). The only UI entry point for now is the temporary test command in
@@ -19,6 +20,7 @@ pub mod files;
 pub mod launcher;
 pub mod managed;
 pub mod mcp;
+pub mod media;
 pub mod policy;
 pub mod screen;
 pub mod snapshot;

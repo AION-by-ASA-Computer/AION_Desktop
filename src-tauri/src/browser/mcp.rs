@@ -77,8 +77,8 @@ pub(crate) const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26
 static ENDPOINT: OnceLock<(String, String)> = OnceLock::new();
 
 /// Bumped by every Stop, one counter per pi that can call the browser: a wait that sees its own
-/// caller's counter change ends. Separate counters because a side thread and its parent chat answer
-/// at the same time, and stopping one must not end the browser work of the other.
+/// caller's counter change ends. Separate counters because several chats and threads answer at the
+/// same time, and stopping one must not end the browser work of another.
 static CANCEL: [AtomicU64; Caller::COUNT] = [const { AtomicU64::new(0) }; Caller::COUNT];
 
 /// Header in which pi's MCP client says which pi it is ([`Caller::id`]), set by [`resolved_config`]
@@ -626,6 +626,22 @@ fn tool_list() -> Value {
       true
     ),
     tool(
+      "video",
+      "Video",
+      "Play or pause a video or audio of the page, also when the player shows no button in the snapshot or is \
+       embedded from another site; or get the state (playing, paused, position, length). Play checks that the video \
+       really advances. It keeps playing after the call returns: do not wait for the end unless asked. It cannot \
+       skip ahead or change the speed.",
+      object(
+        json!({
+          "action": { "type": "string", "enum": ["play", "pause", "status"], "description": "What to do" },
+          "number": { "type": "integer", "minimum": 1, "description": "Which video, as numbered in the snapshot (default: the main one)" },
+        }),
+        &["action"]
+      ),
+      false
+    ),
+    tool(
       "handoff",
       "Hand over to the user",
       "Hand the agent browser to the user for something only they may do: sign in (kind login, also 2FA), solve a \
@@ -792,6 +808,10 @@ fn run_tool(app: &AppHandle, epoch: Epoch, name: &str, args: &Map<String, Value>
     "wait" => {
       let seconds = args.get("seconds").and_then(Value::as_f64).unwrap_or(2.0);
       act(app, epoch, &run, "wait", json!({ "text": text("text"), "seconds": seconds }))
+    }
+    "video" => {
+      let params = json!({ "action": text("action"), "number": args.get("number") });
+      act(app, epoch, &run, "video", params)
     }
     "dialog" => {
       let accept = args.get("accept").and_then(Value::as_bool).unwrap_or(true);
@@ -1130,7 +1150,7 @@ mod tests {
     assert!(raw.contains("HTTP/1.1 202 Accepted"));
     let tools = body(&raw, 2)["result"]["tools"].as_array().unwrap().clone();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert!(names.contains(&"click") && names.contains(&"dialog") && names.len() == 13);
+    assert!(names.contains(&"click") && names.contains(&"video") && names.len() == 14);
     assert_eq!(body(&raw, 3)["result"]["content"][0]["text"], "ran snapshot");
     assert_eq!(body(&raw, 3)["result"]["isError"], false);
   }
@@ -1236,7 +1256,7 @@ mod tests {
     let stdout = String::from_utf8_lossy(&out.stdout);
     println!("{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success(), "pi could not connect");
-    for tool in ["navigate", "snapshot", "screenshot", "dialog", "click", "handoff"] {
+    for tool in ["navigate", "snapshot", "screenshot", "dialog", "click", "video", "handoff"] {
       assert!(stdout.contains(tool), "{tool} not listed");
     }
     let _ = std::fs::remove_dir_all(&dir);

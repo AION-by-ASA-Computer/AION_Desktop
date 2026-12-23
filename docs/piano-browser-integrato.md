@@ -110,6 +110,7 @@ Nomi dei tool del server `browser` (il modello li vede come `mcp__browser__<nome
 | `click`, `type`, `select`, `press`, `scroll` | Azioni su un riferimento |
 | `read` | Testo della pagina o di una sezione, marcato come non fidato |
 | `screenshot` | Solo quando l'albero non basta (grafici, canvas): immagine JPEG della parte visibile |
+| `video` | Avvia, mette in pausa o descrive i video della pagina, anche senza pulsanti o dentro un iframe di un altro sito (`media.rs`). Verifica che il video avanzi davvero; i player in streaming (Vimeo) senza dati li avvia con un clic vero, perché `play()` li lascia fermi a 0:00; non salta avanti e non cambia velocità |
 | `wait`, `dialog` | Attese; risposta ai dialoghi JavaScript (accettare quelli che confermano un'azione chiede l'utente) |
 | `login` (previsto) | Compila il login del sito con il vault, previa conferma dell'utente |
 | `handoff` | Passa il controllo all'utente (login, CAPTCHA, 2FA) e aspetta che lo restituisca |

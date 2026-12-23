@@ -1,6 +1,6 @@
 /**
  * Tests of the lane router: which pi serves which conversation, turns in parallel, stop and approval
- * answers reaching the right process, and the rule that a thread is open in one lane only.
+ * answers reaching the right process, and the rule that a conversation is open in one lane only.
  * Every lane is a fake `ChatPort` that keeps its turns open until the test ends them.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -34,6 +34,7 @@ function fakeLane() {
     }),
     answerElicitation: vi.fn(async () => {}),
     planCommand: vi.fn(async () => []),
+    busyReason: async () => (running ? 'busy' : null),
     isStreaming: (id: string) => running?.id === id,
     activeConversationIds: () => (running ? [running.id] : []),
   } satisfies ChatPort
@@ -72,12 +73,20 @@ function start(conversationId: string) {
   return { chunks, done }
 }
 
+/** Run a whole turn: start it, let it answer, end it. */
+async function run(conversationId: string) {
+  const turn = start(conversationId)
+  await tick()
+  await chat.stop(conversationId)
+  await turn.done
+}
+
 /** Let the asynchronous lane lookup and the pending chunks run. */
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
 describe('createLaneChat', () => {
   /** Scenario: a chat and two of its threads answer together, each on its own pi. */
-  it('runs normal chats on main and side threads next to them', async () => {
+  it('runs a chat on main and its threads next to it', async () => {
     const turns = [start('c1'), start('t1'), start('t2')]
     await tick()
     expect(main.ran).toEqual(['c1'])
@@ -114,16 +123,89 @@ describe('createLaneChat', () => {
    * is reassigned, and its previous thread moves to another lane instead of reusing a stale session.
    */
   it('keeps a thread on its lane until the lane is given away', async () => {
-    const run = async (id: string) => {
-      const turn = start(id)
-      await tick()
-      await chat.stop(id)
-      await turn.done
-    }
     for (const id of ['t1', 't2', 't1', 't3', 't2', 't1']) await run(id)
     // t3 takes side-2 (t2 was idle the longest), then t2 takes side-1 from t1, then t1 takes side-2.
     expect(sides.get('side-1')!.ran).toEqual(['t1', 't1', 't2'])
     expect(sides.get('side-2')!.ran).toEqual(['t2', 't3', 't1'])
+  })
+
+  /** Scenario: two chats answer together; the one started second gets a process of its own. */
+  it('runs several normal chats together', async () => {
+    const turns = [start('c1'), start('c2')]
+    await tick()
+    expect(main.ran).toEqual(['c1'])
+    expect(sides.get('side-1')!.ran).toEqual(['c2'])
+    expect(chat.activeConversationIds()).toEqual(['c1', 'c2'])
+    await chat.stop('c1')
+    await turns[0].done
+    expect(chat.isStreaming('c2')).toBe(true)
+    await chat.stop()
+    await turns[1].done
+  })
+
+  /** Scenario: a user who works on one chat at a time never starts a second process. */
+  it('keeps chats used one after the other on main', async () => {
+    for (const id of ['c1', 'c2', 'c1', 'c3']) await run(id)
+    expect(main.ran).toEqual(['c1', 'c2', 'c1', 'c3'])
+    expect(sides.size).toBe(0)
+  })
+
+  /**
+   * Scenario: a chat that went to a side lane answers there again although `main` is free, because that
+   * pi holds its session; once the lane is given away the chat goes back to `main`.
+   */
+  it('keeps a chat on its side lane until the lane is given away', async () => {
+    const first = start('c1')
+    await tick()
+    await run('c2')
+    await chat.stop('c1')
+    await first.done
+    await run('c2')
+    expect(sides.get('side-1')!.ran).toEqual(['c2', 'c2'])
+    for (const id of ['t1', 't2']) await run(id)
+    expect(sides.get('side-1')!.ran).toEqual(['c2', 'c2', 't2'])
+    await run('c2')
+    expect(main.ran).toEqual(['c1', 'c2'])
+  })
+
+  /** Scenario: `main` is free but both side lanes work: a thread waits, a chat can still start. */
+  it('never runs a thread on main', async () => {
+    const threads = [start('t1'), start('t2')]
+    await tick()
+    expect(await chat.busyReason('t3')).toBe('desktop.chat.allBusy:3')
+    expect(await chat.busyReason('c1')).toBeNull()
+    expect(main.ran).toEqual([])
+    await chat.stop()
+    await Promise.all(threads.map((t) => t.done))
+  })
+
+  /** Scenario: chats and threads fill every lane together; one more of either kind is refused. */
+  it('shares the limit between chats and threads', async () => {
+    const turns = [start('c1'), start('c2'), start('t1')]
+    await tick()
+    for (const id of ['c3', 't2']) {
+      const refused = start(id)
+      await refused.done
+      expect(refused.chunks).toEqual([{ type: 'error', content: 'desktop.chat.allBusy:3' }, { type: 'final' }])
+    }
+    // Same answer for a branch not created yet, and the plan panel gets the code it can explain.
+    expect(await chat.busyReason()).toBe('desktop.chat.allBusy:3')
+    await expect(chat.planCommand('c3', { type: 'discard' })).rejects.toThrow('plan_busy')
+    await chat.stop('c2')
+    await turns[1].done
+    expect(await chat.busyReason()).toBeNull()
+    expect(await chat.busyReason('c3')).toBeNull()
+    await chat.stop()
+    await Promise.all(turns.map((t) => t.done))
+  })
+
+  /** Scenario: the conversation is already answering: its own process gives the reason, though others are free. */
+  it('reports a conversation that is already answering', async () => {
+    const turn = start('c1')
+    await tick()
+    expect(await chat.busyReason('c1')).toBe('busy')
+    await chat.stop()
+    await turn.done
   })
 
   /** Scenario: one thread too many gets a readable error, and works once a lane is free. */
@@ -132,7 +214,7 @@ describe('createLaneChat', () => {
     await tick()
     const refused = start('t3')
     await refused.done
-    expect(refused.chunks).toEqual([{ type: 'error', content: 'desktop.chat.threadsBusy:2' }, { type: 'final' }])
+    expect(refused.chunks).toEqual([{ type: 'error', content: 'desktop.chat.allBusy:3' }, { type: 'final' }])
     await chat.stop('t1')
     await first[0].done
     const retried = start('t3')

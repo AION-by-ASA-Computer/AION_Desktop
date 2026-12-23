@@ -26,6 +26,7 @@ const BROWSER_TOOLS = new Set([
   'press',
   'scroll',
   'wait',
+  'video',
   'dialog',
   'handoff',
 ])

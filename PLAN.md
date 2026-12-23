@@ -119,7 +119,7 @@ Ordine di porting, ogni passo con la chat funzionante:
 
 - **Side thread**: realizzati dopo la v1 con processi pi aggiuntivi (`docs/architettura.md`, «Thread»).
 - **Piano / Sub-agent**: dipendono da eventi (`orchestration_plan_pending`, sub-conversazioni) che il traduttore di pi non emette oggi. Verificare in Fase 2 con registrazioni reali; se non esistono, il tab resta fuori dalla v1 (non si portano stub).
-- **Chat in parallelo**: le chat normali condividono un processo pi con lock single-turn (i thread no); le chat in parallelo arrivano con il ciclo di vita multi-processo (un processo per chat, `docs/architettura.md` § "Ciclo di vita di pi"), non in Fase 6.
+- **Chat in parallelo**: realizzate dopo la v1: chat e thread si dividono 4 processi pi, senza coda (`docs/architettura.md`, «Ciclo di vita di pi», con i limiti). Restano fuori un processo per ogni chat e le notifiche delle chat in background.
 - **Parità visiva**: il vendor è la fonte di verità solo fino al commit `c860fcd`; le baseline di Fase 0 evitano discussioni su "uguale".
 - **Divergenza dal vendor**: gli aggiornamenti upstream non arrivano più da soli; il manifest + il commit sorgente per file permettono un `git diff` mirato.
 - **Dimensione**: grafo attuale 146 file/45,8k righe; stima dopo la potatura 25–30k (da confermare col manifest). `ChatWorkspace` e `ThreadSidebar` sono la parte più rischiosa: portarli per estrazione incrementale, mai riscrittura totale.

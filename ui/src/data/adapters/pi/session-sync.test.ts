@@ -6,7 +6,7 @@
  * creates a new file holding the entries BEFORE `entryId` and activates it, `prompt` appends an
  * entry, `get_fork_messages` lists the active file's entries. The simulated shell store keeps the
  * conversation rows the three `session.rs` commands would keep. The real pi `fork` semantics are
- * verified by `regenerating_rewinds_the_session_and_keeps_the_chat` in `src-tauri/src/pi.rs`.
+ * verified by `regenerating_an_exchange_rewinds_the_real_pi` in `src-tauri/src/pi.rs`, not here.
  */
 import { describe, expect, it } from 'vitest'
 import type { SessionInfo } from '../shell/ipc'
@@ -220,12 +220,79 @@ describe('ensureSession', () => {
     expect(pi.log.filter((c) => c.type === 'switch_session')).toHaveLength(2)
   })
 
-  /** Scenario: the FIRST exchange was regenerated (the transcript has no other user message): pi is rewound to an empty session. */
+  /**
+   * Scenario: a lane is given to another chat but the switch fails, so pi still holds the first chat's
+   * file. That chat meanwhile answered on another lane: coming back must reopen the file, not trust it.
+   */
+  it('reopens the file it still holds after a failed call for another chat', async () => {
+    const pi = fakePi({ '/sessions/a.jsonl': [] })
+    const { store } = fakeStore({
+      a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u1', 1, null)] },
+      // The simulated pi has no such file: the switch is refused.
+      b: { sessionPath: '/sessions/missing.jsonl', userMessages: [um('u2', 1, null)] },
+    })
+    const sync = createSessionSync({ client: pi.client, store })
+    await sync.ensureSession('a', 'u1')
+    await expect(sync.ensureSession('b', 'u2')).rejects.toThrow('no such session')
+    expect(pi.active()).toBe('/sessions/a.jsonl')
+    await sync.ensureSession('a', 'u1')
+    expect(pi.log.filter((c) => c.type === 'switch_session').map((c) => c.sessionPath)).toEqual([
+      '/sessions/a.jsonl',
+      '/sessions/missing.jsonl',
+      '/sessions/a.jsonl',
+    ])
+  })
+
+  /** Scenario: same as above, but the call fails before pi is asked anything (the project folder is missing). */
+  it('reopens the file it still holds when the other chat had no session to open', async () => {
+    const pi = fakePi({ '/sessions/a.jsonl': [] })
+    const { store } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u1', 1, null)] } })
+    const session = store.session
+    store.session = async (id, forceNew) => {
+      if (id === 'b') throw new Error('project_folder_missing')
+      return session(id, forceNew)
+    }
+    const sync = createSessionSync({ client: pi.client, store })
+    await sync.ensureSession('a', 'u1')
+    await expect(sync.ensureSession('b', 'u2')).rejects.toThrow('project_folder_missing')
+    await sync.ensureSession('a', 'u1')
+    expect(pi.log.filter((c) => c.type === 'switch_session')).toHaveLength(2)
+  })
+
+  /** Scenario: the project folder moved and another lane consumed the one-time `reload`: the new `cwd` is enough to reopen the file. */
+  it('reopens the session when the working folder changed', async () => {
+    const pi = fakePi({ '/sessions/a.jsonl': [] })
+    const { store, rows } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', cwd: '/old', userMessages: [um('u1', 1, null)] } })
+    const sync = createSessionSync({ client: pi.client, store })
+    await sync.ensureSession('a', 'u1')
+    rows.a!.cwd = '/new'
+    await sync.ensureSession('a', 'u1')
+    expect(pi.log.filter((c) => c.type === 'switch_session')).toHaveLength(2)
+  })
+
+  /** Scenario: consecutive turns of one chat stay on the open session: reopening each time would only cost time. */
+  it('does not reopen the session between turns of the same chat', async () => {
+    const pi = fakePi({ '/sessions/a.jsonl': [] })
+    const { store } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u1', 1, null)] } })
+    const sync = createSessionSync({ client: pi.client, store })
+    await sync.ensureSession('a', 'u1')
+    await sync.ensureSession('a', 'u1')
+    expect(pi.log.filter((c) => c.type === 'switch_session')).toHaveLength(1)
+  })
+
+  /** Scenario: the FIRST exchange was regenerated (the transcript has no other user message): pi writes no file for a fork without messages, so it must end up on the empty session the shell created instead. */
   it('rewinds to an empty session when the first exchange was regenerated', async () => {
     const pi = fakePi({ '/sessions/a.jsonl': [{ entryId: 'e1', text: 'q1' }] })
-    const { store } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u2', 1, null)] } })
+    const created = '/sessions/a/.pi/a.jsonl'
+    const replaceUnwritten = (from: string) => {
+      pi.files.delete(from)
+      pi.files.set(created, [])
+      return created
+    }
+    const { store } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u2', 1, null)] } }, replaceUnwritten)
     await createSessionSync({ client: pi.client, store }).ensureSession('a', 'u2')
     expect(pi.log.find((c) => c.type === 'fork')).toMatchObject({ entryId: 'e1' })
+    expect(pi.active()).toBe(created)
     expect(pi.files.get(pi.active()!)).toEqual([])
   })
 
