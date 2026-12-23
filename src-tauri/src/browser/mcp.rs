@@ -29,20 +29,26 @@
 //! when the UI sends `abort`, and an MCP `notifications/cancelled` does the same. The waits for the page
 //! end in the same way (`stop.rs`).
 //!
-//! Tool calls run one at a time ([`CALLS`]): they share one tab.
+//! Whose tabs: every request says which pi sends it ([`CALLER_HEADER`]); `session.rs` knows the chat that
+//! pi is answering, and an automation's pi names its only chat ([`CHAT_HEADER`]). Both headers are set by
+//! [`resolved_config`], out of the model's reach. Tool calls of one chat run one at a time
+//! ([`QUEUES`]), because a chat and its side threads share its tabs; different chats never wait for each
+//! other, not even while one of them waits for the user.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
+use super::commands::BrowserState;
+use super::session::Session;
 use super::stop::{self, STOPPED};
 use super::{bridge, files};
 use crate::lane::Caller;
@@ -53,8 +59,8 @@ pub const SERVER_NAME: &str = "browser";
 /// Path the server answers on.
 const PATH: &str = "/mcp";
 
-/// Tauri event with the confirmation the agent is waiting for (`{id, summary}`), or `null` when
-/// there is none any more. The UI shows a card with "Consenti" / "Non consentire".
+/// Tauri event with the confirmation the agent of a chat is waiting for ([`ConfirmEvent`]), or none any
+/// more. The UI shows a card with "Consenti" / "Non consentire".
 pub const CONFIRM_EVENT: &str = "browser://confirm";
 
 /// How long the confirmation card waits. Shorter than the life of the confirmation token in
@@ -87,6 +93,16 @@ static CANCEL: [AtomicU64; Caller::COUNT] = [const { AtomicU64::new(0) }; Caller
 /// and, for the Gmail relay, by `connectors::resolved_config`.
 pub(crate) const CALLER_HEADER: &str = "x-aion-caller";
 
+/// Header in which the pi of an automation run names its chat; a lane has none.
+const CHAT_HEADER: &str = "x-aion-chat";
+
+/// Who sent a request, from its headers.
+pub(crate) struct Origin {
+  pub caller: Caller,
+  /// The chat of an automation run ([`CHAT_HEADER`]).
+  pub chat: Option<String>,
+}
+
 /// The Stop counter of a caller as it was when a call started.
 #[derive(Clone, Copy)]
 struct Epoch {
@@ -105,11 +121,17 @@ impl Epoch {
   }
 }
 
-/// Serializes tool calls (one tab).
-static CALLS: Mutex<()> = Mutex::new(());
+/// Serializes the tool calls of each chat (they share its tabs).
+static QUEUES: Mutex<Option<HashMap<Session, Arc<Mutex<()>>>>> = Mutex::new(None);
 
-/// The confirmation waiting for the user, if any, and where its answer goes.
-static CONFIRM: Mutex<Option<WaitingConfirm>> = Mutex::new(None);
+/// The queue of a chat; see [`take_turn`].
+fn queue_of(session: &Session) -> Arc<Mutex<()>> {
+  let mut queues = QUEUES.lock().unwrap_or_else(|e| e.into_inner());
+  queues.get_or_insert_default().entry(session.clone()).or_default().clone()
+}
+
+/// The confirmations waiting for the user, at most one per chat, and where their answers go.
+static CONFIRMS: Mutex<Vec<WaitingConfirm>> = Mutex::new(Vec::new());
 
 /// Ids of the confirmation cards.
 static NEXT_CONFIRM: AtomicU64 = AtomicU64::new(1);
@@ -119,10 +141,19 @@ struct WaitingConfirm {
   answer: Sender<bool>,
 }
 
-/// Payload of [`CONFIRM_EVENT`] and of `browser_confirm_get`.
+/// Payload of [`CONFIRM_EVENT`].
 #[derive(Clone, Debug, Serialize)]
+struct ConfirmEvent {
+  session: Session,
+  card: Option<ConfirmCard>,
+}
+
+/// One confirmation, as the UI shows it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ConfirmCard {
   pub id: u64,
+  /// The chat that asks: the card belongs there, the others only point to it.
+  pub session: Session,
   /// What the agent wants to do, e.g. "Clic su «Invia ordine» (invia qualcosa) su example.com".
   pub summary: String,
 }
@@ -143,7 +174,7 @@ pub fn start(app: &AppHandle) -> std::io::Result<()> {
       // One thread per connection: a cancel must get through while a call waits for the user.
       let _ = std::thread::Builder::new().name("browser-mcp-conn".into()).spawn(move || {
         let auth = Auth { token: &token, port, max_body: MAX_BODY_BYTES };
-        serve(conn, &auth, &|caller, message| handle(&app, caller, message));
+        serve(conn, &auth, &|origin, message| handle(&app, origin, message));
       });
     }
   })?;
@@ -165,16 +196,19 @@ pub fn endpoint() -> Option<(String, String)> {
 /// pi's config for the server, built from the one resolved from `.mcp.json`: the real URL and the
 /// token header replace the placeholders. Called by `mcp_bridge.rs` for the built-in plugin's
 /// `browser` server only; `None` when the server did not start (the tools are then missing).
-/// `caller` is the pi the config is for: its calls carry the name, so a Stop finds them.
-pub fn resolved_config(declared: &Value, caller: Caller) -> Option<Value> {
+/// `caller` is the pi the config is for: its calls carry the name, so a Stop finds them and they reach the
+/// tabs of its chat. `chat` is the only chat of an automation's pi.
+pub fn resolved_config(declared: &Value, caller: Caller, chat: Option<&str>) -> Option<Value> {
   let (url, token) = endpoint()?;
   let mut config = declared.as_object().cloned().unwrap_or_default();
   config.insert("url".into(), json!(url));
   // `$` never occurs in the token (hex), so pi's own `$` expansion cannot touch it.
-  config.insert(
-    "headers".into(),
-    json!({ "Authorization": format!("Bearer {token}"), CALLER_HEADER: caller.id() }),
-  );
+  let mut headers =
+    json!({ "Authorization": format!("Bearer {token}"), CALLER_HEADER: caller.id() });
+  if let Some(chat) = chat {
+    headers[CHAT_HEADER] = json!(chat);
+  }
+  config.insert("headers".into(), headers);
   // A server with its own token needs no sign-in.
   config.remove("oauth");
   Some(Value::Object(config))
@@ -190,22 +224,17 @@ pub fn cancel_calls(caller: Caller) {
 /// The answer of the user to confirmation `id`. Called by the `browser_confirm_answer` command;
 /// an old id is ignored.
 pub fn answer_confirm(id: u64, allow: bool) {
-  if let Some(waiting) = CONFIRM.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
-    && waiting.card.id == id
-  {
+  let waiting = CONFIRMS.lock().unwrap_or_else(|e| e.into_inner());
+  if let Some(waiting) = waiting.iter().find(|w| w.card.id == id) {
     let _ = waiting.answer.send(allow);
   }
 }
 
-/// The confirmation waiting for the user, for a UI that mounts after the event.
-pub fn current_confirm() -> Option<ConfirmCard> {
-  CONFIRM.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|w| w.card.clone())
-}
-
-/// Tauri command: the confirmation waiting for the user, if any.
+/// Tauri command: the confirmations waiting for the user, for a UI that mounts after the event.
 #[tauri::command]
-pub fn browser_confirm_get() -> Option<ConfirmCard> {
-  current_confirm()
+pub fn browser_confirm_get() -> Vec<ConfirmCard> {
+  let waiting = CONFIRMS.lock().unwrap_or_else(|e| e.into_inner());
+  waiting.iter().map(|w| w.card.clone()).collect()
 }
 
 /// Tauri command: the user's answer on the confirmation card.
@@ -224,8 +253,8 @@ pub(crate) struct Auth<'a> {
   pub max_body: usize,
 }
 
-/// Answers one JSON-RPC message of a caller; `None` for a notification.
-type Handler<'a> = &'a dyn Fn(Caller, &Value) -> Option<Value>;
+/// Answers one JSON-RPC message; `None` for a notification.
+type Handler<'a> = &'a dyn Fn(&Origin, &Value) -> Option<Value>;
 
 /// Serves the requests of one connection (keep-alive). Generic over the stream and the message
 /// handler so it is unit-tested without sockets or a browser. `handle` returns `None` for a
@@ -340,7 +369,11 @@ fn route(request: &Request, auth: &Auth, handle: Handler) -> (u16, Option<Value>
     Ok(m) => m,
     Err(e) => return (400, Some(rpc_error(Value::Null, -32700, &format!("parse error: {e}")))),
   };
-  match handle(Caller::from_id(request.header(CALLER_HEADER)), &message) {
+  let origin = Origin {
+    caller: Caller::from_id(request.header(CALLER_HEADER)),
+    chat: request.header(CHAT_HEADER).map(String::from),
+  };
+  match handle(&origin, &message) {
     Some(answer) => (200, Some(answer)),
     None => (202, None),
   }
@@ -398,8 +431,8 @@ pub(crate) fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 }
 
 /// Answers one JSON-RPC message; `None` for notifications.
-fn handle(app: &AppHandle, caller: Caller, message: &Value) -> Option<Value> {
-  rpc(caller, message, &|name, args| call_tool(app, caller, name, args))
+fn handle(app: &AppHandle, origin: &Origin, message: &Value) -> Option<Value> {
+  rpc(origin.caller, message, &|name, args| call_tool(app, origin, name, args))
 }
 
 /// The MCP methods, with the tool runner as a parameter (tests use a fake one).
@@ -551,8 +584,26 @@ fn tool_list() -> Value {
     tool(
       "tabs",
       "Browser tabs",
-      "List the tabs open in the agent browser, with URL and title; the current one is marked.",
+      "List the browser tabs of this chat, with id, URL and title; the current one, which the other tools act on, \
+       is marked. The user sees the same tabs in the Browser panel.",
       object(json!({}), &[]),
+      true
+    ),
+    tool(
+      "tab",
+      "Manage tabs",
+      "Open, switch to or close a browser tab of this chat (at most 5). Use several tabs to keep a page while \
+       looking at another, e.g. to compare sites; for a single page navigate is enough. After open and switch the \
+       other tools act on that tab. Close the tabs you no longer need.",
+      object(
+        json!({
+          "action": { "type": "string", "enum": ["open", "switch", "close"], "description": "What to do" },
+          "id": { "type": "string", "description": "Tab id such as t2, from tabs. Needed for switch; for close the default is the current tab" },
+          "url": { "type": "string", "description": "For open: URL, domain or search words, as in navigate" },
+        }),
+        &["action"]
+      ),
+      // Like navigate: it changes what is on screen, nothing on the sites.
       true
     ),
     tool(
@@ -663,47 +714,52 @@ fn tool_list() -> Value {
   ])
 }
 
-/// Waits for this call's turn in the queue ([`CALLS`]) and returns it with the Stop epoch the call
+/// Waits for this call's turn in the queue of its chat ([`QUEUES`]) and returns it with the Stop epoch the call
 /// belongs to, or [`STOPPED`] when a Stop came while it was waiting.
 ///
 /// The epoch is read *before* waiting. The model often asks for several browser actions at once
 /// and pi sends them together; they queue here. On Stop pi cancels all of them, but the queued ones
 /// used to read the epoch only once their turn came, after the Stop, and so ran anyway: the browser
 /// kept clicking and navigating after the user pressed Stop.
-fn take_turn(caller: Caller) -> Result<(MutexGuard<'static, ()>, Epoch), String> {
+fn take_turn(queue: &Mutex<()>, caller: Caller) -> Result<(MutexGuard<'_, ()>, Epoch), String> {
   let epoch = Epoch::now(caller);
-  let turn = CALLS.lock().unwrap_or_else(|e| e.into_inner());
+  let turn = queue.lock().unwrap_or_else(|e| e.into_inner());
   if epoch.stopped() {
     return Err(STOPPED.into());
   }
   Ok((turn, epoch))
 }
 
-/// Runs one tool call. Calls are serialized: the tools share one tab.
+/// Runs one tool call. The calls of one chat are serialized: they share its tabs.
 ///
 /// File transfers (`files.rs`) are woven in: while the system file picker is open the call waits
 /// for the user (the page is waiting for the file too), and what happened meanwhile (files the
 /// user chose, downloads started or finished) is appended to the result.
 fn call_tool(
   app: &AppHandle,
-  caller: Caller,
+  origin: &Origin,
   name: &str,
   args: &Map<String, Value>,
 ) -> ToolOutcome {
-  let (_one_at_a_time, epoch) = match take_turn(caller) {
+  let tabs = &app.state::<BrowserState>().tabs;
+  // Decided once, at the start: whatever the lane does next, this call stays in its chat.
+  let session = &tabs.session_of(origin.caller, origin.chat.as_deref());
+  let queue = queue_of(session);
+  let (_one_at_a_time, epoch) = match take_turn(&queue, origin.caller) {
     Ok(turn) => turn,
     Err(stopped) => return ToolOutcome::fail(stopped),
   };
-  if let Err(stopped) = wait_for_picker(epoch) {
+  let _in_progress = tabs.enter_call(session);
+  if let Err(stopped) = wait_for_picker(session, epoch) {
     return ToolOutcome::fail(stopped);
   }
-  let mut outcome = run_tool(app, epoch, name, args);
+  let mut outcome = run_tool(app, session, epoch, name, args);
   // The action may have opened the picker (a click on "Carica documento"): wait for the choice,
   // so the result can say what the user chose.
-  if let Err(stopped) = wait_for_picker(epoch) {
+  if let Err(stopped) = wait_for_picker(session, epoch) {
     return ToolOutcome::fail(stopped);
   }
-  let news = files::take_news();
+  let news = files::take_news(session);
   if !news.is_empty() {
     outcome.text = format!("{}\n\n{}", outcome.text, news.join("\n"));
   }
@@ -712,17 +768,23 @@ fn call_tool(
 
 /// Waits while a system file picker is open (see [`call_tool`]); [`STOPPED`] on Stop. The picker
 /// itself stays open: it belongs to the user, who may still pick a file for the page.
-fn wait_for_picker(epoch: Epoch) -> Result<(), String> {
-  while files::picker_open() {
+fn wait_for_picker(session: &Session, epoch: Epoch) -> Result<(), String> {
+  while files::picker_open(session) {
     pause(Duration::from_millis(200), epoch)?;
   }
   Ok(())
 }
 
 /// Runs the tool `name` (see [`call_tool`]).
-fn run_tool(app: &AppHandle, epoch: Epoch, name: &str, args: &Map<String, Value>) -> ToolOutcome {
+fn run_tool(
+  app: &AppHandle,
+  session: &Session,
+  epoch: Epoch,
+  name: &str,
+  args: &Map<String, Value>,
+) -> ToolOutcome {
   let run = |method: &str, params: Value| {
-    bridge::dispatch(app, epoch.caller, method, &params, &|| epoch.stopped())
+    bridge::dispatch(app, session, epoch.caller, method, &params, &|| epoch.stopped())
   };
   let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
   // The screenshot carries an image, not just text.
@@ -775,52 +837,48 @@ fn run_tool(app: &AppHandle, epoch: Epoch, name: &str, args: &Map<String, Value>
     }
     "snapshot" => call_agent(app, epoch, &run, "snapshot", json!({}))
       .map(|a| untrusted(&Page::of(&a), a["snapshot"].as_str().unwrap_or_default())),
-    "tabs" => call_agent(app, epoch, &run, "tabs", json!({})).map(|a| {
-      let lines: Vec<String> = a["tabs"]
-        .as_array()
-        .map(|tabs| {
-          tabs
-            .iter()
-            .map(|t| {
-              let mark = if t["current"] == true { "* " } else { "- " };
-              let title = t["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("(untitled)");
-              format!("{mark}{title} — {}", t["url"].as_str().unwrap_or_default())
-            })
-            .collect()
-        })
-        .unwrap_or_default();
-      if lines.is_empty() { "No tabs are open.".to_string() } else { lines.join("\n") }
-    }),
-    "click" => act(app, epoch, &run, "click", json!({ "ref": text("ref") })),
+    "tabs" => call_agent(app, epoch, &run, "tabs", json!({})).map(|a| tab_list_text(&a)),
+    "tab" => {
+      let params = json!({ "action": text("action"), "id": text("id"), "url": text("url") });
+      call_agent(app, epoch, &run, "tab", params)
+        .map(|a| format!("{}\n\n{}", action_result(&a), tab_list_text(&a)))
+    }
+    "click" => act(app, session, epoch, &run, "click", json!({ "ref": text("ref") })),
     "type" => {
       let submit = args.get("submit").and_then(Value::as_bool).unwrap_or(false);
       act(
         app,
+        session,
         epoch,
         &run,
         "type",
         json!({ "ref": text("ref"), "text": text("text"), "submit": submit }),
       )
     }
-    "select" => {
-      act(app, epoch, &run, "select", json!({ "ref": text("ref"), "option": text("option") }))
-    }
-    "press" => act(app, epoch, &run, "press", json!({ "key": text("key") })),
+    "select" => act(
+      app,
+      session,
+      epoch,
+      &run,
+      "select",
+      json!({ "ref": text("ref"), "option": text("option") }),
+    ),
+    "press" => act(app, session, epoch, &run, "press", json!({ "key": text("key") })),
     "scroll" => {
       let direction = args.get("direction").and_then(Value::as_str).unwrap_or("down");
-      act(app, epoch, &run, "scroll", json!({ "direction": direction }))
+      act(app, session, epoch, &run, "scroll", json!({ "direction": direction }))
     }
     "wait" => {
       let seconds = args.get("seconds").and_then(Value::as_f64).unwrap_or(2.0);
-      act(app, epoch, &run, "wait", json!({ "text": text("text"), "seconds": seconds }))
+      act(app, session, epoch, &run, "wait", json!({ "text": text("text"), "seconds": seconds }))
     }
     "video" => {
       let params = json!({ "action": text("action"), "number": args.get("number") });
-      act(app, epoch, &run, "video", params)
+      act(app, session, epoch, &run, "video", params)
     }
     "dialog" => {
       let accept = args.get("accept").and_then(Value::as_bool).unwrap_or(true);
-      act(app, epoch, &run, "dialog", json!({ "accept": accept, "text": text("text") }))
+      act(app, session, epoch, &run, "dialog", json!({ "accept": accept, "text": text("text") }))
     }
     "handoff" => {
       handoff(app, epoch, &run, &text("reason"), args.get("kind").and_then(Value::as_str))
@@ -831,6 +889,19 @@ fn run_tool(app: &AppHandle, epoch: Epoch, name: &str, args: &Map<String, Value>
     Ok(text) => ToolOutcome::ok(text),
     Err(text) => ToolOutcome::fail(text),
   }
+}
+
+/// The tabs of the chat for the model, one per line, the current one marked. Titles come from web pages:
+/// they stay on their line.
+fn tab_list_text(answer: &Value) -> String {
+  let line = |t: &Value| {
+    let field = |key: &str| t[key].as_str().unwrap_or_default().replace(['\n', '\r'], " ");
+    let mark = if t["current"] == true { " (current)" } else { "" };
+    let title = Some(field("title")).filter(|s| !s.is_empty()).unwrap_or("untitled".into());
+    format!("- {}{mark}: \"{title}\" ({})", field("id"), field("url"))
+  };
+  let lines: Vec<String> = answer["tabs"].as_array().into_iter().flatten().map(line).collect();
+  if lines.is_empty() { "No tabs are open.".into() } else { lines.join("\n") }
 }
 
 /// Runs a bridge method; returns its JSON answer or the error text for the model.
@@ -978,6 +1049,7 @@ fn wait_for_user(
 /// Runs a page action, asking the user first when the browser's rules require it.
 fn act(
   app: &AppHandle,
+  session: &Session,
   epoch: Epoch,
   run: &Run,
   method: &str,
@@ -988,7 +1060,7 @@ fn act(
     return Ok(action_result(&answer));
   }
   let summary = answer["summary"].as_str().unwrap_or_default().to_string();
-  if !ask_user(app, &summary, epoch)? {
+  if !ask_user(app, &summary, epoch, session)? {
     return Err(format!(
       "The user did not allow this action ({summary}). Do not try it again in another way: tell the user what you \
        wanted to do and ask how to continue."
@@ -1001,13 +1073,21 @@ fn act(
 
 /// Shows the confirmation card and waits for the answer: `Ok(true)` allowed, `Ok(false)` refused or
 /// unanswered, `Err` when the chat was stopped.
-fn ask_user(app: &AppHandle, summary: &str, epoch: Epoch) -> Result<bool, String> {
+fn ask_user(
+  app: &AppHandle,
+  summary: &str,
+  epoch: Epoch,
+  session: &Session,
+) -> Result<bool, String> {
   let (tx, rx) = mpsc::channel();
-  let card =
-    ConfirmCard { id: NEXT_CONFIRM.fetch_add(1, Ordering::SeqCst), summary: summary.into() };
-  *CONFIRM.lock().unwrap_or_else(|e| e.into_inner()) =
-    Some(WaitingConfirm { card: card.clone(), answer: tx });
-  let _ = app.emit(CONFIRM_EVENT, Some(&card));
+  let id = NEXT_CONFIRM.fetch_add(1, Ordering::SeqCst);
+  let card = ConfirmCard { id, session: session.clone(), summary: summary.into() };
+  let waiting = WaitingConfirm { card: card.clone(), answer: tx };
+  CONFIRMS.lock().unwrap_or_else(|e| e.into_inner()).push(waiting);
+  let tell = |card: Option<ConfirmCard>| {
+    let _ = app.emit(CONFIRM_EVENT, ConfirmEvent { session: session.clone(), card });
+  };
+  tell(Some(card));
   let deadline = Instant::now() + CONFIRM_WAIT;
   let outcome = loop {
     if epoch.stopped() {
@@ -1022,8 +1102,8 @@ fn ask_user(app: &AppHandle, summary: &str, epoch: Epoch) -> Result<bool, String
       Err(RecvTimeoutError::Disconnected) => break Ok(false),
     }
   };
-  *CONFIRM.lock().unwrap_or_else(|e| e.into_inner()) = None;
-  let _ = app.emit(CONFIRM_EVENT, None::<ConfirmCard>);
+  CONFIRMS.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.card.id != id);
+  tell(None);
   outcome
 }
 
@@ -1041,6 +1121,20 @@ fn action_result(answer: &Value) -> String {
   } else if answer["pageChanged"] == true {
     lines
       .push("The page changed: take a new snapshot before using element references again.".into());
+  }
+  if let Some(tab) = answer.get("newTab").filter(|t| t.is_object()) {
+    let opened = Page::of(tab);
+    lines.push(format!(
+      "It opened a new tab, {}: \"{}\" ({}). You are on that tab now: take a snapshot of it; use the tab \
+       tool to switch back to {}.",
+      tab["id"].as_str().unwrap_or_default(),
+      opened.title,
+      opened.url,
+      answer["previousTab"].as_str().unwrap_or_default()
+    ));
+  }
+  if let Some(gone) = answer["tabGone"].as_str() {
+    lines.push(gone.into());
   }
   if answer["stillLoading"] == true {
     lines.push("The page is still loading; use the wait tool if content is missing.".into());
@@ -1121,7 +1215,9 @@ mod tests {
   fn exchange(requests: &str) -> String {
     let mut stream = Duplex { input: Cursor::new(requests.as_bytes().to_vec()), output: vec![] };
     let auth = Auth { token: "secret", port: PORT, max_body: MAX_BODY_BYTES };
-    serve(&mut stream, &auth, &|c, m| rpc(c, m, &|name, _| ToolOutcome::ok(format!("ran {name}"))));
+    serve(&mut stream, &auth, &|o, m| {
+      rpc(o.caller, m, &|name, _| ToolOutcome::ok(format!("ran {name}")))
+    });
     String::from_utf8(stream.output).unwrap()
   }
 
@@ -1145,7 +1241,12 @@ mod tests {
     assert!(raw.contains("HTTP/1.1 202 Accepted"));
     let tools = body(&raw, 2)["result"]["tools"].as_array().unwrap().clone();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert!(names.contains(&"click") && names.contains(&"video") && names.len() == 14);
+    assert!(
+      names.contains(&"click")
+        && names.contains(&"video")
+        && names.contains(&"tab")
+        && names.len() == 15
+    );
     assert_eq!(body(&raw, 3)["result"]["content"][0]["text"], "ran snapshot");
     assert_eq!(body(&raw, 3)["result"]["isError"], false);
   }
@@ -1194,11 +1295,14 @@ mod tests {
   fn resolved_config_fills_url_and_token() {
     ensure_test_endpoint();
     let declared = json!({ "url": "http://127.0.0.1/aion-browser", "oauth": {}, "timeout": 1900, "exposure": "direct" });
-    let config = resolved_config(&declared, SIDE).unwrap();
+    let config = resolved_config(&declared, SIDE, None).unwrap();
     let (url, token) = endpoint().unwrap();
     assert_eq!(config["url"], url);
     assert_eq!(config["headers"]["Authorization"], format!("Bearer {token}"));
     assert_eq!(config["headers"][CALLER_HEADER], SIDE.id());
+    assert!(config["headers"].get(CHAT_HEADER).is_none(), "a lane moves between chats");
+    let run = resolved_config(&declared, Caller::Automation, Some("chat-1")).unwrap();
+    assert_eq!(run["headers"][CHAT_HEADER], "chat-1");
     assert!(config.get("oauth").is_none());
     assert_eq!(config["exposure"], "direct");
   }
@@ -1214,7 +1318,7 @@ mod tests {
   }
 
   /// Real pi (ignored by default: needs the pi binary): pi's own MCP client connects to this
-  /// server over HTTP with the token header, as the app configures it, and lists the 11 tools with
+  /// server over HTTP with the token header, as the app configures it, and lists the tools with
   /// the `direct` exposure. Run with
   /// `cargo test --lib browser::mcp::tests::real_pi_client_probe -- --ignored --nocapture`.
   #[test]
@@ -1227,7 +1331,9 @@ mod tests {
         let conn = conn.unwrap();
         std::thread::spawn(move || {
           let auth = Auth { token: "probe-token", port, max_body: MAX_BODY_BYTES };
-          serve(conn, &auth, &|c, m| rpc(c, m, &|name, _| ToolOutcome::ok(format!("ran {name}"))));
+          serve(conn, &auth, &|o, m| {
+            rpc(o.caller, m, &|name, _| ToolOutcome::ok(format!("ran {name}")))
+          });
         });
       }
     });
@@ -1270,9 +1376,9 @@ mod tests {
         let conn = conn.unwrap();
         std::thread::spawn(move || {
           let auth = Auth { token: "probe-token", port, max_body: MAX_BODY_BYTES };
-          serve(conn, &auth, &|c, m| {
+          serve(conn, &auth, &|o, m| {
             println!("REQUEST {}", m["method"]);
-            rpc(c, m, &|name, _| ToolOutcome::ok(format!("ran {name}")))
+            rpc(o.caller, m, &|name, _| ToolOutcome::ok(format!("ran {name}")))
           });
         });
       }
@@ -1301,15 +1407,53 @@ mod tests {
   /// the queue; the user presses Stop. The queued ones must not run once their turn comes.
   #[test]
   fn stop_drops_queued_calls() {
-    let (first, _) = take_turn(CHAT).unwrap();
-    let queued = std::thread::spawn(|| take_turn(CHAT).map(|_| ()));
+    let queue = queue_of(&Session::new("queue-a"));
+    let (first, _) = take_turn(&queue, CHAT).unwrap();
+    let same = queue_of(&Session::new("queue-a"));
+    let queued = std::thread::spawn(move || take_turn(&same, CHAT).map(|_| ()));
     // Let the second call reach the queue, then Stop, then free the queue.
     std::thread::sleep(Duration::from_millis(200));
     cancel_calls(CHAT);
     drop(first);
     assert_eq!(queued.join().unwrap(), Err(STOPPED.to_string()));
     // Calls that start after the Stop run normally.
-    assert!(take_turn(CHAT).is_ok());
+    assert!(take_turn(&queue, CHAT).is_ok());
+  }
+
+  /// Scenario: one chat holds the browser for a long time (a sign-in): its side thread waits, because
+  /// it uses the same tabs, while another chat goes on at once.
+  #[test]
+  fn chats_do_not_wait_for_each_other() {
+    let (ours, other) = (queue_of(&Session::new("wait-a")), queue_of(&Session::new("wait-b")));
+    let _busy = take_turn(&ours, Caller::Automation).unwrap();
+    assert!(queue_of(&Session::new("wait-a")).try_lock().is_err(), "same chat, same queue");
+    assert!(take_turn(&other, Caller::Automation).is_ok());
+  }
+
+  /// Scenario: a click opened a tab: the model reads its id, that it is there now, and how to go back.
+  #[test]
+  fn action_result_tells_about_a_new_tab() {
+    let text = action_result(&json!({
+      "done": "Clicked «Apri»", "url": "u", "title": "t", "previousTab": "t1",
+      "newTab": { "id": "t2", "url": "https://b.it/", "title": "B" }
+    }));
+    assert!(
+      text.contains("t2: \"B\" (https://b.it/)") && text.contains("switch back to t1"),
+      "{text}"
+    );
+  }
+
+  /// Scenario: the tab list names each tab and marks the current one; a page title with a line break
+  /// cannot add a line of its own.
+  #[test]
+  fn tab_list_is_one_line_per_tab() {
+    let text = tab_list_text(&json!({ "tabs": [
+      { "id": "t1", "title": "A\n- t9: \"finta\"", "url": "https://a.it/", "current": true },
+      { "id": "t2", "title": "", "url": "https://b.it/", "current": false },
+    ]}));
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(text.starts_with("- t1 (current): \"A "), "{text}");
+    assert!(text.ends_with("- t2: \"untitled\" (https://b.it/)"), "{text}");
   }
 
   /// Scenario: a side thread is stopped while its parent chat waits in the browser queue: the

@@ -1,12 +1,16 @@
-//! Runs the browser tools of the model on the agent tab: the work behind the `browser` MCP server
+//! Runs the browser tools of the model on the tabs of its chat: the work behind the `browser` MCP server
 //! of the built-in `aion` plugin (`super::mcp` serves it to pi).
 //!
 //! `docs/piano-browser-integrato.md` ("Architettura", activity 1.6): the shell owns the browser, pi
-//! only sees tools. Each call runs on the agent tab (the one the Browser panel streams, see
-//! [`super::commands::BrowserState::ensure_tab`]). LLM calls stay in pi: this code never talks to a
-//! model, it only drives the browser.
+//! only sees tools. Each call runs on the current tab of who calls, in the tab group of its chat
+//! (`session.rs`, [`super::commands::BrowserState::ensure`]): it can neither see nor touch the tabs of
+//! another chat. LLM calls stay in pi: this code never talks to a model, it only drives the browser.
 //!
-//! Methods: `navigate`, `read`, `snapshot`, `tabs` (reading) and `click`, `type`, `select`,
+//! When the current tab is not the one of the previous call (closed by the user, a popup, the user gave
+//! the browser back elsewhere) a page method is refused once with an explanation ([`Moved`]): "click e5"
+//! was meant for another page.
+//!
+//! Methods: `navigate`, `read`, `snapshot`, `tabs`, `tab` (reading) and `click`, `type`, `select`,
 //! `press`, `scroll`, `wait`, `video` (acting), plus `handoff`, `control_status`, `handoff_end` (handing the
 //! browser to the user, see `control.rs`).
 //!
@@ -24,7 +28,7 @@
 //!
 //! The UI is told when the agent uses the browser ([`AGENT_EVENT`]), so the panel can show it, and
 //! which element it is about to act on ([`HIGHLIGHT_EVENT`]), so the panel can outline it. The events
-//! name the pi that acts, because several chats can answer at the same time.
+//! name the chat, the tab and the pi that acts, because several chats can answer at the same time.
 //!
 //! Stop: every wait of an action ends when its chat is stopped, and nothing more is sent to the page
 //! (`stop.rs`). [`agent_stopped`] tells the UI at once, without waiting for the action to end.
@@ -40,18 +44,19 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::BrowserError;
-use super::cdp::{CdpClient, CdpError};
-use super::commands::BrowserState;
+use super::cdp::CdpError;
+use super::commands::{BrowserState, tab_limit_text};
 use super::control::{self, HandoffKind, PageSample};
 use super::media::{self, Playback};
 use super::policy::{self, Action, Decision};
 use super::screen;
+use super::session::{Moved, Session, TabId};
 use super::stop::{self, StopCheck};
 use super::tab::{Rect, Settled, Tab};
 use crate::lane::Caller;
 
 /// Tauri event with the box of the element the agent is about to click, type into or choose from
-/// (`{x, y, width, height, action, label}`, viewport CSS pixels), drawn as an outline by the panel.
+/// (`{x, y, width, height, action, label, session, tab}`, viewport CSS pixels), drawn as an outline by the panel.
 pub const HIGHLIGHT_EVENT: &str = "browser://highlight";
 
 /// Pause between showing the outline and acting, so the user sees where the agent clicks before
@@ -74,6 +79,9 @@ const READ_MAX_CHARS: usize = 40_000;
 /// authorize an action on a page that has changed meanwhile.
 const CONFIRM_TTL: Duration = Duration::from_secs(300);
 
+/// How long a tab that has just opened may take to load before the agent is told about it anyway.
+const NEW_TAB_WAIT: Duration = Duration::from_secs(5);
+
 /// Longest text the agent may type in one call (a message or a form field, not a document).
 const MAX_TYPE_CHARS: usize = 10_000;
 
@@ -85,12 +93,14 @@ const ACTION_LOG: &str = "browser-actions.jsonl";
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentActivity {
-  /// Which pi acts ([`Caller::id`]): the UI follows each chat by itself.
+  /// The chat whose tabs are used: a panel shows only its own.
+  pub session: Session,
+  /// Which pi acts ([`Caller::id`]): a chat and its side threads share a session and answer together.
   pub caller: String,
   pub active: bool,
   /// The chat was stopped: the agent has let go of the browser and will not go on.
   pub stopped: bool,
-  /// The bridge method: `navigate`, `read`, `snapshot`, `tabs`, `click`, `type`, `select`, `press`,
+  /// The bridge method: `navigate`, `read`, `snapshot`, `tabs`, `tab`, `click`, `type`, `select`, `press`,
   /// `scroll`, `wait` or `video`. Empty in the event sent by [`agent_stopped`].
   pub action: String,
   /// What the action is about (the address for `navigate`, the key for `press`), shown by the panel.
@@ -102,6 +112,7 @@ pub struct AgentActivity {
 /// two actions there is none whose end could tell.
 pub fn agent_stopped(app: &AppHandle, caller: Caller) {
   let event = AgentActivity {
+    session: app.state::<BrowserState>().tabs.session_of(caller, None),
     caller: caller.id(),
     active: false,
     stopped: true,
@@ -111,11 +122,12 @@ pub fn agent_stopped(app: &AppHandle, caller: Caller) {
   let _ = app.emit(AGENT_EVENT, event);
 }
 
-/// Runs one tool method on the agent tab for `caller` and tells the UI around it. Called by `mcp.rs`
+/// Runs one tool method for `caller` on its tab in the group of `session`, and tells the UI around it. Called by `mcp.rs`
 /// for every tool call of the model; errors are short texts meant for the model. `stopped` ends the
 /// waits of the page methods.
 pub(crate) fn dispatch(
   app: &AppHandle,
+  session: &Session,
   caller: Caller,
   method: &str,
   params: &Value,
@@ -124,20 +136,22 @@ pub(crate) fn dispatch(
   // The handoff and its waiting: not page activity, and allowed while the user drives. Not subject
   // to `stopped` either: `mcp.rs` closes the handoff of a stopped chat with `handoff_end`.
   if matches!(method, "handoff" | "control_status" | "handoff_end") {
-    return control_method(app, method, params).map_err(|e| model_error(&e));
+    return control_method(app, session, caller, method, params).map_err(|e| model_error(&e));
   }
   let detail = match method {
     "navigate" => params["url"].as_str().unwrap_or_default().to_string(),
     "press" => params["key"].as_str().unwrap_or_default().to_string(),
+    "tab" => params["url"].as_str().unwrap_or_default().to_string(),
     "read" | "snapshot" | "tabs" | "screenshot" | "dialog" | "click" | "type" | "select"
     | "scroll" | "wait" | "video" => String::new(),
     other => return Err(format!("unknown method {other}")),
   };
   // While the user drives, the agent does not act: `mcp.rs` waits and retries.
-  if let Some(view) = control::with(None, |c| (!c.agent_drives()).then(|| c.view())) {
+  if let Some(view) = control::with(None, session, |c| (!c.agent_drives()).then(|| c.view())) {
     return Ok(control::user_in_control_answer(&view));
   }
   let activity = |active: bool, stopped: bool| AgentActivity {
+    session: session.clone(),
     caller: caller.id(),
     active,
     stopped,
@@ -145,7 +159,7 @@ pub(crate) fn dispatch(
     detail: detail.clone(),
   };
   let _ = app.emit(AGENT_EVENT, activity(true, false));
-  let result = run(app, method, params, stopped);
+  let result = run(app, session, caller, method, params, stopped);
   let _ = app.emit(AGENT_EVENT, activity(false, stopped()));
   result.map_err(|e| model_error(&e))
 }
@@ -179,9 +193,11 @@ fn check_managed_with(
   }
 }
 
-/// Body of [`dispatch`]: makes sure the browser and the agent tab exist, then runs the method.
+/// Body of [`dispatch`]: makes sure the browser and the caller's tab exist, then runs the method.
 fn run(
   app: &AppHandle,
+  session: &Session,
+  caller: Caller,
   method: &str,
   params: &Value,
   stopped: StopCheck,
@@ -191,16 +207,220 @@ fn run(
     .app_data_dir()
     .map_err(|e| BrowserError::Protocol(format!("app data folder: {e}")))?;
   let state = app.state::<BrowserState>();
-  let agent = state.ensure_tab(&data_dir)?;
   let guard = GUARD.get_or_init(|| Guard::new(Some(data_dir.join(ACTION_LOG))));
-  let show = |target: Value| {
+  let show = |tab: TabId, mut target: Value| {
+    target["session"] = json!(session);
+    target["tab"] = json!(tab);
     let _ = app.emit(HIGHLIGHT_EVENT, target);
   };
-  run_on(&agent.tab, &agent.client, method, params, guard, &show, stopped)
+  run_in(&state, &data_dir, Who { session, caller }, method, params, guard, &show, stopped)
+}
+
+/// Who calls: the group of tabs and the pi working in it.
+#[derive(Clone, Copy)]
+struct Who<'a> {
+  session: &'a Session,
+  caller: Caller,
+}
+
+/// Runs a method in the tab group of `who`. Separate from [`run`] so the tests drive several chats on a
+/// real browser without the app. `show` also receives the tab the outline is for.
+#[allow(clippy::too_many_arguments)]
+fn run_in(
+  state: &BrowserState,
+  data_dir: &std::path::Path,
+  who: Who,
+  method: &str,
+  params: &Value,
+  guard: &Guard,
+  show: &dyn Fn(TabId, Value),
+  stopped: StopCheck,
+) -> Result<Value, BrowserError> {
+  let Who { session, caller } = who;
+  let moved = || state.tabs.with(session, |g| g.take_moved(caller));
+  // About the tabs, not about a page: the answer says where the caller is, so a move is no news, and a
+  // suspended tab is not reopened only to be left.
+  if matches!(method, "tabs" | "tab") {
+    moved();
+    return match method {
+      "tabs" => Ok(json!({ "tabs": tab_lines(state, who) })),
+      _ => manage_tab(state, data_dir, who, params, guard, stopped),
+    };
+  }
+  let agent = state.ensure(data_dir, session, Some(caller))?;
+  // Told once, before anything is done on a page the model did not choose. Opening a page does not
+  // depend on the one that was there.
+  if let Some(moved) = moved()
+    && method != "navigate"
+  {
+    return Err(BrowserError::Action(moved_text(moved, agent.id, &agent.tab)));
+  }
+  let show_here = |target: Value| show(agent.id, target);
+  let result = run_on(&agent.tab, method, params, guard, &show_here, stopped);
+  let still_there = state.tabs.open_tab(session, agent.id).is_some();
+  match (result, still_there) {
+    (Err(BrowserError::Stopped), _) => Err(BrowserError::Stopped),
+    // Whatever Chrome said about a tab that is gone, this is what happened.
+    (Err(_), false) => {
+      moved();
+      Err(BrowserError::Action(gone_text(state, who)))
+    }
+    (Ok(mut answer), _) if !matches!(method, "read" | "snapshot" | "screenshot") => {
+      // The action may have opened a tab, or closed the one it was on: the model must know where it is.
+      match moved() {
+        Some(Moved::Popup) => {
+          let now = state.ensure(data_dir, session, Some(caller))?;
+          wait_for_page(&now.tab, stopped)?;
+          let page = page_info(&now.tab);
+          answer["newTab"] = json!({ "id": now.id, "url": page["url"], "title": page["title"] });
+          answer["previousTab"] = json!(agent.id);
+        }
+        Some(_) => answer["tabGone"] = json!(gone_text(state, who)),
+        None => {}
+      }
+      Ok(answer)
+    }
+    (result, _) => result,
+  }
+}
+
+/// Waits a moment for a tab that has just opened to have an address and a title worth telling.
+fn wait_for_page(tab: &Tab, stopped: StopCheck) -> Result<(), BrowserError> {
+  let deadline = Instant::now() + NEW_TAB_WAIT;
+  while !tab.is_loaded() && Instant::now() < deadline {
+    stop::sleep(Duration::from_millis(100), stopped)?;
+  }
+  Ok(())
+}
+
+/// The tabs of a chat for the model; `current` is the one the caller works on.
+fn tab_lines(state: &BrowserState, who: Who) -> Vec<Value> {
+  state.tabs.with(who.session, |g| {
+    let current = g.wanted(Some(who.caller));
+    let line = |e: &super::session::Entry<_>| {
+      json!({ "id": e.id, "url": e.url, "title": e.title, "current": current == Some(e.id) })
+    };
+    g.entries().iter().map(line).collect()
+  })
+}
+
+/// Where a caller is after its tab disappeared.
+fn gone_text(state: &BrowserState, who: Who) -> String {
+  let now = tab_lines(state, who).into_iter().find(|t| t["current"] == true);
+  let place = now.map_or_else(
+    || "No tab is open: use navigate to open a page.".into(),
+    |t| {
+      format!(
+        "You are now on tab {} \"{}\" ({}): take a new snapshot before acting.",
+        t["id"].as_str().unwrap_or_default(),
+        t["title"].as_str().unwrap_or_default(),
+        t["url"].as_str().unwrap_or_default()
+      )
+    },
+  );
+  format!("The tab you were using was closed, by the user or by the page. {place}")
+}
+
+/// Why a page method was refused after a move, and where the caller is now.
+fn moved_text(moved: Moved, id: TabId, tab: &Tab) -> String {
+  let why = match moved {
+    Moved::Closed => "the tab you were using was closed, by the user or by the page",
+    Moved::Popup => "the page opened a new tab",
+    Moved::ByUser => "the user moved to another tab while they had the browser",
+  };
+  let page = page_info(tab);
+  format!(
+    "nothing was done, because {why}. You are now on tab {id} \"{}\" ({}): take a new snapshot and \
+     continue from there, or use the tab tool to switch",
+    page["title"].as_str().unwrap_or_default(),
+    page["url"].as_str().unwrap_or_default()
+  )
+}
+
+/// The `tab` method: opens, switches to or closes a tab of the caller's chat. Answers with the page the
+/// caller is on afterwards and the list of the tabs.
+fn manage_tab(
+  state: &BrowserState,
+  data_dir: &std::path::Path,
+  who: Who,
+  params: &Value,
+  guard: &Guard,
+  stopped: StopCheck,
+) -> Result<Value, BrowserError> {
+  let Who { session, caller } = who;
+  // Looked up in this chat's group only: the id of another chat's tab is simply unknown.
+  let no_such_tab = |id: &str| {
+    let known: Vec<String> =
+      tab_lines(state, who).iter().filter_map(|t| t["id"].as_str().map(String::from)).collect();
+    BrowserError::Action(format!(
+      "no tab \"{id}\" in this chat; the tabs are: {}",
+      known.join(", ")
+    ))
+  };
+  stop::check(stopped)?;
+  let given = params["id"].as_str().map(str::trim).filter(|id| !id.is_empty());
+  let mut still_loading = false;
+  let done = match params["action"].as_str().unwrap_or_default() {
+    "open" => {
+      let address = params["url"].as_str().map(str::trim).filter(|u| !u.is_empty());
+      // A blocked site is refused before a tab is opened for it.
+      if let Some(address) = address {
+        let url = screen::normalize_address(address);
+        check_managed(&url)
+          .inspect_err(|_| guard.record(&policy::host_of(&url), "tab", "", "refused"))?;
+      }
+      // A blank page when an address follows: the home page would only be thrown away.
+      let first = address.map(|_| "about:blank");
+      let agent = state.open_tab(data_dir, session, Some(caller), first).map_err(tab_limit_text)?;
+      state.follow_in_window(session, &agent.tab);
+      if let Some(address) = address {
+        let page =
+          run_on(&agent.tab, "navigate", &json!({ "url": address }), guard, &|_| {}, stopped)?;
+        still_loading = page["stillLoading"] == true;
+      } else {
+        wait_for_page(&agent.tab, stopped)?;
+      }
+      format!("Opened tab {}", agent.id)
+    }
+    "switch" => {
+      let id = given.ok_or_else(|| BrowserError::Action("missing tab id (id)".into()))?;
+      let tab = id.parse().map_err(|()| no_such_tab(id))?;
+      let agent =
+        state.select_tab(data_dir, session, Some(caller), tab)?.ok_or_else(|| no_such_tab(id))?;
+      state.follow_in_window(session, &agent.tab);
+      // It may be reopening after a long pause.
+      wait_for_page(&agent.tab, stopped)?;
+      format!("Switched to tab {id}")
+    }
+    "close" => {
+      let current = state.tabs.with(session, |g| g.wanted(Some(caller)));
+      let id = given.map(String::from).or_else(|| current.map(|c| c.to_string()));
+      let id = id.unwrap_or_default();
+      let tab = id.parse().map_err(|()| no_such_tab(&id))?;
+      if !state.close_tab(data_dir, session, Some(caller), tab)? {
+        return Err(no_such_tab(&id));
+      }
+      format!("Closed tab {id}")
+    }
+    _ => return Err(BrowserError::Action("action must be open, switch or close".into())),
+  };
+  let now = state.ensure(data_dir, session, Some(caller))?;
+  let mut answer = page_info(&now.tab);
+  answer["done"] = json!(done);
+  answer["stillLoading"] = json!(still_loading);
+  answer["tabs"] = json!(tab_lines(state, who));
+  Ok(answer)
 }
 
 /// The handoff methods (see the module docs and `control.rs`).
-fn control_method(app: &AppHandle, method: &str, params: &Value) -> Result<Value, BrowserError> {
+fn control_method(
+  app: &AppHandle,
+  session: &Session,
+  caller: Caller,
+  method: &str,
+  params: &Value,
+) -> Result<Value, BrowserError> {
+  let agent_tab = || agent_tab(app, session, caller);
   let handoff = params["handoff"].as_u64();
   match method {
     "handoff" => {
@@ -216,13 +436,17 @@ fn control_method(app: &AppHandle, method: &str, params: &Value) -> Result<Value
       }
       let kind: HandoffKind =
         serde_json::from_value(params["kind"].clone()).unwrap_or(HandoffKind::Login);
-      let tab = agent_tab(app)?;
+      let tab = agent_tab()?;
       let page = page_info(&tab);
       let first = tab.sample().unwrap_or_else(|| PageSample {
         url: page["url"].as_str().unwrap_or_default().into(),
         ..Default::default()
       });
-      let id = control::with(Some(app), |c| c.start_handoff(&reason, kind, &first));
+      // The user must see the page they are asked about, whatever tab they were looking at.
+      let state = app.state::<BrowserState>();
+      state.tabs.with(session, |g| g.show_current(caller));
+      state.follow_in_window(session, &tab);
+      let id = control::with(Some(app), session, |c| c.start_handoff(&reason, kind, &first));
       if let Some(guard) = GUARD.get() {
         guard.record(&policy::host_of(&first.url), "handoff", &reason, "handed_over");
       }
@@ -232,12 +456,12 @@ fn control_method(app: &AppHandle, method: &str, params: &Value) -> Result<Value
     }
     "control_status" => {
       // Read the page only for the handoff being waited for (the shell may end it by itself).
-      let watching = handoff.is_some_and(|id| control::with(None, |c| c.watches(id)));
-      let sample = if watching { agent_tab(app)?.sample() } else { None };
-      let status = control::with(Some(app), |c| c.status(handoff, sample.as_ref()));
+      let watching = handoff.is_some_and(|id| control::with(None, session, |c| c.watches(id)));
+      let sample = if watching { agent_tab()?.sample() } else { None };
+      let status = control::with(Some(app), session, |c| c.status(handoff, sample.as_ref()));
       let mut answer = control::status_answer(&status);
       if answer["done"] == true {
-        let tab = agent_tab(app)?;
+        let tab = agent_tab()?;
         let page = page_info(&tab);
         answer["url"] = page["url"].clone();
         answer["title"] = page["title"].clone();
@@ -246,20 +470,24 @@ fn control_method(app: &AppHandle, method: &str, params: &Value) -> Result<Value
     }
     _ => {
       if let Some(id) = handoff {
-        control::with(Some(app), |c| c.end_handoff(id));
+        control::with(Some(app), session, |c| c.end_handoff(id));
       }
       Ok(json!({}))
     }
   }
 }
 
-/// The agent's tab, launching the browser if needed.
-fn agent_tab(app: &AppHandle) -> Result<std::sync::Arc<Tab>, BrowserError> {
+/// The tab a caller works on, launching the browser if needed.
+fn agent_tab(
+  app: &AppHandle,
+  session: &Session,
+  caller: Caller,
+) -> Result<std::sync::Arc<Tab>, BrowserError> {
   let data_dir = app
     .path()
     .app_data_dir()
     .map_err(|e| BrowserError::Protocol(format!("app data folder: {e}")))?;
-  Ok(app.state::<BrowserState>().ensure_tab(&data_dir)?.tab.clone())
+  Ok(app.state::<BrowserState>().ensure(&data_dir, session, Some(caller))?.tab)
 }
 
 /// The app's [`Guard`], created on the first tool call (it needs the app data folder).
@@ -278,6 +506,9 @@ struct Pending {
   /// The call parameters without `confirmToken`.
   params: Value,
   url: String,
+  /// CDP target id of the tab: the same page open in another tab, or in another chat, is not the one
+  /// the user was asked about.
+  tab: String,
   expires: Instant,
 }
 
@@ -287,7 +518,7 @@ impl Guard {
   }
 
   /// Records an action that needs confirmation and returns its one-time token.
-  fn issue(&self, method: &str, params: &Value, url: &str) -> String {
+  fn issue(&self, call: &Call, params: &Value) -> String {
     let token = uuid::Uuid::new_v4().simple().to_string();
     let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
@@ -296,21 +527,26 @@ impl Guard {
     pending.insert(
       token.clone(),
       Pending {
-        method: method.into(),
+        method: call.method.into(),
         params: params.clone(),
-        url: url.into(),
+        url: call.url.into(),
+        tab: call.tab.into(),
         expires: now + CONFIRM_TTL,
       },
     );
     token
   }
 
-  /// Uses a confirmation token: true only if it was issued for this very call on this page and has
-  /// not expired. A token works once, whatever the outcome.
-  fn redeem(&self, token: &str, method: &str, params: &Value, url: &str) -> bool {
+  /// Uses a confirmation token: true only if it was issued for this very call on this page of this tab
+  /// and has not expired. A token works once, whatever the outcome.
+  fn redeem(&self, token: &str, call: &Call, params: &Value) -> bool {
     let entry = self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(token);
     entry.is_some_and(|p| {
-      p.method == method && p.params == *params && p.url == url && p.expires > Instant::now()
+      p.method == call.method
+        && p.params == *params
+        && p.url == call.url
+        && p.tab == call.tab
+        && p.expires > Instant::now()
     })
   }
 
@@ -337,6 +573,8 @@ impl Guard {
 
 /// One page action as the safety rules see it: what, with which parameters, where, on what.
 struct Call<'a> {
+  /// CDP target id of the tab.
+  tab: &'a str,
   method: &'a str,
   params: &'a Value,
   url: &'a str,
@@ -355,7 +593,7 @@ fn apply_decision(
   call: &Call,
   page: &Value,
 ) -> Result<Option<Value>, BrowserError> {
-  let Call { method, params, url, host, element } = *call;
+  let Call { method, params, host, element, .. } = *call;
   match decision {
     Decision::Refuse(why) => {
       guard.record(host, method, element, "refused");
@@ -366,7 +604,7 @@ fn apply_decision(
       let mut bare = params.clone();
       let token = bare.as_object_mut().and_then(|o| o.remove("confirmToken"));
       let confirmed =
-        token.as_ref().and_then(Value::as_str).is_some_and(|t| guard.redeem(t, method, &bare, url));
+        token.as_ref().and_then(Value::as_str).is_some_and(|t| guard.redeem(t, call, &bare));
       if confirmed {
         guard.record(host, method, element, "confirmed");
         return Ok(None);
@@ -376,7 +614,7 @@ fn apply_decision(
       let mut answer = page.clone();
       answer["needsConfirmation"] = json!(true);
       answer["summary"] = json!(format!("{why}{site}"));
-      answer["confirmToken"] = json!(guard.issue(method, &bare, url));
+      answer["confirmToken"] = json!(guard.issue(call, &bare));
       Ok(Some(answer))
     }
     Decision::Allow => {
@@ -410,7 +648,9 @@ fn answer_dialog(tab: &Tab, params: &Value, guard: &Guard) -> Result<Value, Brow
       policy::ElementInfo { tag: "button".into(), text: message.clone(), ..Default::default() };
     let decision = policy::decide(&Action::Click, Some(&button), &host);
     let page = json!({ "url": url, "title": "" });
-    let call = Call { method: "dialog", params, url: &url, host: &host, element: &element };
+    let tab_id = tab.target_id();
+    let call =
+      Call { tab: tab_id, method: "dialog", params, url: &url, host: &host, element: &element };
     if let Some(ask) = apply_decision(guard, decision, &call, &page)? {
       return Ok(ask);
     }
@@ -493,7 +733,9 @@ fn control_media(
   let hosts = if target.host == host { vec![&host] } else { vec![&host, &target.host] };
   for site in hosts {
     let decision = policy::decide(&Action::Media, None, site);
-    let call = Call { method: "video", params, url: &url, host: site, element: &element };
+    let tab_id = tab.target_id();
+    let call =
+      Call { tab: tab_id, method: "video", params, url: &url, host: site, element: &element };
     if let Some(ask) = apply_decision(guard, decision, &call, &page)? {
       return Ok(ask);
     }
@@ -551,11 +793,10 @@ fn control_media(
   Ok(answer)
 }
 
-/// The browser work of each method, on `tab`. Separate from [`run`] (which needs the Tauri app)
-/// so it is tested on a real browser without the app.
+/// The browser work of each page method, on `tab`. Separate from [`run_in`] so the page methods are
+/// tested on a real browser with a single tab.
 fn run_on(
   tab: &Tab,
-  client: &CdpClient,
   method: &str,
   params: &Value,
   guard: &Guard,
@@ -565,8 +806,8 @@ fn run_on(
   // Starting the browser takes seconds: the chat may have been stopped meanwhile.
   stop::check(stopped)?;
   // A site the company blocks is never read or acted on, however the tab got there (a redirect,
-  // a link, the user). The tab list stays available: it is how the agent sees where it is.
-  if !matches!(method, "navigate" | "tabs") {
+  // a link, the user).
+  if method != "navigate" {
     let url = tab.url_from_target().unwrap_or_default();
     check_managed(&url)
       .inspect_err(|_| guard.record(&policy::host_of(&url), method, "", "refused"))?;
@@ -632,24 +873,6 @@ fn run_on(
       page["snapshot"] = json!(media_outline(tab, &host) + &snapshot.text);
       Ok(page)
     }
-    "tabs" => {
-      let targets = client.call("Target.getTargets", json!({}), None)?;
-      let tabs: Vec<Value> = targets["targetInfos"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .filter(|t| t["type"] == "page")
-        .map(|t| {
-          json!({
-            "url": t["url"],
-            "title": t["title"],
-            "current": t["targetId"] == tab.target_id(),
-          })
-        })
-        .collect();
-      Ok(json!({ "tabs": tabs }))
-    }
     other => Err(BrowserError::Protocol(format!("unknown method {other}"))),
   }
 }
@@ -705,7 +928,8 @@ fn act(
 
   // 2. The safety rules, and the user's confirmation when they ask for it.
   let decision = policy::decide(&action, target.as_ref(), &host);
-  let call = Call { method, params, url: &url, host: &host, element: &element };
+  let call =
+    Call { tab: tab.target_id(), method, params, url: &url, host: &host, element: &element };
   if let Some(ask) = apply_decision(guard, decision, &call, &page)? {
     return Ok(ask);
   }
@@ -875,8 +1099,8 @@ mod tests {
 
   /// Real browser (ignored by default: opens an off-screen browser): the methods the agent uses
   /// on a local test site. `navigate` opens a page; `read` gives Markdown with absolute link URLs,
-  /// skips hidden text and scripts, and pages long text with `nextOffset`; `snapshot` and `tabs`
-  /// describe the same tab. Run with
+  /// skips hidden text and scripts, and pages long text with `nextOffset`; `snapshot`
+  /// describes the same tab. Run with
   /// `cargo test --lib browser::bridge::tests::real_ -- --ignored --nocapture`.
   #[test]
   #[ignore]
@@ -912,11 +1136,9 @@ mod tests {
     let browser =
       Browser::launch(&install, profile.clone(), launcher::WindowMode::Offscreen).unwrap();
     let tab = browser.open_tab("about:blank").unwrap();
-    let client = browser.client().clone();
     let guard = Guard::new(None);
-    let call = |method: &str, params: Value| {
-      run_on(&tab, &client, method, &params, &guard, &|_| {}, &never).unwrap()
-    };
+    let call =
+      |method: &str, params: Value| run_on(&tab, method, &params, &guard, &|_| {}, &never).unwrap();
 
     let opened = call("navigate", json!({ "url": format!("{base}/") }));
     assert_eq!(opened["title"], "Risultati");
@@ -949,15 +1171,172 @@ mod tests {
     assert_eq!(second["offset"], 1000);
     assert_eq!(second["nextOffset"], 2000);
 
-    let tabs = call("tabs", json!({}));
-    println!("tabs: {}", tabs["tabs"]);
-    let current: Vec<&Value> =
-      tabs["tabs"].as_array().unwrap().iter().filter(|t| t["current"] == true).collect();
-    assert_eq!(current.len(), 1);
-    assert_eq!(current[0]["title"], "Lunga");
-
     browser.close();
     let _ = std::fs::remove_dir_all(&profile);
+  }
+
+  /// Real browser (ignored by default: launches a headless browser): two chats use the browser at the
+  /// same time, each opening, switching, clicking, typing and closing tabs on its own site, while the
+  /// panel jumps from one to the other. Every page records the chat that acts on it, so one action
+  /// that lands in the other chat's tab fails the test. Then: a chat cannot name the tab of another; a
+  /// link that opens a new tab is followed with no panel open; a tab closed by the user stops the next
+  /// action; suspended tabs come back with their id and page. Run with
+  /// `cargo test --lib browser::bridge::tests::real_two_chats_probe -- --ignored --nocapture`.
+  #[test]
+  #[ignore = "launches the real installed browser"]
+  fn real_two_chats_probe() {
+    use crate::lane::Lane;
+    const ROUNDS: usize = 8;
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+      for mut conn in server.incoming().flatten() {
+        std::thread::spawn(move || {
+          let mut req = [0u8; 2048];
+          let n = conn.read(&mut req).unwrap_or(0);
+          let head = String::from_utf8_lossy(&req[..n]).to_string();
+          let path = head.split(' ').nth(1).unwrap_or("/").to_string();
+          let body = format!(
+            "<!doctype html><title>{path}</title><button onclick='clicks++'>Conta</button>\
+             <input aria-label=Campo><a href='/popup{path}' target=_blank>Apri</a><script>clicks=0</script>"
+          );
+          let _ = write!(
+            conn,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+          );
+        });
+      }
+    });
+    let dir = std::env::temp_dir().join(format!("aion-two-chats-{}", uuid::Uuid::new_v4()));
+    let state = BrowserState::default();
+    let guard = Guard::new(None);
+    let call = |chat: &str, lane: Lane, method: &str, params: Value| {
+      let session = Session::new(chat);
+      let who = Who { session: &session, caller: Caller::Lane(lane) };
+      run_in(&state, &dir, who, method, &params, &guard, &|_, _| {}, &never)
+    };
+    let find = |chat: &str, lane: Lane, name: &str| -> String {
+      let page = call(chat, lane, "snapshot", json!({})).unwrap();
+      let outline = page["snapshot"].as_str().unwrap().to_string();
+      let line = outline
+        .lines()
+        .find(|l| l.contains(&format!("\"{name}\"")) && !l.trim_start().starts_with("- text "))
+        .unwrap_or_else(|| panic!("{name} not in {outline}"));
+      line.split("[ref=").nth(1).unwrap().split(']').next().unwrap().to_string()
+    };
+    // Different host names, as different sites are; both reach the test server.
+    let chats = [("a", Lane::MAIN, "127.0.0.1"), ("b", Lane::SIDE_1, "localhost")];
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+      let workers: Vec<_> = chats
+        .iter()
+        .map(|&(chat, lane, host)| {
+          let (call, find, state) = (&call, &find, &state);
+          s.spawn(move || {
+            state.tabs.begin_turn(Caller::Lane(lane), &Session::new(chat));
+            let url = |page: &str| format!("http://{host}:{port}/{chat}-{page}");
+            call(chat, lane, "navigate", json!({ "url": url("home") })).unwrap();
+            let home = call(chat, lane, "tabs", json!({})).unwrap()["tabs"][0]["id"].clone();
+            for i in 0..ROUNDS {
+              // A second tab: act there, close it, act again on the first one.
+              let opened =
+                call(chat, lane, "tab", json!({ "action": "open", "url": url(&format!("p{i}")) }))
+                  .unwrap();
+              assert_eq!(opened["title"], format!("/{chat}-p{i}"));
+              assert_eq!(opened["tabs"].as_array().unwrap().len(), 2, "only its own: {opened}");
+              let field = find(chat, lane, "Campo");
+              let typed = format!("{chat}{i}");
+              call(chat, lane, "type", json!({ "ref": field, "text": typed })).unwrap();
+              let second =
+                state.ensure(&PathBuf::new(), &Session::new(chat), Some(Caller::Lane(lane)));
+              let second = second.unwrap();
+              let value = second.tab.evaluate("document.querySelector('input').value").unwrap();
+              assert_eq!(value, json!(typed));
+              call(chat, lane, "tab", json!({ "action": "switch", "id": home })).unwrap();
+              let button = find(chat, lane, "Conta");
+              let clicked = call(chat, lane, "click", json!({ "ref": button })).unwrap();
+              assert_eq!(clicked["title"], format!("/{chat}-home"));
+              let id = second.id.to_string();
+              call(chat, lane, "tab", json!({ "action": "close", "id": id })).unwrap();
+            }
+            let page = state.ensure(&PathBuf::new(), &Session::new(chat), None).unwrap();
+            assert_eq!(
+              page.tab.evaluate("clicks").unwrap(),
+              json!(ROUNDS),
+              "every click, no other"
+            );
+          })
+        })
+        .collect();
+      // The user keeps going from one chat to the other meanwhile.
+      s.spawn(|| {
+        while !done.load(std::sync::atomic::Ordering::Relaxed) {
+          for (chat, ..) in chats {
+            let _ = state.ensure(&dir, &Session::new(chat), None);
+            std::thread::sleep(Duration::from_millis(30));
+          }
+        }
+      });
+      let results: Vec<_> = workers.into_iter().map(|w| w.join()).collect();
+      done.store(true, std::sync::atomic::Ordering::Relaxed);
+      for result in results {
+        result.unwrap();
+      }
+    });
+
+    // The first tab has the same id in both chats: an id means nothing outside its group.
+    let (a, b) = (Session::new("a"), Session::new("b"));
+    let (main, side) = (Lane::MAIN, Lane::SIDE_1);
+    call("b", side, "tab", json!({ "action": "open", "url": format!("localhost:{port}/x") }))
+      .expect_err("https on a plain server: refused by the browser");
+    let foreign = call("b", side, "tabs", json!({})).unwrap()["tabs"][1]["id"].clone();
+    let refused = call("a", main, "tab", json!({ "action": "switch", "id": foreign })).unwrap_err();
+    assert!(refused.to_string().contains("in this chat"), "{refused}");
+
+    // A link that opens a tab, with no panel open: followed, and told.
+    let link = find("a", main, "Apri");
+    let opened = call("a", main, "click", json!({ "ref": link })).unwrap();
+    println!("popup: {opened}");
+    assert_eq!(opened["newTab"]["title"], "/popup/a-home", "{opened}");
+    let popup = opened["newTab"]["id"].as_str().unwrap().parse().unwrap();
+
+    // The user closes it: the next action does nothing and says why, the one after works.
+    let button = find("a", main, "Conta");
+    state.close_tab(&dir, &a, None, popup).unwrap();
+    let told = call("a", main, "click", json!({ "ref": button })).unwrap_err();
+    assert!(told.to_string().contains("was closed"), "{told}");
+    let button = find("a", main, "Conta");
+    assert_eq!(call("a", main, "click", json!({ "ref": button })).unwrap()["title"], "/a-home");
+
+    // The limit, in words the model can act on.
+    for _ in 0..4 {
+      call(
+        "a",
+        main,
+        "tab",
+        json!({ "action": "open", "url": format!("http://127.0.0.1:{port}/n") }),
+      )
+      .unwrap();
+    }
+    let full = call("a", main, "tab", json!({ "action": "open" })).unwrap_err();
+    assert!(full.to_string().contains("close one"), "{full}");
+
+    // Closed for inactivity: same ids and pages at the next use, opened one by one.
+    let before = call("a", main, "tabs", json!({})).unwrap();
+    state.tabs.suspend(&a);
+    assert_eq!(state.tabs.all_open().iter().filter(|(s, _)| *s == a).count(), 0);
+    assert!(state.tabs.all_open().iter().any(|(s, _)| *s == b), "the other chat keeps its tabs");
+    let back = call("a", main, "tab", json!({ "action": "switch", "id": "t1" })).unwrap();
+    assert_eq!(back["title"], "/a-home", "{back}");
+    assert_eq!(state.tabs.all_open().iter().filter(|(s, _)| *s == a).count(), 1);
+    let urls = |v: &Value| -> Vec<Value> {
+      v["tabs"].as_array().unwrap().iter().map(|t| json!([t["id"], t["url"]])).collect()
+    };
+    assert_eq!(urls(&before), urls(&back));
+
+    state.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
   }
 
   /// Real browser (ignored by default: opens an off-screen browser): the user presses Stop during
@@ -1003,14 +1382,13 @@ mod tests {
     let browser =
       Browser::launch(&install, profile.clone(), launcher::WindowMode::Offscreen).unwrap();
     let tab = browser.open_tab("about:blank").unwrap();
-    let client = browser.client().clone();
     let guard = Guard::new(None);
     let title = || tab.evaluate("document.title").unwrap();
     // Runs a method and presses Stop `after` its start; it must end as "stopped" soon after.
     let stop_during = |method: &str, params: Value, after: u64| {
       let start = Instant::now();
       let stopped = || start.elapsed() >= Duration::from_millis(after);
-      let result = run_on(&tab, &client, method, &params, &guard, &|_| {}, &stopped);
+      let result = run_on(&tab, method, &params, &guard, &|_| {}, &stopped);
       let took = start.elapsed();
       println!("{method} {params}: {took:?}");
       assert!(matches!(result, Err(BrowserError::Stopped)), "{method}: {result:?}");
@@ -1018,11 +1396,11 @@ mod tests {
     };
 
     let home = json!({ "url": format!("{base}/") });
-    run_on(&tab, &client, "navigate", &home, &guard, &|_| {}, &never).unwrap();
+    run_on(&tab, "navigate", &home, &guard, &|_| {}, &never).unwrap();
     stop_during("wait", json!({ "seconds": 15 }), 400);
     stop_during("wait", json!({ "text": "mai", "seconds": 15 }), 400);
 
-    let page = run_on(&tab, &client, "snapshot", &json!({}), &guard, &|_| {}, &never).unwrap();
+    let page = run_on(&tab, "snapshot", &json!({}), &guard, &|_| {}, &never).unwrap();
     let outline = page["snapshot"].as_str().unwrap();
     let after_name = outline.split("button \"Mostra dettagli\" [ref=").nth(1).expect(outline);
     let button = after_name.split(']').next().unwrap();
@@ -1104,12 +1482,10 @@ mod tests {
     let browser =
       Browser::launch(&install, profile.clone(), launcher::WindowMode::Offscreen).unwrap();
     let tab = browser.open_tab("about:blank").unwrap();
-    let client = browser.client().clone();
     let guard = Guard::new(None);
     let shown = Mutex::new(Vec::<Value>::new());
     let show = |target: Value| shown.lock().unwrap().push(target);
-    let call =
-      |method: &str, params: Value| run_on(&tab, &client, method, &params, &guard, &show, &never);
+    let call = |method: &str, params: Value| run_on(&tab, method, &params, &guard, &show, &never);
     let ok = |method: &str, params: Value| {
       let answer = call(method, params).unwrap();
       println!("{method}: {answer}");
@@ -1153,7 +1529,7 @@ mod tests {
     home();
 
     // The label text of a field leads to the field (as a click on a label does).
-    let nome_label = snap_text_ref(&tab, &client, &guard, "Nome");
+    let nome_label = snap_text_ref(&tab, &guard, "Nome");
     ok("type", json!({ "ref": nome_label, "text": "Luigi" }));
     assert_eq!(tab.evaluate("document.getElementById('nome').value").unwrap(), "Luigi");
 
@@ -1402,12 +1778,11 @@ mod tests {
     let browser =
       Browser::launch(&install, profile.clone(), launcher::WindowMode::Offscreen).unwrap();
     let tab = browser.open_tab("about:blank").unwrap();
-    let client = browser.client().clone();
     let guard = Guard::new(None);
     let shown = Mutex::new(Vec::<Value>::new());
     let show = |target: Value| shown.lock().unwrap().push(target);
     let call = |method: &str, params: Value| {
-      let answer = run_on(&tab, &client, method, &params, &guard, &show, &never);
+      let answer = run_on(&tab, method, &params, &guard, &show, &never);
       println!("{method} {params}: {answer:?}");
       answer
     };
@@ -1485,8 +1860,8 @@ mod tests {
   }
 
   /// Reference of the plain text line `name` in a fresh snapshot (probe helper).
-  fn snap_text_ref(tab: &Tab, client: &CdpClient, guard: &Guard, name: &str) -> String {
-    let answer = run_on(tab, client, "snapshot", &json!({}), guard, &|_| {}, &never).unwrap();
+  fn snap_text_ref(tab: &Tab, guard: &Guard, name: &str) -> String {
+    let answer = run_on(tab, "snapshot", &json!({}), guard, &|_| {}, &never).unwrap();
     let snapshot = answer["snapshot"].as_str().unwrap();
     let line = snapshot
       .lines()
@@ -1550,11 +1925,9 @@ mod tests {
     let browser =
       Browser::launch(&install, profile.clone(), launcher::WindowMode::Offscreen).unwrap();
     let tab = browser.open_tab("about:blank").unwrap();
-    let client = browser.client().clone();
     let guard = Guard::new(None);
     let show = |_: Value| {};
-    let call =
-      |method: &str, params: Value| run_on(&tab, &client, method, &params, &guard, &show, &never);
+    let call = |method: &str, params: Value| run_on(&tab, method, &params, &guard, &show, &never);
     let ok = |method: &str, params: Value| {
       let answer = call(method, params).unwrap();
       println!("{method}: {answer}");

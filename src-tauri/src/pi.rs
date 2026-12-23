@@ -429,6 +429,8 @@ pub(crate) struct RunOptions {
   pub aion_dir: PathBuf,
   /// False: a permission question is refused (see [`Gate::for_run`]).
   pub interactive: bool,
+  /// The chat of the run, the only one this pi serves: it uses the browser tabs of that chat.
+  pub chat: String,
   /// Where the records go instead of [`RECORD_EVENT`].
   pub sink: Sink,
 }
@@ -449,6 +451,8 @@ struct Launch {
   caller: Caller,
   /// Whether the user is away, for the agent's questions; `None` for an automation run, which has none.
   away: Option<gate::Away>,
+  /// The only chat it serves; `None` for a lane, whose chat changes ([`crate::mcp_bridge::Env::chat`]).
+  chat: Option<String>,
 }
 
 impl PiProcess {
@@ -476,6 +480,7 @@ impl PiProcess {
       python: app.try_state::<Arc<crate::python::PythonEnvs>>().map(|s| s.inner().clone()),
       caller: Caller::Lane(lane),
       away: Some(Arc::new(move || crate::lifecycle::user_away(&presence))),
+      chat: None,
     };
     let chats = Arc::new(IndexStore(app.clone()));
     Self::spawn(&bin, &data_dir, &home, &provider_env(app), chats, launch)
@@ -492,7 +497,7 @@ impl PiProcess {
     chats: Arc<dyn ChatStore>,
     options: RunOptions,
   ) -> Result<Self, String> {
-    let RunOptions { aion_dir, interactive, sink } = options;
+    let RunOptions { aion_dir, interactive, chat, sink } = options;
     let launch = Launch {
       aion_dir,
       interactive,
@@ -501,6 +506,7 @@ impl PiProcess {
       python: None,
       caller: Caller::Automation,
       away: None,
+      chat: Some(chat),
     };
     Self::spawn(bin, data_dir, home, provider_env, chats, launch)
   }
@@ -514,7 +520,7 @@ impl PiProcess {
     chats: Arc<dyn ChatStore>,
     launch: Launch,
   ) -> Result<Self, String> {
-    let Launch { aion_dir, interactive, sink, on_exit, python, caller, away } = launch;
+    let Launch { aion_dir, interactive, sink, on_exit, python, caller, away, chat } = launch;
     // The nonce of the private MCP channel is valid for this process only. Local MCP servers must
     // not inherit the provider keys pi holds, so the bridge also learns which variables to blank.
     let nonce = mcp_bridge::new_nonce();
@@ -560,7 +566,7 @@ impl PiProcess {
         Arc::new(crate::plugins::secrets_store()),
         Arc::new(crate::plugins::oauth_store()),
       )
-      .for_process(plugins_file, caller),
+      .for_process(plugins_file, caller, chat),
     );
     spawn_stdout_reader(
       on_exit,
@@ -1474,6 +1480,7 @@ pub(crate) mod tests {
           python: None,
           caller: Caller::Lane(lane),
           away: None,
+          chat: None,
         };
         PiProcess::spawn(&bin, &dir, &dir, &[], Arc::new(Memory::default()), launch)
       }));

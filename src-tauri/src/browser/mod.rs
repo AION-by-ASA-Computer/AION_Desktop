@@ -7,6 +7,7 @@
 //! - [`cdp`]: the CDP client over that pipe (no TCP port);
 //! - [`tab`] and [`snapshot`]: tabs, compact accessibility snapshot with references, real clicks;
 //! - [`media`]: videos of the page and of its frames (state, play, pause);
+//! - [`session`]: which tabs belong to which chat;
 //! - [`stop`]: how every wait of the above ends when the user stops the chat.
 //!
 //! The shell is the only owner of the browser, as it is of pi; pi will reach it through the tool
@@ -24,6 +25,7 @@ pub mod mcp;
 pub mod media;
 pub mod policy;
 pub mod screen;
+pub mod session;
 pub mod snapshot;
 pub mod stop;
 pub mod tab;
@@ -227,18 +229,23 @@ impl Browser {
     Tab::open(&self.client, url)
   }
 
-  /// Closes every `about:blank` page except `keep` (a target id). Best effort: errors are ignored,
-  /// a leftover blank tab is harmless.
-  pub fn close_blank_tabs(&self, keep: &str) {
+  /// Target ids of the pages open now. Right after the launch: the browser's own blank tab, closed once
+  /// a tab of ours is open (a window without tabs would close). Best effort: a leftover is harmless.
+  pub fn page_targets(&self) -> Vec<String> {
     let Ok(targets) = self.client.call("Target.getTargets", json!({}), None) else {
-      return;
+      return Vec::new();
     };
-    let blank = targets["targetInfos"].as_array().into_iter().flatten().filter(|t| {
-      t["type"] == "page" && t["url"] == "about:blank" && t["targetId"].as_str() != Some(keep)
-    });
-    for target in blank {
-      let _ =
-        self.client.call("Target.closeTarget", json!({ "targetId": target["targetId"] }), None);
+    let pages = targets["targetInfos"].as_array().into_iter().flatten();
+    pages
+      .filter(|t| t["type"] == "page")
+      .filter_map(|t| t["targetId"].as_str().map(String::from))
+      .collect()
+  }
+
+  /// Closes pages by target id. Errors are ignored: they may be gone already.
+  pub fn close_targets(&self, targets: &[String]) {
+    for target in targets {
+      let _ = self.client.call("Target.closeTarget", json!({ "targetId": target }), None);
     }
   }
 
@@ -310,6 +317,89 @@ mod tests {
     tab.close();
     browser.close();
     // The profile is only deletable once the browser has released its files.
+    let _ = std::fs::remove_dir_all(&profile);
+  }
+
+  /// Real probe (ignored by default: launches the installed browser): several tabs of one headless
+  /// browser are driven at the same time, although only one of them can be "in front". This is what
+  /// lets one browser serve several chats (`session.rs`).
+  ///
+  /// Four threads click, type into and photograph a tab each; then one tab opens a popup, which covers
+  /// it. Every page counts what it receives: a click lost or landed on another tab, a page that stops
+  /// painting or a slow answer fails the test. Run with:
+  /// `cargo test --lib browser::tests::real_parallel_tabs_probe -- --ignored --nocapture`
+  #[test]
+  #[ignore = "launches the real installed browser"]
+  fn real_parallel_tabs_probe() {
+    use std::io::{Read, Write};
+    use std::time::Instant;
+    const TABS: usize = 4;
+    const ROUNDS: usize = 20;
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+      for mut conn in server.incoming().flatten() {
+        // One thread per connection: Chrome opens spare ones that send nothing.
+        std::thread::spawn(move || {
+          let _ = conn.read(&mut [0u8; 2048]);
+          let body = "<!doctype html><title>P</title><button onclick='clicks++'>Conta</button>\
+            <input aria-label=Campo><a href=/popup target=_blank>Apri</a>\
+            <script>clicks=0;frames=0;(function f(){frames++;requestAnimationFrame(f)})()</script>";
+          let _ = write!(
+            conn,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+          );
+        });
+      }
+    });
+    let reference = |tab: &Tab, name: &str| -> String {
+      let text = tab.snapshot().unwrap().text;
+      let line = text
+        .lines()
+        .find(|l| l.contains(&format!("\"{name}\"")) && !l.trim_start().starts_with("- text "))
+        .unwrap_or_else(|| panic!("{name} not in: {text}"));
+      line.split("[ref=").nth(1).unwrap().split(']').next().unwrap().to_string()
+    };
+
+    let install = launcher::find_browser().expect("no supported browser installed");
+    let profile = std::env::temp_dir().join(format!("aion-browser-probe-{}", uuid::Uuid::new_v4()));
+    let browser = Browser::launch(&install, profile.clone(), WindowMode::Headless).unwrap();
+    let tabs: Vec<Tab> =
+      (0..TABS).map(|_| browser.open_tab(&format!("{base}/")).unwrap()).collect();
+    std::thread::scope(|s| {
+      for (n, tab) in tabs.iter().enumerate() {
+        let reference = &reference;
+        s.spawn(move || {
+          let start = Instant::now();
+          for i in 0..ROUNDS {
+            tab.click(&reference(tab, "Conta")).unwrap();
+            tab.type_text(&reference(tab, "Campo"), &format!("tab{n}-{i}")).unwrap();
+            tab.screenshot().unwrap();
+          }
+          let took = start.elapsed();
+          let seen = tab.evaluate("[clicks, document.querySelector('input').value]").unwrap();
+          let before = tab.evaluate("frames").unwrap().as_f64().unwrap();
+          std::thread::sleep(Duration::from_secs(1));
+          let painted = tab.evaluate("frames").unwrap().as_f64().unwrap() - before;
+          println!("tab {n}: {seen} in {took:?}, {painted} frames/s");
+          assert_eq!(seen, json!([ROUNDS, format!("tab{n}-{}", ROUNDS - 1)]), "only its own input");
+          assert!(painted > 20.0, "tab {n} stopped painting: {painted}");
+          assert!(took < Duration::from_secs(30), "tab {n} was slow: {took:?}");
+        });
+      }
+    });
+
+    // A popup comes to the front of the window: its opener still answers at once.
+    tabs[0].click(&reference(&tabs[0], "Apri")).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let start = Instant::now();
+    tabs[0].click(&reference(&tabs[0], "Conta")).unwrap();
+    let took = start.elapsed();
+    println!("opener behind its popup: click in {took:?}");
+    assert_eq!(tabs[0].evaluate("clicks").unwrap(), json!(ROUNDS + 1));
+    assert!(took < Duration::from_secs(1), "the covered tab was slow: {took:?}");
+    browser.close();
     let _ = std::fs::remove_dir_all(&profile);
   }
 

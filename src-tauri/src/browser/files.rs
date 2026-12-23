@@ -19,7 +19,8 @@
 //!   progress and "Mostra nella cartella"; the agent is told where the file was saved.
 //!
 //! What the agent should know (files chosen, picker closed, download finished) is queued as
-//! "news" and appended to the result of its next browser tool call (`mcp.rs`).
+//! "news" and appended to the result of its next browser tool call (`mcp.rs`). News and waits belong to
+//! the chat of the tab ([`Session`]): the agents of the other chats neither read them nor wait.
 //!
 //! The picker and the UI notifications need the Tauri app; `lib.rs` plugs them in with
 //! [`configure`], tests plug in fakes.
@@ -39,6 +40,10 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::cdp::{CdpClient, CdpEvent};
+use super::session::{Session, Tabs};
+
+/// How long a page may take to list its frames: a busy one must not hold up the other downloads.
+const FRAME_TREE_WAIT: Duration = Duration::from_secs(1);
 
 /// How many files the page's chooser accepts (`multiple` attribute of the file input).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +74,8 @@ pub struct Download {
   pub received: u64,
   /// 0 when the server did not say the size.
   pub total: u64,
+  /// The chat of the tab it came from; `None` when unknown (every panel then shows it).
+  pub session: Option<Session>,
 }
 
 /// What `lib.rs` (or a test) plugs in.
@@ -82,13 +89,25 @@ struct Hooks {
 /// Transfer state shared by the watcher threads and the MCP server.
 #[derive(Default)]
 struct State {
-  /// System file pickers currently open (the agent waits while one is).
-  pickers_open: u32,
-  /// Sentences for the agent, appended to its next tool result.
-  news: Vec<String>,
+  /// System file pickers open or waiting for their turn, by chat (its agent waits while one is).
+  pickers_open: HashMap<Session, u32>,
+  /// Sentences for the agent of each chat, appended to its next tool result.
+  news: HashMap<Session, Vec<String>>,
   /// Downloads of this run of the app, by id.
   downloads: HashMap<String, Download>,
 }
+
+impl State {
+  /// Queues a sentence for the agent of a chat; without a chat there is nobody to tell.
+  fn tell(&mut self, session: Option<&Session>, sentence: String) {
+    if let Some(session) = session {
+      self.news.entry(session.clone()).or_default().push(sentence);
+    }
+  }
+}
+
+/// Held while a system file picker is on screen: with two, the user could not tell which chat asks.
+static PICKER_TURN: Mutex<()> = Mutex::new(());
 
 static HOOKS: Mutex<Option<Hooks>> = Mutex::new(None);
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -121,8 +140,8 @@ pub fn download_dir() -> PathBuf {
 
 /// Prepares a freshly launched browser: downloads into `staging` (a folder of AION, see the
 /// module docs) with progress events, and a thread that handles file choosers and downloads
-/// until the browser closes.
-pub fn prepare(client: &CdpClient, staging: &Path) {
+/// until the browser closes. `tabs` tells which chat each page belongs to.
+pub fn prepare(client: &CdpClient, staging: &Path, tabs: Arc<Tabs>) {
   // Chrome refuses a folder that does not exist.
   let _ = std::fs::create_dir_all(staging);
   let dir = staging.to_path_buf();
@@ -141,7 +160,7 @@ pub fn prepare(client: &CdpClient, staging: &Path) {
     .spawn(move || {
       loop {
         match events.recv_timeout(Duration::from_secs(1)) {
-          Ok(event) => handle(&client, &dir, event),
+          Ok(event) => handle(&client, &dir, &tabs, event),
           Err(RecvTimeoutError::Timeout) => {}
           // The browser closed.
           Err(RecvTimeoutError::Disconnected) => return,
@@ -153,7 +172,7 @@ pub fn prepare(client: &CdpClient, staging: &Path) {
 
 /// Handles one browser event: file choosers and download progress; everything else is ignored.
 /// `staging` is where Chrome writes downloads (one file per download id).
-fn handle(client: &CdpClient, staging: &Path, event: CdpEvent) {
+fn handle(client: &CdpClient, staging: &Path, tabs: &Tabs, event: CdpEvent) {
   let params = &event.params;
   match event.method.as_str() {
     "Page.fileChooserOpened" => {
@@ -161,13 +180,23 @@ fn handle(client: &CdpClient, staging: &Path, event: CdpEvent) {
       let node = params["backendNodeId"].as_u64();
       let session = event.session_id.clone();
       let client = client.clone();
+      let chat = session.as_deref().and_then(|s| tabs.owner_of_cdp_session(s));
       // The picker blocks until the user is done: never on this thread, which must keep reading.
-      with_state(|s| s.pickers_open += 1);
+      with_state(|s| {
+        if let Some(chat) = &chat {
+          *s.pickers_open.entry(chat.clone()).or_default() += 1;
+        }
+      });
       thread::spawn(move || {
-        let note = pick_and_set(&client, session.as_deref(), node, mode);
+        let note = {
+          let _turn = lock(&PICKER_TURN);
+          pick_and_set(&client, session.as_deref(), node, mode)
+        };
         with_state(|s| {
-          s.pickers_open -= 1;
-          s.news.push(note);
+          if let Some(open) = chat.as_ref().and_then(|c| s.pickers_open.get_mut(c)) {
+            *open -= 1;
+          }
+          s.tell(chat.as_ref(), note);
         });
       });
     }
@@ -186,12 +215,14 @@ fn handle(client: &CdpClient, staging: &Path, event: CdpEvent) {
         state: "progress".into(),
         received: 0,
         total: 0,
+        session: owner_of_frame(tabs, params["frameId"].as_str().unwrap_or_default()),
       };
       with_state(|s| {
-        s.news.push(format!(
+        let sentence = format!(
           "A download started: \"{}\", saving to the user's Downloads folder.",
           download.name
-        ));
+        );
+        s.tell(download.session.as_ref(), sentence);
         s.downloads.insert(download.id.clone(), download.clone());
       });
       notify(&download);
@@ -233,18 +264,18 @@ fn handle(client: &CdpClient, staging: &Path, event: CdpEvent) {
           }
           None => {}
         }
-        match download.state.as_str() {
-          "completed" => s.news.push(format!(
-            "The download \"{}\" finished: saved as {}.",
-            download.name, download.path
-          )),
-          "canceled" => s.news.push(format!(
-            "The download \"{}\" was canceled (by the browser or the site).",
-            download.name
-          )),
-          _ => {}
-        }
-        Some(download.clone())
+        let download = download.clone();
+        let sentence = match download.state.as_str() {
+          "completed" => {
+            format!("The download \"{}\" finished: saved as {}.", download.name, download.path)
+          }
+          "canceled" => {
+            format!("The download \"{}\" was canceled (by the browser or the site).", download.name)
+          }
+          _ => return Some(download),
+        };
+        s.tell(download.session.as_ref(), sentence);
+        Some(download)
       });
       if let Some(download) = updated {
         notify(&download);
@@ -252,6 +283,33 @@ fn handle(client: &CdpClient, staging: &Path, event: CdpEvent) {
     }
     _ => {}
   }
+}
+
+/// The chat whose page started a download. `frame` is the frame that caused it: the id of the tab itself
+/// for the main frame, else one of its inner frames.
+fn owner_of_frame(tabs: &Tabs, frame: &str) -> Option<Session> {
+  fn holds(tree: &serde_json::Value, frame: &str) -> bool {
+    tree["frame"]["id"] == frame
+      || tree["childFrames"].as_array().is_some_and(|c| c.iter().any(|t| holds(t, frame)))
+  }
+  if let Some(session) = tabs.owner(frame) {
+    return Some(session);
+  }
+  let open = tabs.all_open();
+  let inside = open.iter().find(|(_, tab)| {
+    let tree = tab.call_with_timeout("Page.getFrameTree", json!({}), FRAME_TREE_WAIT);
+    tree.is_ok_and(|t| holds(&t["frameTree"], frame))
+  });
+  if let Some((session, _)) = inside {
+    return Some(session.clone());
+  }
+  // A link that opens a new tab only to download: that tab may be recorded a moment later.
+  thread::sleep(Duration::from_millis(200));
+  tabs.owner(frame).or_else(|| {
+    // Frames of other sites are in no tree: with a single chat in the browser it can only be that one.
+    let first = open.first()?.0.clone();
+    open.iter().all(|(s, _)| *s == first).then_some(first)
+  })
 }
 
 /// Moves the finished download `staged` into `dir` as `name`, or "name (1).ext", "name (2).ext"...
@@ -330,14 +388,15 @@ fn notify(download: &Download) {
   }
 }
 
-/// True while a system file picker is open: the agent waits for the user before acting again.
-pub fn picker_open() -> bool {
-  with_state(|s| s.pickers_open > 0)
+/// True while a page of this chat has a system file picker open: its agent waits for the user before
+/// acting again.
+pub fn picker_open(session: &Session) -> bool {
+  with_state(|s| s.pickers_open.get(session).is_some_and(|n| *n > 0))
 }
 
-/// Takes the sentences for the agent queued since the last call.
-pub fn take_news() -> Vec<String> {
-  with_state(|s| std::mem::take(&mut s.news))
+/// Takes the sentences for the agent of a chat queued since the last call.
+pub fn take_news(session: &Session) -> Vec<String> {
+  with_state(|s| s.news.remove(session).unwrap_or_default())
 }
 
 /// Saved path of a finished download of this run, for "Mostra nella cartella". Only ids of
@@ -422,14 +481,17 @@ mod tests {
       Some(dir.clone()),
     );
     let client = fake_browser(|_| vec![]);
+    let (tabs, chat, other) = (Tabs::default(), Session::new("a"), Session::new("b"));
+    tabs.own("T1", &chat);
     let event =
       |method: &str, params: Value| CdpEvent { method: method.into(), params, session_id: None };
     handle(
       &client,
       &staging,
+      &tabs,
       event(
         "Browser.downloadWillBegin",
-        json!({ "guid": "g1", "suggestedFilename": "fattura.pdf" }),
+        json!({ "guid": "g1", "suggestedFilename": "fattura.pdf", "frameId": "T1" }),
       ),
     );
     assert_eq!(downloaded_path("g1"), None, "not finished yet");
@@ -437,6 +499,7 @@ mod tests {
     handle(
       &client,
       &staging,
+      &tabs,
       event(
         "Browser.downloadProgress",
         json!({ "guid": "g1", "state": "completed", "receivedBytes": 5.0, "totalBytes": 5.0 }),
@@ -451,10 +514,11 @@ mod tests {
     assert_eq!(seen[1].state, "completed");
     assert_eq!(downloaded_path("g1"), Some(final_path));
     assert_eq!(downloaded_path("unknown"), None);
-    let news = take_news();
+    assert!(take_news(&other).is_empty(), "news of another chat");
+    let news = take_news(&chat);
     assert_eq!(news.len(), 2, "{news:?}");
     assert!(news[1].contains("fattura (1).pdf"));
-    assert!(take_news().is_empty(), "news are given once");
+    assert!(take_news(&chat).is_empty(), "news are given once");
     let _ = std::fs::remove_dir_all(&root);
   }
 
@@ -483,14 +547,17 @@ mod tests {
 
     let install = launcher::find_browser().expect("no supported browser installed");
     let browser = Browser::launch(&install, work.join("profile"), WindowMode::Headless).unwrap();
-    prepare(browser.client(), &work.join("staging"));
+    let (tabs, chat) = (Arc::new(Tabs::default()), Session::new("a"));
+    prepare(browser.client(), &work.join("staging"), tabs.clone());
     let html = "<!doctype html><title>Upload</title>\
       <input type=file id=f onchange=\"document.title='FILE '+this.files[0].name+' '+this.files[0].size\">\
       <p><a id=d href='data:text/plain;charset=utf-8,ciao' download='nota.txt'>Scarica nota</a></p>";
     let page = work.join("upload.html");
     std::fs::write(&page, html).unwrap();
     let url = format!("file:///{}", page.to_string_lossy().replace('\\', "/"));
-    let tab = browser.open_tab(&url).unwrap();
+    let tab = Arc::new(browser.open_tab(&url).unwrap());
+    tabs.own(tab.target_id(), &chat);
+    tabs.with(&chat, |g| g.add(tab.clone(), &url, None));
 
     // Real clicks: a file chooser needs a user gesture.
     let click = |id: &str| {
@@ -518,8 +585,8 @@ mod tests {
     }
     assert_eq!(tab.evaluate("document.title").unwrap(), "FILE preventivo.txt 24");
     assert_eq!(*lock(&modes), vec![PickMode::One]);
-    assert!(!picker_open());
-    let news = take_news();
+    assert!(!picker_open(&chat));
+    let news = take_news(&chat);
     assert!(news.iter().any(|n| n.contains("preventivo.txt")), "{news:?}");
 
     // Download twice: the second copy must not overwrite the first.
@@ -545,7 +612,7 @@ mod tests {
     assert_eq!(names.len(), 2, "{names:?}");
     assert_eq!(names, ["nota (1).txt", "nota.txt"]);
     assert_eq!(std::fs::read_to_string(downloads.join("nota.txt")).unwrap(), "ciao");
-    let news = take_news();
+    let news = take_news(&chat);
     println!("news: {news:?}");
     assert_eq!(news.iter().filter(|n| n.contains("finished")).count(), 2, "{news:?}");
 

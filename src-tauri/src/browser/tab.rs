@@ -216,13 +216,19 @@ impl Tab {
   /// Opens a new tab on `about:blank`, attaches to it and enables the domains the tools use, then
   /// navigates to `url` (unless it is `about:blank`).
   pub fn open(client: &CdpClient, url: &str) -> Result<Tab, BrowserError> {
-    let created = client.call("Target.createTarget", json!({ "url": "about:blank" }), None)?;
-    let target_id = str_field(&created, "targetId")?;
-    let tab = Tab::attach(client, target_id)?;
+    let tab = Tab::open_blank(client, false)?;
     if url != "about:blank" {
       tab.navigate(url)?;
     }
     Ok(tab)
+  }
+
+  /// Opens a new tab on `about:blank`, ready to use. `behind`: do not bring it to the front of the
+  /// window, for a browser whose window the user is looking at.
+  pub fn open_blank(client: &CdpClient, behind: bool) -> Result<Tab, BrowserError> {
+    let params = json!({ "url": "about:blank", "background": behind });
+    let created = client.call("Target.createTarget", params, None)?;
+    Tab::attach(client, str_field(&created, "targetId")?)
   }
 
   /// Attaches to an existing page target (e.g. a popup or a `target=_blank` tab the page opened)
@@ -247,6 +253,11 @@ impl Tab {
     if let Some(user_agent) = client.user_agent_override() {
       tab.call("Emulation.setUserAgentOverride", user_agent)?;
     }
+    // Several tabs work at the same time and at most one is in front. Without this Chrome treats the
+    // others as hidden: they stop painting, and every click waits for a frame that never comes (2 s
+    // each, measured on Chrome 159). With it each page behaves as the focused one (carets and `:focus`
+    // too), also when a popup covers it. See `real_parallel_tabs_probe`.
+    tab.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }))?;
     tab.call("Page.enable", json!({}))?;
     // Lifecycle events carry the loaderId, which lets `navigate` wait for *its* load and not for a
     // late `load` of the previous document.
@@ -306,6 +317,21 @@ impl Tab {
     }
     self.refs.lock().unwrap_or_else(|e| e.into_inner()).clear();
     Ok(())
+  }
+
+  /// Asks the browser to open `url` without waiting for anything: Chrome answers a navigation only when
+  /// the site does. For the first page of a tab, opened while the whole browser is locked. Commands
+  /// sent later are handled after it, so a navigation of the agent replaces this one.
+  pub fn navigate_detached(&self, url: &str) -> Result<(), BrowserError> {
+    self.notify("Page.navigate", json!({ "url": url }))
+  }
+
+  /// True when the document has finished loading; false also when the page does not answer quickly.
+  pub fn is_loaded(&self) -> bool {
+    let params = json!({ "expression": "document.readyState", "returnByValue": true });
+    self
+      .call_with_timeout("Runtime.evaluate", params, SAMPLE_WAIT)
+      .is_ok_and(|r| r["result"]["value"] == "complete")
   }
 
   /// Answers the JavaScript dialog (`alert`, `confirm`, `prompt`, `beforeunload`) open on the
