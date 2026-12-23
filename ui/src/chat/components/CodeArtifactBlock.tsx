@@ -1,6 +1,7 @@
 /**
  * Ported from AION_Agents chat-ui (`components/chat/CodeArtifactBlock.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
+ * Desktop change: optional `onSave` (native save dialog) for "Scarica", since the WebView ignores the link.
  */
 import { Check, Copy, DownloadIcon, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -27,6 +28,7 @@ export function CodeArtifactBlock({
   language,
   code,
   downloadUrl,
+  onSave,
   savedPath,
   execution,
   defaultOpen = false,
@@ -38,6 +40,11 @@ export function CodeArtifactBlock({
   language: string;
   code: string;
   downloadUrl?: string;
+  /**
+   * Desktop addition: native "save a copy" for the "Scarica" button. When set it replaces the
+   * link navigation, which the desktop WebView ignores; `downloadUrl` still feeds the content fetch.
+   */
+  onSave?: () => void;
   savedPath?: string;
   execution?: string;
   defaultOpen?: boolean;
@@ -166,7 +173,12 @@ export function CodeArtifactBlock({
               href={downloadUrl}
               target="_blank"
               rel="noreferrer"
-              onClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!onSave) return;
+                e.preventDefault();
+                onSave();
+              }}
             >
               <DownloadIcon size={12} aria-hidden />
               Scarica
@@ -211,6 +223,11 @@ export function CodeArtifactBlock({
                 href={downloadUrl}
                 target="_blank"
                 rel="noreferrer"
+                onClick={(e) => {
+                  if (!onSave) return;
+                  e.preventDefault();
+                  onSave();
+                }}
                 className="mt-2 text-primary hover:underline text-[0.786em] inline-flex items-center gap-1"
               >
                 Tenta di scaricare direttamente

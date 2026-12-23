@@ -206,6 +206,13 @@ export function createMemoryFiles(deps: MemoryFilesDeps): MemoryFilesAdapter {
       return uploads.get(conversationId)?.get(relativePath)?.bytes ?? null
     },
 
+    // In-memory bytes have no file on disk for an OS application to open.
+    openExternal: null,
+    localPaths: null,
+
+    // No native dialog in the browser: the UI uses a plain `<a download>` on the object URL instead.
+    saveCopy: null,
+
     async toolLedger(conversationId) {
       return buildToolLedger(await deps.conversations.history(conversationId))
     },

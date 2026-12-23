@@ -3,7 +3,7 @@
 //! Role: wraps `tauri-plugin-updater` behind two commands the UI calls (`update_check`,
 //! `update_install`) and owns the rules the plugin knows nothing about:
 //! - an update is NEVER installed without the user asking for it (the UI calls `update_install`
-//!   only from a button) and NEVER while a turn is running (`PiState::status().busy`);
+//!   only from a button) and NEVER while a turn is running (`PiState::any_busy`);
 //! - before the files of the app are replaced, pi, the improve-instructions pi and the local
 //!   engine are stopped (`crate::stop_background_processes`): on Windows a `pi.exe` that is still
 //!   running blocks the replacement of the installed files;
@@ -89,7 +89,7 @@ impl From<InstallBlock> for UpdateError {
 
 /// May the installation start (or continue) now?
 ///
-/// `busy` is `PiState::status().busy` (a turn is in progress); `installing` tells that another
+/// `busy` is `PiState::any_busy` (a turn is in progress); `installing` tells that another
 /// `update_install` call already holds the install slot. The command asks twice: before the
 /// download (fail fast, nothing wasted) and again right before the app is stopped, because a turn
 /// may have started while the file was downloading.
@@ -351,9 +351,9 @@ pub async fn update_install(
   }
   // Only one installation at a time; a double click must not start two downloads.
   let Some(_slot) = InstallSlot::acquire(&state.installing) else {
-    return Err(may_install_now(pi.status().busy, true).unwrap_err().into());
+    return Err(may_install_now(pi.any_busy(), true).unwrap_err().into());
   };
-  may_install_now(pi.status().busy, false)?;
+  may_install_now(pi.any_busy(), false)?;
 
   let (update, cached) = {
     let pending = state.pending.lock().map_err(|_| poisoned())?;
@@ -402,7 +402,7 @@ pub async fn update_install(
   };
 
   // A turn may have started during the download: the user's chat comes before the update.
-  may_install_now(pi.status().busy, false)?;
+  may_install_now(pi.any_busy(), false)?;
   let _ = on_event.send(UpdateEvent::Installing);
 
   log::info!("updater: stopping child processes to install {}", update.version);
@@ -417,7 +417,7 @@ pub async fn update_install(
   if let Err(err) = installed {
     // Everything was stopped for nothing: bring pi back so the chat keeps working.
     log::error!("updater: install failed: {err}");
-    if let Err(restart_err) = pi.restart() {
+    if let Err(restart_err) = pi.restart(crate::lane::Lane::MAIN) {
       log::error!("updater: pi did not restart after the failed install: {restart_err}");
     }
     return Err(UpdateError::new("update_install_failed", format!("install failed: {err}")));

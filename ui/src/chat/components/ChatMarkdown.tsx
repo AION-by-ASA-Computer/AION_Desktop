@@ -6,10 +6,11 @@
  * mermaid are loaded on demand inside `MarkdownCodeBlock`/`MermaidBlock`, so they stay out of the
  * main bundle (KaTeX is a markdown plugin and must be present at first render).
  * `useMarkdownLink` builds the `<a>` renderer: citation pills that scroll to the sources bar, and
- * plain external links.
+ * links to a file of this computer (shown in Finder / File Explorer) and plain external links.
  * Derived from `UserMessageMarkdown` and `renderMarkdownLink` of the
  * vendor `components/chat/ChatWorkspace.tsx` (commit c860fcd, Apache-2.0); the Knowledge Hub file
  * links were dropped (the desktop has no Knowledge Hub), so a relative link renders as plain text.
+ * Full file paths written in the text are linked too (`rehypeLocalPaths` + `LocalPathText`).
  * Used by: `UserMessage` (user bubble) and `AssistantTurn` (through `TurnTimeline`).
  */
 import { memo, useCallback, useMemo, type ComponentProps, type ReactNode } from 'react'
@@ -18,7 +19,11 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 
+import { LocalPathText, RevealPathButton } from '@/chat/components/LocalPathText'
 import { markdownCodeComponents } from '@/chat/markdown/markdownCodeComponents'
+import { rehypeBreakableCells } from '@/chat/markdown/rehypeBreakableCells'
+import { LOCAL_PATH_TAG, rehypeLocalPaths } from '@/chat/markdown/rehypeLocalPaths'
+import { linkedLocalPath, markdownUrlTransform } from '@/chat/markdown/localPathLinks'
 import { SafeErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { useT } from '@/i18n/use-t'
 
@@ -28,10 +33,14 @@ export type MarkdownLinkRenderer = NonNullable<ComponentProps<typeof ReactMarkdo
 /** KaTeX options: never throw on bad TeX (the model often emits half-written formulas while streaming). */
 const KATEX_PLUGINS = [[rehypeKatex, { throwOnError: false, strict: false }]] as never
 
+/** Rehype plugins of the user bubble: long-path table cells are marked before KaTeX expands the math. */
+const USER_REHYPE_PLUGINS = [rehypeBreakableCells, rehypeLocalPaths, ...(KATEX_PLUGINS as unknown[])] as never
+
 /**
  * Build the link renderer. Citation markers (`#source-<msg>-<n>`, or a bare numeric label that
  * links to a URL) become a small pill that scrolls to and highlights the matching source card;
- * a relative (non-URL) link has nowhere to go on the desktop and renders as plain text.
+ * a link to an absolute path or `file://` URL reveals that file; any other relative (non-URL) link
+ * has nowhere to go on the desktop and renders as plain text.
  */
 export function useMarkdownLink(): MarkdownLinkRenderer {
   const t = useT()
@@ -72,6 +81,9 @@ export function useMarkdownLink(): MarkdownLinkRenderer {
           </a>
         )
       }
+
+      const localPath = linkedLocalPath(href)
+      if (localPath) return <RevealPathButton path={localPath}>{children}</RevealPathButton>
 
       const isRelative =
         href && !/^(https?:|mailto:|tel:|#)/i.test(href)
@@ -117,6 +129,7 @@ export const UserMarkdown = memo(function UserMarkdown({
       },
       ...markdownCodeComponents(),
       a: renderMarkdownLink,
+      [LOCAL_PATH_TAG]: LocalPathText,
     }),
     [renderMarkdownLink],
   )
@@ -125,9 +138,10 @@ export const UserMarkdown = memo(function UserMarkdown({
     <SafeErrorBoundary fallback={<PlainFallback text={text} />}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={KATEX_PLUGINS}
+        rehypePlugins={USER_REHYPE_PLUGINS}
         disallowedElements={['script']}
         unwrapDisallowed
+        urlTransform={markdownUrlTransform}
         components={components}
       >
         {text}

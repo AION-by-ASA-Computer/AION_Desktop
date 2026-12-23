@@ -15,7 +15,7 @@
 //!   with a wrong nonce is not served: it is forwarded like any other `input` request, which the
 //!   WebView cancels.
 //!
-//! Requests (`op`): `active`, `server`, `oauth_save`, `oauth_remove` (see [`handle`]) and
+//! Requests (`op`): `active`, `server`, `oauth_load`, `oauth_save`, `oauth_remove` (see [`handle`]) and
 //! `result` (the outcome of an action started by [`mcp_action`], matched by its request id).
 //! Responses are `{"ok":true,...}` or `{"ok":false,"error":"..."}`; secrets are only ever sent
 //! inside the `config` of a server (to pi, over its stdin) and never reach the WebView.
@@ -35,6 +35,7 @@ use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager, State};
 
 use crate::connectors;
+use crate::lane::{Caller, Lane};
 use crate::pi::PiState;
 use crate::plugins::store::{self, ActiveServer};
 use crate::profiles::ServerRef;
@@ -69,6 +70,8 @@ pub struct Env<'a> {
   /// The `active-plugins.json` this pi process reads: the shared one, or the private copy of an
   /// automation run.
   pub active_file: &'a Path,
+  /// Which pi this is, told to the agent browser and the Gmail relay so a Stop ends only its own calls.
+  pub caller: Caller,
   /// Environment variables blanked in local servers (provider keys, see [`blank_env`]).
   pub blank_env: &'a [String],
   /// Keychain store of the values users entered for plugins.
@@ -134,14 +137,18 @@ fn describe(env: &Env, resolved: &[ActiveServer], have: &[&str]) -> (Value, Valu
     }
     let connector = connectors::of_plugin(&s.plugin);
     let outcome = match &s.outcome {
-      Ok(config) if browser => crate::browser::mcp::resolved_config(config).ok_or_else(|| {
-        crate::plugins::mcp::Problem { code: "unavailable".into(), detail: "browser".into() }
-      }),
+      Ok(config) if browser => {
+        crate::browser::mcp::resolved_config(config, env.caller).ok_or_else(|| {
+          crate::plugins::mcp::Problem { code: "unavailable".into(), detail: "browser".into() }
+        })
+      }
       // Gmail and Microsoft 365: the shell signs in and adds the address or the token.
       Ok(config) if connector.is_some() => {
         let stores = connectors::Stores { data: env.data, secrets: env.secrets, oauth: env.oauth };
-        connector
-          .map_or_else(|| Ok(config.clone()), |c| connectors::resolved_config(&stores, c, config))
+        connector.map_or_else(
+          || Ok(config.clone()),
+          |c| connectors::resolved_config(&stores, c, config, env.caller),
+        )
       }
       other => other.clone(),
     };
@@ -181,6 +188,8 @@ fn have_of(req: &Value) -> Vec<&str> {
 ///   filled in) and the saved OAuth state of those not in `have`.
 /// * `server {name, cwd, have}`: one installed server whether or not the agent uses it, so an
 ///   action started from the plugins page can run (`servers`, `oauth`).
+/// * `oauth_load {name}`: the saved OAuth state of one installed server (`oauth`, empty when signed
+///   out). Asked before renewing a token, because another pi process may have renewed it already.
 /// * `oauth_save {name, value}` / `oauth_remove {name}`: the extension persists or forgets pi's
 ///   OAuth state for an installed server; the shell derives the keychain entry from the name.
 ///
@@ -208,6 +217,20 @@ pub fn handle(env: &Env, req: &Value) -> Value {
         store::resolve_refs(env.data, &[found], project_dir(req), env.blank_env, env.secrets);
       let (servers, oauth) = describe(env, &resolved, &have_of(req));
       json!({ "ok": true, "servers": servers, "oauth": oauth })
+    }
+    "oauth_load" => {
+      let Some(name) = req["name"].as_str() else { return fail("name is required") };
+      if store::find_by_pi_name(env.data, name).is_none() {
+        return fail("server_not_found");
+      }
+      match env.oauth.get(name) {
+        Ok(saved) => {
+          let oauth: Map<String, Value> =
+            saved.into_iter().map(|v| (name.to_string(), Value::String(v))).collect();
+          json!({ "ok": true, "oauth": oauth })
+        }
+        Err(e) => fail(e),
+      }
     }
     "oauth_save" => {
       let (Some(name), Some(value)) = (req["name"].as_str(), req["value"].as_str()) else {
@@ -244,6 +267,8 @@ pub struct Bridge {
   data: std::path::PathBuf,
   /// Where the active agent's plugin choices are read from (see [`Env::active_file`]).
   active_file: std::path::PathBuf,
+  /// Which pi is on the other end (see [`Env::caller`]).
+  caller: Caller,
   blank_env: Vec<String>,
   write: Writer,
   /// Keychain stores of plugin values and of MCP sign-in state.
@@ -274,6 +299,7 @@ impl Bridge {
       nonce,
       data,
       active_file,
+      caller: Caller::Lane(Lane::MAIN),
       blank_env,
       write,
       secrets,
@@ -282,10 +308,12 @@ impl Bridge {
     }
   }
 
-  /// Reads the active agent's plugin choices from `file` instead of the shared one. Used by the
-  /// dedicated pi of an automation run, whose files live in its own folder.
-  pub fn with_active_file(mut self, file: std::path::PathBuf) -> Self {
+  /// Reads the active agent's plugin choices from `file` instead of the shared one, and names the
+  /// pi behind this bridge. Used by every pi whose files live in its own folder (a side lane, an
+  /// automation run).
+  pub fn for_process(mut self, file: std::path::PathBuf, caller: Caller) -> Self {
     self.active_file = file;
+    self.caller = caller;
     self
   }
 
@@ -317,6 +345,7 @@ impl Bridge {
       &Env {
         data: &self.data,
         active_file: &self.active_file,
+        caller: self.caller,
         blank_env: &self.blank_env,
         secrets: &*self.secrets,
         oauth: &*self.oauth,
@@ -430,7 +459,7 @@ pub async fn mcp_action(
     return Err(StoreError::new("server_not_found", "that server is not installed"));
   }
   let bridge = pi.bridge().map_err(|e| StoreError::new("pi_unavailable", e))?;
-  if pi.status().busy {
+  if pi.status(Lane::MAIN).busy {
     return Err(StoreError::new("mcp_busy", "wait for the answer in progress to finish"));
   }
   let timeout = if action == "login" { SIGN_IN_TIMEOUT } else { ACTION_TIMEOUT };
@@ -497,6 +526,7 @@ pub(crate) mod tests {
     Env {
       data: &d.0,
       active_file: Box::leak(Box::new(crate::layout::active_plugins_file(&d.0))),
+      caller: Caller::Lane(Lane::MAIN),
       blank_env: blank,
       secrets: s,
       oauth: o,
@@ -577,13 +607,18 @@ pub(crate) mod tests {
     let run = |req: Value| handle(&env(&d, &[], &s, &o), &req);
     assert_eq!(run(json!({"op":"oauth_save","name":"plugin_acme_web","value":"v"}))["ok"], true);
     assert_eq!(o.get("plugin_acme_web").unwrap().as_deref(), Some("v"));
+    // Another pi process reads what was saved last.
+    let load = || run(json!({"op":"oauth_load","name":"plugin_acme_web"}));
+    assert_eq!(load()["oauth"]["plugin_acme_web"], "v");
     // A name that is not an installed server (for example another keychain entry) is refused.
     for name in ["ANTHROPIC_API_KEY", "anthropic", "plugin_ghost_x", "../x"] {
       assert_eq!(run(json!({"op":"oauth_save","name":name,"value":"v"}))["ok"], false, "{name}");
       assert_eq!(run(json!({"op":"oauth_remove","name":name}))["ok"], false, "{name}");
+      assert_eq!(run(json!({"op":"oauth_load","name":name}))["ok"], false, "{name}");
     }
     assert_eq!(run(json!({"op":"oauth_remove","name":"plugin_acme_web"}))["ok"], true);
     assert!(o.get("plugin_acme_web").unwrap().is_none());
+    assert_eq!(load(), json!({ "ok": true, "oauth": {} }));
     let huge = "x".repeat(MAX_OAUTH_VALUE + 1);
     assert_eq!(run(json!({"op":"oauth_save","name":"plugin_acme_web","value":huge}))["ok"], false);
   }

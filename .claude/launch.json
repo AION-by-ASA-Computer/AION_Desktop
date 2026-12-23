@@ -6,6 +6,12 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--filter", "ui", "dev"],
       "port": 5173
+    },
+    {
+      "name": "ui-preview-check",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "ui", "exec", "vite", "--config", "node_modules/.preview-samples/vite.config.mjs"],
+      "port": 5199
     }
   ]
 }

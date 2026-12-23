@@ -286,11 +286,17 @@ pub fn pi_aion_dir(data: &Path) -> PathBuf {
   pi_dir(data).join("aion")
 }
 
-/// `<data>/pi/aion-runs/<run_id>`: private copy of the four `active-*` files for ONE automation run.
+/// `<data>/pi/aion-runs/<run_id>`: private copy of the `active-*` files for ONE automation run.
 /// A run has its own pi next to the shared one, so it must not touch the global files (see
 /// `automations/runner.rs`). Removed when the run ends.
 pub fn aion_run_dir(data: &Path, run_id: &str) -> PathBuf {
   pi_dir(data).join("aion-runs").join(run_id)
+}
+
+/// `<data>/pi/aion-side/<lane>`: private copy of the `active-*` files for one side lane, the pi that
+/// answers a side thread while the main one answers its parent (see `lane.rs`). Kept between runs.
+pub fn aion_side_dir(data: &Path, lane: &str) -> PathBuf {
+  pi_dir(data).join("aion-side").join(lane)
 }
 
 /// `<dir>/active-instructions.md`: instructions of the agent answering the current turn,
@@ -316,6 +322,12 @@ pub fn active_plugins_file_in(dir: &Path) -> PathBuf {
 /// read by `aion-prompt`, see `crate::projects::active`.
 pub fn active_project_file_in(dir: &Path) -> PathBuf {
   dir.join("active-project.json")
+}
+
+/// `<dir>/active-side-thread.md`: what the side thread about to answer was opened from (empty for any
+/// other chat), read by the `aion-prompt` extension. See `store::side_threads::context`.
+pub fn active_side_thread_file_in(dir: &Path) -> PathBuf {
+  dir.join("active-side-thread.md")
 }
 
 /// Shared-pi version of [`active_instructions_file_in`].

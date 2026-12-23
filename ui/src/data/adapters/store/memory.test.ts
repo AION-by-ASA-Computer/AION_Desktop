@@ -152,3 +152,56 @@ describe('folders', () => {
     expect((await store.folders.list()).map((f) => f.name)).toEqual(['B', 'A'])
   })
 })
+
+describe('side threads', () => {
+  const anchor = { quote: '  a passage ', prefix: 'before', suffix: 'after' }
+
+  /** A chat with one exchange, whose answer is `a1`. */
+  async function chat() {
+    await store.conversations.upsertMessage('c', { id: 'u1', role: 'user', content: 'question' })
+    await store.conversations.upsertMessage('c', { id: 'a1', role: 'assistant', content: 'a passage of text' })
+    await store.conversations.updateMetadata('c', { reasoning_effort: 'high', favorite: true })
+  }
+
+  /** Scenario: a thread inherits the chat's settings (not its personal flags) and knows its origin. */
+  it('creates a child conversation with the settings of the chat', async () => {
+    await chat()
+    const thread = await store.sideThreads.create({ conversationId: 'c', parentMessageId: 'a1', anchor })
+    expect(thread).toMatchObject({ created: true, title: 'a passage', message_count: 0, parent_message_id: 'a1' })
+    expect(await store.conversations.get(thread.id)).toMatchObject({
+      parent_conversation_id: 'c',
+      parent_title: 'question',
+      anchor: { quote: 'a passage', prefix: 'before', suffix: 'after' },
+      metadata: { source: 'side_thread', reasoning_effort: 'high' },
+    })
+    expect((await store.conversations.get(thread.id))?.metadata).not.toHaveProperty('favorite')
+  })
+
+  /** Scenario: the same passage of the same message opens the existing thread. */
+  it('finds the thread already open on a passage', async () => {
+    await chat()
+    const first = await store.sideThreads.create({ conversationId: 'c', parentMessageId: 'a1', anchor })
+    const again = await store.sideThreads.create({ conversationId: 'c', parentMessageId: 'a1', anchor })
+    expect(again).toMatchObject({ id: first.id, created: false })
+    expect(await store.sideThreads.list('c')).toHaveLength(1)
+  })
+
+  /** Scenario: empty quotes, unknown messages and threads of threads are refused. */
+  it('refuses invalid origins', async () => {
+    await chat()
+    const thread = await store.sideThreads.create({ conversationId: 'c', parentMessageId: 'a1', anchor })
+    await expect(store.sideThreads.create({ conversationId: 'c', parentMessageId: 'a1', anchor: { quote: ' ' } })).rejects.toThrow('empty_quote')
+    await expect(store.sideThreads.create({ conversationId: 'c', parentMessageId: 'nope', anchor })).rejects.toThrow('not_found')
+    await expect(store.sideThreads.create({ conversationId: thread.id, parentMessageId: 'x', anchor })).rejects.toThrow('thread_nested')
+  })
+
+  /** Scenario: threads are counted on their chat, hidden from the chat list and deleted with it. */
+  it('lists threads under their chat only and deletes them with it', async () => {
+    await chat()
+    const thread = await store.sideThreads.create({ conversationId: 'c', parentMessageId: 'a1', anchor })
+    await store.conversations.upsertMessage(thread.id, { id: 't1', role: 'user', content: 'why?' })
+    expect(await store.conversations.list()).toMatchObject([{ id: 'c', thread_count: 1 }])
+    expect(await store.conversations.delete('c')).toEqual(['c', thread.id])
+    expect(await store.conversations.get(thread.id)).toBeNull()
+  })
+})

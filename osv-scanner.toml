@@ -1,0 +1,26 @@
+# OSV-Scanner exceptions for the npm dependencies of the UI (pnpm-lock.yaml).
+#
+# Role: read by the OSV-Scanner workflow (.github/workflows/osv-scanner.yml), which looks for an
+# `osv-scanner.toml` next to each scanned lockfile (the Rust one is in src-tauri/). Every entry must
+# say why it is safe to accept and carry an `ignoreUntil` date: after that date the advisory is
+# reported again and re-examined. Listed in docs/ci.md.
+#
+# Both entries are false positives about `xlsx` (SheetJS, used by the sheet preview,
+# ui/src/dock/preview/SheetPreview.tsx). The flaws are fixed in the version we use, 0.20.3, but
+# SheetJS publishes the fixed releases only on https://cdn.sheetjs.com, not on npm. The advisories
+# therefore record no fixed version and OSV reports every version, ours included.
+#
+# These entries are valid ONLY for xlsx >= 0.20.2 from cdn.sheetjs.com. The preview opens files the
+# user did not write, so never switch to the npm package `xlsx` (stuck at 0.18.5, really
+# vulnerable). When ignoreUntil expires: delete the entries if the advisories now record the fixed
+# versions; otherwise check that ui/package.json still points to the CDN and extend the date.
+
+[[IgnoredVulns]]
+id = "GHSA-4r6h-8v6p-xvw6"
+ignoreUntil = 2027-03-31T00:00:00Z
+reason = "CVE-2023-30533 (prototype pollution) is fixed in xlsx 0.19.3; we use 0.20.3 from cdn.sheetjs.com. The advisory lists no fixed version because it is not on npm."
+
+[[IgnoredVulns]]
+id = "GHSA-5pgg-2g8v-p4x9"
+ignoreUntil = 2027-03-31T00:00:00Z
+reason = "CVE-2024-22363 (ReDoS) is fixed in xlsx 0.20.2; we use 0.20.3 from cdn.sheetjs.com. The advisory lists no fixed version because it is not on npm."

@@ -5,9 +5,9 @@
 //! `automation_runs`. The scheduler (later step), "run now" and the catch-up at startup all call
 //! [`execute`]; nothing here knows about the UI or the tray.
 //!
-//! Why a dedicated pi and not the shared `PiState`: the shared process serves one open chat at a
-//! time, writes the global `pi/aion/active-*` files and forwards every event to the UI. A run that
-//! fired while the user is typing would corrupt that chat. A run therefore starts its own pi, with
+//! Why a dedicated pi and not the shared `PiState`: its processes belong to the open chats and
+//! side threads: they read the `active-*` files of their lane and forward every event to the UI. A run
+//! that fired while the user is typing would corrupt that chat. A run therefore starts its own pi, with
 //! its files in `pi/aion-runs/<run_id>/` (removed afterwards), a sink instead of the UI stream and
 //! a gate that refuses every permission question (nobody is there to answer).
 //!
@@ -673,12 +673,12 @@ mod tests {
     }
   }
 
-  /// Permission store in memory (the runner's gate only needs `load`/`add_grant`).
-  #[derive(Default)]
-  struct MemoryChats(Mutex<std::collections::HashMap<String, ChatPermissions>>);
-  impl ChatStore for MemoryChats {
+  /// Permission store on the bench's own index, like the real `IndexStore` (which needs an app
+  /// handle): the gate must see the mode the runner saved for the chat, not the default one.
+  struct BenchChats(IndexState);
+  impl ChatStore for BenchChats {
     fn load(&self, chat: &str) -> std::result::Result<ChatPermissions, String> {
-      Ok(self.0.lock().unwrap().get(chat).cloned().unwrap_or_default())
+      self.0.with(|c| permissions::store::load(c, chat)).map_err(|e| e.message)
     }
     fn add_grant(&self, _: &str, _: GrantKind) -> std::result::Result<(), String> {
       Ok(())
@@ -724,7 +724,7 @@ mod tests {
         home: &self.dir,
         bin: Path::new("/nonexistent/pi"),
         provider_env: &[],
-        chats: Arc::new(MemoryChats::default()),
+        chats: Arc::new(BenchChats(IndexState::open(&self.dir.join("index.db")))),
         queue: &self.queue,
         extract_env: None,
         skills: &NoSkills,

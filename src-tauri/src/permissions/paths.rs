@@ -124,7 +124,7 @@ pub struct Target {
 /// Turns the verbatim paths Windows returns (`\\?\C:\x`) into the usual form, which is what the
 /// user recognises and what Node accepts everywhere. On macOS it also drops the prefix of the data
 /// volume, a second name of every user file that `realpath` leaves alone.
-fn plain(path: PathBuf) -> PathBuf {
+pub(crate) fn plain(path: PathBuf) -> PathBuf {
   if cfg!(windows) {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {

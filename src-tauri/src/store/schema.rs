@@ -204,6 +204,18 @@ const MIGRATIONS: &[&str] = &[
   );
   CREATE INDEX automation_runs_history ON automation_runs(automation_id, started_at DESC);
   ",
+  // v7: side threads (`store/side_threads.rs`).
+  //
+  // A thread is a conversation opened from a passage of another one: `parent_message_id` is the
+  // answer it comes from (no foreign key: the thread survives a regenerated or deleted answer) and
+  // `anchor_json` the passage (`{quote, prefix, suffix}`). The cascade is the backstop of
+  // `conversations::delete`, which also collects the files to remove.
+  "
+  ALTER TABLE conversations ADD COLUMN parent_conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE;
+  ALTER TABLE conversations ADD COLUMN parent_message_id TEXT;
+  ALTER TABLE conversations ADD COLUMN anchor_json TEXT;
+  CREATE INDEX conversations_side_threads ON conversations(parent_conversation_id, created_at);
+  ",
 ];
 
 /// First schema version whose layout is `sessions/<session_dir>/...`. A database that was opened at

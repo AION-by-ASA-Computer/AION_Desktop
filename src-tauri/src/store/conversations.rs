@@ -100,7 +100,7 @@ fn summary_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
   else {
     return Ok(None);
   };
-  Ok(Some(json!({
+  let mut summary = json!({
     "id": id,
     "profile_slug": profile,
     "title": title,
@@ -116,11 +116,42 @@ fn summary_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
     "project_name": project_name,
     // The project folder: the dock previews `workspace/...` files of a project chat from there.
     "project_root": project_root,
-  })))
+  });
+  add_thread_fields(conn, &id, &mut summary)?;
+  Ok(Some(summary))
+}
+
+/// Side-thread half of a summary: how many threads the chat has and, for a thread, where it comes
+/// from (parent, its title, the answer and the passage: the breadcrumb of the thread's page).
+fn add_thread_fields(conn: &Connection, id: &str, summary: &mut Value) -> Result<()> {
+  let (threads, parent, message, anchor, parent_title) = conn.query_row(
+    "SELECT (SELECT count(*) FROM conversations t WHERE t.parent_conversation_id = c.id),
+            c.parent_conversation_id, c.parent_message_id, c.anchor_json, p.title
+     FROM conversations c LEFT JOIN conversations p ON p.id = c.parent_conversation_id WHERE c.id = ?1",
+    [id],
+    |r| {
+      Ok((
+        r.get::<_, i64>(0)?,
+        r.get::<_, Option<String>>(1)?,
+        r.get::<_, Option<String>>(2)?,
+        r.get::<_, Option<String>>(3)?,
+        r.get::<_, Option<String>>(4)?,
+      ))
+    },
+  )?;
+  summary["thread_count"] = json!(threads);
+  if parent.is_some() {
+    summary["anchor"] = super::side_threads::parse_anchor(anchor.as_deref());
+    summary["parent_message_id"] = json!(message);
+    summary["parent_title"] = json!(parent_title);
+  }
+  summary["parent_conversation_id"] = json!(parent);
+  Ok(())
 }
 
 /// Sidebar list: classic conversations (not in a project) with at least one message, most
-/// recently updated first, optionally restricted to one folder.
+/// recently updated first, optionally restricted to one folder. Side threads are left out: the
+/// sidebar nests them under their parent (`side_threads::list`).
 pub fn list(conn: &Connection, folder_id: Option<&str>) -> Result<Vec<Value>> {
   list_in(conn, folder_id, None)
 }
@@ -139,6 +170,7 @@ pub fn list_in(
      WHERE EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)
        AND (?1 IS NULL OR c.folder_id = ?1)
        AND c.project_id IS ?2
+       AND c.parent_conversation_id IS NULL
      ORDER BY c.updated_at DESC, c.rowid DESC",
   )?;
   let ids = stmt
@@ -205,8 +237,8 @@ pub fn set_profile(conn: &Connection, id: &str, profile_slug: &str) -> Result<()
   Ok(())
 }
 
-/// Deletes a chat together with its branches (the `ON DELETE CASCADE` on `forked_from_id` removes
-/// the subtree and their messages) and reports what is left to remove on disk.
+/// Deletes a chat together with its branches and side threads (the `ON DELETE CASCADE` on
+/// `forked_from_id` and `parent_conversation_id` removes the subtree and their messages) and reports what is left to remove on disk.
 pub fn delete(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
   let tx = conn.unchecked_transaction()?;
   // Collect the subtree first (the chat is its own depth 0, so it sorts first).
@@ -214,7 +246,7 @@ pub fn delete(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
     "WITH RECURSIVE tree(id, depth) AS (
        SELECT id, 0 FROM conversations WHERE id = ?1
        UNION ALL
-       SELECT c.id, t.depth + 1 FROM conversations c JOIN tree t ON c.forked_from_id = t.id
+       SELECT c.id, t.depth + 1 FROM conversations c JOIN tree t ON t.id IN (c.forked_from_id, c.parent_conversation_id)
      )
      SELECT c.id, c.pi_session, c.session_dir FROM tree t JOIN conversations c ON c.id = t.id ORDER BY t.depth, c.rowid",
   )?;

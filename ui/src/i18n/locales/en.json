@@ -936,6 +936,8 @@
     "new_conversation": "New conversation"
   },
   "chat": {
+    "reveal_path": "Show in folder",
+    "reveal_path_failed": "File not found: it may have been moved or deleted",
     "pii": {
       "review_label": "PII Review",
       "tags_menu": "PII Tags",
@@ -1118,6 +1120,8 @@
       "good": "Good response",
       "bad": "Bad response",
       "regenerate": "Regenerate response",
+      "resend": "Resend message",
+      "resend_attachment_error": "Could not resend the message: an attached image is no longer available.",
       "memorize": "Memorize information",
       "memorized_prefix": "The agent has memorized: ",
       "memorize_instruction": "MANDATORY ACTION: Analyze the following conversation turn (question, thinking, and answer) and extract durable key facts and information relevant to the active project. You MUST CALL the `memory_note` tool setting ALWAYS scope='project' (save exclusively under the current project, NEVER under scope='user') for each extracted piece of information (one line per note, max 500 chars, category='fact' or appropriate, scope='project'). For SQL queries or schemas, also call `sql_memory_save`. Do not duplicate notes across multiple scopes. ONLY AFTER successfully invoking the memory tools (or detecting it already exists), respond with exactly one confirmation sentence starting with 'The agent has memorized: ' followed by a very short summary (or 'The agent detected that the info is already in memory').",
@@ -1897,12 +1901,30 @@
     "close": "Close panel",
     "file_unavailable": "File not stored on disk yet: preview and download come with local file storage.",
     "file": {
-      "prev_page": "Previous page",
-      "next_page": "Next page",
       "page_number": "Page number",
       "zoom_in": "Zoom in (Ctrl +)",
       "zoom_out": "Zoom out (Ctrl −)",
-      "zoom_reset": "Reset zoom (Ctrl 0)"
+      "zoom_reset": "Reset zoom (Ctrl 0)",
+      "search": "Search in document (Ctrl F)",
+      "search_placeholder": "Search in document…",
+      "search_prev": "Previous match (Shift Enter)",
+      "search_next": "Next match (Enter)",
+      "search_close": "Close search (Esc)",
+      "search_no_results": "No results",
+      "search_no_text": "No searchable text",
+      "open_external": "Open with system app",
+      "open_external_failed": "This file could not be opened with an external app.",
+      "save_failed": "The file could not be saved.",
+      "too_large": "File too large to preview (over {{mb}} MB): download it or open it with the system app.",
+      "unsupported": "Preview not available for this file type: download it or open it with the system app.",
+      "approximate_preview": "Approximate preview: open with the system app for full fidelity.",
+      "sheet_truncated": "Large sheet: showing at most {{rows}} rows and {{cols}} columns.",
+      "sheet_empty": "This sheet is empty.",
+      "view_rendered": "Preview",
+      "view_source": "Source",
+      "fit_width": "Fit to width",
+      "actual_size": "Actual size",
+      "open_preview": "Open preview"
     },
     "tab_plan": "Plan"
   },
@@ -2019,6 +2041,7 @@
       "restarting": "Restarting…",
       "sendFailed": "Could not send the message: {{error}}",
       "busy": "A reply is already in progress.",
+      "threadsBusy": "All threads are busy: up to {{n}} can answer at the same time. Wait for one to finish, then try again.",
       "imageRejected": "The model most likely does not accept images: turn off \"Accepts images\" in the model connection or use a model with vision.",
       "agentSearch": "Search agents…",
       "agentNoMatch": "No agent found",
@@ -3279,16 +3302,15 @@
         "backup_missing": "The copy of the original no longer exists.",
         "generic": "The original could not be restored.",
         "file_missing": "The document was moved or deleted.",
-        "save_failed": "The copy could not be saved.",
-        "download": "The document could not be downloaded."
+        "open": "The file could not be opened: it may have been moved or deleted."
       },
       "created": "New document",
       "replaced": "Document updated",
       "download": "Download",
-      "downloading": "Saving…",
-      "saved": "Saved to {{path}}",
-      "noDownload": "Not downloadable from here: the document was made by an earlier version.",
-      "in": "In {{folder}}"
+      "in": "In {{folder}}",
+      "open": "Open",
+      "preview": "Preview {{name}}",
+      "noOpen": "Cannot be opened from here: the document was made by an earlier version."
     },
     "approval": {
       "title": "{{service}} asks for your approval",

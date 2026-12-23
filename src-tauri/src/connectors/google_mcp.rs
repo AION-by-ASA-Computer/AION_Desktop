@@ -27,6 +27,7 @@ use tauri::{AppHandle, Manager};
 use super::approval::{self, Choice, Question};
 use super::{Connector, Stores, client_of, oauth};
 use crate::browser::mcp::{Auth, PROTOCOLS, rpc_error, serve};
+use crate::lane::Caller;
 use crate::plugins::{oauth_store, secrets_store};
 use crate::plugins_builtin::GMAIL_PLUGIN_ID;
 
@@ -77,16 +78,17 @@ pub fn start(app: &AppHandle) -> std::io::Result<()> {
       let (app, token) = (app.clone(), token.clone());
       // One thread per connection: a call may wait minutes for the user.
       let _ = std::thread::Builder::new().name("gmail-mcp-conn".into()).spawn(move || {
-        serve(conn, &Auth { token: &token, port, max_body: MAX_BODY }, &|m| handle(&app, m));
+        serve(conn, &Auth { token: &token, port, max_body: MAX_BODY }, &|c, m| handle(&app, c, m));
       });
     }
   })?;
   Ok(())
 }
 
-/// Answers one message of pi with the real Google, keychain and card.
-fn handle(app: &AppHandle, message: &Value) -> Option<Value> {
-  let epoch = approval::epoch();
+/// Answers one message of pi with the real Google, keychain and card. `caller` is the pi that asks:
+/// only a Stop of its own chat ends the wait for an approval.
+fn handle(app: &AppHandle, caller: Caller, message: &Value) -> Option<Value> {
+  let epoch = approval::Epoch::now(caller);
   let post = |method: &str, params: &Value| {
     let data = app.path().app_data_dir().map_err(|e| Failure::Other(e.to_string()))?;
     let stores = Stores { data: &data, secrets: &secrets_store(), oauth: &oauth_store() };

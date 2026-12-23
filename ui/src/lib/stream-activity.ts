@@ -3,7 +3,7 @@
  *
  * Adapted from AION_Agents chat-ui (`lib/stream-activity.ts`, commit c860fcd, Apache-2.0); see
  * docs/ui-port-manifest.md. The web version merged a backend poller (`/stream-active`) with local
- * hints. The desktop has no server to poll and pi runs one turn at a time inside this process, so
+ * hints. The desktop has no server to poll and every turn runs through this window, so
  * the local hints are the only source: the chat view calls `markConversationStreaming(id, true)`
  * when a turn starts and `(id, false)` when it ends (in a `finally`, so a failed turn never leaves
  * a row animating). Unlike the web hints there is no expiry for that same reason: a turn can

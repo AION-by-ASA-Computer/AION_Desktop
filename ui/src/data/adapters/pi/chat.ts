@@ -11,7 +11,7 @@
  * Why the adapter persists (and not the UI): the turn must be stored even when the consumer has
  * walked away (stop button, navigation); the partial answer still arrives when pi settles.
  *
- * Used by: the app composition root (Phase 3+), through the `ChatPort` interface.
+ * Used by: `lanes.ts`, which creates one adapter per pi process and routes each conversation.
  */
 import { newTurn, reduceChunk, segmentsForPersist } from '@/domain/sse/reducer'
 import type { ChatChunk, TurnSegment, TurnState } from '@/domain/sse/types'
@@ -58,7 +58,7 @@ export interface PiChatDeps {
   session?: SessionSync
 }
 
-/** State of the one turn that may run at a time (pi processes a single prompt stream). */
+/** State of the one turn this pi may run at a time (a pi process handles a single prompt stream). */
 interface ActiveTurn {
   conversationId: string
   translator: Translator
@@ -179,7 +179,10 @@ export function withImageHint(chunk: ChatChunk, hadImages: boolean, hint: string
   return { ...chunk, message: `${message}\n${hint}` }
 }
 
-/** Create the `chat` port on top of pi. One instance per app (it owns the single-turn lock). */
+/**
+ * Create the `chat` port on top of ONE pi process. One instance per lane (it owns that process'
+ * single-turn lock); `lanes.ts` combines them into the port the app uses.
+ */
 export function createPiChat(deps: PiChatDeps): ChatPort {
   const { client, conversations, models, files, session } = deps
   const translate = deps.translate ?? defaultTranslate
@@ -194,7 +197,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
   let recording: Promise<void> = Promise.resolve()
 
   /**
-   * Abort the running turn. `clear_queue` goes first so a queued follow-up does not start right
+   * Abort the running turn (only if it belongs to `conversationId`, when given). `clear_queue` goes first so a queued follow-up does not start right
    * after the abort; the turn then ends by itself when pi reports `agent_settled`.
    *
    * Both commands are written at once without waiting for replies: pi answers `abort` with no
@@ -202,9 +205,9 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
    * for one reply before sending the next command used to leave Stop with no effect whenever a
    * reply did not come. If pi has not settled after `STOP_GRACE_MS`, the turn is ended here.
    */
-  async function stop(): Promise<void> {
+  async function stop(conversationId?: string): Promise<void> {
     const turn = active
-    if (!turn) return
+    if (!turn || (conversationId !== undefined && turn.conversationId !== conversationId)) return
     await client.send({ type: 'clear_queue' }).catch(() => {})
     await client.send({ type: 'abort' }).catch(() => {})
     const watchdog = setTimeout(() => {
@@ -247,7 +250,7 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
       const assistantMessageId = input.assistantMessageId ?? newId()
       const { conversationId } = input
 
-      // Only one turn at a time: pi has a single session (the turn is refused, not queued).
+      // Only one turn at a time per pi process (the turn is refused, not queued).
       if (active) {
         channel.push({ type: 'error', content: translate('desktop.chat.busy') })
         channel.push({ type: 'final' })

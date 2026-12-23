@@ -64,13 +64,13 @@ fn clean_name(
   Ok((name, key))
 }
 
-/// Folder row (the UI's `ChatFolder`) with its live chat count; branches and empty chats are not counted.
+/// Folder row (the UI's `ChatFolder`) with its live chat count; branches, side threads and empty chats are not counted.
 fn folder_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
   let row = conn
     .query_row(
       "SELECT f.id, f.name, f.position, f.created_at, f.updated_at,
               (SELECT count(*) FROM conversations c
-                WHERE c.folder_id = f.id AND c.forked_from_id IS NULL
+                WHERE c.folder_id = f.id AND c.forked_from_id IS NULL AND c.parent_conversation_id IS NULL
                   AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id))
        FROM folders f WHERE f.id = ?1",
       [id],

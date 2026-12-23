@@ -35,6 +35,8 @@ use tauri::{
 
 use crate::layout::{self, UPLOADS_DIR, WORKSPACE_DIR};
 use crate::store::{IndexState, Result, StoreError, is_safe_id};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
 /// Folders without a conversation younger than this are kept: an upload may happen in a chat that
 /// has not sent its first message yet (so the index has no row for it).
@@ -66,6 +68,11 @@ pub struct SessionFileRow {
   pub name: String,
   pub mime: String,
   pub size_bytes: u64,
+  /// Last modification time (ms since the Unix epoch), when the OS reports one. The chat uses it to
+  /// attach a file to the turn that produced it (files made by scripts have no tool call naming
+  /// them), see `ui/src/chat/lib/turn-output-files.ts`.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub modified_ms: Option<u64>,
 }
 
 /// Paths the UI needs to build asset-protocol URLs (`convertFileSrc`).
@@ -240,6 +247,18 @@ fn read_file_in(
   relative: &str,
   project_root: Option<&Path>,
 ) -> Result<Vec<u8>> {
+  Ok(fs::read(resolve_file_in(data, session_dir, relative, project_root)?)?)
+}
+
+/// Resolves a chat-relative path to the real (canonical) file on disk, with every check of
+/// [`read_file_in`]: allow-listed area, no `..`, links cannot escape the area or the project.
+/// Shared by the read command and [`files_open_external`], so both enforce the same boundary.
+fn resolve_file_in(
+  data: &Path,
+  session_dir: &str,
+  relative: &str,
+  project_root: Option<&Path>,
+) -> Result<PathBuf> {
   let root = layout::session_root(data, session_dir)?;
   let rel = validate_relative(relative)?;
   if let Some(project) = project_root
@@ -252,7 +271,7 @@ fn read_file_in(
     if !real.is_file() {
       return Err(StoreError::new("not_found", "not a file"));
     }
-    return Ok(fs::read(real)?);
+    return Ok(real);
   }
   // First component decides the area; allow-list instead of a deny-list so new folders stay private.
   let area = match rel.components().next() {
@@ -274,7 +293,141 @@ fn read_file_in(
   if !real.is_file() {
     return Err(StoreError::new("not_found", "not a file"));
   }
-  Ok(fs::read(real)?)
+  Ok(real)
+}
+
+/// Extensions the "open with system app" action accepts: documents and images only.
+///
+/// Security: files in `workspace/` are written by the agent (and so by whatever content steered
+/// it), and the OS "open" on a `.command`, `.sh`, `.exe`, `.bat`, `.app`, `.html`, `.lnk`, … would
+/// *run* it. An allow-list (not a deny-list) keeps any new executable type closed by default.
+const OPEN_EXTERNAL_EXT: &[&str] = &[
+  "pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "heic", "tif", "tiff", "docx", "doc",
+  "odt", "rtf", "pptx", "ppt", "odp", "xlsx", "xls", "xlsm", "ods", "csv", "tsv", "txt", "md",
+];
+
+/// True when [`files_open_external`] may hand `path` to the OS (see [`OPEN_EXTERNAL_EXT`]).
+fn can_open_external(path: &Path) -> bool {
+  path
+    .extension()
+    .and_then(|e| e.to_str())
+    .is_some_and(|e| OPEN_EXTERNAL_EXT.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// "Apri": opens `path` with its default app, or shows it selected in Finder / File Explorer when it
+/// cannot be opened (a type outside [`OPEN_EXTERNAL_EXT`], or the OS has no app for it). `path` must
+/// already be authorised and canonical. Used by [`files_open_external`] and `documents_open`.
+pub(crate) fn open_or_reveal(app: &AppHandle, path: &Path) -> Result<()> {
+  let opener = app.opener();
+  // `canonicalize` gives `\\?\` paths on Windows, which the shell's "open" does not always accept.
+  open_or_reveal_with(
+    &crate::permissions::paths::plain(path.to_path_buf()),
+    |p| opener.open_path(p.to_string_lossy(), None::<&str>).map_err(|e| e.to_string()),
+    |p| opener.reveal_item_in_dir(p).map_err(|e| e.to_string()),
+  )
+}
+
+/// The decision of [`open_or_reveal`], with the two OS actions injected so it can be tested.
+fn open_or_reveal_with(
+  path: &Path,
+  open: impl FnOnce(&Path) -> std::result::Result<(), String>,
+  reveal: impl FnOnce(&Path) -> std::result::Result<(), String>,
+) -> Result<()> {
+  // A type outside the allow-list is never handed to "open" (it could run), only shown.
+  if can_open_external(path) && open(path).is_ok() {
+    return Ok(());
+  }
+  reveal(path).map_err(|e| StoreError::new("internal", e))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Paths written in chat text
+// ---------------------------------------------------------------------------------------------
+
+/// Longest text examined for one path (bytes): bounds the number of `stat` calls a message can cause.
+const MAX_PATH_TEXT: usize = 1024;
+/// Most candidates answered in one call.
+const MAX_CANDIDATES: usize = 64;
+
+/// The file system path `text` stands for, or `None` when it is not one the chat may link: only
+/// absolute paths and `~/...`, never the bare root.
+///
+/// Security: the text comes from a message, i.e. from the model. UNC paths (`\\host\share`) are
+/// refused because merely checking that they exist would contact that host (and on Windows send it
+/// the user's NTLM hash) just by drawing the message.
+fn local_path(text: &str, home: &Path) -> Option<PathBuf> {
+  if text.len() > MAX_PATH_TEXT || text.contains('\0') {
+    return None;
+  }
+  if text.starts_with(r"\\") || text.starts_with("//") {
+    return None;
+  }
+  let path = match text.strip_prefix("~/").or_else(|| text.strip_prefix(r"~\")) {
+    Some(rest) => home.join(rest),
+    None => PathBuf::from(text),
+  };
+  // A path with no name component is the root (`/`, `C:\`): not worth a link.
+  let named = path.components().any(|c| matches!(c, Component::Normal(_)));
+  (path.is_absolute() && named).then_some(path)
+}
+
+/// True where a path written inside a sentence may stop, i.e. before `next`.
+fn can_end_before(next: char) -> bool {
+  next.is_whitespace() || ".,;:!?)]}\"'\u{bb}\u{201d}".contains(next)
+}
+
+/// The longest prefix of `text` that is an existing file or folder.
+///
+/// Why prefixes: file names may contain spaces, so where a path ends inside a sentence cannot be
+/// told from the text alone, only by asking the disk. A prefix never stops in the middle of a name
+/// or right before a `/`, so a missing file does not turn into a link to its parent folder.
+fn longest_existing(text: &str, home: &Path) -> Option<String> {
+  let mut limit = text.len().min(MAX_PATH_TEXT);
+  while !text.is_char_boundary(limit) {
+    limit -= 1;
+  }
+  let ends = text
+    .char_indices()
+    .filter(|&(i, c)| i <= limit && can_end_before(c))
+    .map(|(i, _)| i)
+    .chain((text.len() == limit).then_some(limit));
+  // Longest first.
+  let mut ends: Vec<usize> = ends.collect();
+  ends.reverse();
+  ends
+    .into_iter()
+    .map(|end| &text[..end])
+    .find(|prefix| local_path(prefix, home).is_some_and(|p| p.exists()))
+    .map(str::to_string)
+}
+
+fn home_dir(app: &AppHandle) -> Result<PathBuf> {
+  app.path().home_dir().map_err(|e| StoreError::new("internal", e.to_string()))
+}
+
+/// For each text starting like a path, the part of it that exists on disk (see [`longest_existing`]).
+/// Called by the chat to decide what to draw as a link. Reads file metadata only.
+#[tauri::command]
+pub async fn local_paths_resolve(
+  app: AppHandle,
+  candidates: Vec<String>,
+) -> Result<Vec<Option<String>>> {
+  let home = home_dir(&app)?;
+  Ok(candidates.iter().take(MAX_CANDIDATES).map(|c| longest_existing(c, &home)).collect())
+}
+
+/// A click on a path in the chat: shows it selected in Finder / File Explorer.
+///
+/// Unlike `files_read` it is not limited to the chat folder: it only *shows* the item, it never
+/// opens, runs or reads it. Errors: `invalid_input` (not a linkable path), `not_found`.
+#[tauri::command]
+pub async fn local_path_reveal(app: AppHandle, path: String) -> Result<()> {
+  let target =
+    local_path(&path, &home_dir(&app)?).ok_or_else(|| invalid("not an absolute path"))?;
+  if !target.exists() {
+    return Err(StoreError::new("not_found", "no such file or folder"));
+  }
+  app.opener().reveal_item_in_dir(target).map_err(|e| StoreError::new("internal", e.to_string()))
 }
 
 /// Lists the files of the chat for `subdir`: `uploads` = the upload tree, `workspace` = the agent's
@@ -341,6 +494,11 @@ fn walk(dir: &Path, prefix: &str, hide_dots: bool, depth: usize, rows: &mut Vec<
         name,
         relative_path: rel,
         size_bytes: meta.len(),
+        modified_ms: meta
+          .modified()
+          .ok()
+          .and_then(|m| m.duration_since(SystemTime::UNIX_EPOCH).ok())
+          .and_then(|d| u64::try_from(d.as_millis()).ok()),
       });
     }
   }
@@ -564,6 +722,74 @@ pub async fn files_read(
   )?))
 }
 
+/// "Apri" (file card of the chat, dock file preview): hands one file of the chat to the OS default
+/// application (Word, Preview, Excel, …), so a file shown read-only can be edited.
+///
+/// The path goes through [`resolve_file_in`] (same boundary as `files_read`). Only document and
+/// image extensions are opened ([`OPEN_EXTERNAL_EXT`]), checked on the *resolved* file, so a
+/// `report.pdf` link to a script is not run; anything else is only shown in its folder
+/// ([`open_or_reveal`]).
+#[tauri::command]
+pub async fn files_open_external(
+  app: AppHandle,
+  index: State<'_, IndexState>,
+  conversation_id: String,
+  relative_path: String,
+) -> Result<()> {
+  let session_dir = lookup_session_dir(&index, &conversation_id)?;
+  let project = lookup_project_root(&index, &conversation_id)?;
+  let real = resolve_file_in(&data_dir(&app)?, &session_dir, &relative_path, project.as_deref())?;
+  open_or_reveal(&app, &real)
+}
+
+/// "Scarica" in the dock (file preview header, artifacts panel rows): asks where to save a copy of
+/// one file of the chat and copies it there.
+///
+/// Why a command: the WebView (WKWebView on macOS, WebView2 on Windows) ignores `<a download>` on
+/// asset-protocol and blob URLs, so a plain download link does nothing in the desktop app.
+/// The source goes through [`resolve_file_in`] (same boundary as `files_read`), so the WebView can
+/// only copy files of this chat out, never pick an arbitrary file of the computer.
+///
+/// Returns the path chosen, or `None` when the user closed the dialog. Errors: `not_found`,
+/// `invalid_input` (path outside the chat area), `save_failed` (copy failed, e.g. no permission).
+#[tauri::command]
+pub async fn files_save_copy(
+  app: AppHandle,
+  index: State<'_, IndexState>,
+  conversation_id: String,
+  relative_path: String,
+) -> Result<Option<String>> {
+  let session_dir = lookup_session_dir(&index, &conversation_id)?;
+  let project = lookup_project_root(&index, &conversation_id)?;
+  let source = resolve_file_in(&data_dir(&app)?, &session_dir, &relative_path, project.as_deref())?;
+  // Suggest the name shown in the chat (the requested path), not the target of a link.
+  let name = Path::new(&relative_path)
+    .file_name()
+    .map(|n| n.to_string_lossy().into_owned())
+    .unwrap_or_default();
+  let handle = app.clone();
+  // The dialog blocks its thread until the user answers: run it off the async runtime, modal over AION.
+  let picked = tauri::async_runtime::spawn_blocking(move || {
+    let mut dialog = handle.dialog().file().set_file_name(name);
+    if let Ok(dir) = handle.path().download_dir() {
+      dialog = dialog.set_directory(dir);
+    }
+    if let Some(window) = handle.get_webview_window("main") {
+      dialog = dialog.set_parent(&window);
+    }
+    dialog.blocking_save_file()
+  })
+  .await
+  .map_err(|e| StoreError::new("internal", e.to_string()))?;
+  let Some(picked) = picked else { return Ok(None) };
+  let target = picked.into_path().map_err(|e| StoreError::new("invalid_input", e.to_string()))?;
+  // Saving over the source itself: nothing to copy (fs::copy would truncate it first).
+  if fs::canonicalize(&target).ok().as_deref() != Some(source.as_path()) {
+    fs::copy(&source, &target).map_err(|e| StoreError::new("save_failed", e.to_string()))?;
+  }
+  Ok(Some(target.display().to_string()))
+}
+
 /// App data folder, so the UI can build `convertFileSrc(<data>/sessions/<dir>/<rel>)` URLs.
 #[tauri::command]
 pub async fn app_paths(app: AppHandle) -> Result<AppPaths> {
@@ -574,6 +800,71 @@ pub async fn app_paths(app: AppHandle) -> Result<AppPaths> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Paths inside a sentence: spaces in names, trailing punctuation and `:line` suffixes, `~`;
+  /// a missing file is not replaced by its parent, and relative, UNC and root texts are refused.
+  #[test]
+  fn chat_paths_resolve_to_the_longest_existing_prefix() {
+    let tmp = std::env::temp_dir().join(format!("aion-paths-{}", uuid::Uuid::new_v4()));
+    let dir = tmp.join("My Folder");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a file.txt"), "x").unwrap();
+    let home = tmp.as_path();
+    let file = format!("{}/My Folder/a file.txt", tmp.display());
+    for suffix in ["", ".", " is ready", ":12", ") and more"] {
+      assert_eq!(longest_existing(&format!("{file}{suffix}"), home), Some(file.clone()));
+    }
+    assert_eq!(
+      longest_existing("~/My Folder/a file.txt, done", home),
+      Some("~/My Folder/a file.txt".to_string())
+    );
+    assert_eq!(longest_existing(&format!("{}/My Folder/missing.txt", tmp.display()), home), None);
+    assert_eq!(longest_existing(&format!("{file}x"), home), None);
+    for refused in ["My Folder/a file.txt", "/", r"\\host\share", "//host/share"] {
+      assert_eq!(longest_existing(refused, home), None, "{refused}");
+    }
+    fs::remove_dir_all(&tmp).unwrap();
+  }
+
+  /// "Open with system app" accepts documents/images only, case-insensitively, and never
+  /// executables or scripts the agent may have written (they would run when opened).
+  #[test]
+  fn open_external_allow_list() {
+    for ok in ["a.pdf", "b.DOCX", "c.pptx", "d.xlsx", "e.png", "f.md"] {
+      assert!(can_open_external(Path::new(ok)), "{ok}");
+    }
+    for bad in
+      ["a.sh", "b.command", "c.exe", "d.bat", "e.app", "f.html", "g.lnk", "noext", "h.pdf.sh"]
+    {
+      assert!(!can_open_external(Path::new(bad)), "{bad}");
+    }
+  }
+
+  /// Scenario: "Apri" opens a document; a script, or a file the OS cannot open, is only shown in
+  /// its folder (and a script is never handed to "open").
+  #[test]
+  fn open_falls_back_to_reveal() {
+    use std::cell::RefCell;
+    let run = |name: &str, open_works: bool| {
+      let calls = RefCell::new(Vec::new());
+      open_or_reveal_with(
+        Path::new(name),
+        |_| {
+          calls.borrow_mut().push("open");
+          if open_works { Ok(()) } else { Err("no application".into()) }
+        },
+        |_| {
+          calls.borrow_mut().push("reveal");
+          Ok(())
+        },
+      )
+      .unwrap();
+      calls.into_inner()
+    };
+    assert_eq!(run("a.docx", true), ["open"]);
+    assert_eq!(run("a.docx", false), ["open", "reveal"]);
+    assert_eq!(run("a.sh", true), ["reveal"]);
+  }
 
   /// Fresh empty temp folder acting as the app data folder (chats live in `<it>/sessions/`); unique per test name and process.
   fn root(name: &str) -> PathBuf {

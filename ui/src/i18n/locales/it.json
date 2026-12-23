@@ -936,6 +936,8 @@
     "new_conversation": "Nuova conversazione"
   },
   "chat": {
+    "reveal_path": "Mostra nella cartella",
+    "reveal_path_failed": "File non trovato: forse è stato spostato o eliminato",
     "pii": {
       "review_label": "Revisione PII",
       "tags_menu": "Tag PII",
@@ -1118,6 +1120,8 @@
       "good": "Risposta utile",
       "bad": "Risposta non utile",
       "regenerate": "Rielabora risposta",
+      "resend": "Ricarica messaggio",
+      "resend_attachment_error": "Impossibile ricaricare il messaggio: un'immagine allegata non è più disponibile.",
       "memorize": "Memorizza informazione",
       "memorized_prefix": "L'agente ha memorizzato: ",
       "memorize_instruction": "AZIONE MANDATORIA: Analizza il seguente turno di conversazione (domanda, thinking e risposta) ed estrai le informazioni e i fatti duraturi rilevanti per il progetto attivo. DEVI CHIAMARE IL TOOL 'memory_note' impostando SEMPRE scope='project' (salva esclusivamente sotto il progetto corrente, MAI sotto scope='user') per ciascuna informazione estratta (una riga per nota, max 500 caratteri, category='fact' o appropriata, scope='project'). Se sono presenti query SQL o schemi, usa anche 'sql_memory_save'. Non duplicare le note e non salvare la stessa nota su più scope. SOLO DOPO aver invocato con successo i tool di memoria (o se l'informazione è già presente), rispondi con un'unica frase che inizi esattamente con 'L\\'agente ha memorizzato: ' seguito da un brevissimo riassunto (oppure 'L\\'agente ha rilevato che l'informazione è già presente in memoria').",
@@ -1897,12 +1901,30 @@
     "close": "Chiudi pannello",
     "file_unavailable": "File non ancora salvato su disco: anteprima e download arrivano con lo storage locale.",
     "file": {
-      "prev_page": "Pagina precedente",
-      "next_page": "Pagina successiva",
       "page_number": "Numero pagina",
       "zoom_in": "Aumenta zoom (Ctrl +)",
       "zoom_out": "Riduci zoom (Ctrl −)",
-      "zoom_reset": "Reimposta zoom (Ctrl 0)"
+      "zoom_reset": "Reimposta zoom (Ctrl 0)",
+      "search": "Cerca nel documento (Ctrl F)",
+      "search_placeholder": "Cerca nel documento…",
+      "search_prev": "Risultato precedente (Maiusc Invio)",
+      "search_next": "Risultato successivo (Invio)",
+      "search_close": "Chiudi ricerca (Esc)",
+      "search_no_results": "Nessun risultato",
+      "search_no_text": "Nessun testo ricercabile",
+      "open_external": "Apri con app di sistema",
+      "open_external_failed": "Impossibile aprire questo file con un'app esterna.",
+      "save_failed": "Impossibile salvare il file.",
+      "too_large": "File troppo grande per l'anteprima (oltre {{mb}} MB): scaricalo o aprilo con l'app di sistema.",
+      "unsupported": "Anteprima non disponibile per questo tipo di file: scaricalo o aprilo con l'app di sistema.",
+      "approximate_preview": "Anteprima approssimata: apri con l'app di sistema per la resa completa.",
+      "sheet_truncated": "Foglio grande: mostrate al massimo {{rows}} righe e {{cols}} colonne.",
+      "sheet_empty": "Questo foglio è vuoto.",
+      "view_rendered": "Anteprima",
+      "view_source": "Sorgente",
+      "fit_width": "Adatta alla larghezza",
+      "actual_size": "Dimensione reale",
+      "open_preview": "Apri anteprima"
     },
     "tab_plan": "Piano"
   },
@@ -2019,6 +2041,7 @@
       "restarting": "Riavvio…",
       "sendFailed": "Impossibile inviare il messaggio: {{error}}",
       "busy": "Una risposta è già in corso.",
+      "threadsBusy": "Tutti i thread sono occupati: possono rispondere al massimo {{n}} alla volta. Attendi che uno finisca, poi riprova.",
       "imageRejected": "Probabilmente il modello non accetta immagini: disattiva «Accetta immagini» nella connessione del modello o usa un modello con visione.",
       "agentSearch": "Cerca agente…",
       "agentNoMatch": "Nessun agente trovato",
@@ -3279,16 +3302,15 @@
         "backup_missing": "La copia dell'originale non esiste più.",
         "generic": "Non è stato possibile ripristinare l'originale.",
         "file_missing": "Il documento è stato spostato o eliminato.",
-        "save_failed": "Non è stato possibile salvare la copia.",
-        "download": "Non è stato possibile scaricare il documento."
+        "open": "Non è stato possibile aprire il file: forse è stato spostato o eliminato."
       },
       "created": "Nuovo documento",
       "replaced": "Documento aggiornato",
       "download": "Scarica",
-      "downloading": "Salvataggio…",
-      "saved": "Salvato in {{path}}",
-      "noDownload": "Non scaricabile da qui: il documento è stato creato con una versione precedente.",
-      "in": "In {{folder}}"
+      "in": "In {{folder}}",
+      "open": "Apri",
+      "preview": "Anteprima di {{name}}",
+      "noOpen": "Non apribile da qui: il documento è stato creato con una versione precedente."
     },
     "approval": {
       "title": "{{service}} chiede la tua approvazione",

@@ -828,8 +828,9 @@ pub(crate) mod tests {
     );
     b.gate = gate.for_run(plugins, false);
     b.gate.activate("c1", "c1", None).unwrap();
+    b.chats.set_mode("c1", Mode::Ask);
     let file = json!({ "path": "new.txt", "content": "x" });
-    // Ask mode: a write asks, so it is refused and recorded, in both phases.
+    // Ask mode (not the default): a write asks, so it is refused and recorded, in both phases.
     for show in [false, true] {
       let out = b.authorize("write", file.clone(), show);
       assert_eq!(out["decision"], "deny", "{out}");
@@ -847,22 +848,25 @@ pub(crate) mod tests {
     assert!(b.gate.take_denied_asks().is_empty());
   }
 
-  /// Scenario: the interactive gate still asks (and records nothing).
+  /// Scenario: in Ask mode the interactive gate still asks (and records nothing).
   #[test]
   fn an_interactive_gate_still_asks() {
     let d = Tmp::new("gate-interactive");
     let b = Bench::new(&d);
+    b.chats.set_mode("c1", Mode::Ask);
     let out = b.authorize("write", json!({ "path": "new.txt", "content": "x" }), true);
     assert_eq!(out["decision"], "ask");
     assert!(b.gate.take_denied_asks().is_empty());
   }
 
-  /// Scenario: an answer allows the call once, saves a grant for the chat, or refuses; the next
-  /// identical call behaves accordingly.
+  /// Scenario: in Ask mode an answer allows the call once, saves a grant for the chat, or refuses;
+  /// the next identical call behaves accordingly.
   #[test]
   fn answers_allow_once_or_for_the_chat() {
     let d = Tmp::new("gate-answers");
     let b = Bench::new(&d);
+    // In Auto, the default, a write in the workspace would pass without a question.
+    b.chats.set_mode("c1", Mode::Ask);
     let file = || json!({ "path": "new.txt" });
     assert_eq!(b.answer("write", file(), "deny")["decision"], "deny");
     let once = b.answer("write", file(), "once");

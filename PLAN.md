@@ -52,7 +52,7 @@ Derivata da `ChatWorkspace`, `ThreadSidebar`, `lib/shell/*` e dai pannelli del d
 | `models` | list modelli, selezione per chat, livello di ragionamento | pi `get_available_models`, `set_model`, `set_thinking_level` |
 | `profiles` | list (+ get); editor in fase successiva | `agents/<slug>/` via shell |
 | `files` | upload/lista file della chat, URL di download/anteprima, tool ledger per l'ArtifactsPanel | `sessions/<radice>/{uploads,workspace}/` via shell |
-| `sideThreads` / `subagent` | list/create side thread, storia di una sub-conversazione | indice shell + fork di sessione pi (da verificare) |
+| `sideThreads` / `subagent` | list/create side thread, storia di una sub-conversazione | indice shell; i thread girano in processi pi propri (`docs/architettura.md`, «Thread»); sub-agent da verificare |
 | `identity` | utente locale fisso (nessuna chiamata) | costante |
 
 **Non si porta**: `/v1/chat/prepare*`, integrations pending/runtime-errors, `llm-providers` come HTTP, prompt snapshots, rate message, khub file, tutta `plan-execution`, `research`, `project-memory`, `query-memory`, `user-memory`, `user-preferences` (preferenze in localStorage), auth/login.
@@ -117,8 +117,9 @@ Ordine di porting, ogni passo con la chat funzionante:
 
 ## Rischi e punti da verificare
 
-- **Piano / Side thread / Sub-agent**: dipendono da eventi (`orchestration_plan_pending`, sub-conversazioni) che il traduttore di pi non emette oggi. Verificare in Fase 2 con registrazioni reali; se non esistono, il tab resta fuori dalla v1 (non si portano stub).
-- **Chat in parallelo**: oggi un solo processo pi con lock single-turn; le chat in parallelo arrivano con il ciclo di vita multi-processo (un processo per chat, `docs/architettura.md` § "Ciclo di vita di pi"), non in Fase 6.
+- **Side thread**: realizzati dopo la v1 con processi pi aggiuntivi (`docs/architettura.md`, «Thread»).
+- **Piano / Sub-agent**: dipendono da eventi (`orchestration_plan_pending`, sub-conversazioni) che il traduttore di pi non emette oggi. Verificare in Fase 2 con registrazioni reali; se non esistono, il tab resta fuori dalla v1 (non si portano stub).
+- **Chat in parallelo**: le chat normali condividono un processo pi con lock single-turn (i thread no); le chat in parallelo arrivano con il ciclo di vita multi-processo (un processo per chat, `docs/architettura.md` § "Ciclo di vita di pi"), non in Fase 6.
 - **Parità visiva**: il vendor è la fonte di verità solo fino al commit `c860fcd`; le baseline di Fase 0 evitano discussioni su "uguale".
 - **Divergenza dal vendor**: gli aggiornamenti upstream non arrivano più da soli; il manifest + il commit sorgente per file permettono un `git diff` mirato.
 - **Dimensione**: grafo attuale 146 file/45,8k righe; stima dopo la potatura 25–30k (da confermare col manifest). `ChatWorkspace` e `ThreadSidebar` sono la parte più rischiosa: portarli per estrazione incrementale, mai riscrittura totale.

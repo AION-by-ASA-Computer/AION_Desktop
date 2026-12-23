@@ -28,10 +28,12 @@ type Props = {
   defaultSlug: string
   onChange: (slug: string) => void
   onSetDefault: (slug: string) => void
+  /** Round button with the icon alone, for a very narrow composer; the name stays in tooltip and label. */
+  iconOnly?: boolean
 }
 
 /** The agent pill and its menu. */
-export function ProfileSelectorDropdown({ agents, value, defaultSlug, onChange, onSetDefault }: Props) {
+export function ProfileSelectorDropdown({ agents, value, defaultSlug, onChange, onSetDefault, iconOnly = false }: Props) {
   const t = useT()
   /** Placement of the open menu; null when closed. */
   const [menu, setMenu] = useState<MenuPlacement | null>(null)
@@ -70,7 +72,7 @@ export function ProfileSelectorDropdown({ agents, value, defaultSlug, onChange, 
   const name = agents.find((a) => a.slug === value)?.name ?? t('chat.profile.label')
 
   return (
-    <div ref={rootRef} className="relative shrink-0">
+    <div ref={rootRef} className={cn('relative', iconOnly ? 'shrink-0' : 'min-w-0')}>
       <button
         type="button"
         onClick={() => (open ? close() : rootRef.current && setMenu(placeMenu(rootRef.current, MENU_WIDTH, MENU_HEIGHT)))}
@@ -79,15 +81,21 @@ export function ProfileSelectorDropdown({ agents, value, defaultSlug, onChange, 
         aria-label={`${t('chat.profile.label')}: ${name}`}
         title={name}
         className={cn(
-          'focus-ring inline-flex h-9 max-w-[9.5rem] cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[0.825rem] font-medium shadow-2xs backdrop-blur-md transition-all duration-200 sm:h-9.5 sm:max-w-[13.5rem]',
+          'focus-ring inline-flex h-9 cursor-pointer items-center rounded-full border text-[0.825rem] font-medium shadow-2xs backdrop-blur-md transition-all duration-200 sm:h-9.5',
+          // Icon only: same round size as the "+" button next to it.
+          iconOnly ? 'w-9 justify-center sm:w-9.5' : 'max-w-[min(100%,9.5rem)] gap-1.5 px-3 sm:max-w-[min(100%,13.5rem)]',
           open
             ? 'border-primary/40 bg-primary/10 text-primary shadow-xs'
             : 'border-black/[0.08] bg-card/70 text-muted-foreground hover:bg-card/95 hover:text-foreground dark:border-white/[0.12] dark:bg-card/80 dark:hover:bg-card/95',
         )}
       >
-        <User size={12} className="shrink-0" aria-hidden />
-        <span className="truncate">{name}</span>
-        <ChevronDown size={10} className="shrink-0 opacity-60" aria-hidden />
+        <User size={iconOnly ? 15 : 12} className="shrink-0" aria-hidden />
+        {iconOnly ? null : (
+          <>
+            <span className="truncate">{name}</span>
+            <ChevronDown size={10} className="shrink-0 opacity-60" aria-hidden />
+          </>
+        )}
       </button>
 
       {menu ? (

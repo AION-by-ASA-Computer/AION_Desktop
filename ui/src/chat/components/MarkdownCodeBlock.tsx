@@ -130,8 +130,9 @@ export function MarkdownCodeBlock({
       </div>
       <div className="max-h-[min(32rem,55vh)] overflow-auto">
         {html ? (
+          // Long lines wrap, as in the plain fallback below: the chat never scrolls sideways.
           <div
-            className="[&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-4 [&_pre]:!text-[1em] [&_pre]:!leading-[1.65] [&_code]:font-mono"
+            className="[&_pre]:!whitespace-pre-wrap [&_pre]:!break-words [&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-4 [&_pre]:!text-[1em] [&_pre]:!leading-[1.65] [&_code]:font-mono"
             dangerouslySetInnerHTML={{ __html: html }}
           />
         ) : (

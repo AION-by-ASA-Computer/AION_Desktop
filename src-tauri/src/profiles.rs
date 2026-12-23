@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State};
 
+use crate::lane::Lane;
 use crate::layout;
 use crate::pi::PiState;
 use crate::store::{DEFAULT_PROFILE, IndexState, Result, StoreError, conversations, sessions};
@@ -488,25 +489,29 @@ pub fn exists(data: &Path, slug: &str) -> bool {
     || layout::agent_dir(data, slug).is_ok_and(|dir| dir.join(META_FILE).is_file())
 }
 
-/// Writes what pi needs for agent `slug`: its instructions (read by the `aion-prompt` extension) and
-/// its active skills and MCP server references (read by `aion-plugins` and `aion-mcp`). Same as [`activate_with`] with the installed plugins.
+/// Test shortcut: [`activate_with`] with the installed plugins. The app always names the folder of
+/// the pi process it prepares ([`activate_with_in`]).
+#[cfg(test)]
 pub fn activate(data: &Path, slug: &str) -> Result<()> {
   activate_with(data, slug, &crate::plugins::InstalledSkills)
 }
 
-/// Writes the instructions and the active skills of agent `slug` where pi's extensions read them.
+/// Test shortcut: [`activate_with_in`] on the main pi's folder.
+#[cfg(test)]
+pub fn activate_with(data: &Path, slug: &str, skills: &dyn SkillSource) -> Result<()> {
+  activate_with_in(data, &layout::pi_aion_dir(data), slug, skills)
+}
+
+/// Writes what pi needs for agent `slug` into `dir`, the folder of the pi process about to answer
+/// (one per lane, see `lane.rs`, or one per automation run, `layout::aion_run_dir`, so they never
+/// disturb each other): its instructions (read by the `aion-prompt` extension), its active skills
+/// and its MCP server references (read by `aion-plugins` and `aion-mcp`).
 ///
 /// An unknown slug (deleted agent) means the built-in agent. Only the instructions and the plugin
 /// choice are read, not the rest of the card, so a damaged card does not block the chat; unreadable
 /// instructions do, because answering as a different agent would be worse than a visible error.
 /// The skills file is written last and always (an empty list when there are none), so skills of the
 /// previous chat's agent never leak into this one.
-pub fn activate_with(data: &Path, slug: &str, skills: &dyn SkillSource) -> Result<()> {
-  activate_with_in(data, &layout::pi_aion_dir(data), slug, skills)
-}
-
-/// [`activate_with`] writing the two files into `dir` instead of the shared `pi/aion` folder: an
-/// automation run keeps its own copy (`layout::aion_run_dir`) so it never disturbs an open chat.
 pub fn activate_with_in(
   data: &Path,
   dir: &Path,
@@ -534,10 +539,8 @@ pub fn activate_with_in(
   write_atomic(&layout::active_plugins_file_in(dir), &serde_json::to_string_pretty(&json)?)
 }
 
-/// Writes the folders attached to the chat about to answer where `aion-prompt` reads them: a JSON
-/// list of absolute paths, written before EVERY prompt and also when empty, so the folders of the
-/// previous chat never leak into this one. Only the attached folders go in: files and folders
-/// enabled by an answer on a card are not something the user pointed the agent at.
+/// Test shortcut: [`write_attached_folders_in`] on the main pi's folder.
+#[cfg(test)]
 pub fn write_attached_folders(
   data: &Path,
   perms: &crate::permissions::ChatPermissions,
@@ -545,7 +548,10 @@ pub fn write_attached_folders(
   write_attached_folders_in(&layout::pi_aion_dir(data), perms)
 }
 
-/// [`write_attached_folders`] targeting `dir` (the shared folder or a per-run one).
+/// Writes the folders attached to the chat about to answer into `dir`, where `aion-prompt` reads
+/// them: a JSON list of absolute paths, written before EVERY prompt and also when empty, so the
+/// folders of the previous chat never leak into this one. Only the attached folders go in: files and
+/// folders enabled by an answer on a card are not something the user pointed the agent at.
 pub fn write_attached_folders_in(
   dir: &Path,
   perms: &crate::permissions::ChatPermissions,
@@ -757,9 +763,9 @@ pub async fn profile_delete(app: AppHandle, slug: String) -> Result<()> {
   delete(&data_dir(&app)?, &slug)
 }
 
-/// Makes the agent of a chat the active one for pi. Called by the chat adapter before EVERY prompt
-/// (`ui/src/data/adapters/pi/session-sync.ts`): pi is one process shared by all chats, and only one
-/// turn runs at a time, so a single "active" file is enough.
+/// Makes the agent of a chat the active one for the pi of `lane` (`main` when missing). Called by the
+/// chat adapter before EVERY prompt (`ui/src/data/adapters/pi/session-sync.ts`): a lane is shared by
+/// many chats but runs one turn at a time, so one set of "active" files per lane is enough.
 ///
 /// It also makes the chat the one whose permissions apply, and fails with `permissions_unavailable`
 /// when pi runs without the extension that asks for them: no prompt may be sent then.
@@ -770,25 +776,31 @@ pub async fn profile_activate(
   app: AppHandle,
   state: State<'_, IndexState>,
   conversation_id: String,
+  lane: Option<Lane>,
 ) -> Result<()> {
+  let lane = lane.unwrap_or(Lane::MAIN);
   let chat = state.with(|c| conversations::get(c, &conversation_id))?;
   // A chat not stored yet has no agent of its own: it starts with the built-in one.
   let slug = chat.as_ref().and_then(|c| c["profile_slug"].as_str()).unwrap_or(DEFAULT_PROFILE);
   let data = data_dir(&app)?;
-  activate(&data, slug)?;
+  let dir = lane.aion_dir(&data);
+  activate_with_in(&data, &dir, slug, &crate::plugins::InstalledSkills)?;
   // The folders attached to this chat, so the model is told where they are (see `aion-prompt`).
   let perms = state.with(|c| crate::permissions::store::load(c, &conversation_id))?;
-  write_attached_folders(&data, &perms)?;
+  write_attached_folders_in(&dir, &perms)?;
   // The chat's project (instructions and document list for `aion-prompt`), rescanned now since the
   // folder has no watcher; `null` for a classic chat. Fails when the project folder is gone.
   let project = state.with(|c| crate::projects::store::of_conversation(c, &conversation_id))?;
   let queue = app.state::<crate::projects::extraction::ExtractQueue>();
   let env = crate::projects::extraction::ExtractEnv::from_app(&app);
-  crate::projects::active::write_active_project(&data, project.as_ref(), &queue, env.as_ref())?;
+  crate::projects::active::write_active_project_in(&dir, project.as_ref(), &queue, env.as_ref())?;
   let project_root = project.map(|p| p.root());
+  // What a side thread was opened from; empty for any other chat, so it never leaks into the next.
+  let thread = state.with(|c| crate::store::side_threads::context(c, &data, &conversation_id))?;
+  write_atomic(&layout::active_side_thread_file_in(&dir), &thread)?;
 
   // With no pi process there is nothing to guard: sending the prompt reports that by itself.
-  let Some(gate) = app.state::<PiState>().running_gate() else { return Ok(()) };
+  let Some(gate) = app.state::<PiState>().running_gate(lane) else { return Ok(()) };
   let row = state.with(|c| sessions::get_row(c, &conversation_id))?;
   let session_dir = row.map_or_else(|| conversation_id.clone(), |r| r.session_dir);
   // Off the async runtime: right after a start it waits for pi to load its extensions.

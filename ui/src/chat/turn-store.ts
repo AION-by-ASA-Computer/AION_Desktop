@@ -164,7 +164,8 @@ export async function runStoredTurn(
 /** Stop the running turn of a conversation (the adapter ends the stream when pi settles). */
 export async function stopStoredTurn(chat: ChatPort, conversationId: string): Promise<void> {
   if (records.get(conversationId)?.status !== 'running') return
-  await chat.stop()
+  // Named, because a side thread and its parent chat may be answering at the same time.
+  await chat.stop(conversationId)
 }
 
 /** React binding: the record of `conversationId`, re-rendering on every change of it. */

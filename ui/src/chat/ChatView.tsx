@@ -4,25 +4,31 @@
  * Role: replaces the vendor `ChatWorkspace` (6.6k lines) with a view that talks ONLY to the data
  * ports. It wires `useConversation` (stored transcript), `useChatTurn` (turn lifecycle through the
  * module-level turn store), the composer (settings, attachments, models, agents) and the message
- * actions (edit → branch, regenerate, rating). Header and dock: the shell's default header already
- * shows the title / rename / dock toggle, so this view does not call `setHeader`; the right dock is
- * Phase 5 and nothing is rendered there (the shell exposes `setDock*`).
+ * actions (edit → branch, resend / regenerate, rating). Header and dock: the shell's default header already
+ * shows the title / rename / dock toggle, so this view does not call `setHeader`; it fills the right
+ * dock with `DockShell`.
+ *
+ * Side threads (`chat/side-thread/`): selecting a passage of an answer opens one in the dock, where it
+ * answers next to this chat. A thread can also be opened here as a page: it then shows where it comes
+ * from, and its answers cannot open further threads (one level only).
  *
  * A chat opened from a project page sends its first message on its own (`chat/pending-first-message.ts`).
  * Desktop limits worth knowing: attachments are images only (pi `prompt.images`); editing a message
- * re-sends only the new text (original image bytes are not stored); regenerate deletes the last
- * exchange from the stored transcript, but pi's own session keeps it in the model context.
+ * re-sends only the new text, without attachments; resend / regenerate delete the last exchange
+ * from the stored transcript and ask again (pi is rewound by `data/adapters/pi/session-sync.ts`).
  * Used by: `App` (route `/c/:id`, mounted with `key={id}` so each chat starts from clean state).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { ChatDragDrop } from '@/chat/components/ChatDragDrop'
 import { ChatEmptyState } from '@/chat/components/ChatEmptyState'
 import { Composer } from '@/chat/components/Composer'
 import { MessageList } from '@/chat/components/MessageList'
-import { setSessionDownloadUrlResolver } from '@/chat/api-shim'
+import { setSessionDownloadUrlResolver, setSessionOpenFileHandler, setSessionSaveCopyHandler } from '@/chat/api-shim'
 import type { ChatMessage } from '@/chat/lib/chat-message'
+import { settleTurn, type RefusedTurn } from '@/chat/lib/refused-turn'
 import { thinkingLevelFor } from '@/chat/lib/composer-settings'
+import { resendAttachments } from '@/chat/lib/resend-attachments'
 import { useChatTurn } from '@/chat/useChatTurn'
 import { useComposerAttachments, type ComposerAttachments } from '@/chat/useComposerAttachments'
 import { useChatAgent } from '@/chat/useChatAgent'
@@ -32,12 +38,19 @@ import { useChatPermissions } from '@/chat/useChatPermissions'
 import { useComposerSettings } from '@/chat/useComposerSettings'
 import { useConversation } from '@/chat/useConversation'
 import { buildFeed } from '@/chat/lib/build-feed'
+import { attachTurnOutputFiles } from '@/chat/lib/turn-output-files'
 import { takePendingFirstAttachments, takePendingFirstMessage } from '@/chat/pending-first-message'
+import { SelectionThreadPopover } from '@/chat/side-thread/SelectionThreadPopover'
+import { ThreadBreadcrumb } from '@/chat/side-thread/ThreadBreadcrumb'
+import { useSideThreadHighlights } from '@/chat/side-thread/use-side-thread-highlights'
+import { useTextSelectionAnchor, type TextSelectionState } from '@/chat/side-thread/use-text-selection-anchor'
+import { useSideThreads } from '@/chat/side-thread/useSideThreads'
 import { getTurnMeta } from '@/chat/turn-store'
 import { useData } from '@/data/data-context'
 import { ConnectorApproval } from '@/chat/ConnectorApproval'
 import { BrowserWaitNotice } from '@/dock/browser/BrowserWaitNotice'
 import { DockShell } from '@/dock/DockShell'
+import { SideThreadPanel } from '@/dock/SideThreadPanel'
 import { dockArtifactItems } from '@/dock/dock-artifacts'
 import type { ChatChunk } from '@/domain/sse/types'
 import { useDockState } from '@/dock/useDockState'
@@ -57,7 +70,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const t = useT()
   const router = useRouter()
   const { conversations, models: modelsPort, identity, files, chat } = useData()
-  const { refreshThreads, setDock, setDockCloseHandler, setDockToggleHandler, clearChrome } = useShellActions()
+  const { refreshThreads, setDock, setDockTab, setDockCloseHandler, setDockToggleHandler, clearChrome } = useShellActions()
 
   const convo = useConversation(conversationId)
   const { settings, update: updateSettings } = useComposerSettings(conversationId, convo.conversation, convo.loading)
@@ -69,12 +82,18 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const agent = useChatAgent(conversationId, convo.conversation, !convo.loading && !convo.error)
   const permissions = useChatPermissions(conversationId)
   const [editingId, setEditingId] = useState<string | null>(null)
+  // A resend was refused because an image of the message can no longer be read.
+  const [resendFailed, setResendFailed] = useState(false)
+  // A turn of a thread page that found every side process busy: nothing was stored, so offer it again.
+  const [refused, setRefused] = useState<RefusedTurn | null>(null)
+  // Set while a resend deletes the old exchange: a second click must not run it twice.
+  const resendingRef = useRef(false)
   // Bumped on every send / chat open to force the list to jump to the newest message.
   const [scrollKey, setScrollKey] = useState(0)
 
   // Once a turn settles, re-read the stored transcript (the adapter persisted both messages).
   const turnApi = useChatTurn(conversationId, async (turn) => {
-    await convo.reload({ expectMessageId: turn.assistantMessageId })
+    setRefused(await settleTurn(turn, convo.reload, conversations))
     refreshThreads()
   })
   const { turn, streaming, send, stop } = turnApi
@@ -82,11 +101,102 @@ export function ChatView({ conversationId }: { conversationId: string }) {
 
   // Plan Mode: latest plan snapshot of this chat (survives turns and reloads); its presence adds the Piano tab.
   const planApi = usePlanState(conversationId, convo.conversation, convo.loading)
+  // Side threads of this chat; a thread cannot have its own.
+  const isThread = Boolean(convo.conversation?.parent_conversation_id)
+  const showThreadPanel = useCallback(() => setDockTab('thread'), [setDockTab])
+  const sideThreads = useSideThreads(conversationId, showThreadPanel)
   // Right dock state machine (Phase 5, Traccia A): tabs, file preview, auto-open gate, file list.
-  const dockState = useDockState(conversationId, planApi.plan !== null)
-  const { notifyArtifactActivity, closeDock } = dockState
+  const dockState = useDockState(conversationId, planApi.plan !== null, sideThreads.target !== null)
+  const { dockTab, notifyArtifactActivity, closeDock, openFilePreview, refreshFiles, sessionFiles } = dockState
   // Artifact rows derive from the same timelines the transcript renders (single source of truth).
   const dockArtifacts = useMemo(() => dockArtifactItems(feed.messages, feed.live), [feed])
+  // Output files a turn produced through scripts (no write tool names them) get a card under that
+  // answer, matched by modification time (chat/lib/turn-output-files.ts).
+  const feedMessages = useMemo(() => attachTurnOutputFiles(feed.messages, sessionFiles), [feed.messages, sessionFiles])
+  // Re-list the chat files when a turn ends, so the files it just made show up as cards. Deferred
+  // to a microtask: refreshFiles sets loading state (react-hooks/set-state-in-effect).
+  useEffect(() => {
+    if (!streaming) void Promise.resolve().then(() => refreshFiles())
+  }, [streaming, refreshFiles])
+
+  // Passages of the transcript: the selected one (offers a new thread) and those of existing threads.
+  const [feedEl, setFeedEl] = useState<HTMLElement | null>(null)
+  const { selection, dismiss: dismissSelection } = useTextSelectionAnchor(
+    feedEl,
+    !convo.loading && !convo.error && !isThread,
+  )
+  const { target: threadTarget, openThread, openSelection, ensureThread } = sideThreads
+  const shownThreadId = threadTarget?.kind === 'thread' ? threadTarget.thread.id : null
+  const { missing: missingPassages, revealThread } = useSideThreadHighlights({
+    container: feedEl,
+    threads: sideThreads.threads,
+    activeThreadId: dockTab === 'thread' ? shownThreadId : null,
+    onOpen: openThread,
+  })
+  const handleOpenSelection = useCallback(
+    (passage: TextSelectionState) => {
+      dismissSelection()
+      openSelection(passage)
+    },
+    [dismissSelection, openSelection],
+  )
+  /** Chip under an answer: open the latest thread; the panel lists the others. */
+  const handleOpenThreads = useCallback(
+    (messageId: string) => {
+      const latest = sideThreads.byMessage.get(messageId)?.at(-1)
+      if (latest) openThread(latest.id)
+    },
+    [sideThreads.byMessage, openThread],
+  )
+
+  // A thread always answers with the current settings of this chat.
+  const threadSettings = useMemo(
+    () => ({
+      model: activeModel ?? undefined,
+      thinking: thinkingLevelFor(settings.thinkingEnabled, settings.effort),
+      profileSlug: agent.active?.slug,
+    }),
+    [activeModel, settings.thinkingEnabled, settings.effort, agent.active?.slug],
+  )
+  // Memoized like every prop of the dock: a new element per render would refill the dock forever.
+  const threadPanel = useMemo(() => {
+    if (!threadTarget) return null
+    const thread = threadTarget.kind === 'thread' ? threadTarget.thread : null
+    return (
+      <SideThreadPanel
+        key={thread?.id ?? `draft:${sideThreads.focusKey}`}
+        target={threadTarget}
+        threads={sideThreads.threads}
+        settings={threadSettings}
+        ensureThread={ensureThread}
+        passageMissing={thread !== null && missingPassages.has(thread.id)}
+        onRevealPassage={() => {
+          if (thread) revealThread(thread.id)
+          // A draft has no painted passage yet: go to its message.
+          else if (threadTarget.kind === 'draft')
+            feedEl
+              ?.querySelector(`[data-message-id="${CSS.escape(threadTarget.messageId)}"]`)
+              ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }}
+        onSelectThread={openThread}
+        focusKey={sideThreads.focusKey}
+        toolsView={settings.toolsView}
+        onOpenFile={openFilePreview}
+      />
+    )
+  }, [
+    threadTarget,
+    sideThreads.focusKey,
+    sideThreads.threads,
+    threadSettings,
+    ensureThread,
+    missingPassages,
+    revealThread,
+    feedEl,
+    openThread,
+    settings.toolsView,
+    openFilePreview,
+  ])
 
   // Leaving the chat (or switching conversation, since ChatView is keyed by id): drop the panel and
   // the handlers so the shell header falls back to its default.
@@ -104,7 +214,14 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   // render without a download link).
   useEffect(() => {
     setSessionDownloadUrlResolver((convId, relPath) => files.downloadUrl(convId, relPath))
-    return () => setSessionDownloadUrlResolver(null)
+    // "Scarica" in the chat saves through the native dialog (the WebView ignores download links).
+    setSessionSaveCopyHandler(files.saveCopy)
+    setSessionOpenFileHandler(files.openExternal)
+    return () => {
+      setSessionDownloadUrlResolver(null)
+      setSessionSaveCopyHandler(null)
+      setSessionOpenFileHandler(null)
+    }
   }, [files])
 
   /**
@@ -164,6 +281,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       // `parked` = attachments chosen in the project composer before this chat was opened.
       const forTurn = parked ?? attachments.forTurn()
       attachments.clear()
+      setResendFailed(false)
+      setRefused(null)
       setScrollKey((k) => k + 1)
       startTurn(prompt, { attachments: forTurn })
     },
@@ -214,10 +333,18 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   // No cleanup here: resetting the chrome on every refill would close the dock and re-trigger this
   // effect in a loop; the reset lives in the unmount-only effect below.
   useLayoutEffect(() => {
-    setDock(<DockShell state={dockState} artifacts={dockArtifacts} conversationId={conversationId} plan={planProps} />)
+    setDock(
+      <DockShell
+        state={dockState}
+        artifacts={dockArtifacts}
+        conversationId={conversationId}
+        plan={planProps}
+        threadPanel={threadPanel}
+      />,
+    )
     setDockCloseHandler(dockState.closeDock)
     setDockToggleHandler(dockState.toggleDock)
-  }, [dockState, dockArtifacts, conversationId, planProps, setDock, setDockCloseHandler, setDockToggleHandler])
+  }, [dockState, dockArtifacts, conversationId, planProps, threadPanel, setDock, setDockCloseHandler, setDockToggleHandler])
 
   // First message parked by another screen (the project page's "start a chat" box): send it once the
   // empty chat is ready, i.e. its row and the model list are loaded, so the turn uses the chat's
@@ -259,9 +386,13 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     [conversations, conversationId, convo, refreshThreads, router, startTurn, streaming],
   )
 
-  /** Regenerate the last answer: drop the last exchange from the transcript and ask again. */
+  /**
+   * Send the last user message again, with its attachments: drop the last exchange from the
+   * transcript and ask again, in this chat (no branch). Used by "reload" under the message and by
+   * "regenerate" under the answer.
+   */
   const handleRegenerate = useCallback(async () => {
-    if (streaming) return
+    if (streaming || resendingRef.current) return
     const list = convo.messages
     let lastUser = -1
     for (let i = list.length - 1; i >= 0; i -= 1) {
@@ -271,19 +402,33 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       }
     }
     if (lastUser < 0) return
-    const prompt = list[lastUser]!.content
+    const { content: prompt, attachments: refs } = list[lastUser]!
     const doomed = list.slice(lastUser)
-    convo.setMessages((prev) => prev.slice(0, lastUser))
+    resendingRef.current = true
+    setResendFailed(false)
     try {
-      // Assistant first, so a failure in between never leaves an answer without its question.
-      for (const m of [...doomed].reverse()) await conversations.deleteMessage(conversationId, m.id)
-    } catch {
-      void convo.reload()
-      return
+      // Read the image bytes before deleting anything: if one is gone the chat must stay as it is.
+      let forTurn: Awaited<ReturnType<typeof resendAttachments>>
+      try {
+        forTurn = await resendAttachments(conversationId, refs, files)
+      } catch {
+        setResendFailed(true)
+        return
+      }
+      convo.setMessages((prev) => prev.slice(0, lastUser))
+      try {
+        // Assistant first, so a failure in between never leaves an answer without its question.
+        for (const m of [...doomed].reverse()) await conversations.deleteMessage(conversationId, m.id)
+      } catch {
+        void convo.reload()
+        return
+      }
+      setScrollKey((k) => k + 1)
+      startTurn(prompt, { attachments: forTurn })
+    } finally {
+      resendingRef.current = false
     }
-    setScrollKey((k) => k + 1)
-    startTurn(prompt)
-  }, [conversations, conversationId, convo, startTurn, streaming])
+  }, [conversations, conversationId, convo, files, startTurn, streaming])
 
   const handleRate = useCallback(
     (messageId: string, rating: MessageRating | null) => {
@@ -294,7 +439,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     [convo],
   )
 
-  const showEmptyState = !convo.loading && !convo.error && feed.messages.length === 0 && !feed.live
+  // Never for a thread: even an empty one shows the passage it comes from.
+  const showEmptyState = !isThread && !convo.loading && !convo.error && feed.messages.length === 0 && !feed.live
   const composer = (
     <Composer
       streaming={streaming}
@@ -346,7 +492,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
             ) : null}
             <MessageList
               conversationId={conversationId}
-              messages={feed.messages}
+              messages={feedMessages}
               turn={feed.live}
               streaming={streaming}
               toolsView={settings.toolsView}
@@ -358,8 +504,21 @@ export function ChatView({ conversationId }: { conversationId: string }) {
               onNavigateBranch={(id) => router.push(`/c/${id}`)}
               onRate={handleRate}
               onRegenerate={() => void handleRegenerate()}
+              header={
+                convo.conversation?.parent_conversation_id ? (
+                  <ThreadBreadcrumb
+                    threadId={conversationId}
+                    parentId={convo.conversation.parent_conversation_id}
+                    parentTitle={convo.conversation.parent_title}
+                    quote={convo.conversation.anchor?.quote}
+                  />
+                ) : null
+              }
+              threadCount={(id) => sideThreads.byMessage.get(id)?.length ?? 0}
+              onOpenThreads={handleOpenThreads}
+              onContainer={setFeedEl}
               // Clicking a generated-file card opens it in the dock's file tab (Phase 5).
-              onOpenFile={dockState.openFilePreview}
+              onOpenFile={openFilePreview}
             />
             <div className="relative z-20 min-w-0 shrink-0 bg-transparent p-3 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4 sm:pb-6">
               <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col items-center">
@@ -367,14 +526,33 @@ export function ChatView({ conversationId }: { conversationId: string }) {
                 <BrowserWaitNotice />
                 {/* A connected service (Gmail) asks the user to approve what the agent is about to do. */}
                 <ConnectorApproval />
+                {resendFailed ? (
+                  <p role="alert" className="mb-2 w-full rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+                    {t('chat.actions.resend_attachment_error')}
+                  </p>
+                ) : null}
+                {refused ? (
+                  <div role="alert" className="mb-2 w-full rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+                    <p className="break-words">{t('sideThread.panel.error', { msg: refused.error })}</p>
+                    <div className="mt-1 flex gap-3">
+                      <button type="button" onClick={() => handleSend(refused.input)} className="focus-ring rounded font-semibold underline-offset-2 hover:underline">
+                        {t('sideThread.panel.retry')}
+                      </button>
+                      <button type="button" onClick={() => setRefused(null)} className="focus-ring rounded underline-offset-2 hover:underline">
+                        {t('sideThread.panel.dismiss')}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
                 {/* Plan Mode: proposed/running plan summary with a shortcut to the dock's Piano tab. */}
-                <PlanStatusCard plan={dockState.dockTab === 'plan' ? null : planApi.plan} onOpen={() => dockState.openTab('plan')} />
+                <PlanStatusCard plan={dockTab === 'plan' ? null : planApi.plan} onOpen={() => dockState.openTab('plan')} />
                 {composer}
               </div>
             </div>
           </div>
         )}
       </div>
+      {selection ? <SelectionThreadPopover selection={selection} onOpen={handleOpenSelection} /> : null}
     </ChatDragDrop>
   )
 }

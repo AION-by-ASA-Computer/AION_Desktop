@@ -41,7 +41,7 @@ Da sapere:
 | `khub_file` (anteprima file/PDF) | **PORTARE** come `file` | `KhubPdfViewer` → `dock/FilePreview.tsx`; worker pdfjs bundle locale, **mai** `unpkg.com` (app desktop offline; v. vincoli `CLAUDE.md`). Riusa chiavi `khub_file.*`. |
 | `plan` | **PORTATO (desktop)** | Aggiunto dopo la v1: `dock/PlanDockPanel.tsx` + `usePlanState.ts`, alimentati dall'estensione pi `aion-plan` (v. `docs/ui-dock-feasibility.md`). Non si porta `TaskPlanManagerV4` del vendor. Il tab compare solo se la chat ha un piano. |
 | `subagent` | **FUORI v1** | Stessa fonte: nessun `subagent_*`; il `SubagentPanel` del vendor dipende da `fetchConversationHistory` + `SubagentCard`. Non portati `SubagentPanel`, `SubagentCard`, `lib/subagent/panel-context`. |
-| `thread` (side thread) | **CONDIZIONATO** (Traccia B, §6) | Fattibile senza modifiche a pi (feasibility doc) ma richiede adapter `sideThreads`, hooks `lib/side-thread/*` e l'accettazione del lock single-turn: decision point D-B. |
+| `thread` (side thread) | **PORTATO (desktop)** | Aggiunto dopo la v1, senza il lock single-turn: i thread hanno processi pi propri. V. §6 e `docs/architettura.md`, «Thread». |
 | `memory` / `query_memory` / `navigation_memory` / `research` / `prompt_debug` | **FUORI** (già `drop` nel manifest) | Funzionalità server-only. |
 | `agentdb` | **FUORI** | Non nel tipo già potato. |
 
@@ -222,6 +222,10 @@ docs/ui-port-manifest.md, docs/ui-dock-feasibility.md                   [mod]
 
 ## 6. Traccia B — Side thread (condizionata, ~3–4 g) — decision point **D-B**
 
+> **Superata.** I thread sono stati realizzati con un altro disegno: processi pi aggiuntivi, quindi il thread
+> risponde insieme alla chat; contesto nel prompt di sistema, non nel primo messaggio; archivio in SQLite.
+> Il disegno attuale è in `docs/architettura.md`, «Thread». Il testo che segue resta come storico.
+
 Fattibile senza modifiche a pi (`docs/ui-dock-feasibility.md` §Side thread), a due condizioni:
 adapter `SideThreadsPort` e accettazione del **lock single-turn** (il turno del side thread blocca
 il main, un solo `runTurn` per sessione pi). Prima di iniziare serve il sì utente su D-B e su come
@@ -270,4 +274,4 @@ Se D-B è rifiutato o slitta: Traccia B esce dalla Fase 5 (documentare in `PLAN.
 - [x] `pnpm --filter ui lint|test|build` verdi (verificati con `npm run lint|test|build` + `tsc -b` in `ui/`); `pnpm tauri dev` end-to-end con artifact reali ancora da fare
 - [x] Grep CI puliti (no `fetch(`, no `vendor/`, no `next/*`, no funzioni dati senza chiamante)
 - [ ] Bundle/RAM confrontati con `docs/misure-fase0.md` (chunk `FilePreview-*.js` ≈ 425 kB è già isolato dal main bundle — da misurare in dev)
-- [ ] Decisione D-B registrata (Traccia B fatta o espunta da `PLAN.md`)
+- [x] Decisione D-B registrata (thread realizzati dopo la v1, v. §6)
