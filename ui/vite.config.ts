@@ -30,6 +30,25 @@ export default defineConfig({
     dedupe: ['react', 'react-dom'],
     alias: [{ find: /^@\//, replacement: path.join(uiDir, 'src') + '/' }],
   },
+  build: {
+    // In kB. Three files stay above the default 500, and all load only when needed: the C++ grammar of the code
+    // highlighter (787) and the PDF viewer (650), one module each, so they cannot be divided, and the charts (508).
+    // What the app loads at the start is kept below 500 per file by the lazy screens (`App.tsx`) and the groups below.
+    chunkSizeWarningLimit: 800,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Loaded at the start too, but as separate files that are read in parallel.
+          groups: [
+            { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 3 },
+            { name: 'locales', test: /src[\\/]i18n[\\/]locales[\\/]/, priority: 3 },
+            { name: 'katex', test: /node_modules[\\/]katex[\\/]/, priority: 2 },
+            { name: 'markdown', test: /node_modules[\\/](react-markdown|remark-[^\\/]+|rehype-[^\\/]+|unified|micromark[^\\/]*|mdast-[^\\/]+|hast-[^\\/]+|property-information)[\\/]/, priority: 1 },
+          ],
+        },
+      },
+    },
+  },
   test: {
     include: ['src/**/*.test.{ts,tsx}'],
     environment: 'node',

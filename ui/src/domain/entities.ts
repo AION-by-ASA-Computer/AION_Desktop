@@ -206,8 +206,12 @@ export interface McpServerInfo {
   name: string
   /** `stdio` runs a program on this computer, `http` calls a URL, `other` is not supported. */
   transport: 'stdio' | 'http' | 'other'
-  /** The command line or URL exactly as declared, so the user sees what will run or be called. */
+  /** The command line or URL that will run or be called: the plugin's, or the user's own when they changed it. */
   target: string
+  /** What the plugin declares; present only when the user changed it (`plugins.setLaunch`). */
+  original?: string
+  /** The plugin was updated since the user's change and now declares something else. */
+  originalUpdated?: boolean
   /** Stable code of why this app cannot run it (`unsupported_transport:sse`, `auth`…); absent when it can. */
   unsupported?: string
   /** Program a local server needs that is not installed on this computer (`npx`, `uvx`, `docker`…). */
@@ -317,6 +321,8 @@ export interface PluginSource {
  */
 export type MarketEntrySource =
   | { kind: 'github'; repo: string; commit?: string; ref?: string; path: string }
+  /** A folder of this computer: only development builds follow local catalogs. */
+  | { kind: 'local'; path: string }
   | { kind: 'unsupported'; reason: string }
 
 /** One entry of a marketplace catalog (Claude `marketplace.json`, reduced by the shell). */

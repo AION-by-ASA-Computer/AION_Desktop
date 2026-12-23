@@ -328,6 +328,7 @@ pub fn run() {
       plugins::plugin_uninstall,
       plugins::plugin_config_get,
       plugins::plugin_config_set,
+      plugins::plugin_launch_set,
       mcp_bridge::mcp_action,
       mcp_bridge::mcp_cancel,
       plugins::skill_get,

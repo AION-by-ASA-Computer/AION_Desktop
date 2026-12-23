@@ -572,22 +572,70 @@ pub fn write_attached_folders_in(
 }
 
 /// Switches plugin `plugin_id` on for the agents in `slugs`, keeping everything else they chose.
-///
-/// Called after an import, with the agents the user picked in the preview. An agent deleted in the
-/// meantime is skipped with a log line: the plugin is already installed, so failing would be misleading.
+/// Called after an import, with the agents the user picked in the preview.
 pub fn enable_plugin(data: &Path, slugs: &[String], plugin_id: &str, now: &str) -> Result<()> {
+  edit_agents(data, slugs, now, |plugins| {
+    plugins.entry(plugin_id.to_string()).or_insert_with(|| PluginChoice::new(true)).enabled = true;
+  })
+}
+
+/// Gives skill `skill` of plugin `plugin_id` to the agents in `slugs` and to no other agent.
+///
+/// Called after a lone skill was imported among the user's own (`personal`). Unlike
+/// [`enable_plugin`] it never brings the other skills of the plugin (`all`) along: an agent that did
+/// not use the plugin starts with all of them off. An agent that uses it but was not chosen gets the
+/// new skill listed as off, because a skill nobody mentions counts as on.
+pub fn assign_skill(
+  data: &Path,
+  slugs: &[String],
+  plugin_id: &str,
+  skill: &str,
+  all: &[String],
+  now: &str,
+) -> Result<()> {
+  edit_agents(data, slugs, now, |plugins| {
+    let choice = plugins.entry(plugin_id.to_string()).or_insert_with(|| PluginChoice::new(false));
+    if !choice.enabled {
+      choice.enabled = true;
+      choice.disabled_skills = all.to_vec();
+    }
+    choice.disabled_skills.retain(|s| s != skill);
+  })?;
+  let others: Vec<String> =
+    list(data)?.into_iter().map(|p| p.slug).filter(|s| !slugs.contains(s)).collect();
+  edit_agents(data, &others, now, |plugins| {
+    if let Some(choice) = plugins.get_mut(plugin_id).filter(|c| c.enabled)
+      && !choice.disabled_skills.iter().any(|s| s == skill)
+    {
+      choice.disabled_skills.push(skill.to_string());
+    }
+  })
+}
+
+/// Runs `edit` on the plugins of the agents in `slugs` and saves those it changed. An agent deleted
+/// in the meantime is skipped with a log line: what was installed is already there, so failing would
+/// be misleading.
+fn edit_agents(
+  data: &Path,
+  slugs: &[String],
+  now: &str,
+  edit: impl Fn(&mut PluginSelection),
+) -> Result<()> {
   for slug in slugs {
     let profile = match get(data, slug) {
       Ok(profile) => profile,
       Err(e) if e.code == "profile_not_found" => {
-        log::warn!("plugin {plugin_id} not enabled for missing agent {slug}");
+        log::warn!("plugins of missing agent {slug} not changed");
         continue;
       }
       Err(e) => return Err(e),
     };
     // `profile.plugins` is already resolved, so an agent that never chose keeps the built-in plugin.
-    let mut plugins = profile.plugins;
-    plugins.entry(plugin_id.to_string()).or_insert_with(|| PluginChoice::new(true)).enabled = true;
+    let mut plugins = profile.plugins.clone();
+    edit(&mut plugins);
+    if plugins == profile.plugins {
+      continue;
+    }
     let input = ProfileInput {
       name: profile.name,
       description: profile.description,
@@ -1099,6 +1147,31 @@ mod tests {
     let builtin = get(&d.0, DEFAULT_PROFILE).unwrap().plugins;
     assert!(builtin["aion"].enabled && builtin["acme"].enabled);
     assert_eq!(get(&d.0, &b.slug).unwrap().plugins, default_plugins());
+  }
+
+  /// Scenario: a lone skill given to one agent reaches only that one: it brings no other personal
+  /// skill along, an agent that already uses personal skills does not get it, and one that does not
+  /// use them is left alone.
+  #[test]
+  fn assigning_a_skill_touches_only_that_skill() {
+    let d = Data::new();
+    let with = |name: &str, c: PluginChoice| {
+      let plugins = PluginSelection::from([("personal".to_string(), c)]);
+      create(&d.0, ProfileInput { plugins: Some(plugins), ..input(name, "") }, "t").unwrap().slug
+    };
+    let user = with("User", choice(true, &["old"]));
+    let chosen_user = with("Chosen user", choice(true, &["old", "new"]));
+    let chosen = create(&d.0, input("Chosen", ""), "t").unwrap().slug;
+    let stranger = create(&d.0, input("Stranger", ""), "t").unwrap().slug;
+    let all = ["new".to_string(), "old".to_string(), "other".to_string()];
+    let slugs = [chosen_user.clone(), chosen.clone(), "gone-1".to_string()];
+    assign_skill(&d.0, &slugs, "personal", "new", &all, "t2").unwrap();
+    let personal = |slug: &str| get(&d.0, slug).unwrap().plugins.get("personal").cloned();
+    assert_eq!(personal(&chosen), Some(choice(true, &["old", "other"])));
+    assert_eq!(personal(&chosen_user), Some(choice(true, &["old"])));
+    assert_eq!(personal(&user), Some(choice(true, &["old", "new"])));
+    assert_eq!(personal(&stranger), None);
+    assert_eq!(personal(DEFAULT_PROFILE), None);
   }
 
   /// Scenario: end to end with the real plugin store: the bundled plugin and a personal skill enabled

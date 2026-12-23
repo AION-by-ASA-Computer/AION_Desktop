@@ -4,7 +4,7 @@
  * Role: shared by the installed plugin page (`PluginReader.tsx`, skills read with `plugins.readSkill`) and the
  * catalog entry page (`MarketEntryView.tsx`, skills of a staged download read with `plugins.readStagedSkill`), so a
  * skill reads the same before and after installing. The caller passes how to load the text and what to show in
- * the details column (agents, plugin, source). Text and raw `SKILL.md` views are switched in the top bar; the
+ * the panel at the top (the agents that use it) and in the details column (plugin, source). Text and raw `SKILL.md` views are switched in the top bar; the
  * outline lists the `##` sections and jumps to them. The skill text is untrusted and goes through `SkillMarkdown`.
  */
 import { Loader2 } from 'lucide-react'
@@ -15,7 +15,7 @@ import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 import { pluginErrorText } from './plugin-form'
 import { bodyWithoutTitle } from './plugin-tree'
-import { Bar, barBtn, PAGE, ReaderColumns, SideBlock } from './reader-parts'
+import { Bar, barBtn, Hero, PAGE, ReaderColumns, SideBlock } from './reader-parts'
 import { skillOutline } from './skill-outline'
 import { SkillMarkdown } from './SkillMarkdown'
 
@@ -26,14 +26,14 @@ type Loaded = { key: string; content: SkillContent } | { key: string; error: str
 function ViewSwitch({ raw, onChange }: { raw: boolean; onChange: (raw: boolean) => void }) {
   const t = useT()
   return (
-    <div role="group" aria-label={t('desktop.plugins.viewLabel')} className="flex shrink-0 rounded-[10px] border border-border bg-background p-0.5">
+    <div role="group" aria-label={t('desktop.plugins.viewLabel')} className="flex h-8 shrink-0 rounded-[10px] bg-foreground/[0.09] p-0.5">
       {([false, true] as const).map((mode) => (
         <button
           key={String(mode)}
           type="button"
           aria-pressed={raw === mode}
           onClick={() => onChange(mode)}
-          className={cn('focus-ring h-7 cursor-pointer rounded-lg px-3 text-[13px] font-medium transition-colors', raw === mode ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')}
+          className={cn('focus-ring h-7 cursor-pointer rounded-lg px-3 text-[13px] font-semibold transition-colors', raw === mode ? 'bg-background text-foreground' : 'text-muted-foreground hover:text-foreground')}
         >
           {mode ? t('desktop.plugins.viewSource') : t('desktop.plugins.viewText')}
         </button>
@@ -50,6 +50,8 @@ function jumpTo(id: string) {
 
 /**
  * @param skill summary known before loading (title and description are shown at once)
+ * @param glyph logo of the plugin it belongs to
+ * @param lead what goes under the description in the top panel, if anything
  * @param loadKey changes whenever the text must be read again (another skill, an edit, a retry from outside)
  * @param load reads the full skill; its errors are shown with a retry button
  * @param crumbs breadcrumb after "Plugins" (the plugin or catalog entry, then the skill)
@@ -58,6 +60,8 @@ function jumpTo(id: string) {
  */
 export function SkillDocument({
   skill,
+  glyph,
+  lead,
   loadKey,
   load,
   onBack,
@@ -66,6 +70,8 @@ export function SkillDocument({
   actions,
 }: {
   skill: SkillSummary
+  glyph: ReactNode
+  lead?: ReactNode
   loadKey: string
   load: () => Promise<SkillContent>
   onBack: () => void
@@ -113,13 +119,11 @@ export function SkillDocument({
       >
         {crumbs}
       </Bar>
-      <div className={cn(PAGE, 'pb-20 pt-9 @max-[720px]:pt-6')}>
-        <header className="max-w-[72ch]">
-          <h1 className="text-balance text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] @max-[720px]:text-[23px]">{title}</h1>
-          {description ? <p className="mt-3 text-pretty text-[15px] leading-relaxed text-muted-foreground">{description}</p> : null}
-        </header>
+      <div className={cn(PAGE, 'pb-20 pt-6')}>
+        <Hero glyph={glyph} title={title} lead={description}>
+          {lead}
+        </Hero>
         <ReaderColumns
-          asideFirst
           aside={
             <>
               <SideBlock title={t('desktop.plugins.detailsTitle')}>{details}</SideBlock>
@@ -148,7 +152,7 @@ export function SkillDocument({
             </>
           }
           main={
-            <div className="max-w-[72ch] border-t border-border pt-7">
+            <div className="max-w-[72ch]">
               {current === null ? (
                 <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -162,7 +166,7 @@ export function SkillDocument({
                   </button>
                 </div>
               ) : raw ? (
-                <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-xl border border-border bg-muted/60 px-[18px] py-4 font-mono text-[12.5px] leading-relaxed">{current.content.source}</pre>
+                <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-[20px] bg-foreground/[0.035] px-5 py-4 font-mono text-[12.5px] leading-relaxed">{current.content.source}</pre>
               ) : (
                 <SkillMarkdown text={body} anchorPrefix={anchorPrefix} />
               )}

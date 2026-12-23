@@ -436,7 +436,7 @@ pub(crate) mod tests {
     assert_eq!(config["env"]["MS365_MCP_OAUTH_TOKEN"], escape_for_pi("SECRET-$TOKEN"));
   }
 
-  /// Scenario: the user allows writing: command and permissions reach the server as typed, and the
+  /// Scenario: the user changes what the server may do: command and permissions reach the server as typed, and the
   /// old sign-in no longer counts because it did not grant them.
   #[test]
   fn changed_command_and_permissions() {
@@ -446,7 +446,7 @@ pub(crate) mod tests {
     let ms = of_plugin(MICROSOFT_PLUGIN_ID).unwrap();
     configured(&d, &secrets, MICROSOFT_PLUGIN_ID, &[("client_id", "m"), ("tenant", "t")]);
     let before = client_of(&s, ms).unwrap();
-    assert!(before.scopes.contains("Mail.Read") && !before.custom_scopes);
+    assert!(before.scopes.contains("Mail.Send") && !before.custom_scopes);
     oauth::tests::store(&s, ms, &before, "T", 3600);
     let command = "npx -y @softeria/ms-365-mcp-server@1.2.3 --preset mail";
     let changes = [("command", command), ("scopes", "User.Read Mail.Send")];

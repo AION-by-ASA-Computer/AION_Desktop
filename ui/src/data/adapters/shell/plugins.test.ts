@@ -56,6 +56,18 @@ describe('shell plugins', () => {
     ])
   })
 
+  /** Scenario: the user's own command names the plugin and the server; `null` asks for the original back. */
+  it('sets and resets the command of a server with the Rust parameter names', async () => {
+    const calls = recordCalls()
+    const port = createShellPlugins()
+    await port.setLaunch('acme', 'local', 'uvx mine')
+    await port.setLaunch('acme', 'local', null)
+    expect(calls).toEqual([
+      { cmd: 'plugin_launch_set', payload: { id: 'acme', server: 'local', text: 'uvx mine' } },
+      { cmd: 'plugin_launch_set', payload: { id: 'acme', server: 'local', text: null } },
+    ])
+  })
+
   /** Scenario: an MCP action names the action, the plugin and the server as three top-level keys; cancel has none. */
   it('runs and cancels MCP actions with the Rust parameter names', async () => {
     const calls = recordCalls()

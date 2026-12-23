@@ -1,8 +1,8 @@
 {
   "name": "aion-microsoft-365",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "displayName": "Microsoft 365",
-  "description": "Mail, calendar, contacts, OneDrive files and tasks of a Microsoft 365 work account, with the Entra app of your company. Read-only unless you change it.",
+  "description": "Mail, calendar, contacts, OneDrive files and tasks of a Microsoft 365 work account, with the Entra app of your company. Writes and sends mail, reads shared mailboxes; the rest is read-only unless you change it.",
   "author": {
     "name": "AION"
   },
@@ -38,14 +38,14 @@
       "title": "Server command",
       "description": "Command line of the Microsoft 365 server.",
       "required": false,
-      "default": "npx -y @softeria/ms-365-mcp-server@0.207.2 --org-mode --read-only --preset mail,calendar,contacts,files,tasks"
+      "default": "npx -y @softeria/ms-365-mcp-server@0.207.2 --org-mode --no-delete --preset mail,calendar,contacts,files,tasks,work"
     },
     "scopes": {
       "type": "string",
       "title": "Permissions",
       "description": "Microsoft Graph permissions asked for at sign-in, separated by spaces.",
       "required": false,
-      "default": "User.Read Mail.Read Calendars.Read Contacts.Read Files.Read Tasks.Read"
+      "default": "User.Read Mail.ReadWrite Mail.Send Mail.Read.Shared Calendars.Read Contacts.Read Files.Read Tasks.Read"
     }
   }
 }

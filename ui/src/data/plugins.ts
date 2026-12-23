@@ -47,6 +47,8 @@ export type PluginErrorCode =
   | 'invalid_id'
   | 'config_unknown_field'
   | 'config_invalid'
+  | 'launch_invalid'
+  | 'launch_unknown_variable'
   | 'keychain'
   | 'mcp_action_unknown'
   | 'server_not_found'
@@ -95,13 +97,14 @@ export interface PluginsPort {
   /** Every installed plugin: built-in first, then the personal one, then the imported ones by name. */
   list(): Promise<PluginInfo[]>
   /**
-   * First import step: ask the user for a folder, zip or single skill, copy it to staging and describe it.
+   * First import step: ask the user for a folder, or for a file (zip or single skill), copy it to staging and
+   * describe it.
    * Resolves to null when the user closes the file dialog without choosing.
    *
    * @throws PluginError when the choice is not a plugin or skill (`plugin_invalid`, `skill_invalid`), uses a
    *   reserved name, is too big or is unsafe
    */
-  importInspect(): Promise<ImportPreview | null>
+  importInspect(kind: 'folder' | 'file'): Promise<ImportPreview | null>
   /**
    * First import step for one MCP server typed by the user: `config` is JSON (a lone server, a map or `{mcpServers}`).
    * The shell stages it as a plugin with only an `.mcp.json`; the rest of the flow is the usual install/discard.
@@ -139,7 +142,7 @@ export interface PluginsPort {
   pluginIcons(): Promise<Record<string, string>>
   /** Choose when the tools of a plugin ask before running, in every chat; counts from the next tool call. */
   setPermission(id: string, rule: PluginRule): Promise<void>
-  /** Second step: install what `importInspect` staged and switch it on for the agents with these slugs. */
+  /** Second step: install what `importInspect` staged and switch it on for the agents with these slugs (a lone skill: only that skill). */
   importInstall(stagingId: string, agents: string[]): Promise<void>
   /** Throw away a staged import the user decided not to install. */
   importDiscard(stagingId: string): Promise<void>
@@ -182,6 +185,14 @@ export interface PluginsPort {
    * @throws PluginError `config_unknown_field`, `config_invalid`, `keychain`
    */
   configSet(id: string, values: Record<string, string | null>): Promise<void>
+  /**
+   * Change what an MCP server of a plugin runs (its command line) or calls (its URL); `null` goes back to what the
+   * plugin declares. The plugin's files are not touched and the change survives its updates; counts from the next message.
+   *
+   * @throws PluginError `launch_invalid`, `launch_unknown_variable` (`detail` is the `${...}` with no value),
+   *   `server_not_found`, `plugin_builtin`
+   */
+  setLaunch(id: string, server: string, text: string | null): Promise<void>
   /**
    * Run an action on one MCP server of an installed plugin: check it works, sign in or out (OAuth, opens the
    * browser), or reconnect. Resolves with the status and the tools the server offers.

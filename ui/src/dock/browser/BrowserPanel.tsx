@@ -19,8 +19,8 @@
  * - JavaScript dialogs (`alert`, `confirm`, `prompt`, "leave this page?") block the page: they are
  *   shown as a card over the screen and answered with `browser_dialog`;
  * - while the agent uses the browser (its tools, through the shell bridge) a banner under the
- *   toolbar says what it is doing (`agent-activity.ts`), the screen gets a coloured frame for the
- *   whole turn, and the element it is about to click, type into or choose from is outlined
+ *   toolbar says what it is doing (`agent-activity.ts`), the screen gets a coloured frame with
+ *   moving light (`AgentFrame.tsx`) for the whole turn, and the element it is about to click, type into or choose from is outlined
  *   (`control.ts`, `useAgentHighlight`);
  * - control (plan 1.8 / 2.4, `control.ts`): "Prendo io il controllo" makes the agent's browser
  *   tools wait until "Restituisci ad AION"; when the agent hands over (the `handoff` browser tool: sign in,
@@ -46,6 +46,7 @@ import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 import { useAnyConversationStreaming } from '@/lib/stream-activity'
 import { activityLabelKey, useAgentBrowserActivity } from './agent-activity'
+import { AgentFrame } from './AgentFrame'
 import { BrowserDownloads } from './BrowserDownloads'
 import { releaseControl, takeControl, useAgentHighlight, useBrowserControl, useBrowserEnabled } from './control'
 import { hasArea, mapPoint, pageRectToElement, parseFrame, toBytes, type Frame } from './frames'
@@ -576,15 +577,10 @@ export function BrowserPanel() {
           aria-label={t('browser.screen_label')}
           title={info ? `${info.browser} · ${info.product}` : undefined}
         />
-        {live && !inWindow && (agentDrives || userDrives) ? (
-          // Frame around the screen: who drives (primary: the agent; warning: the user).
-          <div
-            aria-hidden
-            className={cn(
-              'pointer-events-none absolute inset-0 border-2',
-              userDrives ? 'border-warning shadow-[inset_0_0_14px_hsl(var(--warning)/0.35)]' : 'border-primary shadow-[inset_0_0_14px_hsl(var(--primary)/0.35)]',
-            )}
-          />
+        {/* Frame around the screen: who drives. It moves only for the agent, to say that it is working. */}
+        {live && !inWindow && agentDrives ? <AgentFrame /> : null}
+        {live && !inWindow && userDrives ? (
+          <div aria-hidden className="pointer-events-none absolute inset-0 border-2 border-warning shadow-[inset_0_0_14px_hsl(var(--warning)/0.35)]" />
         ) : null}
         {live && !inWindow && highlight && outline ? (
           // Outline of the element the agent is about to act on, with what it does.

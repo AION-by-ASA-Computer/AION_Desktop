@@ -101,7 +101,7 @@ function Account({ google, connector }: { google: boolean; connector: ConnectorA
         : t('desktop.plugins.connector.notConfiguredHint')
   return (
     <ReaderSection title={t('desktop.plugins.connector.accountTitle')}>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border border-border bg-card px-5 py-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 pl-panel px-5 py-4">
         <span aria-hidden className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-full', signedIn ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-foreground/[0.06] text-muted-foreground')}>
           {signedIn ? <Check className="h-[18px] w-[18px]" /> : <UserRound className="h-[18px] w-[18px]" />}
         </span>
@@ -159,7 +159,7 @@ function Guide({ id, title, steps, scopes, initiallyOpen = false, intro }: { id:
   const toPaste = id === 'gmail' ? list.join('\n') : [...list, ...MICROSOFT_BASE_SCOPES].join('\n')
   return (
     <div className="border-t border-border">
-      <button type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpened(!open)} className="focus-ring flex w-full cursor-pointer items-center gap-2.5 rounded-b-2xl px-5 py-3.5 text-left text-[13px] font-medium transition-colors hover:bg-foreground/[0.035]">
+      <button type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpened(!open)} className="focus-ring flex w-full cursor-pointer items-center gap-2.5 rounded-b-[20px] px-5 py-3.5 text-left text-[13px] font-medium transition-colors hover:bg-foreground/[0.035]">
         <ChevronRight className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none', open && 'rotate-90')} aria-hidden />
         {title}
       </button>
@@ -216,7 +216,7 @@ export function ConnectorSetup({ plugin, connector }: { plugin: PluginInfo; conn
     <>
       <Account google={id === 'gmail'} connector={connector} />
       <ReaderSection title={t('desktop.plugins.connector.appTitle')} lead={t('desktop.plugins.connector.appLead')}>
-        <div className="rounded-2xl border border-border bg-card">
+        <div className="pl-panel">
           <div className="px-5 py-5">
             <PluginConfigForm plugin={plugin} bare exclude={ACCESS_KEYS} labels={labels} onSaved={connector.refresh} />
           </div>
@@ -240,7 +240,7 @@ export function ConnectorSetup({ plugin, connector }: { plugin: PluginInfo; conn
       </ReaderSection>
       <ReaderSection title={t('desktop.plugins.connector.accessTitle')} lead={t(`desktop.plugins.connector.accessLead_${id}`)}>
         {stored ? (
-          <div className="rounded-2xl border border-border bg-card">
+          <div className="pl-panel">
             <ConnectorAccess plugin={plugin} stored={stored} onSave={saveAccess} />
             <Guide id={id} title={t('desktop.plugins.connector.changeToggle')} steps={PERMISSION_GUIDES[id]} scopes={access.scopes} />
           </div>

@@ -116,7 +116,7 @@ export function ImportPluginDialog({
         </div>
 
         <section className="space-y-2">
-          <h3 className="text-xs font-semibold">{t('desktop.plugins.skillsCount', { count: plugin.skills.length })}</h3>
+          <h3 className="text-xs font-semibold">{t(plugin.skills.length === 1 ? 'desktop.plugins.skillsCount_one' : 'desktop.plugins.skillsCount_many', { count: plugin.skills.length })}</h3>
           {plugin.skills.length > 0 ? (
             <ul className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-card">
               {plugin.skills.map((s) => (

@@ -1,13 +1,12 @@
 /**
- * The three-dots menu in the header of the Plugins screen: the ways to bring in a plugin from elsewhere (folder or
- * zip, GitHub link, MCP server) and the marketplace sources.
+ * The "Add" button in the header of the Plugins screen: the ways to bring in a plugin from elsewhere (folder or
+ * zip, GitHub link, MCP server).
  *
- * Role: keeps these actions at the top, next to "New skill", instead of at the bottom of a long gallery. It only
- * calls back: the page opens the matching dialog or flow. Keyboard follows the WAI-ARIA menu button pattern:
+ * Role: one labelled button for what is not in a catalog. It only calls back: the page opens the matching dialog or flow. Keyboard follows the WAI-ARIA menu button pattern:
  * Enter/Space/ArrowDown open on the first item, arrows and Home/End move, Esc closes and returns focus to the button;
  * a press outside closes it. Used by: `PluginsPage.tsx`.
  */
-import { Ellipsis, FolderGit2, Loader2, PackagePlus, Server, Store, type LucideIcon } from 'lucide-react'
+import { ChevronDown, FolderGit2, FolderOpen, Loader2, PackagePlus, Plus, Server, type LucideIcon } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 
 import { useT } from '@/i18n/use-t'
@@ -20,8 +19,8 @@ interface Item {
   onSelect: () => void
 }
 
-/** `busy`: an import is being prepared. `onSources` is missing while the marketplaces are not loaded. */
-export function MoreMenu({ busy, onImport, onLink, onAddMcp, onSources }: { busy: boolean; onImport: () => void; onLink: () => void; onAddMcp: () => void; onSources?: () => void }) {
+/** `busy`: an import is being prepared. */
+export function MoreMenu({ busy, onImport, onLink, onAddMcp }: { busy: boolean; onImport: (kind: 'folder' | 'file') => void; onLink: () => void; onAddMcp: () => void }) {
   const t = useT()
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -29,10 +28,10 @@ export function MoreMenu({ busy, onImport, onLink, onAddMcp, onSources }: { busy
   const menuRef = useRef<HTMLDivElement | null>(null)
 
   const items: Item[] = [
-    { icon: PackagePlus, label: t('desktop.plugins.importFile'), hint: t('desktop.plugins.importFileHint'), onSelect: onImport },
+    { icon: FolderOpen, label: t('desktop.plugins.importFolder'), hint: t('desktop.plugins.importFolderHint'), onSelect: () => onImport('folder') },
+    { icon: PackagePlus, label: t('desktop.plugins.importFile'), hint: t('desktop.plugins.importFileHint'), onSelect: () => onImport('file') },
     { icon: FolderGit2, label: t('desktop.plugins.linkTitle'), hint: t('desktop.plugins.linkMenuHint'), onSelect: onLink },
     { icon: Server, label: t('desktop.plugins.addMcp'), hint: t('desktop.plugins.addMcpHint'), onSelect: onAddMcp },
-    ...(onSources ? [{ icon: Store, label: t('desktop.plugins.sourcesTitle'), hint: t('desktop.plugins.sourcesSubtitle'), onSelect: onSources }] : []),
   ]
 
   /** Close; give focus back to the button when the user closed with the keyboard or picked an item. */
@@ -74,8 +73,6 @@ export function MoreMenu({ busy, onImport, onLink, onAddMcp, onSources }: { busy
         ref={buttonRef}
         type="button"
         aria-haspopup="menu"
-        aria-label={t('desktop.plugins.moreActions')}
-        title={t('desktop.plugins.moreActions')}
         disabled={busy}
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
@@ -86,16 +83,18 @@ export function MoreMenu({ busy, onImport, onLink, onAddMcp, onSources }: { busy
             setOpen(true)
           }
         }}
-        className="focus-ring inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[11px] border border-border bg-card text-foreground transition-colors hover:bg-muted aria-expanded:bg-muted disabled:cursor-wait"
+        className="pl-btn tall pri"
       >
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Ellipsis className="h-4 w-4" aria-hidden />}
+        {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
+        {t('desktop.plugins.addPlugin')}
+        <ChevronDown aria-hidden />
       </button>
       {open ? (
         <div
           ref={menuRef}
           id={`${id}-menu`}
           role="menu"
-          aria-label={t('desktop.plugins.moreActions')}
+          aria-label={t('desktop.plugins.addPlugin')}
           onKeyDown={onMenuKey}
           className="absolute right-0 top-[calc(100%+6px)] z-30 w-[300px] plugins-menu origin-top-right rounded-2xl border border-border bg-popover p-1.5 shadow-[0_16px_40px_-16px_rgb(0_0_0/0.55)]"
         >

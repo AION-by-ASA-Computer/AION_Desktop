@@ -3,16 +3,16 @@
  * rules of the plugin settings form (what is missing, what to save).
  *
  * Role: keeps the rules testable without rendering. The limits are enforced again by the port (Rust in the
- * app); these checks only explain a problem before the user presses Save. `enableForAgents` is the one
+ * app); these checks only explain a problem before the user presses Save. `assignSkill` is the one
  * function with side effects: it writes an agent's plugin choice through the `profiles` port.
  * Used by: `PluginsPage`, `SkillEditorDialog`, `ImportPluginDialog`.
  */
 import { PluginError, SKILL_LIMITS, SKILL_NAME_PATTERN } from '@/data/plugins'
 import type { ProfilesPort } from '@/data/profiles'
-import type { AgentProfile, PluginConfigField, PluginConfigValue, SkillInput } from '@/domain/entities'
+import type { AgentProfile, PluginConfigField, PluginConfigValue, PluginInfo, SkillInput } from '@/domain/entities'
 import type { useT } from '@/i18n/use-t'
 import { formOf } from '../agents/agent-form'
-import { isPluginOn, setPluginOn } from '../agents/skill-selection'
+import { capabilityCount, isPluginOn, isSkillOn, setCapabilityOn, setSkillOn } from '../agents/skill-selection'
 
 /** Translation function, as returned by `useT`. */
 type Translate = ReturnType<typeof useT>
@@ -43,21 +43,30 @@ export function skillCanSave(form: SkillInput): boolean {
   )
 }
 
-/** Number of agents that use plugin `id` (what the uninstall dialog warns about). */
-export function agentsUsing(id: string, agents: AgentProfile[]): number {
-  return agents.filter((a) => isPluginOn(a.plugins, id)).length
+/**
+ * True when the agent really uses something of `plugin`. The plugin can be on with everything in it off: that is how
+ * an agent that lost its last personal skill looks, and it must not count as a user.
+ */
+export function agentUses(agent: AgentProfile, plugin: PluginInfo): boolean {
+  if (!isPluginOn(agent.plugins, plugin.id)) return false
+  const { on, total } = capabilityCount(agent.plugins, plugin)
+  return on > 0 || total === 0
 }
 
 /**
- * Switch plugin `id` on for the agents with these slugs, keeping everything else they chose.
+ * Give skill `skill` of `plugin` to the agents with these slugs, and to no other.
  *
- * Needed because activation is per agent only: a new personal skill does nothing until an agent uses it.
- * Agents that already use the plugin are not written again.
+ * Needed right after a skill is created, because activation is per agent and a skill nobody mentions counts as on
+ * wherever its plugin is on: the agents that already use other personal skills would get the new one too. The chosen
+ * agents get this skill only, not the rest of the plugin (`plugin` must already list the new skill). Agents where
+ * nothing changes are not written.
  */
-export async function enableForAgents(profiles: ProfilesPort, agents: AgentProfile[], slugs: string[], id: string): Promise<void> {
-  for (const agent of agents) {
-    if (!slugs.includes(agent.slug) || isPluginOn(agent.plugins, id)) continue
-    await profiles.update(agent.slug, { ...formOf(agent), plugins: setPluginOn(agent.plugins, id, true) })
+export async function assignSkill(profiles: ProfilesPort, slugs: string[], plugin: PluginInfo, skill: string): Promise<void> {
+  for (const agent of await profiles.list()) {
+    const wanted = slugs.includes(agent.slug)
+    if (isSkillOn(agent.plugins, plugin.id, skill) === wanted) continue
+    const plugins = wanted ? setCapabilityOn(agent.plugins, plugin, 'skill', skill, true) : setSkillOn(agent.plugins, plugin.id, skill, false)
+    await profiles.update(agent.slug, { ...formOf(agent), plugins })
   }
 }
 
@@ -106,6 +115,11 @@ export function pluginErrorText(err: unknown, t: Translate): string {
         return t('desktop.plugins.errorConfigField')
       case 'config_invalid':
         return t('desktop.plugins.errorConfigInvalid')
+      case 'launch_invalid':
+        return t('desktop.plugins.launch.errorInvalid')
+      case 'launch_unknown_variable':
+        // The shell names the reference that has no value.
+        return t('desktop.plugins.launch.errorVariable', { name: err.detail ?? '' })
       case 'keychain':
         return t('desktop.plugins.errorKeychain')
       case 'mcp_busy':

@@ -16,7 +16,7 @@ import type { AgentProfile, SkillInput } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 import { AgentChoice } from './AgentChoice'
-import { emptySkill, enableForAgents, pluginErrorText, skillCanSave, skillIsDirty, skillNameProblem } from './plugin-form'
+import { assignSkill, emptySkill, pluginErrorText, skillCanSave, skillIsDirty, skillNameProblem } from './plugin-form'
 
 /** Caption above each field. */
 const labelCls = 'text-xs font-semibold text-foreground'
@@ -93,8 +93,10 @@ export function SkillEditorDialog({
       if (editing) await plugins.updateSkill(skillName, form)
       else {
         await plugins.createSkill(form)
-        // The skill exists now; making it active in the chosen agents is a second, separate write.
-        if (chosen.length > 0) await enableForAgents(profiles, agents, chosen, PERSONAL_PLUGIN_ID)
+        // The skill exists now; who uses it is a second, separate write. It is needed even with no agent chosen:
+        // agents that already use personal skills would otherwise get this one too.
+        const mine = (await plugins.list()).find((p) => p.id === PERSONAL_PLUGIN_ID)
+        if (mine) await assignSkill(profiles, chosen, mine, form.name)
       }
       onSaved()
     } catch (err) {

@@ -1,8 +1,8 @@
 /**
  * Rules of the "What it can do" form of a connector: command line and permissions of its server.
  *
- * Role: pure helpers for `ConnectorAccess.tsx`. The "allow writing" switch is only a shortcut that edits the two
- * texts (removes `--read-only`, turns `Mail.Read` into `Mail.ReadWrite`…), so what the user added by hand is kept and
+ * Role: pure helpers for `ConnectorAccess.tsx`. The two "allow writing" switches are only shortcuts that edit the
+ * two texts (remove `--read-only`, turn `Mail.Read` into `Mail.ReadWrite`…), so what the user added by hand is kept and
  * what they see is exactly what runs. The shell checks the result again (`check_settings` in
  * `src-tauri/src/connectors/mod.rs`).
  */
@@ -24,11 +24,17 @@ export interface Access {
 /** Option of the Microsoft server that hides every tool that changes something. */
 const READ_ONLY = '--read-only'
 
-/** Graph permission families whose write form is `<name>.ReadWrite`. */
-const WRITABLE = ['Mail', 'Calendars', 'Contacts', 'Files', 'Tasks']
+/** What a switch of the form allows to change: the user's mail, or everything else in the account. */
+export type WriteArea = 'mail' | 'other'
+
+/** Graph permission families of each area, whose write form is `<name>.ReadWrite`. */
+const FAMILIES: Record<WriteArea, string[]> = { mail: ['Mail'], other: ['Calendars', 'Contacts', 'Files', 'Tasks'] }
 
 /** Sending mail is a permission of its own, not part of `Mail.ReadWrite`. */
 const SEND = 'Mail.Send'
+
+/** True for a permission that lets the server change something, such as `Mail.ReadWrite` or `Mail.Send.Shared`. */
+const isWrite = (scope: string): boolean => /\.(ReadWrite|Send)\b/.test(scope)
 
 /** Splits a list of permissions typed or pasted with spaces, commas or line breaks. */
 export const splitScopes = (text: string): string[] => [...new Set(text.split(/[\s,]+/).filter(Boolean))]
@@ -43,26 +49,35 @@ export function accessOf(fields: PluginConfigField[], stored: Record<string, Plu
   return { command: command === null ? null : multiLine(command), scopes: splitScopes(value('scopes') ?? '').join('\n') }
 }
 
-/** True when the server may change things: its command does not ask for read-only. */
-export const writes = (access: Access): boolean => access.command !== null && !access.command.split(/\s+/).includes(READ_ONLY)
+/** True when the server may change things in `area`: it is not read-only and has a permission for it. */
+export function writes(access: Access, area: WriteArea): boolean {
+  if (access.command === null || access.command.split(/\s+/).includes(READ_ONLY)) return false
+  return splitScopes(access.scopes).some((s) => isWrite(s) && FAMILIES[area].includes(s.split('.')[0]))
+}
 
-/** `access` with writing allowed or not; everything else the user typed stays. */
-export function withWriting(access: Access, on: boolean): Access {
+/** The write permissions of `area` turned into their read form (`Mail.ReadWrite.Shared` → `Mail.Read.Shared`), sending removed. */
+const readForm = (scopes: string[], area: WriteArea): string[] =>
+  scopes.flatMap((s) => (!isWrite(s) || !FAMILIES[area].includes(s.split('.')[0]) ? s : s.startsWith(SEND) ? [] : s.replace('.ReadWrite', '.Read')))
+
+/**
+ * `access` with writing in `area` allowed or not; everything else the user typed stays. Shared mailboxes are never
+ * opened to writing from here: who wants that adds `Mail.ReadWrite.Shared` or `Mail.Send.Shared` to the text.
+ */
+export function withWriting(access: Access, area: WriteArea, on: boolean): Access {
   if (access.command === null) return access
-  const words = access.command.trim().split(/\s+/).filter((w) => w !== READ_ONLY)
-  // Where the default command has it, so that on and off again gives back the same text.
-  if (!on) words.splice(words.includes('--org-mode') ? words.indexOf('--org-mode') + 1 : words.length, 0, READ_ONLY)
-  const swapped = splitScopes(access.scopes)
-    .filter((s) => on || s !== SEND)
-    .map((s) => {
-      const [name, kind] = s.split('.')
-      if (!WRITABLE.includes(name) || s.split('.').length !== 2) return s
-      if (on && kind === 'Read') return `${name}.ReadWrite`
-      return !on && kind === 'ReadWrite' ? `${name}.Read` : s
-    })
-  // Sending is added only next to mail: a user who removed mail does not want it back.
-  if (on && swapped.includes('Mail.ReadWrite')) swapped.splice(swapped.indexOf('Mail.ReadWrite') + 1, 0, SEND)
-  return { command: multiLine(words.join(' ')), scopes: [...new Set(swapped)].join('\n') }
+  const words = access.command.trim().split(/\s+/)
+  let scopes = splitScopes(access.scopes)
+  // Write permissions have no effect next to `--read-only`: removing the option for one area must not wake up the other.
+  if (words.includes(READ_ONLY)) scopes = readForm(scopes, area === 'mail' ? 'other' : 'mail')
+  if (on) {
+    scopes = scopes.map((s) => (FAMILIES[area].some((f) => s === `${f}.Read`) ? s.replace('.Read', '.ReadWrite') : s))
+    // Sending is added only next to mail: a user who removed mail does not want it back.
+    if (scopes.includes('Mail.ReadWrite') && area === 'mail') scopes.splice(scopes.indexOf('Mail.ReadWrite') + 1, 0, SEND)
+  } else scopes = readForm(scopes, area)
+  const command = words.filter((w) => w !== READ_ONLY)
+  // Nothing left to write: the server also hides its tools, whatever the account would allow.
+  if (!scopes.some(isWrite)) command.splice(command.includes('--org-mode') ? command.indexOf('--org-mode') + 1 : command.length, 0, READ_ONLY)
+  return { command: multiLine(command.join(' ')), scopes: [...new Set(scopes)].join('\n') }
 }
 
 /** What to save: only what differs from the stored values; a text equal to the default clears the user's one. */

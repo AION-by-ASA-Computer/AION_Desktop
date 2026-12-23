@@ -3,9 +3,11 @@
  *
  * Role: static data the plugin manifest does not carry: the products reached, the provider the user signs in with
  * and the key of the translated description (`desktop.plugins.catalog.<id>`). The logos are in `PluginGlyph.tsx`.
- * Used by: `PluginsPage.tsx`, `PluginGallery.tsx`, `PluginGlyph.tsx`, `PluginReader.tsx`.
+ * Used by: `PluginsPage.tsx`, `PluginTiles.tsx`, `PluginGlyph.tsx`, `PluginReader.tsx`.
  */
 import { GMAIL_PLUGIN_ID, MICROSOFT_PLUGIN_ID } from '@/data/plugins'
+import type { AgentProfile } from '@/domain/entities'
+import { isPluginOn } from '../agents/skill-selection'
 
 /** One verified plugin. */
 export interface VerifiedPlugin {
@@ -28,6 +30,16 @@ export const VERIFIED_PLUGINS: VerifiedPlugin[] = [
 /** The catalog entry of a built-in plugin, if any. */
 export function verifiedOf(pluginId: string): VerifiedPlugin | undefined {
   return VERIFIED_PLUGINS.find((v) => v.pluginId === pluginId)
+}
+
+/**
+ * True when a verified plugin is in use: its company app is filled in and at least one agent has it on. It ships with
+ * the app, so nobody "installs" it; this is the moment the gallery moves it from "Verified" to "Installed".
+ *
+ * @param configured ids of the connectors whose settings are complete
+ */
+export function verifiedInUse(entry: VerifiedPlugin, configured: ReadonlySet<string>, agents: AgentProfile[]): boolean {
+  return configured.has(entry.pluginId) && agents.some((a) => isPluginOn(a.plugins, entry.pluginId))
 }
 
 /** True when `q` (already lower-cased and trimmed) occurs in the entry's name, description or one of its services. */

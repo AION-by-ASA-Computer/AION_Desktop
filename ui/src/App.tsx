@@ -4,20 +4,36 @@
  * Routes: `/` redirects to a fresh `/c/<uuid>` (a new, empty conversation); `/c/:id` is the chat
  * (`ChatView`); `/models`, `/profiles` (the user's agents), `/plugins`, `/schedules` (automations), `/projects` (project list), `/projects/<slug>` (one project) and `/settings` are the desktop screens. Everything renders inside `MainShell` so the conversation sidebar is always
  * there. Unknown paths fall back to a new chat, like the web app.
+ *
+ * Only the chat is in the main file, because the app opens on it. The other screens are separate files: they are read
+ * from disk shortly after the start, so the first paint does not wait for them and opening one is still immediate.
  */
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { DataProvider } from '@/data/DataProvider'
 import { MainShell } from '@/shell/MainShell'
 import { ChatView } from '@/chat/ChatView'
-import Agents from '@/screens/Agents'
-import Plugins from '@/screens/Plugins'
-import Schedules from '@/screens/Schedules'
-import Projects from '@/screens/Projects'
-import Models from '@/screens/Models'
-import Settings from '@/screens/Settings'
 import { useConversationIdFromPath } from '@/shell/use-conversation-threads'
 import { usePathname, useRouter } from '@/router'
 import { randomUUID } from '@/lib/uuid'
+
+/** How to load each screen that is not the chat; loading one twice costs nothing. */
+const SCREENS = {
+  agents: () => import('@/screens/Agents'),
+  plugins: () => import('@/screens/Plugins'),
+  schedules: () => import('@/screens/Schedules'),
+  projects: () => import('@/screens/Projects'),
+  models: () => import('@/screens/Models'),
+  settings: () => import('@/screens/Settings'),
+}
+const Agents = lazy(SCREENS.agents)
+const Plugins = lazy(SCREENS.plugins)
+const Schedules = lazy(SCREENS.schedules)
+const Projects = lazy(SCREENS.projects)
+const Models = lazy(SCREENS.models)
+const Settings = lazy(SCREENS.settings)
+
+/** Wait after the start before loading the other screens: long enough for the chat to be on screen and usable. */
+const PRELOAD_DELAY_MS = 1500
 
 /** Replace the current URL with a new conversation id (replace, so Back does not loop to `/`). */
 function RedirectToNewChat() {
@@ -48,10 +64,19 @@ function Routes() {
 }
 
 export default function App() {
+  useEffect(() => {
+    // A failure here is not reported: opening that screen tries again and shows it.
+    const timer = setTimeout(() => Object.values(SCREENS).forEach((load) => void load().catch(() => {})), PRELOAD_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [])
+
   return (
     <DataProvider>
       <MainShell>
-        <Routes />
+        {/* Inside the shell: the sidebar stays in place if a screen is opened before it is loaded. */}
+        <Suspense fallback={null}>
+          <Routes />
+        </Suspense>
       </MainShell>
     </DataProvider>
   )

@@ -561,6 +561,7 @@ pub fn install(
   let (staging, meta) = open_staging(data, staging_id)?;
   // The root comes from a file we wrote, but check it anyway: it must stay inside the staging folder.
   let root = layout::resolve_inside(&staging, &staging.join(&meta.root))?;
+  let skill = matches!(meta.kind, Kind::Skill).then(|| meta.id.clone());
   let plugin = match meta.kind {
     Kind::Plugin => {
       let dest = layout::plugin_dir(data, &meta.id)?;
@@ -602,7 +603,7 @@ pub fn install(
     }
   };
   let _ = fs::remove_dir_all(&staging);
-  Ok(InstallResult { plugin, agents })
+  Ok(InstallResult { plugin, agents, skill })
 }
 
 /// Throws away a staged import. Unknown ids are not an error (a double click must not fail).
@@ -894,6 +895,7 @@ mod tests {
     let done =
       install(&data.0, &found.staging_id, vec![], &Fake::default(), &Fake::default()).unwrap();
     assert_eq!(done.plugin.id, "personal");
+    assert_eq!(done.skill.as_deref(), Some("my-skill"));
     assert!(data.0.join("plugins/personal/skills/my-skill/SKILL.md").is_file());
     // The same skill again warns that it replaces the first.
     let again = inspect(&data.0, &src.0.join("My Skill.md")).unwrap();
