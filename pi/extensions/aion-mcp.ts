@@ -16,7 +16,7 @@
  * values the user typed for the plugin, including secrets, which therefore never touch a file
  * pi or a plugin could read.
  *
- * Several pi processes run together (side threads, automations) and share the saved tokens: before
+ * Several pi processes run together (chats, side threads, automations) and share the saved tokens: before
  * renewing one, this extension takes a lock and reads the saved state again (`renewing`).
  *
  * Private channel: this extension cannot talk to the shell directly, so it calls

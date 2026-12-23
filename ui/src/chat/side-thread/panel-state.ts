@@ -7,7 +7,9 @@
  * have its own text, and closing the panel would throw it away. Nor of `ChatView`, which would redraw
  * the whole conversation at every key press.
  * Kept in memory only: it is gone when the app closes, like the text of an unsent chat message.
- * Used by: `dock/SideThreadPanel.tsx` (text) and `use-side-thread-chat.ts` (refused question).
+ * A chat open as a page keeps its refused question here too, under its own key (`pageStateKey`), so it
+ * is still there after a look at the other chats.
+ * Used by: `dock/SideThreadPanel.tsx` (text), `use-side-thread-chat.ts` and `ChatView` (refused question).
  */
 import { useCallback, useSyncExternalStore } from 'react'
 
@@ -28,6 +30,14 @@ const listeners = new Set<() => void>()
 /** Entry of a target. A draft is known by its passage, so selecting it again finds the text back. */
 export function panelStateKey(target: SideThreadTarget): string {
   return target.kind === 'thread' ? target.thread.id : `draft:${target.messageId}:${target.anchor.quote}`
+}
+
+/**
+ * Entry of a chat open as a page. Not the plain id: a thread can be open as a page and in the dock, and
+ * the panel can only send text again, not repeat every action a page can (`RefusedAction`).
+ */
+export function pageStateKey(conversationId: string): string {
+  return `page:${conversationId}`
 }
 
 /** Change one entry and tell the panels; an entry with nothing in it is dropped. */
@@ -52,7 +62,7 @@ export function resetPanelStates(): void {
   for (const listener of listeners) listener()
 }
 
-/** Read and change the entry of `key` (from `panelStateKey`). */
+/** Read and change the entry of `key` (from `panelStateKey` or `pageStateKey`). */
 export function usePanelState(key: string): {
   state: PanelState
   patch: (patch: (current: PanelState) => Partial<PanelState>) => void

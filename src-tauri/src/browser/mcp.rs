@@ -77,8 +77,8 @@ pub(crate) const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26
 static ENDPOINT: OnceLock<(String, String)> = OnceLock::new();
 
 /// Bumped by every Stop, one counter per pi that can call the browser: a wait that sees its own
-/// caller's counter change ends. Separate counters because a side thread and its parent chat answer
-/// at the same time, and stopping one must not end the browser work of the other.
+/// caller's counter change ends. Separate counters because several chats and threads answer at the
+/// same time, and stopping one must not end the browser work of another.
 static CANCEL: [AtomicU64; Caller::COUNT] = [const { AtomicU64::new(0) }; Caller::COUNT];
 
 /// Header in which pi's MCP client says which pi it is ([`Caller::id`]), set by [`resolved_config`]

@@ -4,10 +4,11 @@
 //! stdin and forwards every record pi prints on stdout to the UI as the Tauri event
 //! `pi://record`. The UI never talks to pi directly: it goes through the `pi_send` command.
 //!
-//! Scope: one pi per *lane* (`lane.rs`). A pi process runs one turn at a time, so the `main` lane
-//! answers the normal chats and up to three `side-N` lanes answer side threads meanwhile. `main` runs
-//! for the whole life of the app; a side lane starts at its first command and is stopped when it has
-//! been idle for [`SIDE_IDLE`]. Each conversation has its own session file
+//! Scope: one pi per *lane* (`lane.rs`). A pi process runs one turn at a time, so chats
+//! and side threads that answer together are spread over the `main` lane and up to three `side-N`
+//! lanes (the UI chooses, `ui/src/data/adapters/pi/lanes.ts`). `main` runs for the whole life of the
+//! app; a side lane starts at its first command and is stopped when it has been idle for
+//! [`SIDE_IDLE`]. Each conversation has its own session file
 //! (`sessions/<chat folder>/.pi/<conversation>.jsonl`, see `session.rs`) and the UI moves a lane between
 //! them with `switch_session`. A lane can be restarted (after a crash, or when a provider key changes).
 //! Windows Job Objects come later (architecture doc, "Ciclo di vita di pi"). Protocol reference:

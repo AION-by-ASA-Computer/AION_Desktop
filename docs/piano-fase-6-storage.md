@@ -22,8 +22,8 @@ Scope deciso con l'utente:
 - **File su disco** in `sessions/<cartella-chat>/`: upload, file scritti dall'agente, contesto di pi, anteprima e download reali.
 - **Ripresa della sessione pi**: un solo processo pi; ogni chat ha il suo file JSONL e la sua
   cartella di lavoro; cambiare chat = `switch_session`. Il modello ricorda la chat anche dopo il riavvio.
-  **Fuori**: un processo per chat e chat in parallelo (resta il lock single-turn; i thread, aggiunti dopo,
-  hanno processi propri: `docs/architettura.md`, «Thread»).
+  **Fuori**: un processo per chat e chat in parallelo (in questa fase resta il lock single-turn; aggiunte
+  dopo, insieme ai thread: `docs/architettura.md`, «Ciclo di vita di pi»).
 - **Allegati generici**: oltre alle immagini, il composer accetta file che pi sa leggere con `read`
   (testo, markdown, CSV, JSON, codice). PDF/Office restano fuori finché non esiste `aion-extract`
   (pi `read` legge solo testo e immagini: allegarli ingannerebbe il modello).
@@ -270,7 +270,8 @@ Implementato su `UI` (commit T0–T5 + T6). Deviazioni dal piano e limiti noti, 
   di `session-sync.ts`: verificati il 2026-12-23 con il pi reale e un modello finto.
 - **Windows non verificato**: percorsi, `canonicalize` (prefisso `\\?\`), asset protocol e confronto dei
   percorsi di sessione sono provati solo su macOS.
-- **Fuori scope, invariato**: FTS5, chat in parallelo (un processo, lock single-turn).
+- **Fuori scope, invariato**: FTS5, chat in parallelo (un processo, lock single-turn; realizzate dopo,
+  vedi `docs/architettura.md`, «Ciclo di vita di pi»).
 - **Grep "niente rumore"**: un solo `fetch(` (`CodeArtifactBlock.tsx`, contenuto di un artifact, non rete
   verso origini sentinella); ogni comando di `generate_handler!` ha un chiamante in `shell/ipc.ts`,
   `pi/client.ts` o `pi/shell.ts`. Metodi di porto senza chiamante fuori dagli adapter: `FilesPort.toolLedger`,

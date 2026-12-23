@@ -454,6 +454,9 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
       return collected.filter((c) => c.type === 'plan_execution' || c.type === 'orchestration_plan_pending')
     },
 
+    // One process, one turn: whatever the conversation, a running turn blocks the next one.
+    busyReason: async () => (active ? translate('desktop.chat.busy') : null),
+
     isStreaming: (conversationId) => active?.conversationId === conversationId,
 
     activeConversationIds: () => (active ? [active.conversationId] : []),

@@ -59,15 +59,16 @@ export interface ChatPort {
    * Run a turn. The returned stream starts with `turn_started`, ends with `final`, and finishes
    * when the turn is over. Breaking out of the `for await` loop (or calling `return()`) stops the
    * turn, like the stop button; the partial answer is still stored when the runtime settles.
-   * Normal chats run one turn at a time: a second call yields an `error` chunk and `final`. Side
-   * threads run next to them, a few at a time; one too many gets the same kind of answer.
+   * Several conversations (chats and side threads) can answer together, up to a fixed number. A turn
+   * too many, or a second one on a conversation that is already answering, is refused and not queued:
+   * it yields an `error` chunk and `final`, and nothing is stored.
    *
    * @param signal aborting it is equivalent to leaving the loop early
    */
   runTurn(input: RunTurnInput, signal?: AbortSignal): AsyncIterable<ChatChunk>
   /**
    * Stop the running turn of `conversationId` (no-op when it has none). Without an id every running
-   * turn stops; the UI always names one, because a side thread may be answering next to its chat.
+   * turn stops; the UI always names one, because other conversations may be answering too.
    */
   stop(conversationId?: string): Promise<void>
   /**
@@ -82,9 +83,18 @@ export interface ChatPort {
    * review), which the caller feeds to its reducer: there is no turn stream to carry them.
    *
    * @throws `plan_busy` when a turn is running on the same pi process (the extension state would
-   * race the run, and the UI does not allow edits while it runs), or when pi rejects the command
+   * race the run, and the UI does not allow edits while it runs) or every process is working for
+   * other conversations; pi's own error when it rejects the command
    */
   planCommand(conversationId: string, cmd: PlanCommand): Promise<ChatChunk[]>
+  /**
+   * Why a turn started now would be refused, as text for the user; null when it can start. For
+   * actions that change the transcript before asking again (regenerate, edit), which must not touch
+   * it for a turn that cannot run. It reserves nothing, so `runTurn` may still refuse.
+   *
+   * @param conversationId where the turn would run; omitted for a chat that does not exist yet (a branch)
+   */
+  busyReason(conversationId?: string): Promise<string | null>
   /** True while a turn runs on `conversationId`. */
   isStreaming(conversationId: string): boolean
   /** Ids of the conversations with a running turn (empty when idle). */

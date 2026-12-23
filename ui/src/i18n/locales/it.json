@@ -2043,7 +2043,7 @@
       "restarting": "Riavvio…",
       "sendFailed": "Impossibile inviare il messaggio: {{error}}",
       "busy": "Una risposta è già in corso.",
-      "threadsBusy": "Tutti i thread sono occupati: possono rispondere al massimo {{n}} alla volta. Attendi che uno finisca, poi riprova.",
+      "allBusy": "Ci sono già {{n}} risposte in corso tra chat e thread. Attendi che una finisca, poi riprova.",
       "imageRejected": "Probabilmente il modello non accetta immagini: disattiva «Accetta immagini» nella connessione del modello o usa un modello con visione.",
       "agentSearch": "Cerca agente…",
       "agentNoMatch": "Nessun agente trovato",
