@@ -2,7 +2,7 @@
  * Ported from AION_Agents chat-ui (`components/chat/CompactTurnActivity.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
  */
-import { Fragment, useCallback, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -506,9 +506,10 @@ function CompactTurnActivityInner({
       return (
         <CompactReasoningItem
           key={seg.id}
+          id={seg.id}
           content={seg.content}
           open={expandedIds.has(seg.id)}
-          onToggle={() => toggleDetail(seg.id)}
+          onToggle={toggleDetail}
         />
       );
     }
@@ -565,7 +566,7 @@ function CompactTurnActivityInner({
           key={seg.id}
           tool={seg}
           open={expandedIds.has(seg.id)}
-          onToggle={() => toggleDetail(seg.id)}
+          onToggle={toggleDetail}
         />
       );
     }
@@ -676,7 +677,12 @@ function CompactTurnActivityInner({
   );
 }
 
-function CompactProcessMarkdown({ content }: { content: string }) {
+/**
+ * Desktop addition: the step items below are memoised. The trail stays mounted while closed and is
+ * rendered at every update of a streaming turn, so without it each update paid for all the past
+ * steps again (Markdown parsing above all) and long browser sessions became sluggish.
+ */
+const CompactProcessMarkdown = memo(function CompactProcessMarkdown({ content }: { content: string }) {
   const components = useMemo(
     () => markdownCodeComponents({ variant: "quiet" }),
     [],
@@ -691,16 +697,19 @@ function CompactProcessMarkdown({ content }: { content: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});
 
-function CompactReasoningItem({
+const CompactReasoningItem = memo(function CompactReasoningItem({
+  id,
   content,
   open,
   onToggle,
 }: {
+  id: string;
   content: string;
   open: boolean;
-  onToggle: () => void;
+  /** Receives `id`, so every item can share one stable function. */
+  onToggle: (id: string) => void;
 }) {
   const t = useT();
   const text = content.trim();
@@ -711,7 +720,7 @@ function CompactReasoningItem({
     <div className="min-w-0">
       <button
         type="button"
-        onClick={onToggle}
+        onClick={() => onToggle(id)}
         className="focus-ring group mb-1 inline-flex items-center gap-2 text-left text-[13px] leading-5 text-muted-foreground transition-colors hover:text-foreground"
         aria-expanded={open}
       >
@@ -737,9 +746,9 @@ function CompactReasoningItem({
       ) : null}
     </div>
   );
-}
+});
 
-function CompactWebSearchItem({ seg }: { seg: Extract<TurnSegment, { kind: "tool" }> }) {
+const CompactWebSearchItem = memo(function CompactWebSearchItem({ seg }: { seg: Extract<TurnSegment, { kind: "tool" }> }) {
   const t = useT();
   const ws = parseWebSearchOutput(seg.output || "");
   const query = ws?.query || webSearchQueryFromInput(seg.input) || "";
@@ -800,9 +809,9 @@ function CompactWebSearchItem({ seg }: { seg: Extract<TurnSegment, { kind: "tool
       ) : null}
     </div>
   );
-}
+});
 
-function CompactWebFetchItem({ seg }: { seg: Extract<TurnSegment, { kind: "tool" }> }) {
+const CompactWebFetchItem = memo(function CompactWebFetchItem({ seg }: { seg: Extract<TurnSegment, { kind: "tool" }> }) {
   const t = useT();
   const wf = parseWebFetchOutput(seg.output || "");
   const url = wf?.url || webFetchUrlFromInput(seg.input) || "";
@@ -845,7 +854,7 @@ function CompactWebFetchItem({ seg }: { seg: Extract<TurnSegment, { kind: "tool"
       </div>
     </div>
   );
-}
+});
 
 function CompactArtifactItem({
   title,
@@ -907,12 +916,13 @@ function CompactArtifactItem({
   );
 }
 
-function CompactToolItem({
+const CompactToolItem = memo(function CompactToolItem({
   tool,
   open,
   onToggle,
 }: {
   tool: {
+    id: string;
     name: string;
     input: unknown;
     output?: string;
@@ -923,7 +933,8 @@ function CompactToolItem({
     tokens_out?: number;
   };
   open: boolean;
-  onToggle: () => void;
+  /** Receives the id of the step, so every item can share one stable function. */
+  onToggle: (id: string) => void;
 }) {
   const t = useT();
   const preview = toolInputPreview(tool.input);
@@ -937,7 +948,7 @@ function CompactToolItem({
     <div className="min-w-0">
       <button
         type="button"
-        onClick={onToggle}
+        onClick={() => onToggle(tool.id)}
         className={cn(
           "focus-ring group inline-flex max-w-full items-center gap-2 text-left text-[13px] transition-colors",
           tool.isError ? "text-destructive" : "text-muted-foreground hover:text-foreground",
@@ -999,4 +1010,4 @@ function CompactToolItem({
       ) : null}
     </div>
   );
-}
+});
