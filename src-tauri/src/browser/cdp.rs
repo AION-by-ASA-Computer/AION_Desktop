@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::stop::{self, STOP_POLL, StopCheck};
+
 /// Default time a command may take before [`CdpError::Timeout`]. Generous because navigation and
 /// full accessibility trees of heavy pages can take seconds.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -39,6 +41,8 @@ pub enum CdpError {
   Closed,
   /// Writing to the pipe failed.
   Io(String),
+  /// The user stopped the chat during the wait. The late answer, if any, is dropped.
+  Stopped,
 }
 
 impl std::fmt::Display for CdpError {
@@ -48,6 +52,7 @@ impl std::fmt::Display for CdpError {
       CdpError::Timeout { method } => write!(f, "CDP timeout waiting for {method}"),
       CdpError::Closed => write!(f, "browser connection closed"),
       CdpError::Io(e) => write!(f, "CDP write failed: {e}"),
+      CdpError::Stopped => write!(f, "{}", stop::STOPPED),
     }
   }
 }
@@ -119,6 +124,20 @@ impl CdpClient {
     session_id: Option<&str>,
     timeout: Duration,
   ) -> Result<Value, CdpError> {
+    self.call_unless_stopped(method, params, session_id, timeout, &stop::never)
+  }
+
+  /// [`Self::call_with_timeout`] that also gives up, with [`CdpError::Stopped`], when the chat is
+  /// stopped. For commands the browser may answer late: `Page.navigate` answers only when the site
+  /// does. The command is not taken back: the caller undoes it if needed.
+  pub fn call_unless_stopped(
+    &self,
+    method: &str,
+    params: Value,
+    session_id: Option<&str>,
+    timeout: Duration,
+    stopped: StopCheck,
+  ) -> Result<Value, CdpError> {
     if *lock(&self.shared.closed) {
       return Err(CdpError::Closed);
     }
@@ -130,15 +149,12 @@ impl CdpClient {
       return Err(e);
     }
 
-    match rx.recv_timeout(timeout) {
-      Ok(reply) => reply,
-      Err(RecvTimeoutError::Timeout) => {
-        lock(&self.shared.pending).remove(&id);
-        Err(CdpError::Timeout { method: method.to_string() })
-      }
-      // The reader thread dropped the sender: pipe closed while we were waiting.
-      Err(RecvTimeoutError::Disconnected) => Err(CdpError::Closed),
+    let outcome = recv_unless_stopped(&rx, Instant::now() + timeout, method, stopped);
+    if outcome.is_err() {
+      // Nobody waits for the answer any more.
+      lock(&self.shared.pending).remove(&id);
     }
+    outcome?
   }
 
   /// Sends a command without waiting for its answer (the reply is dropped by the reader thread,
@@ -221,23 +237,46 @@ impl CdpClient {
   }
 }
 
-/// Waits on `events` for the first event matching `pred`, discarding the others, until `timeout`.
+/// Receives one message before `deadline`, looking at `stopped` every [`STOP_POLL`]. `what` names the
+/// wait in the timeout error. `Closed` when the reader thread dropped the sender: the pipe closed.
+fn recv_unless_stopped<T>(
+  rx: &Receiver<T>,
+  deadline: Instant,
+  what: &str,
+  stopped: StopCheck,
+) -> Result<T, CdpError> {
+  loop {
+    let left = deadline.saturating_duration_since(Instant::now());
+    match rx.recv_timeout(left.min(STOP_POLL)) {
+      Ok(message) => return Ok(message),
+      Err(RecvTimeoutError::Disconnected) => return Err(CdpError::Closed),
+      Err(RecvTimeoutError::Timeout) if stopped() => return Err(CdpError::Stopped),
+      Err(RecvTimeoutError::Timeout) if left <= STOP_POLL => {
+        return Err(CdpError::Timeout { method: what.to_string() });
+      }
+      Err(RecvTimeoutError::Timeout) => {}
+    }
+  }
+}
+
+/// Waits on `events` for the first event matching `pred`, discarding the others, until `timeout` or
+/// until the chat is stopped ([`CdpError::Stopped`]).
 /// Subscribe *before* sending the command that triggers the event, or it may be missed.
 pub fn wait_for_event(
   events: &Receiver<CdpEvent>,
   timeout: Duration,
+  stopped: StopCheck,
   mut pred: impl FnMut(&CdpEvent) -> bool,
 ) -> Result<CdpEvent, CdpError> {
   let deadline = Instant::now() + timeout;
   loop {
-    let left = deadline.saturating_duration_since(Instant::now());
-    match events.recv_timeout(left) {
-      Ok(event) if pred(&event) => return Ok(event),
-      Ok(_) => continue,
-      Err(RecvTimeoutError::Timeout) => {
-        return Err(CdpError::Timeout { method: "event".to_string() });
-      }
-      Err(RecvTimeoutError::Disconnected) => return Err(CdpError::Closed),
+    let event = recv_unless_stopped(events, deadline, "event", stopped)?;
+    if pred(&event) {
+      return Ok(event);
+    }
+    // A page that keeps sending other events must not hide a Stop.
+    if stopped() {
+      return Err(CdpError::Stopped);
     }
   }
 }
@@ -400,8 +439,10 @@ pub(crate) mod tests {
     let events = client.subscribe();
     let err = client.call("Nope.nope", json!({}), None).unwrap_err();
     assert_eq!(err, CdpError::Protocol { code: -32601, message: "not found".into() });
-    let ev = wait_for_event(&events, Duration::from_secs(1), |e| e.method == "Page.loadEventFired")
-      .unwrap();
+    let ev = wait_for_event(&events, Duration::from_secs(1), &stop::never, |e| {
+      e.method == "Page.loadEventFired"
+    })
+    .unwrap();
     assert_eq!(ev.session_id.as_deref(), Some("S1"));
   }
 
@@ -413,6 +454,30 @@ pub(crate) mod tests {
       .call_with_timeout("Page.navigate", json!({}), None, Duration::from_millis(100))
       .unwrap_err();
     assert_eq!(err, CdpError::Timeout { method: "Page.navigate".into() });
+  }
+
+  /// Scenario: the user presses Stop while the site has not answered yet, or while the page loads
+  /// and keeps sending events: both waits end within a moment instead of at their timeout.
+  #[test]
+  fn stop_ends_the_waits() {
+    let long = Duration::from_secs(30);
+    let start = Instant::now();
+    let stopped = || start.elapsed() >= Duration::from_millis(100);
+    let client = fake_browser(|_| vec![]);
+    let call = client.call_unless_stopped("Page.navigate", json!({}), None, long, &stopped);
+    assert_eq!(call.unwrap_err(), CdpError::Stopped);
+
+    let (tx, events) = mpsc::channel();
+    thread::spawn(move || {
+      let noise =
+        CdpEvent { method: "Network.dataReceived".into(), params: json!({}), session_id: None };
+      while tx.send(noise.clone()).is_ok() {
+        thread::sleep(Duration::from_millis(5));
+      }
+    });
+    let event = wait_for_event(&events, long, &stopped, |e| e.method == "Page.loadEventFired");
+    assert_eq!(event.unwrap_err(), CdpError::Stopped);
+    assert!(start.elapsed() < Duration::from_secs(5));
   }
 
   /// When the browser goes away, waiting and later calls fail with `Closed`.

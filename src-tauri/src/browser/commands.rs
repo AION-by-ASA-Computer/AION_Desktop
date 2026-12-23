@@ -494,6 +494,7 @@ pub async fn browser_dialog(
 
 #[cfg(test)]
 mod tests {
+  use super::super::stop::never;
   use super::*;
 
   /// Scenario: the browser closes only after the idle time, never while the panel shows it or the
@@ -598,7 +599,7 @@ mod tests {
     // during tests) reopens the same page.
     state.relaunch(&data_dir, false).unwrap();
     let relaunched = state.screen.current().unwrap();
-    let _ = relaunched.wait_for_text("AION", Duration::from_secs(10));
+    let _ = relaunched.wait_for_text("AION", Duration::from_secs(10), &never);
     let url = relaunched.url_from_target().unwrap_or_default();
     println!("[{:>5} ms] after relaunch: {url}", t0.elapsed().as_millis());
     assert!(url.contains("aion-asa.com"), "{url}");
@@ -617,7 +618,7 @@ mod tests {
     assert!(lock(&state.browser).is_none());
     let again = state.ensure_tab(&data_dir).unwrap();
     assert_ne!(lock(&state.browser).as_ref().unwrap().pid(), pid, "a new browser process");
-    let resumed = again.tab.wait_for_text("AION", Duration::from_secs(10)).map(|_| ());
+    let resumed = again.tab.wait_for_text("AION", Duration::from_secs(10), &never).map(|_| ());
     let url = again.tab.evaluate("location.href").unwrap_or_default();
     println!("[{:>5} ms] after idle close and reopen: {url}", t0.elapsed().as_millis());
     assert!(url.as_str().unwrap_or_default().contains("aion-asa.com"), "{url} {resumed:?}");

@@ -1029,9 +1029,10 @@ fn wait_exit_code(child: &Mutex<Child>) -> Option<i32> {
 
 /// Sends one RPC command (a JSON object such as `{"id":"1","type":"get_state"}`) to the pi of `lane`
 /// (`main` when missing). Invoked by the UI; the answer comes back asynchronously as the lane's
-/// [`RECORD_EVENT`].
+/// [`RECORD_EVENT`]. An `abort` also ends the lane's browser actions and approvals.
 #[tauri::command]
 pub fn pi_send(
+  app: AppHandle,
   state: tauri::State<'_, PiState>,
   command: Value,
   lane: Option<Lane>,
@@ -1041,9 +1042,10 @@ pub fn pi_send(
   // reached pi without effect.
   if command["type"] == "abort" {
     log::info!("pi ({}): abort requested by the UI", lane.id());
-    // A browser tool may be waiting for the user (a confirmation, a sign-in): end the wait too.
-    // Only this lane's calls: the other chats go on.
+    // A browser tool may be waiting for the user (a confirmation, a sign-in) or for the page: end
+    // the wait too, and tell the Browser panel. Only this lane's calls: the other chats go on.
     crate::browser::mcp::cancel_calls(Caller::Lane(lane));
+    crate::browser::bridge::agent_stopped(&app, Caller::Lane(lane));
     // Likewise an approval asked by a connected service (Gmail): it counts as a refusal.
     crate::connectors::approval::cancel_calls(Caller::Lane(lane));
   }

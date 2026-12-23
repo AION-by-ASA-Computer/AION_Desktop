@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatPort, RunTurnInput } from '@/data/chat'
 import type { ConversationSummary } from '@/domain/entities'
 import type { ChatChunk } from '@/domain/sse/types'
+import { resetStreamActivity, streamingLanes } from '@/lib/stream-activity'
 import { createChannel, type Channel } from './channel'
 import type { SideLane } from './client'
 import { createLaneChat } from './lanes'
@@ -46,6 +47,7 @@ let sides: Map<SideLane, ReturnType<typeof fakeLane>>
 let chat: ChatPort
 
 beforeEach(() => {
+  resetStreamActivity()
   main = fakeLane()
   sides = new Map()
   chat = createLaneChat({
@@ -141,6 +143,41 @@ describe('createLaneChat', () => {
     expect(chat.isStreaming('c2')).toBe(true)
     await chat.stop()
     await turns[1].done
+  })
+
+  /**
+   * Scenario: the Browser panel follows each lane: one counts as working for its own turn only, also
+   * when a second turn of the same chat ends before the first. A plan command is not a turn.
+   */
+  it('marks the lanes that are running a turn', async () => {
+    const turns = [start('c1'), start('c2')]
+    await tick()
+    expect([...streamingLanes()]).toEqual(['main', 'side-1'])
+    await chat.stop('c1')
+    await turns[0].done
+    expect([...streamingLanes()]).toEqual(['side-1'])
+    await chat.stop('c2')
+    await turns[1].done
+    expect(streamingLanes().size).toBe(0)
+
+    main.chat.planCommand.mockImplementationOnce(async () => {
+      expect(streamingLanes().size).toBe(0)
+      return []
+    })
+    await chat.planCommand('c1', { type: 'discard' })
+
+    const first = start('c1')
+    await tick()
+    vi.spyOn(main.chat, 'runTurn').mockImplementationOnce(() => {
+      const refused = createChannel<ChatChunk>()
+      refused.push({ type: 'final' })
+      refused.close()
+      return refused.iterable()
+    })
+    await start('c1').done
+    expect([...streamingLanes()]).toEqual(['main'])
+    await chat.stop()
+    await first.done
   })
 
   /** Scenario: a user who works on one chat at a time never starts a second process. */

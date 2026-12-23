@@ -21,7 +21,8 @@
  * - while the agent uses the browser (its tools, through the shell bridge) a banner under the
  *   toolbar says what it is doing (`agent-activity.ts`), the screen gets a coloured frame with
  *   moving light (`AgentFrame.tsx`) for the whole turn, and the element it is about to click, type into or choose from is outlined
- *   (`control.ts`, `useAgentHighlight`);
+ *   (`control.ts`, `useAgentHighlight`). All of it goes away as soon as that chat is stopped, whatever
+ *   the other chats are doing;
  * - control (plan 1.8 / 2.4, `control.ts`): "Prendo io il controllo" makes the agent's browser
  *   tools wait until "Restituisci ad AION"; when the agent hands over (the `handoff` browser tool: sign in,
  *   CAPTCHA, ...) the banner shows what it asks, with "Ho finito" and "Annulla"; for a sign-in or a
@@ -44,7 +45,6 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
-import { useAnyConversationStreaming } from '@/lib/stream-activity'
 import { activityLabelKey, useAgentBrowserActivity } from './agent-activity'
 import { AgentFrame } from './AgentFrame'
 import { BrowserDownloads } from './BrowserDownloads'
@@ -158,12 +158,8 @@ export function BrowserPanel() {
   const [dialog, setDialog] = useState<PendingDialog | null>(null)
   const [promptText, setPromptText] = useState('')
   const [crashed, setCrashed] = useState(false)
-  /** The agent used the browser during the running turn (keeps the frame on between tool calls). */
-  const [engaged, setEngaged] = useState(false)
-  const agent = useAgentBrowserActivity(() => setEngaged(true))
-  const turnRunning = useAnyConversationStreaming()
-  // A finished turn ends the agent's drive (state adjusted during render, React's documented pattern).
-  if (engaged && !turnRunning) setEngaged(false)
+  /** `driving` keeps the frame on between the tool calls of a turn, and drops at once on Stop. */
+  const { activity: agent, driving } = useAgentBrowserActivity()
   const control = useBrowserControl()
   // Turned off by the company's IT: the start fails anyway; say why instead of a raw error.
   const enabled = useBrowserEnabled()
@@ -474,7 +470,7 @@ export function BrowserPanel() {
 
   const live = phase === 'live'
   const userDrives = control.mode !== 'agent'
-  const agentDrives = !userDrives && (agent !== null || (engaged && turnRunning))
+  const agentDrives = !userDrives && driving
   const outline = highlight && geometry ? pageRectToElement(highlight, screenSize, geometry.bitmap, geometry.page) : null
   const bannerButton = 'shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors'
   const toolButton =
@@ -582,7 +578,7 @@ export function BrowserPanel() {
         {live && !inWindow && userDrives ? (
           <div aria-hidden className="pointer-events-none absolute inset-0 border-2 border-warning shadow-[inset_0_0_14px_hsl(var(--warning)/0.35)]" />
         ) : null}
-        {live && !inWindow && highlight && outline ? (
+        {live && !inWindow && agentDrives && highlight && outline ? (
           // Outline of the element the agent is about to act on, with what it does.
           <div
             aria-hidden

@@ -6,7 +6,8 @@
 //!   the CDP pipe on fds 3/4, inside a kill-on-close Job Object on Windows;
 //! - [`cdp`]: the CDP client over that pipe (no TCP port);
 //! - [`tab`] and [`snapshot`]: tabs, compact accessibility snapshot with references, real clicks;
-//! - [`media`]: videos of the page and of its frames (state, play, pause).
+//! - [`media`]: videos of the page and of its frames (state, play, pause);
+//! - [`stop`]: how every wait of the above ends when the user stops the chat.
 //!
 //! The shell is the only owner of the browser, as it is of pi; pi will reach it through the tool
 //! bridge (not written yet). The only UI entry point for now is the temporary test command in
@@ -24,6 +25,7 @@ pub mod media;
 pub mod policy;
 pub mod screen;
 pub mod snapshot;
+pub mod stop;
 pub mod tab;
 
 use std::path::PathBuf;
@@ -67,6 +69,8 @@ pub enum BrowserError {
   Policy(String),
   /// The action cannot be done on this element (e.g. picking an option that does not exist).
   Action(String),
+  /// The user stopped the chat while the action was waiting (`stop.rs`).
+  Stopped,
 }
 
 impl std::fmt::Display for BrowserError {
@@ -87,6 +91,7 @@ impl std::fmt::Display for BrowserError {
       BrowserError::Script(e) => write!(f, "script error: {e}"),
       BrowserError::Policy(e) => write!(f, "not allowed: {e}"),
       BrowserError::Action(e) => write!(f, "{e}"),
+      BrowserError::Stopped => write!(f, "{}", stop::STOPPED),
     }
   }
 }
@@ -95,7 +100,11 @@ impl std::error::Error for BrowserError {}
 
 impl From<CdpError> for BrowserError {
   fn from(e: CdpError) -> Self {
-    BrowserError::Cdp(e)
+    match e {
+      // One "stopped" for the callers, wherever the wait was.
+      CdpError::Stopped => BrowserError::Stopped,
+      e => BrowserError::Cdp(e),
+    }
   }
 }
 

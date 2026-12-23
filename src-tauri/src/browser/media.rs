@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 
 use super::BrowserError;
 use super::policy::{self, ElementInfo};
+use super::stop::{self, StopCheck};
 use super::tab::{ELEMENT_INFO_JS, Rect, Tab};
 
 /// Longest wait for one command of this module. Much shorter than the default: a frame that does not
@@ -398,17 +399,19 @@ pub enum Playback {
 /// Starts the media number `index` of `found` and waits until it really plays (module docs).
 ///
 /// `may_click` judges the element a click on the player would hit; the click is skipped when it says
-/// no. Playback continues after this returns.
+/// no. Playback continues after this returns. [`BrowserError::Stopped`] when the chat is stopped
+/// meanwhile: nothing more is tried, and a video that already started goes on.
 pub fn play(
   tab: &Tab,
   found: &Found<'_>,
   index: usize,
   may_click: &dyn Fn(&ElementInfo) -> bool,
+  stopped: StopCheck,
 ) -> Result<Playback, BrowserError> {
   let media = &found.media[index];
   let mut reason = None;
   if !media.state.needs_player() {
-    match ask_to_play(tab, media, &mut reason)? {
+    match ask_to_play(tab, media, &mut reason, stopped)? {
       Playback::NotStarted(_) => {}
       // The browser loads this one itself: it is slow, and a click could only pause it.
       Playback::Buffering(state) if !state.scripted => return Ok(Playback::Buffering(state)),
@@ -434,10 +437,10 @@ pub fn play(
     if !click_player(tab, current, may_click)? {
       break;
     }
-    std::thread::sleep(LOAD_AFTER_CLICK);
+    stop::sleep(LOAD_AFTER_CLICK, stopped)?;
     let after = find(tab)?;
     if let Some(now) = pick(&after, index) {
-      match wait_until_playing(tab, &now.place, CLICK_WAIT)? {
+      match wait_until_playing(tab, &now.place, CLICK_WAIT, stopped)? {
         Playback::NotStarted(_) => {}
         started => return Ok(started),
       }
@@ -453,7 +456,7 @@ pub fn play(
   if let Some(last) = last
     && read_state(tab, &last.place)?.has_source
   {
-    match ask_to_play(tab, last, &mut reason)? {
+    match ask_to_play(tab, last, &mut reason, stopped)? {
       // Still no data: report it as not started, and do not leave it falsely "playing".
       Playback::Buffering(state) if state.scripted && state.stalled() => {
         pause(tab, last)?;
@@ -476,10 +479,11 @@ fn ask_to_play(
   tab: &Tab,
   media: &Media,
   reason: &mut Option<String>,
+  stopped: StopCheck,
 ) -> Result<Playback, BrowserError> {
   // `true`: counts as the user's gesture, or the browser refuses to start a video with sound.
   let refused = run(tab, &media.place, PLAY_JS, vec![], true)?.as_str().map(String::from);
-  let outcome = wait_until_playing(tab, &media.place, START_WAIT)?;
+  let outcome = wait_until_playing(tab, &media.place, START_WAIT, stopped)?;
   if matches!(outcome, Playback::NotStarted(_)) {
     *reason = read_state(tab, &media.place)?.error.or(refused);
   }
@@ -499,18 +503,19 @@ fn wait_until_playing(
   tab: &Tab,
   place: &Place,
   paused_wait: Duration,
+  stopped: StopCheck,
 ) -> Result<Playback, BrowserError> {
   let started = Instant::now();
   let deadline = Instant::now() + START_WAIT;
   let mut last = read_state(tab, place)?;
   let mut moves = 0;
   while Instant::now() < deadline {
-    std::thread::sleep(POLL);
+    stop::sleep(POLL, stopped)?;
     let state = read_state(tab, place)?;
     moves = if !state.paused && state.position > last.position { moves + 1 } else { 0 };
     last = state;
     if moves >= 2 {
-      std::thread::sleep(STAY_WAIT);
+      stop::sleep(STAY_WAIT, stopped)?;
       let state = read_state(tab, place)?;
       // A clip shorter than the wait may be over by now: it did play.
       let playing = !state.paused || state.ended;

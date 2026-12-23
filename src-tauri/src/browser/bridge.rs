@@ -23,7 +23,11 @@
 //!   `{userInControl: true}` without acting; `mcp.rs` waits until the agent may go on and retries.
 //!
 //! The UI is told when the agent uses the browser ([`AGENT_EVENT`]), so the panel can show it, and
-//! which element it is about to act on ([`HIGHLIGHT_EVENT`]), so the panel can outline it.
+//! which element it is about to act on ([`HIGHLIGHT_EVENT`]), so the panel can outline it. The events
+//! name the pi that acts, because several chats can answer at the same time.
+//!
+//! Stop: every wait of an action ends when its chat is stopped, and nothing more is sent to the page
+//! (`stop.rs`). [`agent_stopped`] tells the UI at once, without waiting for the action to end.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -42,7 +46,9 @@ use super::control::{self, HandoffKind, PageSample};
 use super::media::{self, Playback};
 use super::policy::{self, Action, Decision};
 use super::screen;
+use super::stop::{self, StopCheck};
 use super::tab::{Rect, Settled, Tab};
+use crate::lane::Caller;
 
 /// Tauri event with the box of the element the agent is about to click, type into or choose from
 /// (`{x, y, width, height, action, label}`, viewport CSS pixels), drawn as an outline by the panel.
@@ -55,7 +61,7 @@ const HIGHLIGHT_LEAD: Duration = Duration::from_millis(350);
 /// Longest handoff reason shown in the panel.
 const MAX_REASON_CHARS: usize = 300;
 
-/// Tauri event sent to the UI around every agent action: [`AgentActivity`].
+/// Tauri event sent to the UI around every agent action, and on Stop: [`AgentActivity`].
 pub const AGENT_EVENT: &str = "browser://agent";
 
 /// Default and bounds of the text returned by one `read` call, in characters. The default keeps a
@@ -74,22 +80,49 @@ const MAX_TYPE_CHARS: usize = 10_000;
 /// Name of the action log in the app data folder.
 const ACTION_LOG: &str = "browser-actions.jsonl";
 
-/// Payload of [`AGENT_EVENT`]: the agent started (`active`) or finished an action on the browser.
+/// Payload of [`AGENT_EVENT`]: the agent started (`active`) or finished an action on the browser, or
+/// its chat was stopped.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentActivity {
+  /// Which pi acts ([`Caller::id`]): the UI follows each chat by itself.
+  pub caller: String,
   pub active: bool,
+  /// The chat was stopped: the agent has let go of the browser and will not go on.
+  pub stopped: bool,
   /// The bridge method: `navigate`, `read`, `snapshot`, `tabs`, `click`, `type`, `select`, `press`,
-  /// `scroll`, `wait` or `video`.
+  /// `scroll`, `wait` or `video`. Empty in the event sent by [`agent_stopped`].
   pub action: String,
   /// What the action is about (the address for `navigate`, the key for `press`), shown by the panel.
   pub detail: String,
 }
 
-/// Runs one tool method on the agent tab and tells the UI around it. Called by `mcp.rs` for
-/// every tool call of the model; errors are short texts meant for the model.
-pub(crate) fn dispatch(app: &AppHandle, method: &str, params: &Value) -> Result<Value, String> {
-  // The handoff and its waiting: not page activity, and allowed while the user drives.
+/// Tells the UI that the chat of `caller` was stopped, so the panel stops showing the agent as driving
+/// at once. Called by `pi_send` on `abort`: the action still running ends a moment later, and between
+/// two actions there is none whose end could tell.
+pub fn agent_stopped(app: &AppHandle, caller: Caller) {
+  let event = AgentActivity {
+    caller: caller.id(),
+    active: false,
+    stopped: true,
+    action: String::new(),
+    detail: String::new(),
+  };
+  let _ = app.emit(AGENT_EVENT, event);
+}
+
+/// Runs one tool method on the agent tab for `caller` and tells the UI around it. Called by `mcp.rs`
+/// for every tool call of the model; errors are short texts meant for the model. `stopped` ends the
+/// waits of the page methods.
+pub(crate) fn dispatch(
+  app: &AppHandle,
+  caller: Caller,
+  method: &str,
+  params: &Value,
+  stopped: StopCheck,
+) -> Result<Value, String> {
+  // The handoff and its waiting: not page activity, and allowed while the user drives. Not subject
+  // to `stopped` either: `mcp.rs` closes the handoff of a stopped chat with `handoff_end`.
   if matches!(method, "handoff" | "control_status" | "handoff_end") {
     return control_method(app, method, params).map_err(|e| model_error(&e));
   }
@@ -104,11 +137,16 @@ pub(crate) fn dispatch(app: &AppHandle, method: &str, params: &Value) -> Result<
   if let Some(view) = control::with(None, |c| (!c.agent_drives()).then(|| c.view())) {
     return Ok(control::user_in_control_answer(&view));
   }
-  let activity =
-    |active: bool| AgentActivity { active, action: method.into(), detail: detail.clone() };
-  let _ = app.emit(AGENT_EVENT, activity(true));
-  let result = run(app, method, params);
-  let _ = app.emit(AGENT_EVENT, activity(false));
+  let activity = |active: bool, stopped: bool| AgentActivity {
+    caller: caller.id(),
+    active,
+    stopped,
+    action: method.into(),
+    detail: detail.clone(),
+  };
+  let _ = app.emit(AGENT_EVENT, activity(true, false));
+  let result = run(app, method, params, stopped);
+  let _ = app.emit(AGENT_EVENT, activity(false, stopped()));
   result.map_err(|e| model_error(&e))
 }
 
@@ -122,7 +160,6 @@ fn model_error(e: &BrowserError) -> String {
   }
 }
 
-/// Body of [`dispatch`]: makes sure the browser and the agent tab exist, then runs the method.
 /// Refuses `url` when the company policy blocks its site ([`super::managed`]).
 fn check_managed(url: &str) -> Result<(), BrowserError> {
   check_managed_with(url, super::managed::current())
@@ -142,7 +179,13 @@ fn check_managed_with(
   }
 }
 
-fn run(app: &AppHandle, method: &str, params: &Value) -> Result<Value, BrowserError> {
+/// Body of [`dispatch`]: makes sure the browser and the agent tab exist, then runs the method.
+fn run(
+  app: &AppHandle,
+  method: &str,
+  params: &Value,
+  stopped: StopCheck,
+) -> Result<Value, BrowserError> {
   let data_dir = app
     .path()
     .app_data_dir()
@@ -153,7 +196,7 @@ fn run(app: &AppHandle, method: &str, params: &Value) -> Result<Value, BrowserEr
   let show = |target: Value| {
     let _ = app.emit(HIGHLIGHT_EVENT, target);
   };
-  run_on(&agent.tab, &agent.client, method, params, guard, &show)
+  run_on(&agent.tab, &agent.client, method, params, guard, &show, stopped)
 }
 
 /// The handoff methods (see the module docs and `control.rs`).
@@ -408,11 +451,14 @@ fn media_outline(tab: &Tab, host: &str) -> String {
 ///
 /// The safety rules are asked for the page and for the site of the player's frame: a video embedded
 /// from a site the company blocks is not started either.
+///
+/// `show` and `stopped` as in [`act`].
 fn control_media(
   tab: &Tab,
   params: &Value,
   guard: &Guard,
   show: &dyn Fn(Value),
+  stopped: StopCheck,
 ) -> Result<Value, BrowserError> {
   let action = params["action"].as_str().unwrap_or("status");
   if !matches!(action, "status" | "play" | "pause") {
@@ -457,8 +503,9 @@ fn control_media(
     show(
       json!({ "x": x, "y": y, "width": width, "height": height, "action": "video", "label": element }),
     );
-    std::thread::sleep(HIGHLIGHT_LEAD);
+    stop::sleep(HIGHLIGHT_LEAD, stopped)?;
   }
+  stop::check(stopped)?;
   let events = tab.subscribe();
   let done = if action == "pause" {
     format!("Paused {element}: {}", media::describe_state(&media::pause(tab, target)?))
@@ -469,7 +516,7 @@ fn control_media(
       hit.href.is_empty()
         && policy::decide(&Action::Click, Some(hit), &target.host) == Decision::Allow
     };
-    match media::play(tab, &found, index, &may_click)? {
+    match media::play(tab, &found, index, &may_click, stopped)? {
       Playback::Playing(state) => {
         format!("Started {element}, checked that it advances: {}", media::describe_state(&state))
       }
@@ -493,7 +540,7 @@ fn control_media(
       }
     }
   };
-  let Settled { navigated, dialog, still_loading } = tab.settle(&events, &url);
+  let Settled { navigated, dialog, still_loading } = tab.settle(&events, &url, stopped)?;
   let mut answer = if dialog.is_some() { page } else { page_info(tab) };
   answer["done"] = json!(done);
   answer["pageChanged"] = json!(navigated);
@@ -513,7 +560,10 @@ fn run_on(
   params: &Value,
   guard: &Guard,
   show: &dyn Fn(Value),
+  stopped: StopCheck,
 ) -> Result<Value, BrowserError> {
+  // Starting the browser takes seconds: the chat may have been stopped meanwhile.
+  stop::check(stopped)?;
   // A site the company blocks is never read or acted on, however the tab got there (a redirect,
   // a link, the user). The tab list stays available: it is how the agent sees where it is.
   if !matches!(method, "navigate" | "tabs") {
@@ -523,10 +573,10 @@ fn run_on(
   }
   match method {
     "click" | "type" | "select" | "press" | "scroll" | "wait" => {
-      act(tab, method, params, guard, show)
+      act(tab, method, params, guard, show, stopped)
     }
     "dialog" => answer_dialog(tab, params, guard),
-    "video" => control_media(tab, params, guard, show),
+    "video" => control_media(tab, params, guard, show, stopped),
     "screenshot" => {
       let image = tab.screenshot()?;
       let mut page = page_info(tab);
@@ -543,17 +593,21 @@ fn run_on(
       check_managed(&url)
         .inspect_err(|_| guard.record(&policy::host_of(&url), "navigate", "", "refused"))?;
       // A page that keeps loading (ads, trackers) is still usable: report it instead of failing.
-      let still_loading = match tab.navigate(&url) {
-        Ok(()) => false,
-        Err(BrowserError::Cdp(CdpError::Timeout { .. })) => true,
+      let loaded = match tab.navigate_unless_stopped(&url, stopped) {
+        Ok(()) => Ok(false),
+        Err(BrowserError::Cdp(CdpError::Timeout { .. })) => Ok(true),
+        // Reported below: the page may have changed before the Stop.
+        Err(BrowserError::Stopped) => Err(BrowserError::Stopped),
         Err(e) => return Err(e),
       };
-      // A redirect may land on a blocked site: leave it before anything is read.
+      // A redirect may land on a blocked site: leave it before anything is read, also when the chat
+      // was stopped meanwhile.
       let landed = tab.url_from_target().unwrap_or_default();
       if let Err(e) = check_managed(&landed) {
         let _ = tab.navigate("about:blank");
         return Err(e);
       }
+      let still_loading = loaded?;
       let mut page = page_info(tab);
       page["stillLoading"] = json!(still_loading);
       Ok(page)
@@ -604,12 +658,14 @@ fn run_on(
 /// the action, wait for the page to settle, and describe the outcome.
 ///
 /// `show` receives the box of the target element just before the action ([`HIGHLIGHT_EVENT`]).
+/// `stopped` is looked at before anything is sent to the page and during every wait.
 fn act(
   tab: &Tab,
   method: &str,
   params: &Value,
   guard: &Guard,
   show: &dyn Fn(Value),
+  stopped: StopCheck,
 ) -> Result<Value, BrowserError> {
   let reference = params["ref"].as_str().unwrap_or_default();
   let text = params["text"].as_str().unwrap_or_default();
@@ -661,8 +717,9 @@ fn act(
     show(
       json!({ "x": x, "y": y, "width": width, "height": height, "action": method, "label": element }),
     );
-    std::thread::sleep(HIGHLIGHT_LEAD);
+    stop::sleep(HIGHLIGHT_LEAD, stopped)?;
   }
+  stop::check(stopped)?;
 
   // 4. The action itself; page events are watched from before it, to see what it caused.
   let events = tab.subscribe();
@@ -674,6 +731,8 @@ fn act(
     Action::Type { submit } => {
       tab.type_text(reference, text)?;
       if submit {
+        // Enter may send something: not after a Stop that came while typing.
+        stop::check(stopped)?;
         tab.press("Enter")?;
         format!("Typed into {element} and pressed Enter")
       } else {
@@ -697,10 +756,12 @@ fn act(
       let seconds = params["seconds"].as_f64().unwrap_or(2.0).clamp(0.5, 15.0);
       let timeout = Duration::from_secs_f64(seconds);
       match params["text"].as_str().filter(|t| !t.trim().is_empty()) {
-        Some(wanted) if tab.wait_for_text(wanted, timeout)? => format!("\"{wanted}\" appeared"),
+        Some(wanted) if tab.wait_for_text(wanted, timeout, stopped)? => {
+          format!("\"{wanted}\" appeared")
+        }
         Some(wanted) => format!("\"{wanted}\" did not appear within {seconds} s"),
         None => {
-          std::thread::sleep(timeout);
+          stop::sleep(timeout, stopped)?;
           format!("Waited {seconds} s")
         }
       }
@@ -709,7 +770,7 @@ fn act(
   };
 
   // 5. What happened: new page, dialog, still loading.
-  let Settled { navigated, dialog, still_loading } = tab.settle(&events, &url);
+  let Settled { navigated, dialog, still_loading } = tab.settle(&events, &url, stopped)?;
   let mut answer = if dialog.is_some() { page } else { page_info(tab) };
   answer["done"] = json!(done);
   answer["pageChanged"] = json!(navigated);
@@ -786,6 +847,7 @@ const READ_PAGE_JS: &str = r#"(() => {
 
 #[cfg(test)]
 mod tests {
+  use super::super::stop::never;
   use super::*;
 
   /// Scenario: a site the company blocks is refused before navigation, an allowed one passes.
@@ -853,7 +915,7 @@ mod tests {
     let client = browser.client().clone();
     let guard = Guard::new(None);
     let call = |method: &str, params: Value| {
-      run_on(&tab, &client, method, &params, &guard, &|_| {}).unwrap()
+      run_on(&tab, &client, method, &params, &guard, &|_| {}, &never).unwrap()
     };
 
     let opened = call("navigate", json!({ "url": format!("{base}/") }));
@@ -893,6 +955,86 @@ mod tests {
       tabs["tabs"].as_array().unwrap().iter().filter(|t| t["current"] == true).collect();
     assert_eq!(current.len(), 1);
     assert_eq!(current[0]["title"], "Lunga");
+
+    browser.close();
+    let _ = std::fs::remove_dir_all(&profile);
+  }
+
+  /// Real browser (ignored by default: opens an off-screen browser): the user presses Stop during
+  /// each long wait of the agent. Every one ends within a moment as "stopped"; a site that had not
+  /// answered yet does not replace the page afterwards; a click not sent yet is not sent. Run with
+  /// `cargo test --lib browser::bridge::tests::real_stop_probe -- --ignored --nocapture`.
+  #[test]
+  #[ignore]
+  fn real_stop_probe() {
+    use crate::browser::{Browser, launcher};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+      for mut conn in server.incoming().flatten() {
+        // One thread per connection: the slow pages must not hold back the others.
+        std::thread::spawn(move || {
+          let mut req = [0u8; 2048];
+          let n = conn.read(&mut req).unwrap_or(0);
+          let request = String::from_utf8_lossy(&req[..n]).into_owned();
+          let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n";
+          if request.starts_with("GET /late ") {
+            // Answers only after the Stop.
+            std::thread::sleep(Duration::from_millis(1500));
+            let _ = write!(conn, "{head}<!doctype html><title>Tardi</title>");
+          } else if request.starts_with("GET /endless ") {
+            // Arrives at once but never finishes loading during the test.
+            let _ = write!(conn, "{head}<!doctype html><title>Infinita</title><p>inizio</p>");
+            let _ = conn.flush();
+            std::thread::sleep(Duration::from_secs(20));
+          } else {
+            let _ = write!(
+              conn,
+              "{head}<!doctype html><title>Inizio</title>\
+               <button onclick=\"document.title='cliccato'\">Mostra dettagli</button>"
+            );
+          }
+        });
+      }
+    });
+
+    let install = launcher::find_browser().expect("no browser installed");
+    let profile = std::env::temp_dir().join(format!("aion-stop-probe-{}", uuid::Uuid::new_v4()));
+    let browser =
+      Browser::launch(&install, profile.clone(), launcher::WindowMode::Offscreen).unwrap();
+    let tab = browser.open_tab("about:blank").unwrap();
+    let client = browser.client().clone();
+    let guard = Guard::new(None);
+    let title = || tab.evaluate("document.title").unwrap();
+    // Runs a method and presses Stop `after` its start; it must end as "stopped" soon after.
+    let stop_during = |method: &str, params: Value, after: u64| {
+      let start = Instant::now();
+      let stopped = || start.elapsed() >= Duration::from_millis(after);
+      let result = run_on(&tab, &client, method, &params, &guard, &|_| {}, &stopped);
+      let took = start.elapsed();
+      println!("{method} {params}: {took:?}");
+      assert!(matches!(result, Err(BrowserError::Stopped)), "{method}: {result:?}");
+      assert!(took < Duration::from_millis(after + 700), "{method} took {took:?}");
+    };
+
+    let home = json!({ "url": format!("{base}/") });
+    run_on(&tab, &client, "navigate", &home, &guard, &|_| {}, &never).unwrap();
+    stop_during("wait", json!({ "seconds": 15 }), 400);
+    stop_during("wait", json!({ "text": "mai", "seconds": 15 }), 400);
+
+    let page = run_on(&tab, &client, "snapshot", &json!({}), &guard, &|_| {}, &never).unwrap();
+    let outline = page["snapshot"].as_str().unwrap();
+    let after_name = outline.split("button \"Mostra dettagli\" [ref=").nth(1).expect(outline);
+    let button = after_name.split(']').next().unwrap();
+    stop_during("click", json!({ "ref": button }), 200);
+    assert_eq!(title(), "Inizio", "the click was not sent after the Stop");
+
+    stop_during("navigate", json!({ "url": format!("{base}/late") }), 400);
+    std::thread::sleep(Duration::from_millis(1800));
+    assert_eq!(title(), "Inizio", "the late site did not replace the page");
+
+    stop_during("navigate", json!({ "url": format!("{base}/endless") }), 800);
+    assert_eq!(title(), "Infinita", "a page that was arriving stays");
 
     browser.close();
     let _ = std::fs::remove_dir_all(&profile);
@@ -966,7 +1108,8 @@ mod tests {
     let guard = Guard::new(None);
     let shown = Mutex::new(Vec::<Value>::new());
     let show = |target: Value| shown.lock().unwrap().push(target);
-    let call = |method: &str, params: Value| run_on(&tab, &client, method, &params, &guard, &show);
+    let call =
+      |method: &str, params: Value| run_on(&tab, &client, method, &params, &guard, &show, &never);
     let ok = |method: &str, params: Value| {
       let answer = call(method, params).unwrap();
       println!("{method}: {answer}");
@@ -1264,7 +1407,7 @@ mod tests {
     let shown = Mutex::new(Vec::<Value>::new());
     let show = |target: Value| shown.lock().unwrap().push(target);
     let call = |method: &str, params: Value| {
-      let answer = run_on(&tab, &client, method, &params, &guard, &show);
+      let answer = run_on(&tab, &client, method, &params, &guard, &show, &never);
       println!("{method} {params}: {answer:?}");
       answer
     };
@@ -1343,7 +1486,7 @@ mod tests {
 
   /// Reference of the plain text line `name` in a fresh snapshot (probe helper).
   fn snap_text_ref(tab: &Tab, client: &CdpClient, guard: &Guard, name: &str) -> String {
-    let answer = run_on(tab, client, "snapshot", &json!({}), guard, &|_| {}).unwrap();
+    let answer = run_on(tab, client, "snapshot", &json!({}), guard, &|_| {}, &never).unwrap();
     let snapshot = answer["snapshot"].as_str().unwrap();
     let line = snapshot
       .lines()
@@ -1410,7 +1553,8 @@ mod tests {
     let client = browser.client().clone();
     let guard = Guard::new(None);
     let show = |_: Value| {};
-    let call = |method: &str, params: Value| run_on(&tab, &client, method, &params, &guard, &show);
+    let call =
+      |method: &str, params: Value| run_on(&tab, &client, method, &params, &guard, &show, &never);
     let ok = |method: &str, params: Value| {
       let answer = call(method, params).unwrap();
       println!("{method}: {answer}");
