@@ -7,7 +7,7 @@
  * Used by: `MessageList`.
  */
 import { Paperclip, Pencil, RotateCw } from 'lucide-react'
-import { useState } from 'react'
+import { memo, useState } from 'react'
 
 import { BranchNavigator } from '@/chat/components/BranchNavigator'
 import { UserMarkdown, type MarkdownLinkRenderer } from '@/chat/components/ChatMarkdown'
@@ -97,7 +97,7 @@ function EditForm({
 }
 
 /** Bubble + action row of a user message (the wrapper with the gap classes is in `MessageList`). */
-export function UserMessage({
+export const UserMessage = memo(function UserMessage({
   message: m,
   isLast,
   streaming,
@@ -221,4 +221,4 @@ export function UserMessage({
       ) : null}
     </>
   )
-}
+})

@@ -22,7 +22,9 @@
  * (`sessions/_pi/`); the shell moves it into the chat's own folder (`sessions/<root>/.pi/`) when
  * it is bound (`conv_set_session`) and answers with the FINAL path. That path, not the one pi
  * reported, is the session from then on, so {@link forkAndBind} switches pi to it right away,
- * before anything else is sent to pi. pi's tools run in the `cwd` of the shell's answer
+ * before anything else is sent to pi. A fork at the FIRST user message keeps no message, and pi then
+ * reports a file it has not written yet: the shell answers with a new empty session of the chat, so
+ * the same switch covers that case. pi's tools run in the `cwd` of the shell's answer
  * (`sessions/<root>/workspace/`, or the project folder for a chat of a project) and uploads sit in
  * `sessions/<root>/uploads/`, which is why the turn exposes {@link SessionTurn.sessionRoot} (given
  * by the shell, since it is not always the parent of `cwd`).
@@ -42,7 +44,8 @@
  * file from the history BEFORE that user message and makes it active (same cwd); `get_fork_messages`
  * lists the user messages of the active branch in order. `switch_session`, `get_state` and the
  * header-only session were verified against the real pi (docs/piano-fase-6-storage.md, T0);
- * `fork`/`get_fork_messages` after a real turn still need a manual check with a provider key.
+ * `fork`/`get_fork_messages` after a real turn are covered by a test with the real pi and a fake
+ * model (`regenerating_an_exchange_rewinds_the_real_pi` in `src-tauri/src/pi.rs`).
  *
  * Legacy / degraded chats: a chat whose user messages have no recorded entry id (created before
  * Phase 6, or its turns were rejected before running) cannot be realigned: pi simply continues on
@@ -147,8 +150,8 @@ export function createSessionSync(deps: { client: PiTransport; store: SessionSto
    * Why the extra `switch_session`: pi wrote the fork into the staging folder and the shell moves
    * it into the chat's folder when binding it, so pi still points at the old path. Switching
    * (a no-op when the shell did not move it) makes pi's active session the stored one before
-   * anything else reads or writes it. ASSUMPTION to confirm by hand with a provider key: pi can
-   * `switch_session` to a file that was moved after the fork.
+   * anything else reads or writes it. It is also what makes a fork without messages work: pi has
+   * not written that file, and the shell returns an empty session of its own (`set_session`).
    */
   async function forkAndBind(conversationId: string, entryId: string): Promise<void> {
     const res = await client.request<{ cancelled?: boolean }>({ type: 'fork', entryId })

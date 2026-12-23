@@ -37,7 +37,7 @@ import { resolveModel } from '@/chat/lib/model-groups'
 import { useChatPermissions } from '@/chat/useChatPermissions'
 import { useComposerSettings } from '@/chat/useComposerSettings'
 import { useConversation } from '@/chat/useConversation'
-import { buildFeed } from '@/chat/lib/build-feed'
+import { useFeed } from '@/chat/lib/use-feed'
 import { attachTurnOutputFiles } from '@/chat/lib/turn-output-files'
 import { takePendingFirstAttachments, takePendingFirstMessage } from '@/chat/pending-first-message'
 import { SelectionThreadPopover } from '@/chat/side-thread/SelectionThreadPopover'
@@ -45,7 +45,6 @@ import { ThreadBreadcrumb } from '@/chat/side-thread/ThreadBreadcrumb'
 import { useSideThreadHighlights } from '@/chat/side-thread/use-side-thread-highlights'
 import { useTextSelectionAnchor, type TextSelectionState } from '@/chat/side-thread/use-text-selection-anchor'
 import { useSideThreads } from '@/chat/side-thread/useSideThreads'
-import { getTurnMeta } from '@/chat/turn-store'
 import { useData } from '@/data/data-context'
 import { ConnectorApproval } from '@/chat/ConnectorApproval'
 import { BrowserWaitNotice } from '@/dock/browser/BrowserWaitNotice'
@@ -97,7 +96,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     refreshThreads()
   })
   const { turn, streaming, send, stop } = turnApi
-  const feed = useMemo(() => buildFeed(convo.messages, turn, getTurnMeta), [convo.messages, turn])
+  const feed = useFeed(convo.messages, turn)
 
   // Plan Mode: latest plan snapshot of this chat (survives turns and reloads); its presence adds the Piano tab.
   const planApi = usePlanState(conversationId, convo.conversation, convo.loading)
@@ -493,6 +492,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
             <MessageList
               conversationId={conversationId}
               messages={feedMessages}
+              sessionFiles={sessionFiles}
               turn={feed.live}
               streaming={streaming}
               toolsView={settings.toolsView}

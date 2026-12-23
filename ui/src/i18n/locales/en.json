@@ -842,6 +842,7 @@
       "press": "Press a key",
       "scroll": "Scroll",
       "wait": "Wait",
+      "video": "Video",
       "dialog": "Answer a dialog",
       "handoff": "Hand control to you"
     },
@@ -882,6 +883,7 @@
     "agent_press": "AION is pressing {{detail}}",
     "agent_scroll": "AION is scrolling the page",
     "agent_wait": "AION is waiting for the page",
+    "agent_video": "AION is using the video on the page",
     "agent_driving": "AION is using the browser",
     "take_control": "Take control",
     "user_in_control": "You are in control: AION waits until you give the browser back",

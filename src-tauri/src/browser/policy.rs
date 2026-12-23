@@ -13,7 +13,8 @@
 //! - **confirmation** for actions that are irreversible (send, pay, confirm, accept, publish) or that
 //!   create or delete something (create, add, save, register, delete, remove, unsubscribe);
 //! - **no confirmation** for what only moves around or narrows what is shown: links to other pages,
-//!   search, filters, sorting, menus, tabs, filling a field, ticking a box, choosing an option;
+//!   search, filters, sorting, menus, tabs, filling a field, ticking a box, choosing an option,
+//!   playing or pausing a video;
 //! - password fields are never typed into by the agent: logins go through the user (hand-off) or,
 //!   later, the credential vault;
 //! - the company's IT can add read-only and blocked sites, or allow only some ([`super::managed`]).
@@ -69,6 +70,8 @@ pub enum Action<'a> {
   },
   Scroll,
   Wait,
+  /// Start or pause a video or audio of the page.
+  Media,
 }
 
 /// Outcome of [`decide`]. `Confirm` texts are for the user (shown on the card, in Italian);
@@ -521,6 +524,8 @@ pub fn decide_with(
         None
       }
     }
+    // Playing a video sends and changes nothing; read-only and blocked sites are refused above.
+    Action::Media => None,
     Action::Scroll | Action::Wait => None,
   };
   match risk {
@@ -547,6 +552,13 @@ mod tests {
     assert_eq!(blocked_category("notpaypal.com"), None, "suffix without a dot is another site");
     assert_eq!(blocked_category("paypal.com.evil.example"), None);
     assert_eq!(blocked_category("www.google.com"), None);
+  }
+
+  /// Scenario: a video starts without asking on a normal site, never on a read-only one.
+  #[test]
+  fn media_runs_directly_except_on_read_only_sites() {
+    assert_eq!(decide(&Action::Media, None, "corsi.example.it"), Decision::Allow);
+    assert!(matches!(decide(&Action::Media, None, "www.inps.it"), Decision::Refuse(_)));
   }
 
   #[test]

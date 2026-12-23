@@ -2,28 +2,35 @@
  * The scrolling transcript: stored messages, the live turn and the stick-to-bottom behaviour.
  *
  * Role: the message-list JSX of the vendor `ChatWorkspace` (scroll container + centered column +
- * per-message wrapper with the same gap classes), fed by `buildFeed`. It owns no conversation
+ * per-message wrapper with the same gap classes), fed by `useFeed`. It owns no conversation
  * state: edit/branch/regenerate/rating are callbacks so `ChatView` stays the only place that talks
  * to the ports. The scroll container is handed to the view because side threads read the selection and
- * paint their passages on it. Used by: `ChatView`.
+ * paint their passages on it. While a turn streams this list renders at every update: the stored
+ * messages are memoised, so they only get props that keep their identity (`useStableCallback`).
+ * Used by: `ChatView`.
  */
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 
 import { AssistantMessage, LiveAssistantTurn } from '@/chat/components/AssistantMessage'
 import { useMarkdownLink } from '@/chat/components/ChatMarkdown'
 import { UserMessage } from '@/chat/components/UserMessage'
 import type { ToolsViewMode } from '@/chat/components/WebResearchViews'
-import { buildFeed } from '@/chat/lib/build-feed'
 import type { ChatMessage } from '@/chat/lib/chat-message'
 import { useStickToBottom } from '@/chat/lib/use-stick-to-bottom'
-import { getTurnMeta, type TurnRecord } from '@/chat/turn-store'
+import type { TurnRecord } from '@/chat/turn-store'
+import type { SessionFileRow } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
+import { useStableCallback } from '@/lib/hooks/use-stable-callback'
 import type { MessageRating } from '@/lib/message-feedback'
 
 type Props = {
   conversationId: string
+  /** Transcript of the feed, with the question of the running turn (`useFeed`). */
   messages: ChatMessage[]
+  /** Files of the chat: a new list re-renders the messages, whose file cards resolve their links then. */
+  sessionFiles: SessionFileRow[]
+  /** Live turn of the feed: undefined once its answer is in `messages`. */
   turn: TurnRecord | undefined
   streaming: boolean
   toolsView: ToolsViewMode
@@ -51,6 +58,7 @@ type Props = {
 export function MessageList({
   conversationId,
   messages,
+  sessionFiles,
   turn,
   streaming,
   toolsView,
@@ -81,8 +89,18 @@ export function MessageList({
   const contentRef = useRef<HTMLDivElement>(null)
   const scrollToBottom = useStickToBottom(scrollRef, contentRef)
 
-  const feed = useMemo(() => buildFeed(messages, turn, getTurnMeta), [messages, turn])
-  const visible = feed.messages.filter((m) => m.role !== 'internal')
+  // The view rebuilds its handlers at every render; the memoised messages need them to stay the same.
+  const startEdit = useStableCallback(onStartEdit)
+  const cancelEdit = useStableCallback(onCancelEdit)
+  const saveEdit = useStableCallback(onSaveEdit)
+  const navigateBranch = useStableCallback(onNavigateBranch)
+  const rate = useStableCallback(onRate)
+  const regenerate = useStableCallback(onRegenerate)
+  const openThreads = useStableCallback(onOpenThreads)
+  const openFile = useStableCallback(onOpenFile)
+  const openAttachment = useStableCallback((relativePath: string) => onOpenFile(conversationId, relativePath))
+
+  const visible = messages.filter((m) => m.role !== 'internal')
   const lastUserId = [...visible].reverse().find((m) => m.role === 'user')?.id
   const lastMessageId = visible[visible.length - 1]?.id
 
@@ -122,12 +140,12 @@ export function MessageList({
                   streaming={streaming}
                   editing={editingMessageId === m.id}
                   renderMarkdownLink={renderMarkdownLink}
-                  onStartEdit={onStartEdit}
-                  onCancelEdit={onCancelEdit}
-                  onSaveEdit={onSaveEdit}
-                  onResend={onRegenerate}
-                  onNavigateBranch={onNavigateBranch}
-                  onOpenAttachment={(rp) => onOpenFile(conversationId, rp)}
+                  onStartEdit={startEdit}
+                  onCancelEdit={cancelEdit}
+                  onSaveEdit={saveEdit}
+                  onResend={regenerate}
+                  onNavigateBranch={navigateBranch}
+                  onOpenAttachment={openAttachment}
                 />
               ) : (
                 <AssistantMessage
@@ -138,23 +156,24 @@ export function MessageList({
                   isLast={m.id === lastMessageId}
                   streaming={streaming}
                   renderMarkdownLink={renderMarkdownLink}
-                  onRate={onRate}
-                  onRegenerate={onRegenerate}
+                  onRate={rate}
+                  onRegenerate={regenerate}
                   threadCount={threadCount(m.id)}
-                  onOpenThreads={onOpenThreads}
-                  onOpenFile={onOpenFile}
+                  onOpenThreads={openThreads}
+                  onOpenFile={openFile}
+                  sessionFiles={sessionFiles}
                 />
               )}
             </div>
           )
         })}
-        {feed.live ? (
+        {turn ? (
           <LiveAssistantTurn
-            turn={feed.live}
+            turn={turn}
             conversationId={conversationId}
             toolsView={toolsView}
             renderMarkdownLink={renderMarkdownLink}
-            onOpenFile={onOpenFile}
+            onOpenFile={openFile}
           />
         ) : null}
         <div className="h-4 w-full shrink-0" aria-hidden="true" />

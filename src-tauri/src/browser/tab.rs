@@ -37,7 +37,7 @@ pub const WAIT_MAX: Duration = Duration::from_secs(15);
 
 /// Page script (fixed, ours) run on an element to describe it for the safety rules: returns an
 /// [`ElementInfo`]. `this` is the element.
-const ELEMENT_INFO_JS: &str = r#"function () {
+pub(super) const ELEMENT_INFO_JS: &str = r#"function () {
   // A click on a label inside a control (e.g. the text of a button, picked from a text line of
   // the snapshot) acts on the control: describe the control, so the safety rules see it.
   const el = this && this.nodeType === 1
@@ -269,6 +269,11 @@ impl Tab {
     &self.session_id
   }
 
+  /// The browser connection, for commands on the sessions of the page's frames (`media.rs`).
+  pub(super) fn client(&self) -> &CdpClient {
+    &self.client
+  }
+
   /// Sends a page-level command on this tab's session. Crate-internal: the agent screen uses it for
   /// screencast and input; raw CDP is never exposed to the UI or the model.
   pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value, BrowserError> {
@@ -427,6 +432,12 @@ impl Tab {
     self.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend_node_id }))?;
     let (x, y) = self.center_of(backend_node_id)?;
     self.check_in_front(reference, backend_node_id, x, y)?;
+    self.click_at(x, y)
+  }
+
+  /// Moves the mouse to a point of the viewport and clicks. The caller has checked what is there
+  /// (the safety rules and [`Tab::check_in_front`], or `media.rs` for a player inside a frame).
+  pub(super) fn click_at(&self, x: f64, y: f64) -> Result<(), BrowserError> {
     for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
       self.input(
         "Input.dispatchMouseEvent",

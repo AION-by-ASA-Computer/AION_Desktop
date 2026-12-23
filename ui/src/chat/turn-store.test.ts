@@ -2,11 +2,11 @@
  * Tests of the module-level turn store: record lifecycle, metadata, busy handling and the
  * sidebar "streaming" flag. The store is driven with a scripted `ChatPort` (no pi, no React).
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChatPort } from '@/data/chat'
 import type { ChatChunk } from '@/domain/sse/types'
-import { getTurn, getTurnMeta, releaseTurn, resetTurnStore, runStoredTurn, stopStoredTurn } from './turn-store'
+import { getTurn, getTurnMeta, releaseTurn, resetTurnStore, runStoredTurn, stopStoredTurn, subscribeTurns } from './turn-store'
 
 /** Chat port whose `runTurn` plays back `chunks` (optionally pausing on `gate`) or throws. */
 function scriptedChat(chunks: ChatChunk[], opts: { gate?: Promise<void>; throws?: string } = {}) {
@@ -95,5 +95,41 @@ describe('releaseTurn / stopStoredTurn', () => {
     await done
     await stopStoredTurn(port, 'c')
     expect(stops).toHaveLength(1)
+  })
+})
+
+describe('notifications', () => {
+  /**
+   * Scenario: many chunks arrive within one frame → the record has them all at once, but the views are
+   * told once, and the end of the turn does not wait for a frame.
+   */
+  it('groups streamed chunks and announces the end at once', async () => {
+    vi.useFakeTimers()
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const { port } = scriptedChat(Array.from({ length: 50 }, () => ({ type: 'token', content: 'x' }) as ChatChunk), { gate })
+    const seen = vi.fn()
+    const unsubscribe = subscribeTurns(seen)
+    try {
+      const done = runStoredTurn(port, { conversationId: 'c', prompt: 'q', ...ids })
+      expect(seen).toHaveBeenCalledTimes(1) // the start
+      // Let the store consume the chunks without any time passing.
+      for (let i = 0; i < 500; i += 1) await Promise.resolve()
+      expect(getTurn('c')!.state.assistantContent).toHaveLength(50)
+      expect(seen).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(1_000)
+      expect(seen).toHaveBeenCalledTimes(2)
+
+      release()
+      await done
+      expect(getTurn('c')!.status).toBe('done')
+      expect(seen).toHaveBeenCalledTimes(3)
+      // Nothing is left waiting.
+      vi.advanceTimersByTime(1_000)
+      expect(seen).toHaveBeenCalledTimes(3)
+    } finally {
+      unsubscribe()
+      vi.useRealTimers()
+    }
   })
 })

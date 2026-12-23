@@ -8,7 +8,7 @@
  * generated-file listing (no workspace files adapter on the desktop yet).
  * Used by: `MessageList`.
  */
-
+import { memo } from 'react'
 
 import { AgentWorkingShimmer } from '@/chat/components/ShimmerText'
 import { GeneratedFileCard } from '@/chat/components/GeneratedFileCard'
@@ -21,6 +21,7 @@ import { WebSourcesBar } from '@/chat/components/WebResearchViews'
 import { sessionDownloadUrl, sessionOpenFile } from '@/chat/api-shim'
 import { displaySegments, formatTextWithCitations, type ChatMessage } from '@/chat/lib/chat-message'
 import type { TurnRecord } from '@/chat/turn-store'
+import type { SessionFileRow } from '@/domain/entities'
 import { Database } from 'lucide-react'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
@@ -45,10 +46,18 @@ type StoredProps = {
   onOpenThreads: (messageId: string) => void
   /** Opens a generated file in the right dock's file tab (Phase 5). */
   onOpenFile: (conversationId: string, relativePath: string) => void
+  /**
+   * Files of the chat. Not read here: the links of the file cards come from a resolver outside React
+   * (`api-shim`), which can answer only once the files are listed, so a new list must render again.
+   */
+  sessionFiles?: SessionFileRow[]
 }
 
-/** Content + action row of a stored assistant message. */
-export function AssistantMessage({
+/**
+ * Content + action row of a stored assistant message. Memoised: a long chat holds hundreds of steps,
+ * and none of them changes while the next answer streams.
+ */
+export const AssistantMessage = memo(function AssistantMessage({
   message: m,
   conversationId,
   toolsView,
@@ -146,7 +155,7 @@ export function AssistantMessage({
       ) : null}
     </>
   )
-}
+})
 
 type LiveProps = {
   turn: TurnRecord

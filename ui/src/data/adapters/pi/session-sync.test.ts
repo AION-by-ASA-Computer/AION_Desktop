@@ -6,7 +6,7 @@
  * creates a new file holding the entries BEFORE `entryId` and activates it, `prompt` appends an
  * entry, `get_fork_messages` lists the active file's entries. The simulated shell store keeps the
  * conversation rows the three `session.rs` commands would keep. The real pi `fork` semantics are
- * NOT verified by these tests (no provider key in CI): see docs/piano-fase-6-storage.md, T4.
+ * verified by `regenerating_an_exchange_rewinds_the_real_pi` in `src-tauri/src/pi.rs`, not here.
  */
 import { describe, expect, it } from 'vitest'
 import type { SessionInfo } from '../shell/ipc'
@@ -220,12 +220,19 @@ describe('ensureSession', () => {
     expect(pi.log.filter((c) => c.type === 'switch_session')).toHaveLength(2)
   })
 
-  /** Scenario: the FIRST exchange was regenerated (the transcript has no other user message): pi is rewound to an empty session. */
+  /** Scenario: the FIRST exchange was regenerated (the transcript has no other user message): pi writes no file for a fork without messages, so it must end up on the empty session the shell created instead. */
   it('rewinds to an empty session when the first exchange was regenerated', async () => {
     const pi = fakePi({ '/sessions/a.jsonl': [{ entryId: 'e1', text: 'q1' }] })
-    const { store } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u2', 1, null)] } })
+    const created = '/sessions/a/.pi/a.jsonl'
+    const replaceUnwritten = (from: string) => {
+      pi.files.delete(from)
+      pi.files.set(created, [])
+      return created
+    }
+    const { store } = fakeStore({ a: { sessionPath: '/sessions/a.jsonl', userMessages: [um('u2', 1, null)] } }, replaceUnwritten)
     await createSessionSync({ client: pi.client, store }).ensureSession('a', 'u2')
     expect(pi.log.find((c) => c.type === 'fork')).toMatchObject({ entryId: 'e1' })
+    expect(pi.active()).toBe(created)
     expect(pi.files.get(pi.active()!)).toEqual([])
   })
 

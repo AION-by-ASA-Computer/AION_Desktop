@@ -22,9 +22,21 @@ use super::remote::PROVIDER_PREFIX;
 /// Removed from pi's inherited environment so a key exported in the user's shell or system does
 /// not add models AION did not configure. AION's own variables (`AION_REMOTE_KEY_*`,
 /// `AION_LOCAL_API_KEY`) are not listed and are applied after the removal.
+/// The list follows `docs/providers.md` of the pinned pi: check it again when pi is updated. Settings
+/// that unlock nothing alone (regions, API versions, Cloudflare account ids) are left in place.
 pub const PROVIDER_ENV_VARS: &[&str] = &[
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_OAUTH_TOKEN",
+  // Bearer token of Anthropic-compatible gateways (pi `docs/providers.md`): enough, on its own, for
+  // pi to send chats to Anthropic.
+  "ANTHROPIC_AUTH_TOKEN",
+  // Workload identity federation: with these set pi gets an Anthropic token by itself, without a key.
+  "ANTHROPIC_FEDERATION_RULE_ID",
+  "ANTHROPIC_ORGANIZATION_ID",
+  "ANTHROPIC_IDENTITY_TOKEN",
+  "ANTHROPIC_IDENTITY_TOKEN_FILE",
+  "ANTHROPIC_SERVICE_ACCOUNT_ID",
+  "ANTHROPIC_WORKSPACE_ID",
   "OPENAI_API_KEY",
   "AZURE_OPENAI_API_KEY",
   "AZURE_OPENAI_BASE_URL",
@@ -47,7 +59,32 @@ pub const PROVIDER_ENV_VARS: &[&str] = &[
   "HUGGINGFACE_API_KEY",
   "MOONSHOT_API_KEY",
   "ZAI_API_KEY",
+  "ZAI_CODING_CN_API_KEY",
   "MINIMAX_API_KEY",
+  "MINIMAX_CN_API_KEY",
+  "KIMI_API_KEY",
+  "NVIDIA_API_KEY",
+  "META_API_KEY",
+  "BASETEN_API_KEY",
+  "CLOUDFLARE_API_KEY",
+  "OPENCODE_API_KEY",
+  "RADIUS_API_KEY",
+  "TYPESAFE_API_KEY",
+  "ANT_LING_API_KEY",
+  // The two names without a plan are not in the docs, but pi reads them as a fallback.
+  "QWEN_TOKEN_PLAN_API_KEY",
+  "QWEN_TOKEN_PLAN_CN_API_KEY",
+  "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+  "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+  "QWEN_TOKEN_PLAN_TEAM_API_KEY",
+  "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+  "XIAOMI_API_KEY",
+  "XIAOMI_TOKEN_PLAN_AMS_API_KEY",
+  "XIAOMI_TOKEN_PLAN_CN_API_KEY",
+  "XIAOMI_TOKEN_PLAN_SGP_API_KEY",
+  // pi's own llama.cpp provider (`docs/llama-cpp.md`): the address alone is enough to add its models.
+  "LLAMA_BASE_URL",
+  "LLAMA_API_KEY",
   "AI_GATEWAY_API_KEY",
   "COPILOT_GITHUB_TOKEN",
   "GH_TOKEN",
@@ -57,6 +94,12 @@ pub const PROVIDER_ENV_VARS: &[&str] = &[
   "AWS_SESSION_TOKEN",
   "AWS_PROFILE",
   "AWS_BEARER_TOKEN_BEDROCK",
+  // Role credentials of AWS workloads (IRSA, ECS), which pi also accepts for Bedrock.
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+  "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+  "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+  "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+  "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
 ];
 
 /// True for the provider keys AION writes into `models.json`: the engine started from the Hub and
@@ -178,5 +221,24 @@ mod tests {
       read_json(&d.join("settings.json")).unwrap(),
       json!({"defaultProvider": "aion-local"})
     );
+  }
+
+  /// Scenario: pi's documentation names a provider key → it is in the removal list, so a new pinned
+  /// pi that adds a provider fails here instead of letting a key of the user's shell reach it.
+  /// Skipped where pi has not been downloaded.
+  #[test]
+  fn every_documented_provider_key_is_removed() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pi/bin/pi/docs/providers.md");
+    let Ok(text) = std::fs::read_to_string(docs) else { return };
+    let named: std::collections::BTreeSet<_> = text
+      .split(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+      .filter(|w| ["_API_KEY", "_TOKEN", "_TOKEN_FILE"].iter().any(|end| w.ends_with(end)))
+      .collect();
+    assert!(
+      named.contains("ANTHROPIC_API_KEY"),
+      "the docs changed shape: nothing is being checked"
+    );
+    let missing: Vec<_> = named.iter().filter(|w| !PROVIDER_ENV_VARS.contains(w)).collect();
+    assert!(missing.is_empty(), "not removed from pi's environment: {missing:?}");
   }
 }

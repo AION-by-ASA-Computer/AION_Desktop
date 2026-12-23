@@ -1,6 +1,8 @@
 /**
  * Ported from AION_Agents chat-ui (`components/chat/TurnTimeline.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
+ * Desktop change: `TextSegment` gets only props that keep their identity, so its `memo` really skips
+ * the Markdown of finished text while a turn streams.
  */
 import { lazy, Suspense, Fragment, memo, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
@@ -57,6 +59,9 @@ type Props = {
   onOpenFile?: (conversationId: string, relativePath: string) => void;
 };
 
+/** Default citation formatter: a module constant, because a new function would defeat `TextSegment`'s memo. */
+const plainText = (text: string) => text;
+
 export function TurnTimeline({
   segments,
   toolsView,
@@ -64,7 +69,7 @@ export function TurnTimeline({
   conversationId,
   isPlanArtifact,
   renderMarkdownLink,
-  formatTextWithCitations = (t) => t,
+  formatTextWithCitations = plainText,
   messageId,
   onOpenFile,
 }: Props) {
@@ -169,7 +174,8 @@ export function TurnTimeline({
                   streaming={streaming}
                   isLast={isLast}
                   renderMarkdownLink={renderMarkdownLink}
-                  formatTextWithCitations={(txt: string) => formatTextWithCitations(txt, messageId)}
+                  formatTextWithCitations={formatTextWithCitations}
+                  messageId={messageId}
                 />
               </div>
             );
@@ -407,7 +413,8 @@ export function TurnTimeline({
                 streaming={streaming}
                 isLast={isLast}
                 renderMarkdownLink={renderMarkdownLink}
-                formatTextWithCitations={(txt: string) => formatTextWithCitations(txt, messageId)}
+                formatTextWithCitations={formatTextWithCitations}
+                messageId={messageId}
               />
             </div>
           );
@@ -441,12 +448,14 @@ const TextSegment = memo(function TextSegment({
   isLast,
   renderMarkdownLink,
   formatTextWithCitations,
+  messageId,
 }: {
   content: string;
   streaming: boolean;
   isLast: boolean;
   renderMarkdownLink: any;
-  formatTextWithCitations: any;
+  formatTextWithCitations: (text: string, messageId?: string) => string;
+  messageId?: string;
 }) {
   const components = useMemo(() => ({
     table: ({ node: _node, ...props }: any) => (
@@ -469,7 +478,7 @@ const TextSegment = memo(function TextSegment({
     <SafeErrorBoundary
       fallback={
         <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-          {formatTextWithCitations(content)}
+          {formatTextWithCitations(content, messageId)}
         </div>
       }
     >
@@ -481,7 +490,7 @@ const TextSegment = memo(function TextSegment({
         urlTransform={markdownUrlTransform}
         components={components}
       >
-        {formatTextWithCitations(content)}
+        {formatTextWithCitations(content, messageId)}
       </ReactMarkdown>
     </SafeErrorBoundary>
   );
