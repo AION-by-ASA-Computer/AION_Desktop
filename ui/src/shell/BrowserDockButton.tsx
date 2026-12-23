@@ -30,7 +30,7 @@ export function BrowserDockButton() {
   const { dockTab } = useShellChrome();
   const active = dockTab === "browser";
   // Open the panel when the agent opens a page, unless the user already shows another dock tab.
-  const agent = useAgentBrowserActivity((activity) => {
+  const { activity: agent } = useAgentBrowserActivity((activity) => {
     if (activity.action === "navigate" && dockTab === "none") setDockTab("browser");
   });
   const control = useBrowserControl();

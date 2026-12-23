@@ -26,7 +26,8 @@
 //! Waiting for the user: a handoff (sign-in, CAPTCHA) or "Prendo io il controllo" holds the tool call
 //! open until the user is done, up to [`CONTROL_WAIT`]; the server declares a long `timeout` in
 //! `.mcp.json` for that. The chat's Stop ends every wait at once: `pi.rs` calls [`cancel_calls`]
-//! when the UI sends `abort`, and an MCP `notifications/cancelled` does the same.
+//! when the UI sends `abort`, and an MCP `notifications/cancelled` does the same. The waits for the page
+//! end in the same way (`stop.rs`).
 //!
 //! Tool calls run one at a time ([`CALLS`]): they share one tab.
 
@@ -42,6 +43,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter};
 
+use super::stop::{self, STOPPED};
 use super::{bridge, files};
 use crate::lane::Caller;
 
@@ -178,8 +180,9 @@ pub fn resolved_config(declared: &Value, caller: Caller) -> Option<Value> {
   Some(Value::Object(config))
 }
 
-/// Ends every wait for the user (confirmation, handoff, user in control) of one caller. Called when
-/// its chat is stopped (`pi.rs`, on `abort`) and on an MCP `notifications/cancelled`.
+/// Ends every wait of one caller: for the user (confirmation, handoff, user in control) and for the
+/// page (a pause, a load, a video). Called when its chat is stopped (`pi.rs`, on `abort`) and on an
+/// MCP `notifications/cancelled`.
 pub fn cancel_calls(caller: Caller) {
   CANCEL[caller.index()].fetch_add(1, Ordering::SeqCst);
 }
@@ -718,7 +721,9 @@ fn wait_for_picker(epoch: Epoch) -> Result<(), String> {
 
 /// Runs the tool `name` (see [`call_tool`]).
 fn run_tool(app: &AppHandle, epoch: Epoch, name: &str, args: &Map<String, Value>) -> ToolOutcome {
-  let run = |method: &str, params: Value| bridge::dispatch(app, method, &params);
+  let run = |method: &str, params: Value| {
+    bridge::dispatch(app, epoch.caller, method, &params, &|| epoch.stopped())
+  };
   let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
   // The screenshot carries an image, not just text.
   if name == "screenshot" {
@@ -924,19 +929,9 @@ enum Wait {
   Timeout,
 }
 
-/// Error text when the chat was stopped during a wait.
-const STOPPED: &str = "Stopped by the user.";
-
 /// Sleeps `total`, waking early when the chat is stopped: `Err` then.
 fn pause(total: Duration, epoch: Epoch) -> Result<(), String> {
-  let end = Instant::now() + total;
-  while Instant::now() < end {
-    if epoch.stopped() {
-      return Err(STOPPED.into());
-    }
-    std::thread::sleep(Duration::from_millis(100));
-  }
-  Ok(())
+  stop::sleep(total, &|| epoch.stopped()).map_err(|e| e.to_string())
 }
 
 /// Waits while the user has the browser: for handoff `handoff` (the shell may end it by itself), or

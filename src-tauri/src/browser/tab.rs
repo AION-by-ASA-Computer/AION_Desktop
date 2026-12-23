@@ -19,10 +19,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::BrowserError;
-use super::cdp::{CdpClient, CdpEvent, wait_for_event};
+use super::cdp::{CdpClient, CdpError, CdpEvent, wait_for_event};
 use super::control::PageSample;
 use super::policy::ElementInfo;
 use super::snapshot::{Snapshot, build_snapshot};
+use super::stop::{self, StopCheck};
 
 /// After an action, how long the page must stay without a main-frame load before it counts as
 /// settled (a click that navigates starts loading within a few hundred milliseconds).
@@ -391,23 +392,44 @@ impl Tab {
   /// refused connection, ...). Same-document navigations (only the `#fragment` changes) return as
   /// soon as the browser accepts them, as they produce no new loader.
   pub fn navigate(&self, url: &str) -> Result<(), BrowserError> {
+    self.navigate_unless_stopped(url, &stop::never)
+  }
+
+  /// [`Tab::navigate`] for the agent: ends with [`BrowserError::Stopped`] when the chat is stopped.
+  ///
+  /// A site that has not answered yet is given up, or its page would replace the current one after
+  /// the Stop; a page that is already arriving goes on loading, so the user sees it whole.
+  pub fn navigate_unless_stopped(&self, url: &str, stopped: StopCheck) -> Result<(), BrowserError> {
     // Subscribe before navigating, or the load event may arrive before we listen.
     let events = self.client.subscribe();
-    let result = self.call("Page.navigate", json!({ "url": url }))?;
+    let result = self
+      .client
+      .call_unless_stopped(
+        "Page.navigate",
+        json!({ "url": url }),
+        Some(&self.session_id),
+        NAVIGATION_TIMEOUT,
+        stopped,
+      )
+      .inspect_err(|e| {
+        if *e == CdpError::Stopped {
+          let _ = self.notify("Page.stopLoading", json!({}));
+        }
+      })?;
     if let Some(error) = result.get("errorText").and_then(Value::as_str) {
       return Err(BrowserError::Navigation(format!("{url}: {error}")));
     }
     let Some(loader_id) = result.get("loaderId").and_then(Value::as_str) else {
       return Ok(());
     };
-    wait_for_event(&events, NAVIGATION_TIMEOUT, |e| {
+    // References of the previous document are meaningless now, also when the wait below is cut short.
+    self.refs.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    wait_for_event(&events, NAVIGATION_TIMEOUT, stopped, |e| {
       e.method == "Page.lifecycleEvent"
         && e.session_id.as_deref() == Some(self.session_id.as_str())
         && e.params["name"] == "load"
         && e.params["loaderId"] == loader_id
     })?;
-    // References of the previous document are meaningless now.
-    self.refs.lock().unwrap_or_else(|e| e.into_inner()).clear();
     Ok(())
   }
 
@@ -506,7 +528,7 @@ impl Tab {
   /// failing the action or hanging the agent.
   fn input(&self, method: &str, params: Value) -> Result<(), BrowserError> {
     match self.call_with_timeout(method, params, INPUT_WAIT) {
-      Ok(_) | Err(BrowserError::Cdp(super::cdp::CdpError::Timeout { .. })) => Ok(()),
+      Ok(_) | Err(BrowserError::Cdp(CdpError::Timeout { .. })) => Ok(()),
       Err(e) => Err(e),
     }
   }
@@ -650,8 +672,14 @@ impl Tab {
     Ok(())
   }
 
-  /// Waits until `text` appears in the page text, up to `timeout`. Returns whether it appeared.
-  pub fn wait_for_text(&self, text: &str, timeout: Duration) -> Result<bool, BrowserError> {
+  /// Waits until `text` appears in the page text, up to `timeout`. Returns whether it appeared;
+  /// [`BrowserError::Stopped`] when the chat is stopped meanwhile.
+  pub fn wait_for_text(
+    &self,
+    text: &str,
+    timeout: Duration,
+    stopped: StopCheck,
+  ) -> Result<bool, BrowserError> {
     let deadline = Instant::now() + timeout.min(WAIT_MAX);
     let needle = serde_json::to_string(&text.to_lowercase()).unwrap_or_default();
     let probe =
@@ -663,7 +691,7 @@ impl Tab {
       if Instant::now() >= deadline {
         return Ok(false);
       }
-      std::thread::sleep(Duration::from_millis(250));
+      stop::sleep(Duration::from_millis(250), stopped)?;
     }
   }
 
@@ -677,12 +705,23 @@ impl Tab {
   /// [`SETTLE_MAX`]), or nothing loads for [`SETTLE_QUIET`]. A JavaScript dialog ends the wait at
   /// once (the page is blocked until the user answers it). Clears the references when the URL
   /// changed, so a stale reference fails with a clear message instead of clicking a vanished node.
-  pub fn settle(&self, events: &Receiver<CdpEvent>, url_before: &str) -> Settled {
+  /// [`BrowserError::Stopped`] when the chat is stopped meanwhile.
+  pub fn settle(
+    &self,
+    events: &Receiver<CdpEvent>,
+    url_before: &str,
+    stopped: StopCheck,
+  ) -> Result<Settled, BrowserError> {
     let start = Instant::now();
     let mut loading = false;
     let mut settled = Settled::default();
     loop {
-      if let Ok(event) = events.recv_timeout(Duration::from_millis(50)) {
+      if stopped() {
+        // Whether the page changed is not known: the next turn has to look at it again.
+        self.refs.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        return Err(BrowserError::Stopped);
+      }
+      if let Ok(event) = events.recv_timeout(stop::STOP_POLL) {
         let ours = event.session_id.as_deref() == Some(self.session_id.as_str());
         let main_frame = event.params["frameId"] == self.target_id;
         match event.method.as_str() {
@@ -694,7 +733,7 @@ impl Tab {
             *self.dialog.lock().unwrap_or_else(|e| e.into_inner()) =
               Some(OpenDialog { kind, message: message.clone() });
             settled.dialog = Some(message);
-            return settled;
+            return Ok(settled);
           }
           _ => {}
         }
@@ -713,7 +752,7 @@ impl Tab {
       settled.navigated = true;
       self.refs.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
-    settled
+    Ok(settled)
   }
 
   /// Runs one of our fixed page scripts with the element `backend_node_id` as `this`. A node that
