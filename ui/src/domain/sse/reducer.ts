@@ -2,6 +2,7 @@
  * Ported from AION_Agents chat-ui (`lib/sse/reducer.ts`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied as is apart from this header and the `permission` field of the approval cards (desktop only).
  */
+import type { QuestionAnswer, UserQuestion } from "@/domain/questions";
 import type { PermissionRequest } from "@/domain/permissions";
 import type {
   ChartPayload,
@@ -232,6 +233,7 @@ function applyElicitationEvent(
       expiresAt: typeof ev.expires_at === "number" ? ev.expires_at : undefined,
       // Built by the desktop translator (`data/adapters/pi/translate.ts`), already checked there.
       ...(ev.permission ? { permission: ev.permission as PermissionRequest } : {}),
+      ...(ev.questions ? { questions: ev.questions as UserQuestion[] } : {}),
     };
     if (idx >= 0) {
       const copy = [...segments];
@@ -250,6 +252,7 @@ function applyElicitationEvent(
     status: status === "answered" || status === "declined" ? status : "expired",
     choice: typeof ev.choice === "string" ? ev.choice : null,
     choiceLabel: typeof ev.choice_label === "string" ? ev.choice_label : null,
+    ...(ev.answers ? { answers: ev.answers as QuestionAnswer[] } : {}),
   };
   return copy;
 }
@@ -761,7 +764,7 @@ export function reduceChunk(prev: TurnState, chunk: ChatChunk): TurnState {
     next.planState =
       c.status === "none"
         ? null
-        : { mode: c.mode, status: c.status, steps: c.steps, revision: c.revision };
+        : { mode: c.mode, status: c.status, steps: c.steps, revision: c.revision, ...(c.questions ? { questions: c.questions } : {}) };
     return next;
   }
 

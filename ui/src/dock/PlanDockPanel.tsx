@@ -12,6 +12,8 @@
  *  - `executing` / `done`: read-only checklist with a progress bar; `executing` offers "Interrompi"
  *    (reuses `onDiscard`: the escape hatch when the agent stops without finishing the plan); `done`
  *    offers a close button.
+ * When the agent left questions (`state.questions`), answering them (`onAnswer`, opens the dialog) takes the
+ * place of "Esegui piano": a plan with open questions cannot be approved.
  * While a turn runs (`busy`) every control is disabled: pi has a single session and the extension
  * refuses plan commands during a run (`plan_busy`).
  * Look ("Percorso"): the plan is a vertical rail, steps are stations joined by a line that fills as steps
@@ -34,6 +36,8 @@ export type PlanPanelActions = {
   onSave: (steps: { text: string; completed?: boolean }[]) => Promise<void>
   /** Run the plan with these step texts (the panel passes its current draft). */
   onExecute: (steps: { text: string }[]) => void
+  /** Open the dialog with the agent's questions (they must be answered before running the plan). */
+  onAnswer: () => void
   /** Drop the plan; rejects with `plan_busy` while a turn runs. */
   onDiscard: () => Promise<void>
   /** Close the tab and keep planning in chat (chip stays on Piano). */
@@ -240,8 +244,9 @@ function ExecutingView({ state, busy, onDiscard }: Pick<Props, 'state' | 'busy' 
 }
 
 /** The editable draft of a plan in review. Mounted per review so its draft resets with the plan. */
-function ReviewEditor({ state, busy, onSave, onExecute, onDiscard, onContinue }: Props) {
+function ReviewEditor({ state, busy, onSave, onExecute, onAnswer, onDiscard, onContinue }: Props) {
   const t = useT()
+  const openQuestions = state.questions?.length ?? 0
   const [draft, setDraft] = useState<DraftStep[]>(() => toDraft(state))
   // Revision the draft was last aligned with: a different incoming revision is "the agent changed the plan".
   const [seenRevision, setSeenRevision] = useState(state.revision)
@@ -417,13 +422,14 @@ function ReviewEditor({ state, busy, onSave, onExecute, onDiscard, onContinue }:
             {error}
           </p>
         ) : null}
+        {openQuestions > 0 && !busy ? <p className="text-xs text-muted-foreground">{t('desktop.questions.plan_blocked')}</p> : null}
         <button
           type="button"
-          disabled={locked || nonEmpty.length === 0}
-          onClick={() => onExecute(nonEmpty.map((text) => ({ text })))}
+          disabled={locked || (openQuestions === 0 && nonEmpty.length === 0)}
+          onClick={() => (openQuestions > 0 ? onAnswer() : onExecute(nonEmpty.map((text) => ({ text }))))}
           className="w-full rounded-xl bg-plan px-4 py-2.5 text-[13px] font-semibold text-plan-foreground transition-colors hover:bg-plan/90 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-40"
         >
-          {t('plan.panel.execute')}
+          {openQuestions > 0 ? t('desktop.questions.plan_answer', { count: openQuestions }) : t('plan.panel.execute')}
         </button>
         <div className="flex items-center gap-1">
           <button type="button" disabled={locked || !dirty} onClick={() => void guarded(() => onSave(nonEmpty.map((text) => ({ text }))))} className={TEXT_BTN}>

@@ -2024,6 +2024,61 @@
     }
   },
   "desktop": {
+    "notifications": {
+      "app": "AION",
+      "title": "Notifications",
+      "intro": "AION lets you know when you are not looking at the chat. The text of your chats never appears in notifications.",
+      "attention": "When you are needed",
+      "attention_hint": "The agent asks a question or a permission, or has a plan to approve.",
+      "done": "When the agent has finished",
+      "done_hint": "The answer is ready, or it stopped because of an error.",
+      "test": "Send a test notification",
+      "test_body": "AION notifications work.",
+      "test_sent": "Sent. If you do not see it, check AION's notifications and Do Not Disturb in the system settings.",
+      "test_failed": "The notification could not be sent.",
+      "action": {
+        "reply": "Answer",
+        "open_chat": "Open chat",
+        "open_app": "Open AION"
+      },
+      "reason": {
+        "done": "The agent has finished.",
+        "failed": "The agent stopped because of an error.",
+        "question": "The agent asked you a question.",
+        "permission": "The agent asks for a permission to go on.",
+        "confirm": "The agent asks for a confirmation.",
+        "plan_questions": "The agent has questions about the plan.",
+        "plan_ready": "The plan is ready and waits for your approval.",
+        "browser": "The agent needs you in the browser.",
+        "service": "A connected service asks for your approval."
+      }
+    },
+    "questions": {
+      "heading": "The agent needs a clarification",
+      "progress": "Question {{current}} of {{total}}",
+      "next": "Next",
+      "back": "Back",
+      "answers": "Your answers",
+      "multi_hint": "You can choose more than one.",
+      "text_label": "Free answer: {{question}}",
+      "text_or": "Or write whatever you want…",
+      "text_only": "Write your answer…",
+      "send": "Send",
+      "skip": "Skip",
+      "skip_hint": "The agent decides by itself",
+      "countdown": "Without an answer, the agent decides by itself in {{time}}",
+      "error": "The answer could not be sent. Try again.",
+      "blank": "Left to the agent",
+      "skipped": "Question skipped: the agent decided.",
+      "expired": "No answer.",
+      "plan_title": "Questions about the plan",
+      "plan_subtitle": "Answer to be able to approve the plan: the agent will update it.",
+      "plan_later": "Read the plan first",
+      "plan_send": "Send answers",
+      "plan_answer": "Answer the questions ({{count}})",
+      "plan_blocked": "Answer the agent's questions before running the plan.",
+      "plan_message": "Here are the answers to your questions about the plan. Update the plan accordingly."
+    },
     "nav": {
       "newChat": "New chat",
       "providers": "Remote models",
@@ -3163,6 +3218,12 @@
         "command": "The agent wants to run a command",
         "read": "The agent wants to read",
         "write": "The agent wants to write",
+        "described": "The agent asks permission to:",
+        "showCommand": "Show the command",
+        "hideCommand": "Hide the command",
+        "create": "The agent wants to create this file",
+        "edit": "The agent wants to change this file",
+        "replace": "The agent wants to replace the whole content of this file",
         "tool": "The agent wants to use a tool AION does not know",
         "packages": "The agent wants to install Python packages in this chat's environment",
         "toolLabel": "Tool",
@@ -3174,6 +3235,17 @@
         "from": "with the generated file: {{source}}",
         "lockedHint": "Close it (for example in Word or Excel) and retry, or save the result as a copy next to the original.",
         "plugin": "The agent wants to act through a plugin"
+      },
+      "explain": {
+        "show": "Explain more",
+        "hide": "Hide explanation",
+        "writing": "Reading the command…",
+        "note": "Explanation written by AI: it may contain mistakes.",
+        "retry": "Try again",
+        "errorTimeout": "The model took too long.",
+        "errorBusy": "Another command is being explained. Try again shortly.",
+        "errorUnavailable": "No model is available for the explanation.",
+        "errorFailed": "The command could not be explained."
       },
       "warnings": {
         "network": "It uses the network.",

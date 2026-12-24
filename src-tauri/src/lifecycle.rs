@@ -1,13 +1,16 @@
-//! App lifecycle for automations: tray icon, close-to-tray, launch at login.
+//! App lifecycle: tray icon, close-to-tray, launch at login.
 //!
 //! Role: scheduled automations (see `automations/scheduler.rs`) only fire while the app process is
-//! alive. Without this module closing the window quits the app and the schedule silently stops.
+//! alive, and so does an answer in progress. Without this module closing the window quits the app: the
+//! schedule silently stops and the agent is cut off half way.
 //! Used by `lib.rs` (setup, window events, run events) and by the UI through the `autostart_*`
 //! commands.
 //!
 //! Behaviour:
-//! - With at least one enabled automation, closing the main window *hides* it and the app stays
-//!   in the tray (menu: Open AION, Quit). With none, closing quits as before.
+//! - With at least one enabled automation, or while the agent is answering or waiting for the user,
+//!   closing the main window *hides* it and the app stays in the tray (menu: Open AION, Quit).
+//!   Otherwise closing quits. An app hidden because of an answer does not quit when the answer ends:
+//!   the notification that announces it must still be able to open the chat (`notifications.rs`).
 //! - "Quit" (tray menu) and the OS quit paths end in `RunEvent::Exit`, which runs
 //!   `stop_background_processes`, exactly as before.
 //! - Launch at login is on by default while an automation is enabled and off otherwise, unless the
@@ -22,6 +25,7 @@
 //! Debug builds never touch the login items: `tauri dev` would register the dev binary.
 
 use crate::automations::{runner, scheduler};
+use crate::pi::PiState;
 use crate::store::{IndexState, StoreError};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -34,23 +38,28 @@ use tauri_plugin_autostart::ManagerExt;
 /// Command-line flag the login entry passes: start with the window hidden.
 pub const BACKGROUND_FLAG: &str = "--background";
 /// Label of the main window (see `tauri.conf.json`).
-const MAIN_WINDOW: &str = "main";
+pub const MAIN_WINDOW: &str = "main";
 /// File with the user's shell preferences, inside the app data folder.
 const SETTINGS_FILE: &str = "shell-settings.json";
 
 /// What closing the main window does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseAction {
-  /// Hide the window and keep the app (and the scheduler) running in the tray.
+  /// Hide the window and keep the app (the scheduler, the agent) running in the tray.
   HideToTray,
   /// Let the window close; with it the app quits.
   Quit,
 }
 
-/// Decides what a close request does: hide only while automations are enabled and the user has not
-/// asked to quit (a quit in progress must never be turned into a hide).
-pub fn close_decision(enabled_automations: i64, quitting: bool) -> CloseAction {
-  if enabled_automations > 0 && !quitting { CloseAction::HideToTray } else { CloseAction::Quit }
+/// Decides what a close request does: hide only while automations are enabled or the agent is in the
+/// middle of a turn (`agent_busy`), and the user has not asked to quit (a quit in progress must never
+/// be turned into a hide).
+pub fn close_decision(enabled_automations: i64, agent_busy: bool, quitting: bool) -> CloseAction {
+  if (enabled_automations > 0 || agent_busy) && !quitting {
+    CloseAction::HideToTray
+  } else {
+    CloseAction::Quit
+  }
 }
 
 /// Whether the app should be registered to start at login: an explicit user choice wins, otherwise
@@ -118,8 +127,8 @@ fn enabled_count(app: &AppHandle) -> i64 {
   app.state::<IndexState>().with(scheduler::status).map(|s| s.enabled_count).unwrap_or(0)
 }
 
-/// Handles `CloseRequested` of the main window: hides it instead of closing when automations need
-/// the app to stay alive. Registered with `Builder::on_window_event`.
+/// Handles `CloseRequested` of the main window: hides it instead of closing when automations or a
+/// turn in progress need the app to stay alive. Registered with `Builder::on_window_event`.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
   let WindowEvent::CloseRequested { api, .. } = event else { return };
   if window.label() != MAIN_WINDOW {
@@ -127,7 +136,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
   }
   let app = window.app_handle();
   let quitting = app.state::<Lifecycle>().quitting.load(Ordering::SeqCst);
-  if close_decision(enabled_count(app), quitting) == CloseAction::HideToTray {
+  // A turn waiting for an answer of the user counts too: pi is busy until the turn ends.
+  let agent_busy = app.try_state::<PiState>().is_some_and(|pi| pi.any_busy());
+  if close_decision(enabled_count(app), agent_busy, quitting) == CloseAction::HideToTray {
     api.prevent_close();
     let _ = window.hide();
     // Drop the Dock icon while only the tray remains (see the module docs).
@@ -254,12 +265,13 @@ pub async fn autostart_set(app: AppHandle, enabled: bool) -> Result<AutostartSta
 mod tests {
   use super::*;
 
-  /// Scenario: close hides only with enabled automations and no quit in progress.
+  /// Scenario: close hides with enabled automations or an agent at work, never during a quit.
   #[test]
   fn close_decision_cases() {
-    assert_eq!(close_decision(0, false), CloseAction::Quit);
-    assert_eq!(close_decision(1, false), CloseAction::HideToTray);
-    assert_eq!(close_decision(3, true), CloseAction::Quit);
+    assert_eq!(close_decision(0, false, false), CloseAction::Quit);
+    assert_eq!(close_decision(1, false, false), CloseAction::HideToTray);
+    assert_eq!(close_decision(0, true, false), CloseAction::HideToTray);
+    assert_eq!(close_decision(3, true, true), CloseAction::Quit);
   }
 
   /// Scenario: autostart follows the automations unless the user overrode it either way.

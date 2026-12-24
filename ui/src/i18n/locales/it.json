@@ -2024,6 +2024,61 @@
     }
   },
   "desktop": {
+    "notifications": {
+      "app": "AION",
+      "title": "Notifiche",
+      "intro": "AION ti avvisa quando non stai guardando la chat. Il testo delle conversazioni non compare mai nelle notifiche.",
+      "attention": "Quando serve il tuo intervento",
+      "attention_hint": "L'agente ti fa una domanda, chiede un permesso o ha un piano da approvare.",
+      "done": "Quando l'agente ha finito",
+      "done_hint": "La risposta è pronta oppure si è interrotta per un errore.",
+      "test": "Invia una notifica di prova",
+      "test_body": "Le notifiche di AION funzionano.",
+      "test_sent": "Inviata. Se non la vedi, controlla le notifiche di AION e la modalità Non disturbare nelle impostazioni del sistema.",
+      "test_failed": "Non è stato possibile inviare la notifica.",
+      "action": {
+        "reply": "Rispondi",
+        "open_chat": "Apri la chat",
+        "open_app": "Apri AION"
+      },
+      "reason": {
+        "done": "L'agente ha finito.",
+        "failed": "L'agente si è fermato per un errore.",
+        "question": "L'agente ti ha fatto una domanda.",
+        "permission": "L'agente chiede un permesso per continuare.",
+        "confirm": "L'agente chiede una conferma.",
+        "plan_questions": "L'agente ha delle domande sul piano.",
+        "plan_ready": "Il piano è pronto: aspetta la tua approvazione.",
+        "browser": "L'agente ha bisogno di te nel browser.",
+        "service": "Un servizio collegato chiede la tua approvazione."
+      }
+    },
+    "questions": {
+      "heading": "L'agente ha bisogno di un chiarimento",
+      "progress": "Domanda {{current}} di {{total}}",
+      "next": "Avanti",
+      "back": "Indietro",
+      "answers": "Le tue risposte",
+      "multi_hint": "Puoi scegliere più opzioni.",
+      "text_label": "Risposta libera: {{question}}",
+      "text_or": "Oppure scrivi quello che vuoi…",
+      "text_only": "Scrivi la risposta…",
+      "send": "Invia",
+      "skip": "Salta",
+      "skip_hint": "L'agente decide da solo",
+      "countdown": "Se non rispondi, tra {{time}} l'agente decide da solo",
+      "error": "Non è stato possibile inviare la risposta. Riprova.",
+      "blank": "Lasciata all'agente",
+      "skipped": "Domanda saltata: ha deciso l'agente.",
+      "expired": "Nessuna risposta.",
+      "plan_title": "Domande sul piano",
+      "plan_subtitle": "Rispondi per poter approvare il piano: l'agente lo aggiornerà.",
+      "plan_later": "Leggi prima il piano",
+      "plan_send": "Invia risposte",
+      "plan_answer": "Rispondi alle domande ({{count}})",
+      "plan_blocked": "Prima di eseguire il piano rispondi alle domande dell'agente.",
+      "plan_message": "Ecco le risposte alle tue domande sul piano. Aggiorna il piano di conseguenza."
+    },
     "nav": {
       "newChat": "Nuova chat",
       "providers": "Modelli remoti",
@@ -3163,6 +3218,12 @@
         "command": "L'agente vuole eseguire un comando",
         "read": "L'agente vuole leggere",
         "write": "L'agente vuole scrivere",
+        "described": "L'agente chiede il permesso di:",
+        "showCommand": "Mostra il comando",
+        "hideCommand": "Nascondi il comando",
+        "create": "L'agente vuole creare questo file",
+        "edit": "L'agente vuole modificare questo file",
+        "replace": "L'agente vuole sostituire tutto il contenuto di questo file",
         "tool": "L'agente vuole usare uno strumento che AION non conosce",
         "packages": "L'agente vuole installare pacchetti Python nell'ambiente di questa chat",
         "toolLabel": "Strumento",
@@ -3174,6 +3235,17 @@
         "from": "con il file generato: {{source}}",
         "lockedHint": "Chiudilo (ad esempio in Word o Excel) e riprova, oppure salva il risultato come copia accanto all'originale.",
         "plugin": "L'agente vuole agire con un plugin"
+      },
+      "explain": {
+        "show": "Spiegami meglio",
+        "hide": "Nascondi spiegazione",
+        "writing": "Sto leggendo il comando…",
+        "note": "Spiegazione scritta dall’AI: può contenere errori.",
+        "retry": "Riprova",
+        "errorTimeout": "Il modello ci ha messo troppo tempo.",
+        "errorBusy": "Sto già spiegando un altro comando. Riprova tra poco.",
+        "errorUnavailable": "Non c’è un modello disponibile per la spiegazione.",
+        "errorFailed": "Non è stato possibile spiegare il comando."
       },
       "warnings": {
         "network": "Usa la rete.",

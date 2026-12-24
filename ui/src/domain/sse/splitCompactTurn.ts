@@ -47,7 +47,8 @@ export function isElicitationResolved(seg: Extract<TurnSegment, { kind: "elicita
 export function isProcessWorkSegment(seg: TurnSegment): boolean {
   if (isSubagentToolSegment(seg)) return false;
   // A resolved permission notice is a step of the trail like a tool call (compact mode folds it in).
-  if (seg.kind === "elicitation") return isElicitationResolved(seg);
+  // The agent's questions and the user's answers are conversation, not process: always in view.
+  if (seg.kind === "elicitation") return !seg.questions && isElicitationResolved(seg);
   return (
     seg.kind === "reasoning" ||
     seg.kind === "tool" ||

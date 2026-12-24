@@ -3,16 +3,15 @@
 //! Role: the user is usually not looking at AION when a scheduled run ends (the app lives in the
 //! tray, see `lifecycle.rs`), so the outcome is shown as an OS notification. The decision of
 //! *whether* and *what* to show is a pure function ([`notice_for`]) so it can be unit tested;
-//! [`notify_run`] only gathers the inputs and hands the result to the notification plugin.
+//! [`notify_run`] only gathers the inputs and hands the result to `notifications.rs`, which shows it.
 //! Called by `runner::execute_as` once a run has been recorded.
 //!
-//! Click-to-open-chat is not offered: the desktop notification plugin has no click callback, so the
-//! notification is informational and the chat is reached from the sidebar (badge `from_schedule`).
+//! A click opens the chat of the run, when the run got as far as having one.
 
 use super::store::{self, RunRow};
+use crate::notifications::{self, NoticeKind, clip};
 use crate::store::IndexState;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_notification::NotificationExt;
 
 /// Longest automation name shown in a notification title (keeps it on one line on every OS).
 const NAME_MAX_CHARS: usize = 60;
@@ -24,17 +23,6 @@ const BODY_MAX_CHARS: usize = 160;
 pub struct Notice {
   pub title: String,
   pub body: String,
-}
-
-/// Cuts `text` to `max` characters, adding an ellipsis when something was removed.
-fn clip(text: &str, max: usize) -> String {
-  let text = text.trim();
-  if text.chars().count() <= max {
-    return text.to_string();
-  }
-  let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
-  out.push('…');
-  out
 }
 
 /// Decides whether a finished run deserves a notification and what it says.
@@ -80,15 +68,18 @@ pub fn notify_run(app: &AppHandle, run: &RunRow) {
     .flatten()
     .map(|a| a.name)
     .unwrap_or_else(|| "Automation".to_string());
-  let focused = app.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false);
+  let focused = notifications::window_focused(app);
   let Some(notice) =
     notice_for(&run.status, &name, &run.trigger, focused, run.error_message.as_deref())
   else {
     return;
   };
-  if let Err(err) = app.notification().builder().title(notice.title).body(notice.body).show() {
-    log::warn!("cannot show the automation notification: {err}");
-  }
+  // A refused action needs the user, but the run is over: nothing is waiting for an answer.
+  let chat = run.conversation_id.as_deref();
+  let (title, body) = (notice.title.as_str(), notice.body.as_str());
+  // English like the rest of this text: the shell does not know the language of the UI.
+  let action = chat.map(|_| "Open chat");
+  notifications::show(app, NoticeKind::Done, &notifications::Notice { title, body, action, chat });
 }
 
 #[cfg(test)]

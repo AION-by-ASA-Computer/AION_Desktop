@@ -61,6 +61,8 @@ import { PlanStatusCard } from '@/chat/components/PlanStatusCard'
 import { endsPlanMode, usePlanState } from '@/dock/usePlanState'
 import { useT } from '@/i18n/use-t'
 import { toggleMessageRating, type MessageRating } from '@/lib/message-feedback'
+import { PlanQuestionsDialog } from '@/dock/PlanQuestionsDialog'
+import { answersMarkdown, type QuestionAnswer, type UserQuestion } from '@/domain/questions'
 import { cn } from '@/lib/cn'
 import { useRouter } from '@/router'
 import { useShellActions } from '@/shell/shell-context'
@@ -94,6 +96,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const setRefused = useCallback((failure: RefusedTurn | null) => patchPage(() => ({ failure })), [patchPage])
   // Set while a resend, an edit or a retry prepares its turn: a second click must not run it twice.
   const resendingRef = useRef(false)
+  // Dialog with the agent's questions about the plan (Plan Mode); reopened from the plan tab or card.
+  const [planQuestionsOpen, setPlanQuestionsOpen] = useState(false)
   // Bumped on every send / chat open to force the list to jump to the newest message.
   const [scrollKey, setScrollKey] = useState(0)
 
@@ -106,6 +110,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     }
     setRefused(outcome)
     refreshThreads()
+    // The agent left questions while planning: ask them now that the plan is complete.
+    if (turn.state.planState?.questions?.length) setPlanQuestionsOpen(true)
   })
   const { turn, streaming, send, stop } = turnApi
   const feed = useFeed(convo.messages, turn)
@@ -257,6 +263,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
         attachments?: ReturnType<ComposerAttachments['forTurn']>
         /** Approved plan steps: this turn runs the plan (Esegui piano). */
         planExecute?: { text: string }[]
+        /** Mode of this turn when it must not follow the chip. */
+        agentMode?: 'plan'
       } = {},
       targetConversationId?: string,
     ) => {
@@ -268,7 +276,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
           model: activeModel ?? undefined,
           thinking: thinkingLevelFor(settings.thinkingEnabled, settings.effort),
           userMessageId: extra.userMessageId,
-          agentMode: settings.agentMode,
+          agentMode: extra.agentMode ?? settings.agentMode,
           planExecute: extra.planExecute,
         },
         targetConversationId,
@@ -311,6 +319,23 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     [streaming, startTurn, t, setRefused],
   )
 
+  /**
+   * Answers to the agent's questions about the plan: a message in plan mode, so the agent revises the
+   * plan before the user approves it. The mode is forced because the chip may have been moved meanwhile.
+   */
+  const answerPlanQuestions = useCallback(
+    (questions: UserQuestion[], answers: QuestionAnswer[]) => {
+      if (streaming) return
+      setRefused(null)
+      setPlanQuestionsOpen(false)
+      updateSettings({ agentMode: 'plan' })
+      setScrollKey((k) => k + 1)
+      startTurn(`${t('desktop.questions.plan_message')}\n\n${answersMarkdown(questions, answers)}`, { agentMode: 'plan' })
+    },
+    [streaming, startTurn, t, updateSettings, setRefused],
+  )
+  const openPlanQuestions = useCallback(() => setPlanQuestionsOpen(true), [])
+
   /** Plan panel actions. `savePlan`/`discardPlan` reject with `plan_busy` while a turn runs (shown by the panel). */
   const planProps = useMemo(
     () => ({
@@ -333,11 +358,12 @@ export function ChatView({ conversationId }: { conversationId: string }) {
           closeDock()
         },
         onExecute: executePlan,
+        onAnswer: openPlanQuestions,
         onContinue: closeDock,
         onClose: closeDock,
       },
     }),
-    [planApi.plan, streaming, chat, conversationId, applyPlanChunks, executePlan, closeDock, updateSettings],
+    [planApi.plan, streaming, chat, conversationId, applyPlanChunks, executePlan, openPlanQuestions, closeDock, updateSettings],
   )
 
   // Fill the shell dock slot and register the header toggle / close handlers. Layout effect so the
@@ -612,13 +638,22 @@ export function ChatView({ conversationId }: { conversationId: string }) {
                 <ConnectorApproval />
                 {notices}
                 {/* Plan Mode: proposed/running plan summary with a shortcut to the dock's Piano tab. */}
-                <PlanStatusCard plan={dockTab === 'plan' ? null : planApi.plan} onOpen={() => dockState.openTab('plan')} />
+                <PlanStatusCard plan={dockTab === 'plan' ? null : planApi.plan} onOpen={() => dockState.openTab('plan')} onAnswer={openPlanQuestions} busy={streaming} />
                 {composer}
               </div>
             </div>
           </div>
         )}
       </div>
+      {planApi.plan?.questions ? (
+        <PlanQuestionsDialog
+          key={planApi.plan.revision}
+          open={planQuestionsOpen && !streaming}
+          questions={planApi.plan.questions}
+          onClose={() => setPlanQuestionsOpen(false)}
+          onSubmit={(answers) => answerPlanQuestions(planApi.plan!.questions!, answers)}
+        />
+      ) : null}
       {selection ? <SelectionThreadPopover selection={selection} onOpen={handleOpenSelection} /> : null}
     </ChatDragDrop>
   )

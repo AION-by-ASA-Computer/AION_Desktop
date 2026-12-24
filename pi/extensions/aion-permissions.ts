@@ -24,6 +24,10 @@
  * active chat (its Python `.venv`, its temporary folders: `src-tauri/src/python/session.rs`), added
  * on top of what `bash` inherits. See `docs/piano-sandbox-agente.md`, "2. Ambiente di bash".
  *
+ * `bash` also gets a `description` argument: the model says in plain words what the command does, and
+ * the approval card shows that sentence first and the command below it. It is only a text for the user:
+ * no rule reads it, because the model could be wrong or misled about its own command.
+ *
  * And the `sandbox_install` tool: Python packages for this chat only, installed by the shell in the
  * chat's `.venv` once the gate approved the call (`src-tauri/src/python/packages.rs`).
  *
@@ -48,6 +52,14 @@ const NONCE_ENV = "AION_PERMISSIONS_NONCE";
  * in `permissions/mod.rs`). The WebView turns it into a card (`ui/src/data/adapters/pi/translate.ts`).
  */
 const QUESTION_PREFIX = "aion-permission:";
+
+/** What the model is told about the `description` argument of `bash`. */
+const COMMAND_DESCRIPTION =
+  "What the command does, for a user who does not know the command line. It completes the sentence " +
+  "\"The agent asks permission to: ...\". One short sentence in the language the user writes in, starting with a verb, " +
+  "e.g. \"Read the contents of Budget.xlsx\" or \"Delete the 3 temporary files in Reports\". " +
+  "Name the files, folders or sites involved and use no command names, flags or jargon. " +
+  "Describe every effect of the command: always say when it deletes, overwrites, moves, installs, downloads or sends something.";
 
 /** State shared by every load of this extension in the pi process. */
 interface Shared {
@@ -180,19 +192,32 @@ export default function aionPermissions(pi: ExtensionAPI) {
 
   // --- bash without the keys ----------------------------------------------------------------------
 
-  pi.registerTool(
-    createBashToolDefinition(process.cwd(), {
-      spawnHook: ({ command, cwd, env }: any) => {
-        const clean: Record<string, string | undefined> = {};
-        for (const [name, value] of Object.entries(env as Record<string, string | undefined>)) {
-          const upper = name.toUpperCase();
-          if (upper.startsWith("AION_") || sh.hide?.has(upper)) continue;
-          clean[name] = value;
-        }
-        return { command, cwd, env: applyChatEnv(clean, sh.env) };
-      },
-    } as any) as any,
-  );
+  const bash = createBashToolDefinition(process.cwd(), {
+    spawnHook: ({ command, cwd, env }: any) => {
+      const clean: Record<string, string | undefined> = {};
+      for (const [name, value] of Object.entries(env as Record<string, string | undefined>)) {
+        const upper = name.toUpperCase();
+        if (upper.startsWith("AION_") || sh.hide?.has(upper)) continue;
+        clean[name] = value;
+      }
+      return { command, cwd, env: applyChatEnv(clean, sh.env) };
+    },
+  } as any) as any;
+  // pi's own arguments stay as they are. `description` comes after `command`, so the model describes
+  // the command it has just written.
+  const { command, ...otherArguments } = bash.parameters.properties;
+  pi.registerTool({
+    ...bash,
+    parameters: Type.Object({
+      command,
+      description: Type.String({ description: COMMAND_DESCRIPTION }),
+      ...otherArguments,
+    }),
+    // Required, so that models write it, but never a reason to fail a command: small models, scripts of
+    // `codemode` and chats saved by earlier versions may leave it out. The card then shows the command alone.
+    prepareArguments: (args: any) =>
+      args && typeof args === "object" && typeof args.description !== "string" ? { ...args, description: "" } : args,
+  } as any);
 
   // --- Python packages for the chat ---------------------------------------------------------------
 

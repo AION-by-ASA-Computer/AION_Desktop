@@ -15,6 +15,7 @@ mod extract;
 // probes, hence the dead-code allowance.
 #[allow(dead_code)]
 mod browser;
+mod command_explainer;
 // Gmail and Microsoft 365 plugins: sign-in, tokens, relay to Google, approvals.
 mod connectors;
 // Safe changes to the user's documents: `apply_file`, backups and "Ripristina originale"
@@ -28,6 +29,8 @@ mod lifecycle;
 mod log_redact;
 mod mcp_bridge;
 mod models;
+// System notifications of the chats and the automations, and what a click on them does.
+mod notifications;
 mod permissions;
 mod pi;
 mod plugins;
@@ -99,6 +102,10 @@ pub(crate) fn stop_background_processes(app: &tauri::AppHandle) {
   if let Some(writer) = app.try_state::<agent_writer::WriterState>() {
     writer.shutdown();
   }
+  // Same for a command being explained on a permission card.
+  if let Some(explainer) = app.try_state::<command_explainer::ExplainState>() {
+    explainer.shutdown();
+  }
   // Same for the local inference engine.
   if let Some(models) = app.try_state::<models::ModelsState>() {
     models.shutdown();
@@ -123,14 +130,15 @@ pub fn run() {
     .plugin(tauri_plugin_dialog::init())
     // Lets the UI open links in the system browser; the capability restricts it to Git's site.
     .plugin(tauri_plugin_opener::init())
-    // Native notification at the end of an automation run (automations/notify.rs).
+    // System notifications: the agent finished or waits for the user (notifications.rs).
     .plugin(tauri_plugin_notification::init())
     // Launch at login; `--background` starts the app with its window hidden (lifecycle.rs).
     .plugin(tauri_plugin_autostart::init(
       tauri_plugin_autostart::MacosLauncher::LaunchAgent,
       Some(vec![lifecycle::BACKGROUND_FLAG]),
     ))
-    // Closing the window hides it to the tray while automations are enabled (lifecycle.rs).
+    // Closing the window hides it to the tray while automations are enabled or the agent is
+    // working (lifecycle.rs).
     .on_window_event(lifecycle::on_window_event)
     .setup(|app| {
       // Local models: catalog, hardware cache and downloads (see `models/`). Managed BEFORE pi so
@@ -179,6 +187,7 @@ pub fn run() {
       app.manage(updater::UpdaterState::new(updates_enabled));
       // Slot of the short-lived pi that improves an agent's instructions; nothing starts until asked.
       app.manage(agent_writer::WriterState::default());
+      app.manage(command_explainer::ExplainState::default());
 
       // Open the conversation index (`index.db`) in the app data folder; like pi, an open failure
       // is kept in the state and reported by every store command instead of aborting the app.
@@ -200,6 +209,8 @@ pub fn run() {
       automations::scheduler::start(app.handle());
       // Tray, close-to-tray state, background start and the login entry (needs the index above).
       lifecycle::setup(app.handle());
+      // Clicks on system notifications: before the first one can be shown.
+      notifications::setup(app.handle());
 
       // The index was just reset to the per-chat layout: delete what the old layout left behind.
       if app.state::<store::IndexState>().legacy_layout_reset() {
@@ -304,12 +315,15 @@ pub fn run() {
       automations::scheduler::automation_status,
       lifecycle::autostart_status,
       lifecycle::autostart_set,
+      notifications::notify_show,
       permissions::commands::permissions_get,
       permissions::commands::permissions_set_mode,
       permissions::commands::permissions_attach_folder,
       permissions::commands::permissions_detach_folder,
       agent_writer::agent_improve_instructions,
       agent_writer::agent_improve_cancel,
+      command_explainer::permission_explain,
+      command_explainer::permission_explain_cancel,
       plugins::plugin_list,
       plugins::plugin_get,
       plugins::plugin_import_inspect,

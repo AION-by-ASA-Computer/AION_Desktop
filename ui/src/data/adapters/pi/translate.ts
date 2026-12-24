@@ -11,6 +11,7 @@
 import { t } from '@/i18n/i18n-store'
 import { visibleText } from '@/chat/lib/visible-text'
 import { PERMISSION_CHOICES, type PermissionRequest } from '@/domain/permissions'
+import { ASK_USER_TOOL, parseQuestions, parseQuestionTitle, QUESTION_TITLE, type QuestionAnswer } from '@/domain/questions'
 import type { ChatChunk, PlanExecutionState } from '@/domain/sse/types'
 import type { PiCommand, PiRecord } from './client'
 
@@ -35,6 +36,12 @@ export interface Translator {
    * @returns the chunk to apply, or null when the card is not open (already closed)
    */
   answer(id: string, choice: string): ChatChunk | null
+  /**
+   * The user answered the agent's questions, or skipped them (`null`). Closes the card like {@link answer}.
+   *
+   * @returns the chunk to apply, or null when the card is not open (already closed)
+   */
+  respond(id: string, answers: QuestionAnswer[] | null): ChatChunk | null
   /** A card's timeout elapsed without an answer. Returns the chunk to apply, or null if closed. */
   expire(id: string): ChatChunk | null
 }
@@ -66,7 +73,11 @@ function parsePermission(title: string, options: string[]): PermissionRequest | 
     const known = options.length > 0 && options.every((o, i) => o === r.options[i] && (PERMISSION_CHOICES as readonly string[]).includes(o))
     if (!known || options.length !== r.options.length || !Array.isArray(r.warnings)) return null
     // What is being approved must be there to be read.
-    if (r.kind === 'command') return typeof r.command === 'string' ? r : null
+    if (r.kind === 'command') {
+      // The description is optional, but it must never be something the card cannot print.
+      const readable = r.description === undefined || typeof r.description === 'string'
+      return typeof r.command === 'string' && readable ? r : null
+    }
     if (r.kind === 'path' || r.kind === 'locked') return typeof r.path === 'string' ? r : null
     if (r.kind === 'apply') return typeof r.path === 'string' && typeof r.source === 'string' ? r : null
     if (r.kind === 'packages') {
@@ -184,6 +195,11 @@ export function createTranslator(): Translator {
       if (!openCards.delete(id)) return null
       return { type: 'tool_event', event: { type: 'mcp_elicitation_resolved', id, status: 'answered', choice } }
     },
+    respond(id, answers) {
+      if (!openCards.delete(id)) return null
+      const status = answers ? 'answered' : 'declined'
+      return { type: 'tool_event', event: { type: 'mcp_elicitation_resolved', id, status, ...(answers ? { answers } : {}) } }
+    },
     expire(id) {
       if (!openCards.delete(id)) return null
       return { type: 'tool_event', event: { type: 'mcp_elicitation_resolved', id, status: 'expired' } }
@@ -239,6 +255,8 @@ export function createTranslator(): Translator {
         }
 
         case 'tool_execution_start': {
+          // The question card (or the plan's dialog) already shows this call.
+          if (record.toolName === ASK_USER_TOOL) break
           out.chunks.push({
             type: 'tool_event',
             event: { type: 'tool_start', id: record.toolCallId, name: record.toolName, input: record.args },
@@ -258,6 +276,7 @@ export function createTranslator(): Translator {
         }
 
         case 'tool_execution_end': {
+          if (record.toolName === ASK_USER_TOOL) break
           const text = resultText(record.result)
           out.chunks.push({
             type: 'tool_event',
@@ -384,9 +403,11 @@ export function translatePlanWidget(record: PiRecord): ChatChunk[] {
     completed: s?.completed === true,
   }))
   const revision = typeof payload.revision === 'number' ? payload.revision : 0
-  const snapshot: PlanExecutionState = { mode, status, steps, revision }
+  const questions = status === 'review' ? parseQuestions(payload.questions) : null
+  const snapshot: PlanExecutionState = { mode, status, steps, revision, ...(questions ? { questions } : {}) }
   const chunks: ChatChunk[] = []
-  if (status === 'review') {
+  // Without steps there are only questions: nothing to open the plan tab for.
+  if (status === 'review' && steps.length > 0) {
     chunks.push({
       type: 'orchestration_plan_pending',
       plan_id: PI_PLAN_ID,
@@ -401,9 +422,15 @@ export function translatePlanWidget(record: PiRecord): ChatChunk[] {
   return chunks
 }
 
+/** When a dialog closes, in Unix seconds like the AION server sends; pi resolves it by itself at that time. */
+function expiresAt(record: PiRecord): number | undefined {
+  return typeof record.timeout === 'number' && record.timeout > 0 ? Math.floor((Date.now() + record.timeout) / 1000) : undefined
+}
+
 /**
  * Map an `extension_ui_request` to an approval card (confirm/select), a status line (notify) or
- * an automatic cancel (input/editor, which the phase 0 UI cannot show). `setWidget` with the `aion-plan` key becomes
+ * an automatic cancel (input/editor, which the UI cannot show). The exception is an `input` titled
+ * `aion-question:` (the `ask_user` tool): a question card. `setWidget` with the `aion-plan` key becomes
  * Plan Mode chunks ({@link translatePlanWidget}). Other methods (setStatus, other widgets, ...)
  * are fire-and-forget and ignored.
  */
@@ -442,6 +469,29 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
     return
   }
 
+  if (method === 'input' && title?.startsWith(QUESTION_TITLE)) {
+    const questions = parseQuestionTitle(title)
+    if (!questions) {
+      // Unreadable: cancelling tells the agent to go on without an answer.
+      out.replies.push(buildUiResponse(id, null))
+      return
+    }
+    openCards.add(id)
+    out.chunks.push({
+      type: 'tool_event',
+      event: {
+        type: 'mcp_elicitation',
+        id,
+        server: PI_ELICITATION_SERVER,
+        tool_name: ASK_USER_TOOL,
+        questions,
+        options: [],
+        expires_at: expiresAt(record),
+      },
+    })
+    return
+  }
+
   if (method === 'confirm' || method === 'select') {
     const options =
       method === 'confirm'
@@ -453,7 +503,6 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
             value: encodeChoice('select', !DENY_LABEL.test(opt), opt),
             label: opt,
           }))
-    const timeoutMs = typeof record.timeout === 'number' ? record.timeout : undefined
     openCards.add(id)
     out.chunks.push({
       type: 'tool_event',
@@ -465,8 +514,7 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
         title,
         message: typeof record.message === 'string' ? record.message : undefined,
         options,
-        // Unix seconds, like the AION server sends; pi resolves the dialog itself at the timeout.
-        expires_at: timeoutMs ? Math.floor(Date.now() / 1000 + timeoutMs / 1000) : undefined,
+        expires_at: expiresAt(record),
       },
     })
   } else if (method === 'setWidget') {

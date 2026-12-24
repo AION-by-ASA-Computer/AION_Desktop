@@ -130,6 +130,23 @@ describe('planToolVerdict', () => {
   })
 })
 
+describe('questions asked while planning', () => {
+  const questions = [{ question: 'Format?', options: [], multiSelect: false }]
+
+  /** Scenario: asking is allowed in plan mode (the questions wait for the end of the plan). */
+  it('lets ask_user through in plan mode', () => {
+    expect(planToolVerdict('ask_user', {}).block).toBe(false)
+  })
+
+  /** Scenario: published with the plan under review, even without steps, and never once approved. */
+  it('publishes them only while the plan is in review', () => {
+    const state = { mode: 'plan' as const, steps: steps('one'), revision: 1, questions }
+    expect(buildPlanPayload(state)?.questions).toEqual(questions)
+    expect(buildPlanPayload({ ...state, steps: [] })?.questions).toEqual(questions)
+    expect(buildPlanPayload(applyPlanCommand(state, { kind: 'execute', steps: state.steps }))?.questions).toBeUndefined()
+  })
+})
+
 describe('buildPlanPayload', () => {
   it('maps modes to statuses and hides empty or normal-mode drafts', () => {
     const s = steps('one', 'two')
