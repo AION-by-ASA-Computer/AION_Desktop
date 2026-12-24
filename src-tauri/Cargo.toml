@@ -58,7 +58,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 futures-util = "0.3"
 # Native file picker (import a local GGUF): MIT/Apache-2.0.
 tauri-plugin-dialog = "2"
-sha2 = "0.10"
+sha2 = "0.11"
 # net/rt: the local API gateway (models/gateway.rs) is a small TCP proxy.
 tokio = { version = "1", features = ["fs", "io-util", "time", "net", "rt"] }
 # OS secure random source for the API keys the gateway hands out (MIT/Apache-2.0).
