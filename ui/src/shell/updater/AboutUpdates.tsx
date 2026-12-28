@@ -7,10 +7,12 @@
  * check failed) and, for an available update, the same "Install and restart" button. The shell refuses
  * the install while a reply is being written, and this section then says so. Outside the desktop app
  * (plain browser during UI development) there is nothing to show and nothing is rendered.
- * Rendered by `screens/Settings.tsx`.
+ * Rendered by `screens/settings/SettingsPage.tsx`, which gives the title and
+ * the styles (`settings.css`).
  */
 import { getVersion } from '@tauri-apps/api/app'
 import { useEffect, useState } from 'react'
+import { Logo } from '@/components/ui/Logo'
 import { useT } from '@/i18n/use-t'
 import { checkForUpdates, inDesktopShell, installUpdate, progressLabel, useUpdate } from '@/shell/updater/use-update'
 
@@ -33,8 +35,6 @@ export function AboutUpdates() {
 
   if (!inDesktopShell()) return null
 
-  const button =
-    'focus-ring shrink-0 rounded-full border border-border bg-card/60 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/60 disabled:cursor-not-allowed disabled:opacity-50'
   const busy = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'installing'
 
   /** One line saying how things stand; the install button and notes follow below. */
@@ -46,57 +46,57 @@ export function AboutUpdates() {
   else if (u.info) status = t('desktop.update.available', { version: u.info.version })
 
   return (
-    <section aria-labelledby="about-updates-title" className="mt-8 rounded-2xl border border-border bg-card/60 px-4 py-4">
-      <h2 id="about-updates-title" className="text-sm font-semibold">
-        {t('desktop.update.settingsTitle')}
-      </h2>
-      {version && <p className="mt-1 text-xs text-muted-foreground">{t('desktop.update.currentVersion', { version })}</p>}
-
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        <button type="button" className={button} disabled={busy} onClick={() => void checkForUpdates(true)}>
-          {t('desktop.update.check')}
-        </button>
-        {status && (
-          <p role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">
-            {status}
-          </p>
-        )}
-      </div>
+    <>
+      <section className="st-stage flex flex-wrap items-center justify-between gap-x-10 gap-y-7 px-7 py-8">
+        <div className="min-w-52 flex-1">
+          {version && <p className="text-lg font-semibold tracking-tight">{t('desktop.update.currentVersion', { version })}</p>}
+          <button type="button" className={`st-btn focus-ring mt-4 ${u.info ? 'quiet' : ''}`} disabled={busy} onClick={() => void checkForUpdates(true)}>
+            {t('desktop.update.check')}
+          </button>
+          {status && (
+            <p role="status" className="mt-3 max-w-[48ch] text-sm leading-snug text-muted-foreground">
+              {status}
+            </p>
+          )}
+        </div>
+        <Logo aria-hidden className="h-auto w-56 max-w-full shrink-0" />
+      </section>
 
       {u.info && (
-        <div className="mt-3 border-t border-border pt-3">
+        <section className="st-panel mt-4 px-6 py-5">
           {u.info.notes && (
-            <>
-              <h3 className="text-xs font-semibold">{t('desktop.update.notes')}</h3>
-              <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{u.info.notes}</p>
-            </>
+            <div className="mb-5">
+              <h2 className="text-base font-semibold tracking-tight">{t('desktop.update.notes')}</h2>
+              <p className="mt-1.5 max-w-[68ch] whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{u.info.notes}</p>
+            </div>
           )}
-          <div className="mt-3 flex flex-wrap items-center gap-3">
+          {/* No line between the notes and the button that installs what they describe. */}
+          <div className="flex flex-wrap items-center gap-4 border-t-0!">
             {u.info.installable ? (
-              <button type="button" className={button} disabled={busy} onClick={() => void installUpdate()}>
+              <button type="button" className="st-btn focus-ring" disabled={busy} onClick={() => void installUpdate()}>
                 {t('desktop.update.install')}
               </button>
             ) : (
-              <p className="text-xs text-muted-foreground">{t('desktop.update.reinstall')}</p>
+              <p className="text-sm text-muted-foreground">{t('desktop.update.reinstall')}</p>
             )}
             {u.phase === 'downloading' && (
-              <p role="status" className="text-xs text-muted-foreground">
+              <p role="status" className="text-sm tabular-nums text-muted-foreground">
                 {t('desktop.update.downloading', { progress: progressLabel(u.downloaded, u.total) })}
               </p>
             )}
             {u.phase === 'installing' && (
-              <p role="status" className="text-xs text-muted-foreground">
+              <p role="status" className="text-sm text-muted-foreground">
                 {t('desktop.update.installing')}
               </p>
             )}
             {u.phase === 'available' && u.error && (
-              <p role="alert" className="text-xs text-destructive">
+              <p role="alert" className="text-sm text-destructive dark:text-red-400">
                 {t(`desktop.update.error.${u.error}`)}
               </p>
             )}
           </div>
-        </div>
+        </section>
       )}
-    </section>
+    </>
   )
 }

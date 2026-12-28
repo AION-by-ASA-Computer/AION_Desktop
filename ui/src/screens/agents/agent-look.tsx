@@ -5,7 +5,8 @@
  * Role: the agent card stores only short ids (`AGENT_COLORS` / `AGENT_SYMBOLS` in `data/profiles.ts`, checked by
  * the shell); everything visual lives here so a shade can be tuned without touching stored data. The shades
  * are chosen so white text on them reaches at least 4.5:1 contrast.
- * Used by: `AgentsPage`, `AgentEditorDialog`, the editor steps, `agent-examples.ts`.
+ * Used by: `AgentsPage`, `AgentEditorDialog`, the editor steps, `agent-examples.ts`; the automation and project posters
+ * use the same colours (`colorOf`, `colorFor`, `colorStyle`).
  */
 // Helpers and constants live beside the `SymbolIcon` component on purpose: they share the same id tables.
 /* eslint-disable react-refresh/only-export-components */
@@ -112,6 +113,25 @@ export function lookOf(agent: { slug: string; builtin: boolean; color?: string; 
     symbol: isAgentSymbol(agent.symbol) ? agent.symbol : fallbackSymbol,
   }
 }
+
+/** Colours given automatically: all but the grey, which looks switched off beside the others. */
+const AUTO_COLORS = AGENT_COLORS.filter((c) => c !== 'graphite')
+/** Start value of the mix below: this one gives the first-run examples of each page four different colours, in both languages. */
+const COLOR_SEED = 178
+
+/**
+ * Colour of an element whose user never picked one (automations by name, projects by slug): derived from `key`, so the same
+ * element keeps the same one everywhere and at every start. The multiplications spread similar names over the colours.
+ */
+export function colorFor(key: string): AgentColor {
+  let v = hash(key.trim().toLowerCase()) ^ COLOR_SEED
+  v = Math.imul(v ^ (v >>> 16), 0x45d9f3b)
+  v = Math.imul(v ^ (v >>> 13), 0x45d9f3b)
+  return AUTO_COLORS[((v ^ (v >>> 16)) >>> 0) % AUTO_COLORS.length]!
+}
+
+/** Colour of a project or an automation: the one the user picked, else the one derived from `key` (slug or name). */
+export const colorOf = (stored: string | null | undefined, key: string): AgentColor => (isAgentColor(stored) ? stored : colorFor(key))
 
 /** Inline style that sets the poster colour (`--f`) for the CSS of `desktop.agents.css`. */
 export const colorStyle = (color: AgentColor) => ({ '--f': COLOR_HSL[color] }) as React.CSSProperties

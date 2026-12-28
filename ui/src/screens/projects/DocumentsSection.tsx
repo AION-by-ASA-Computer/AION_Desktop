@@ -1,5 +1,6 @@
 /**
- * "Documenti" tab of the project side panel: the files of the project folder, as the agent sees them.
+ * The files of the project folder, as the agent sees them: "Documenti" tab of the project side panel, and "Progetto" tab
+ * of the dock in the chats of a project (`dock/ProjectFilesPanel`), where a click opens the file.
  *
  * Adapted from AION_Agents chat-ui (`components/projects/DocumentsSection.tsx`, commit c860fcd,
  * Apache-2.0); see docs/ui-port-manifest.md. On the web the documents are uploads stored by the
@@ -22,12 +23,14 @@
  * there is no big dashed box taking space above the list.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { AlertTriangle, ChevronRight, File, FileText, Folder, FolderOpen, Loader2, RefreshCw, Upload } from 'lucide-react'
+import { AlertTriangle, ChevronRight, Folder, FolderOpen, Loader2, RefreshCw, Upload } from 'lucide-react'
 
 import { useData } from '@/data/data-context'
 import type { Project, ProjectFile, ProjectScan } from '@/data/projects'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
+import { getFileMeta } from '@/chat/lib/file-meta'
+import { PanelHeading, panelActionCls } from '@/components/panel/PanelHeading'
 import { formatSize, iconBtn, projectErrorText } from './project-ui'
 
 /** Poll interval while at least one PDF is queued or being extracted. */
@@ -125,37 +128,40 @@ function folderPaths(node: FolderNode, out: string[] = []): string[] {
 /** Up to this many files the tree opens fully; a longer list starts collapsed so it stays scannable. */
 const AUTO_OPEN_MAX_FILES = 25
 
-/** Icon of a file row: by kind (PDF red, text blue, others neutral). Status has its own marker. */
+/** Icon of a file row, with the colour of its type (same as the file cards of a chat). Status has its own marker. */
 function FileIcon({ file }: { file: ProjectFile }) {
-  if (file.kind === 'pdf') return <FileText className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden />
-  if (file.kind === 'text') return <FileText className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden />
-  return <File className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+  const { icon: Icon, badgeClass, iconColor } = getFileMeta(file.path)
+  return (
+    <span className={cn('flex size-6 shrink-0 items-center justify-center rounded-md border', badgeClass)} aria-hidden>
+      <Icon className={cn('size-3.5', iconColor)} />
+    </span>
+  )
 }
 
 /**
- * Right-hand marker of a file row. The normal outcomes (text read directly / extracted) show nothing:
+ * Marker beside the size of a file. The normal outcomes (text read directly / extracted) show nothing:
  * only a running extraction, a failure or a file the agent cannot read are worth the user's attention.
  * The full status is always available as the row tooltip.
  */
 function FileStatus({ t, file }: { t: T; file: ProjectFile }) {
   if (file.status === 'pending' || file.status === 'processing') {
     return (
-      <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+      <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-        <span className="hidden sm:inline">{t(`desktop.projects.doc_status.${file.status}`)}</span>
+        {t(`desktop.projects.doc_status.${file.status}`)}
       </span>
     )
   }
   if (file.status === 'failed') {
     return (
-      <span className="flex min-w-0 shrink-0 items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
+      <span className="flex min-w-0 items-center gap-1 text-xs text-amber-700 dark:text-amber-400">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
         <span className="truncate">{t(`desktop.projects.doc_error.${file.error ?? 'failed'}`)}</span>
       </span>
     )
   }
   if (file.status === 'unsupported') {
-    return <span className="shrink-0 text-[11px] text-muted-foreground">{t('desktop.projects.doc_status.unsupported')}</span>
+    return <span className="shrink-0 text-xs text-muted-foreground">{t('desktop.projects.doc_status.unsupported')}</span>
   }
   return null
 }
@@ -171,6 +177,7 @@ function TreeLevel({
   open,
   toggle,
   reveal,
+  onOpenFile,
 }: {
   t: T
   node: FolderNode
@@ -178,7 +185,10 @@ function TreeLevel({
   open: Set<string>
   toggle: (path: string) => void
   reveal: (path: string) => void
+  onOpenFile?: (path: string) => void
 }) {
+  // Files are buttons only where a click can open them (a chat); on the project page there is no preview.
+  const Row = onOpenFile ? 'button' : 'div'
   return (
     <ul>
       {node.folders.map((folder) => {
@@ -202,7 +212,7 @@ function TreeLevel({
                 ) : (
                   <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                 )}
-                <span className="truncate text-sm font-medium text-foreground" title={folder.path}>
+                <span className="truncate text-[13px] font-medium text-foreground" title={folder.path}>
                   {folder.name}
                 </span>
                 {/* A collapsed folder still surfaces work in progress or failures inside it. */}
@@ -212,7 +222,7 @@ function TreeLevel({
                 {!isOpen && !folder.failed && folder.busy ? (
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden />
                 ) : null}
-                <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-muted-foreground">{folder.count}</span>
+                <span className="ml-auto shrink-0 pl-2 text-xs tabular-nums text-muted-foreground">{folder.count}</span>
               </button>
               <button
                 type="button"
@@ -224,7 +234,7 @@ function TreeLevel({
                 <FolderOpen className="h-3.5 w-3.5" aria-hidden />
               </button>
             </div>
-            {isOpen ? <TreeLevel t={t} node={folder} depth={depth + 1} open={open} toggle={toggle} reveal={reveal} /> : null}
+            {isOpen ? <TreeLevel t={t} node={folder} depth={depth + 1} open={open} toggle={toggle} reveal={reveal} onOpenFile={onOpenFile} /> : null}
           </li>
         )
       })}
@@ -239,15 +249,22 @@ function TreeLevel({
               title={`${f.path} · ${formatSize(f.size)} · ${status}`}
             >
               {/* Files sit one chevron-width deeper than their folder name, so names line up. */}
-              <div style={indent(depth)} className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pr-2">
+              <Row
+                {...(onOpenFile ? { type: 'button' as const, onClick: () => onOpenFile(f.path) } : {})}
+                style={indent(depth)}
+                className={cn('flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pr-2 text-left', onOpenFile && 'focus-ring cursor-pointer')}
+              >
                 <span className="w-3.5 shrink-0" aria-hidden />
                 <FileIcon file={f} />
-                <span className="truncate text-sm text-foreground">{name}</span>
-                <span className="ml-auto flex shrink-0 items-center gap-3 pl-2">
-                  <FileStatus t={t} file={f} />
-                  <span className="w-14 text-right text-[11px] tabular-nums text-muted-foreground">{formatSize(f.size)}</span>
+                {/* Size and status go under the name: beside it they would leave no room for it in a narrow panel. */}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] text-foreground">{name}</span>
+                  <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                    <span className="shrink-0 tabular-nums">{formatSize(f.size)}</span>
+                    <FileStatus t={t} file={f} />
+                  </span>
                 </span>
-              </div>
+              </Row>
               <button
                 type="button"
                 className={cn(iconBtn, 'h-7 w-7 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100')}
@@ -265,8 +282,12 @@ function TreeLevel({
   )
 }
 
-/** The tab content for `project`. */
-export function DocumentsSection({ project }: { project: Project }) {
+/**
+ * The tab content for `project`.
+ * @param onOpenFile opens a file by its path in the project folder; without it the rows are not clickable
+ * @param refreshKey when it changes the folder is read again (the chat dock passes the end of a turn)
+ */
+export function DocumentsSection({ project, onOpenFile, refreshKey }: { project: Project; onOpenFile?: (path: string) => void; refreshKey?: unknown }) {
   const t = useT()
   const { projects } = useData()
   const [scan, setScan] = useState<ProjectScan | null>(null)
@@ -289,11 +310,11 @@ export function DocumentsSection({ project }: { project: Project }) {
     }
   }, [projects, slug, t])
 
-  // Scan when the tab opens (and when the project is relinked to another folder).
+  // Scan when the tab opens, when the project is relinked to another folder and when the caller asks.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- scan on mount / folder change
     void load()
-  }, [load, project.root_path])
+  }, [load, project.root_path, refreshKey])
 
   // While PDFs wait for their text, scan again periodically so their rows turn "ready".
   const extracting = scan?.files.some((f) => f.status === 'pending' || f.status === 'processing') ?? false
@@ -371,40 +392,16 @@ export function DocumentsSection({ project }: { project: Project }) {
   return (
     // The whole section is the drop target for files; `relative` anchors the drop overlay.
     <section className="relative" {...dropProps}>
-      {/* Same header rhythm as the "Istruzioni" tab: icon, title, then the actions, inside the panel padding. */}
-      <div className="flex items-center gap-2">
-        <FileText className="h-4 w-4 text-muted-foreground" aria-hidden />
-        <h3 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold text-foreground">
-          <span className="truncate">{t('desktop.projects.card_files')}</span>
-          {scan ? (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold tabular-nums text-muted-foreground dark:bg-zinc-800">
-              {files.length}
-            </span>
-          ) : null}
-        </h3>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            className={cn(iconBtn, 'h-8 w-8')}
-            title={t('desktop.projects.refresh')}
-            aria-label={t('desktop.projects.refresh')}
-            onClick={() => void load()}
-          >
-            <RefreshCw className="h-4 w-4" aria-hidden />
+      <PanelHeading title={t('desktop.projects.project_files')} count={scan ? files.length : undefined}>
+        <button type="button" className={panelActionCls} title={t('desktop.projects.refresh')} aria-label={t('desktop.projects.refresh')} onClick={() => void load()}>
+          <RefreshCw className="size-4" aria-hidden />
+        </button>
+        {!project.missing ? (
+          <button type="button" className={panelActionCls} title={t('desktop.projects.open_folder')} aria-label={t('desktop.projects.open_folder')} onClick={() => reveal()}>
+            <FolderOpen className="size-4" aria-hidden />
           </button>
-          {!project.missing ? (
-            <button
-              type="button"
-              className={cn(iconBtn, 'h-8 w-8')}
-              title={t('desktop.projects.open_folder')}
-              aria-label={t('desktop.projects.open_folder')}
-              onClick={() => reveal()}
-            >
-              <FolderOpen className="h-4 w-4" aria-hidden />
-            </button>
-          ) : null}
-        </div>
-      </div>
+        ) : null}
+      </PanelHeading>
       <input
         ref={inputRef}
         type="file"
@@ -442,25 +439,25 @@ export function DocumentsSection({ project }: { project: Project }) {
       ) : files.length === 0 ? (
         <p className="mt-3 text-xs text-muted-foreground">{t('desktop.projects.docs_empty')}</p>
       ) : (
-        <div className="mt-3">
+        <div className="mt-3 rounded-xl border border-border/50 bg-card/40 p-1.5 dark:border-white/10 dark:bg-zinc-900/40">
           {/* Expand / collapse everything, only useful when there are folders to open. */}
           {hasFolders ? (
             <div className="flex justify-end pb-1">
               <button
                 type="button"
-                className="focus-ring cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:text-foreground"
+                className="focus-ring cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition hover:text-foreground"
                 onClick={() => setOpen(allOpen ? new Set() : new Set(folderPaths(tree)))}
               >
                 {t(allOpen ? 'desktop.projects.docs_collapse_all' : 'desktop.projects.docs_expand_all')}
               </button>
             </div>
           ) : null}
-          <TreeLevel t={t} node={tree} depth={0} open={open} toggle={toggle} reveal={reveal} />
+          <TreeLevel t={t} node={tree} depth={0} open={open} toggle={toggle} reveal={reveal} onOpenFile={onOpenFile} />
         </div>
       )}
 
       {scan?.truncated ? (
-        <p className="mt-3 text-[11px] text-muted-foreground">{t('desktop.projects.docs_truncated', { count: files.length })}</p>
+        <p className="mt-3 text-xs text-muted-foreground">{t('desktop.projects.docs_truncated', { count: files.length })}</p>
       ) : null}
 
       {uploadErrors.length > 0 ? (

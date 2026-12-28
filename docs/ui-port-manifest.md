@@ -171,12 +171,12 @@ Schermate di `components/schedules/` e builder cron portati col piano `docs/pian
 | --- | ---: | --- | --- | --- |
 | `components/schedules/CronScheduleBuilder.tsx` | 309 → 302 | prune | `ui/src/screens/schedules/CronScheduleBuilder.tsx` | import `@/lib/api` e `next/*` sostituiti |
 | `components/schedules/DeleteScheduleDialog.tsx` | 129 → 108 | prune | `ui/src/screens/schedules/DeleteScheduleDialog.tsx` | usa la porta `schedules` |
-| `components/schedules/ScheduleJobCard.tsx` | 262 → 263 | prune | `ui/src/screens/schedules/ScheduleJobCard.tsx` | chip modalità permessi e progetto; motivi di pausa `profile_missing`, `project_access_lost` |
-| `components/schedules/ScheduleJobDialog.tsx` | 562 → 542 | prune | `ui/src/screens/schedules/ScheduleJobDialog.tsx` | campo modalità permessi (ask/auto/full); progetto fisso nel tab progetto |
-| `components/schedules/ScheduleStatsBar.tsx` | 58 → 63 | prune | `ui/src/screens/schedules/ScheduleStatsBar.tsx` | tipi dalla porta |
+| `components/schedules/ScheduleJobCard.tsx` | 262 → 263 | prune | `ui/src/screens/schedules/AutomationPoster.tsx` | ridisegnato come riquadro nello stile di Agenti; chip modalità permessi e progetto; motivi di pausa `profile_missing`, `project_access_lost` |
+| `components/schedules/ScheduleJobDialog.tsx` | 562 → 542 | prune | `ui/src/screens/schedules/ScheduleJobDialog.tsx` | ridisegnato in tre passi accanto al riquadro; campo modalità permessi (ask/auto/full); progetto fisso nel tab progetto |
+| `components/schedules/ScheduleStatsBar.tsx` | 58 → 0 | drop | — | sostituito dai conteggi nel filtro di `SchedulesPanel` |
 | `components/schedules/SchedulesEmptyState.tsx` | 86 → 91 | prune | `ui/src/screens/schedules/SchedulesEmptyState.tsx` | testi it/en desktop |
 | `components/schedules/SchedulesPanel.tsx` | 424 → 309 | prune | `ui/src/screens/schedules/SchedulesPanel.tsx` | tolti polling HTTP e dipendenze Next; dati da `useAutomations`; avviso ciclo di vita e switch avvio automatico |
 | `lib/cron/schedule-builder.ts` | 188 → 193 | prune | `ui/src/lib/cron/schedule-builder.ts` | corretta la lettura delle liste (`1,15`) |
-| `components/projects/AutomationsSection.tsx` | 216 → 111 | prune | `ui/src/screens/projects/AutomationsSection.tsx` | tab Automazioni del progetto, filtrato per `project_id` |
+| `components/projects/AutomationsSection.tsx` | 216 → 111 | prune | `ui/src/screens/projects/AutomationsSection.tsx` | tab Automazioni del progetto, filtrato per `project_id`; riquadri di `AutomationGrid` |
 
-Nuovi, senza controparte nel vendor: `ui/src/data/schedules.ts` (porta), `ui/src/data/adapters/{shell,store}/schedules.ts` (adapter shell e memory), `screens/schedules/schedules-logic.ts`, `screens/schedules/useAutomations.ts`.
+Nuovi, senza controparte nel vendor: `ui/src/data/schedules.ts` (porta), `ui/src/data/adapters/{shell,store}/schedules.ts` (adapter shell e memory), `screens/schedules/schedules-logic.ts`, `screens/schedules/useAutomations.ts`, `screens/schedules/{AutomationGrid,ClockFace,ScheduleArt,RunHistoryDialog}.tsx`, `screens/projects/{ProjectSheets,DeleteProjectDialog}.tsx`, `components/poster/` (stile e parti comuni dei riquadri).

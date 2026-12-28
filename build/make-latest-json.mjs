@@ -11,7 +11,7 @@
  * Format (Tauri updater "static JSON"):
  *   { "version": "0.1.1", "notes": "...", "pub_date": "<RFC 3339>",
  *     "platforms": { "<os>-<arch>": { "signature": "<content of the .sig>", "url": "<download url>" } } }
- * `url` points at the RENAMED asset (`AION-Agents-Desktop_<ver>_<target>.<ext>`), the one that is
+ * `url` points at the RENAMED asset (`AION-Desktop_<ver>_<target>.<ext>`), the one that is
  * really attached to the release, never at Tauri's original name with spaces.
  *
  * What the updater downloads per platform: the NSIS setup (Windows), the `.app.tar.gz` (macOS) and

@@ -61,12 +61,16 @@ export interface PermissionRequest {
   kind: 'path' | 'command' | 'packages' | 'apply' | 'locked' | 'plugin' | 'tool'
   tool: string
   access?: PathAccess
+  /** `path`, when writing: whether the file is new, changed in part or replaced as a whole. */
+  change?: 'create' | 'edit' | 'replace'
   /** The real file, after following links. */
   path?: string
   /** The folder `chat_folder` would enable. */
   folder?: string
   /** The whole command, never shortened. */
   command?: string
+  /** `command`: what the agent says it does, in plain words. Its claim, not a verified fact; may be missing. */
+  description?: string
   /** Arguments of a plugin's or unknown tool. */
   input?: unknown
   /** `apply`: the generated file, as the agent named it. */

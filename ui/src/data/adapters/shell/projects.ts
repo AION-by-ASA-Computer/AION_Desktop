@@ -31,8 +31,8 @@ export function createShellProjects(queue: WriteQueue = createWriteQueue()): Pro
       const pick = await ipc.projectPickFolder()
       return pick ? { pickId: pick.pick_id, path: pick.path } : null
     },
-    create: (input) => announced(ipc.projectCreate(input.name, input.description ?? null, input.pickId ?? null)),
-    update: (slug, patch) => announced(ipc.projectUpdate(slug, patch.name ?? null, patch.description ?? null)),
+    create: (input) => announced(ipc.projectCreate(input.name, input.description ?? null, input.pickId ?? null, input.color ?? null)),
+    update: (slug, patch) => announced(ipc.projectUpdate(slug, patch.name ?? null, patch.description ?? null, patch.color ?? null)),
     relink: (slug, pickId) => announced(ipc.projectRelink(slug, pickId)),
     delete: (slug) => announced(ipc.projectDelete(slug)),
     getInstructions: (slug) => ipc.projectSoulGet(slug),

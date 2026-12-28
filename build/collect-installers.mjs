@@ -3,12 +3,12 @@
  * Collects the installers a Tauri build produced and prepares them for upload to a GitHub Release.
  *
  * Role: runs at the end of every matrix job of `.github/workflows/release.yml`. Tauri names its
- * output after the product ("AION Agents Desktop_0.1.0_x64-setup.exe"), with spaces and an
+ * output after the product ("AION Desktop_0.1.0_x64-setup.exe"), with spaces and an
  * architecture spelling that differs per platform. Two reasons not to upload that as is:
  *   1. GitHub rewrites spaces in asset names to dots, so a checksum file written against the original
  *      name would no longer match the downloadable asset;
  *   2. the six builds must have unambiguous names when they sit together in one release.
- * So every installer is copied to `release-out/` as `AION-Agents-Desktop_<version>_<rust target>.<ext>`
+ * So every installer is copied to `release-out/` as `AION-Desktop_<version>_<rust target>.<ext>`
  * (no spaces) and a `SHA256SUMS-<target>.txt` (sha256sum format) is written next to them. The release
  * job later merges the per-target sum files and re-verifies them with `sha256sum -c`.
  *
@@ -50,7 +50,7 @@ export function defaultBundleDir() {
 }
 
 /** Prefix of every released file; the product name without spaces. */
-export const ASSET_PREFIX = "AION-Agents-Desktop";
+export const ASSET_PREFIX = "AION-Desktop";
 
 /**
  * Installer kinds: the Tauri bundle sub-folder, the suffix Tauri gives the file, and the suffix of the

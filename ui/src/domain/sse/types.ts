@@ -2,6 +2,7 @@
  * Ported from AION_Agents chat-ui (`lib/sse/types.ts`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied as is apart from this header.
  */
+import type { QuestionAnswer, UserQuestion } from "@/domain/questions";
 import type { PermissionRequest } from "@/domain/permissions";
 import type { PlanCapturePhase } from "./planDisplay";
 
@@ -21,6 +22,8 @@ export type PlanExecutionState = {
   status: "review" | "executing" | "done" | "none";
   steps: PlanExecutionStep[];
   revision: number;
+  /** Questions of the agent to answer before approving the plan (only in `review`; absent = none). */
+  questions?: UserQuestion[];
 };
 
 export type ChatChunk =
@@ -304,6 +307,10 @@ export type ElicitationSegment = {
   expiresAt?: number;
   /** Desktop only: the question comes from the app's own permissions (`desktop.permissions`). */
   permission?: PermissionRequest;
+  /** Desktop only: questions of the `ask_user` tool, shown by `QuestionCard` instead of the approval card. */
+  questions?: UserQuestion[];
+  /** Answers to `questions`, same order (only when `status` is `answered`). */
+  answers?: QuestionAnswer[];
 };
 
 /** Transient indicator while plan or document artifact streams (not persisted). */

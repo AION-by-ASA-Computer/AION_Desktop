@@ -3,7 +3,8 @@
 Plugins included in the app, in the Claude plugin format: `.claude-plugin/plugin.json` plus
 `skills/<name>/SKILL.md` and `.mcp.json`:
 
-- `aion/`: a few skills suited to the desktop app (long documents, charts, searching files, the agent browser)
+- `aion/`: a few skills suited to the desktop app (`docx`, `xlsx` and `pptx` for Office files, long documents,
+  charts, searching files, the agent browser)
   and one MCP server, `browser`.
 - `aion-gmail/` and `aion-microsoft-365/`: the user's mailbox and work account, through an OAuth app created by the
   user's company. The shell signs in and adds the address or the token to the server's config

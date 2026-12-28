@@ -5,6 +5,21 @@
   --font-sans: 'Inter Variable', system-ui, 'Segoe UI', Roboto, sans-serif;
 }
 
+/* Fonts the user can choose (`lib/theme/ui-font.ts`). The attribute is on <html>, and on the samples of
+   Settings → Preferences, which show each font whatever the current one is. */
+[data-ui-font='inter'] {
+  --font-sans: 'Inter Variable', system-ui, 'Segoe UI', Roboto, sans-serif;
+}
+[data-ui-font='system'] {
+  --font-sans: system-ui, 'Segoe UI', Roboto, sans-serif;
+}
+[data-ui-font='serif'] {
+  --font-sans: Georgia, Cambria, 'Noto Serif', 'Times New Roman', serif;
+}
+.ui-font-sample {
+  font-family: var(--font-sans);
+}
+
 html,
 body,
 #root {

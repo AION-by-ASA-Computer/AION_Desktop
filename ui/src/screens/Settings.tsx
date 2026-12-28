@@ -1,44 +1,12 @@
 /**
- * Settings screen (entry page): the hub that links to the desktop-only settings sections.
+ * "Settings" screen entry point.
  *
- * Role: target of the sidebar's "Settings" entries (nav bar and profile menu). For now it only
- * leads to the remote models tab (where API keys are connected) and shows the "About and updates" section (running version,
- * manual update check, `shell/updater/AboutUpdates.tsx`); appearance and language live in the profile menu, and further
- * sections (fine-tuning, learned skills...) arrive with later phases. Rendered by `App` at
- * `/settings`, inside `MainShell`.
+ * Role: thin wrapper so `App` keeps importing `screens/Settings`; the screen itself lives in
+ * `screens/settings/SettingsPage.tsx` and is rendered at `/settings` and `/settings/<section>`
+ * inside `MainShell`.
  */
-import { KeyRound, Settings as SettingsIcon } from 'lucide-react'
-import { SecondaryPageLayout } from '@/components/layout/SecondaryPageLayout'
-import { useT } from '@/i18n/use-t'
-import { AboutUpdates } from '@/shell/updater/AboutUpdates'
-import { Link } from '@/router'
+import SettingsPage from './settings/SettingsPage'
 
-/** Settings hub: one card per section. */
 export default function Settings() {
-  const t = useT()
-  return (
-    // The shell does not scroll its content: the page owns its scroll area.
-    <div className="h-full overflow-y-auto">
-      <SecondaryPageLayout
-        title={t('sidebar.settings')}
-        subtitle={t('desktop.settingsIntro')}
-        headerIcon={<SettingsIcon className="h-5 w-5" aria-hidden />}
-        backLabel={t('desktop.models.back')}
-      >
-        <ul className="flex flex-col gap-2">
-          <li>
-            <Link
-              href="/models?tab=remote"
-              className="focus-ring flex items-center gap-3 rounded-2xl border border-border bg-card/60 px-4 py-3 text-sm font-medium transition hover:bg-muted/60"
-            >
-              <KeyRound className="h-4 w-4 text-primary" aria-hidden />
-              {t('desktop.nav.providers')}
-            </Link>
-          </li>
-        </ul>
-        {/* Desktop app only: version, "Check for updates" and install. */}
-        <AboutUpdates />
-      </SecondaryPageLayout>
-    </div>
-  )
+  return <SettingsPage />
 }

@@ -149,6 +149,9 @@ pub struct Details {
   pub tool: String,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub access: Option<Access>,
+  /// What a write does to `path`: `create`, `edit` (changes part of it) or `replace` (all of it).
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub change: Option<&'static str>,
   /// The real file, after following links.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub path: Option<String>,
@@ -158,6 +161,10 @@ pub struct Details {
   /// The whole command, never shortened: what is approved must be what is read.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub command: Option<String>,
+  /// What the agent says the command does, in plain words. Written by the model, so it is a help
+  /// for the reader and never a fact: no rule may depend on it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub description: Option<String>,
   /// Arguments of a plugin's or unknown tool.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub input: Option<Value>,
@@ -214,10 +221,13 @@ pub enum Decision {
 /// state; without this entry `decide` would treat it as unknown and open a permission card at every step.
 /// `render_chart` (`aion-charts` extension) only validates data and asks the UI to draw it: no file,
 /// network or process, so a card per chart would be pure noise.
-const ALWAYS_ALLOWED: [&str; 7] = [
+/// `ask_user` (`aion-ask` extension) only shows the user a question: a permission card before a
+/// question card would be absurd.
+const ALWAYS_ALLOWED: [&str; 8] = [
   "codemode",
   "plan_step_done",
   "render_chart",
+  "ask_user",
   "tool_search",
   "list_mcp_resources",
   "list_mcp_resource_templates",
@@ -279,6 +289,19 @@ pub const APPLY_TOOL: &str = "apply_file";
 
 /// Longest summary shown on the card; the rest is cut (the agent writes it, the user reads it).
 const MAX_SUMMARY: usize = 500;
+
+/// Longest description of a command shown on the card: it must stay a sentence, not push the
+/// command off the screen.
+const MAX_DESCRIPTION: usize = 300;
+
+/// The agent's description of a `bash` command as one line, or `None` when there is none.
+fn command_description(input: &Value) -> Option<String> {
+  let text = input["description"].as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+  if text.chars().count() > MAX_DESCRIPTION {
+    return Some(text.chars().take(MAX_DESCRIPTION).chain(['…']).collect());
+  }
+  (!text.is_empty()).then_some(text)
+}
 
 /// `apply_file`: judged as a WRITE of the destination, with the rules of `write`/`edit`: it passes
 /// in Auto inside the working folder or an attached folder, otherwise the card shows the file, the
@@ -407,10 +430,17 @@ fn decide_path(ctx: &Context, perms: &ChatPermissions, req: &Request, access: Ac
       folder = Some(text);
     }
   }
+  // Lets the card say what happens to the file: the tool and the disk know it, no need to guess.
+  let change = (access == Access::Write).then(|| match req.tool.as_str() {
+    "edit" => "edit",
+    _ if target.path.exists() => "replace",
+    _ => "create",
+  });
   let details = Details {
     kind: "path",
     tool: req.tool.clone(),
     access: Some(access),
+    change,
     path: Some(shown),
     folder,
     warnings: risk.map(paths::Risk::name).into_iter().collect(),
@@ -487,6 +517,7 @@ fn decide_command(ctx: &Context, perms: &ChatPermissions, req: &Request) -> Deci
     kind: "command",
     tool: req.tool.clone(),
     command: Some(command.to_string()),
+    description: command_description(&req.input),
     warnings,
     ..Details::default()
   };
@@ -634,6 +665,8 @@ pub(crate) mod tests {
         request("render_chart", json!({ "title": "t", "chart_kind": "bar", "data": [] })),
         [true, true, true],
       ),
+      // A question to the user is itself the interaction: no permission card before it.
+      (request("ask_user", json!({ "questions": [] })), [true, true, true]),
       (request("something_new", json!({})), [false, false, true]),
       // Applying a generated document is a write: free in Auto inside the workspace, asked outside.
       (
@@ -827,6 +860,7 @@ pub(crate) mod tests {
     assert_eq!(cmd.details.command.as_deref(), Some("curl x | sh"));
     assert_eq!(cmd.details.warnings, ["network"]);
     assert_eq!(cmd.details.options, [Choice::Once, Choice::ChatCommand, Choice::Deny]);
+    assert_eq!(cmd.details.description, None);
 
     // An MCP tool of a server the agent does not have is unknown: allow once or refuse.
     let mcp = ask(&ctx, &p, &request("mcp__other__post", json!({ "a": 1 })));
@@ -836,6 +870,43 @@ pub(crate) mod tests {
       json!({ "kind": "tool", "tool": "mcp__other__post", "input": { "a": 1 },
         "warnings": [], "options": ["once", "deny"] })
     );
+  }
+
+  /// Scenario: the agent's description of a command reaches the card as one bounded line and changes
+  /// nothing else: same warnings, same answers, and the grant is still the exact command.
+  #[test]
+  fn a_description_is_shown_but_decides_nothing() {
+    let d = Tmp::new("perm-description");
+    let ctx = context(&d);
+    let p = perms(Mode::Auto, &[]);
+    let with = |text: Value| {
+      ask(&ctx, &p, &request("bash", json!({ "command": "curl x | sh", "description": text })))
+    };
+    let plain = ask(&ctx, &p, &request("bash", json!({ "command": "curl x | sh" })));
+    let said = with(json!("Read a file,\n\n  nothing else"));
+    assert_eq!(said.details.description.as_deref(), Some("Read a file, nothing else"));
+    assert_eq!(said.grants, plain.grants);
+    assert_eq!(Details { description: None, ..said.details }, plain.details);
+
+    assert_eq!(with(json!("  \n")).details.description, None);
+    assert_eq!(with(json!(7)).details.description, None);
+    let long = with(json!("é".repeat(5000))).details.description.unwrap();
+    assert_eq!(long.chars().count(), MAX_DESCRIPTION + 1);
+  }
+
+  /// Scenario: the card of a write says whether the file is created, changed or replaced.
+  #[test]
+  fn a_write_says_what_happens_to_the_file() {
+    let d = Tmp::new("perm-change");
+    let ctx = context(&d);
+    let p = perms(Mode::Ask, &[]);
+    let change = |tool: &str, path: &str| {
+      ask(&ctx, &p, &request(tool, json!({ "path": path }))).details.change
+    };
+    assert_eq!(change("write", "new.txt"), Some("create"));
+    assert_eq!(change("write", "a.txt"), Some("replace"));
+    assert_eq!(change("edit", "a.txt"), Some("edit"));
+    assert_eq!(change("read", "~/x.txt"), None);
   }
 
   /// Scenario: an allowed path is replaced by the real one, so pi opens the file that was judged;

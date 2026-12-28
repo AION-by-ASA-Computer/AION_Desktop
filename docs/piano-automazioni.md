@@ -59,7 +59,7 @@ nel tray, esegue il prompt, salva una chat normale, registra l'esito nello stori
 
 1. **Chat delle run solo testo**: il runner salva prompt e risposta, ma non ricostruisce le card dei tool.
 2. **Nessun badge "programmata" nell'intestazione della chat** (i metadati `source=scheduled_job` ci sono già).
-3. **Il clic sulla notifica non apre la chat**: il plugin di notifica non ha callback; serve un'alternativa nativa.
+3. ~~Il clic sulla notifica non apre la chat~~: risolto con `src-tauri/src/notifications.rs` (vedi `architettura.md`, Notifiche di sistema).
 4. **Nessun campo modello per automazione**: usa il modello del profilo.
 5. **Nessun "Esegui ora" nel menu del tray**.
 6. **Niente verificato con `pnpm tauri dev` e un provider reale**: i test coprono il runner con pi vero e un

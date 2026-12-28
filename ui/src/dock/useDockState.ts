@@ -72,11 +72,11 @@ function displayName(relativePath: string): string {
 /**
  * Mount the dock state for one conversation. `hasPlan` (the chat has a Plan Mode plan) makes the `plan` tab
  * available, `hasThread` (a side thread is selected) the `thread` tab; when that thread goes away while
- * its tab is showing, the dock closes. Call it exactly once from `ChatView`; the returned
+ * its tab is showing, the dock closes. `hasProject` (the chat belongs to a project) adds the `project` tab. Call it exactly once from `ChatView`; the returned
  * api is passed to `<DockShell>` and the shell action registration happens in ChatView's layout
  * effect so the chrome is painted before the first frame (no flash of a closed dock on reload).
  */
-export function useDockState(conversationId: string, hasPlan = false, hasThread = false): DockStateApi {
+export function useDockState(conversationId: string, hasPlan = false, hasThread = false, hasProject = false): DockStateApi {
   const data = useData()
   const chrome = useShellChrome()
   const actions = useShellActions()
@@ -212,14 +212,16 @@ export function useDockState(conversationId: string, hasPlan = false, hasThread 
   )
 
   // The capability registry offers `artifacts` unconditionally; the `file` tab exists only while
-  // a preview target is open and the `plan` and `thread` tabs only while the chat has a plan / a selected thread (docs/piano-fase-5-dock.md: availableTabs gestiti da useDockState).
+  // a preview target is open and the `plan` and `thread` tabs only while the chat has a plan / a selected thread, `project` only in a project chat (docs/piano-fase-5-dock.md: availableTabs gestiti da useDockState).
   const availableTabs = useMemo<Array<Exclude<DockTab, 'none'>>>(() => {
     const tabs = getAvailableTabs()
+    // Beside the artifacts tab: both list files.
+    if (hasProject && !tabs.includes('project')) tabs.splice(1, 0, 'project')
     if (filePreview && !tabs.includes('file')) tabs.push('file')
     if (hasPlan && !tabs.includes('plan')) tabs.push('plan')
     if (hasThread && !tabs.includes('thread')) tabs.push('thread')
     return tabs
-  }, [filePreview, hasPlan, hasThread])
+  }, [filePreview, hasPlan, hasThread, hasProject])
 
   // Memoized: ChatView's layout effect depends on this object's identity, so a fresh object per
   // render would re-run it forever (set dock -> shell re-render -> new api -> set dock ...).

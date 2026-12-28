@@ -1,6 +1,6 @@
 /**
  * Ported from AION_Agents chat-ui (`lib/theme/chat-font-scale.ts`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
- * Copied as is apart from the removal of the Next.js-only "use client" directive.
+ * Changed here: no Next.js-only "use client" directive, and wider limits (the web app stops at 12 and 18).
  */
 
 import { useSyncExternalStore } from "react";
@@ -8,8 +8,9 @@ import { useSyncExternalStore } from "react";
 export const CHAT_FONT_SIZE_STORAGE_KEY = "aion-chat-font-size";
 const LEGACY_SCALE_STORAGE_KEY = "aion-chat-font-scale";
 
-export const CHAT_FONT_SIZE_MIN = 12;
-export const CHAT_FONT_SIZE_MAX = 18;
+/** Limits in px. The script in `index.html` that sizes the text before the first paint repeats them: change both. */
+export const CHAT_FONT_SIZE_MIN = 8;
+export const CHAT_FONT_SIZE_MAX = 20;
 export const CHAT_FONT_SIZE_DEFAULT = 14;
 export const CHAT_FONT_SIZE_STEP = 1;
 

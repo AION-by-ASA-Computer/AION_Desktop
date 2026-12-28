@@ -27,6 +27,7 @@ const review = (texts: string[], revision = 1): PlanExecutionState => ({
 const actions = (): PlanPanelActions => ({
   onSave: vi.fn(async () => {}),
   onExecute: vi.fn(),
+  onAnswer: vi.fn(),
   onDiscard: vi.fn(async () => {}),
   onContinue: vi.fn(),
   onClose: vi.fn(),
@@ -63,6 +64,16 @@ afterEach(async () => {
 })
 
 describe('PlanDockPanel (review)', () => {
+  /** Scenario: the agent left a question: the plan cannot be run, the main button opens the questions. */
+  it('asks for the answers before running the plan', async () => {
+    const a = actions()
+    await render({ ...review(['read']), questions: [{ question: 'Which?', options: [], multiSelect: false }] }, a)
+    expect(button(t('plan.panel.execute'))).toBeUndefined()
+    await click(button(t('desktop.questions.plan_answer', { count: 1 })))
+    expect(a.onAnswer).toHaveBeenCalled()
+    expect(a.onExecute).not.toHaveBeenCalled()
+  })
+
   /** Scenario: the user edits a step and saves; the save button is only enabled once the draft differs. */
   it('saves the edited steps', async () => {
     const a = actions()

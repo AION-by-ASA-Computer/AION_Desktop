@@ -10,6 +10,7 @@
  * Implementations: `adapters/shell/schedules.ts` (Tauri) and `adapters/store/schedules.ts` (browser
  * preview and tests). Interfaces only, plus pure helpers.
  */
+import type { AgentColor } from '@/data/profiles'
 
 /** `fixed` reuses one chat across runs, `new` opens a chat per run. */
 export type AutomationSessionMode = 'fixed' | 'new'
@@ -40,6 +41,8 @@ export interface Automation {
   next_run_at: string | null
   created_at: string
   updated_at: string
+  /** Colour id picked by the user (`AGENT_COLORS`); null = the screens derive one from the name (`colorOf`). */
+  color: string | null
 }
 
 /** Outcome of a run. `skipped` also covers "missed while the app was not running". */
@@ -76,6 +79,7 @@ export interface AutomationInput {
   /** Project to create it in; omitted for a personal automation. */
   project_slug?: string | null
   permission_mode: AutomationPermissionMode
+  color?: AgentColor
 }
 
 /** Fields that may change (`PatchInput`); the project never does. */

@@ -8,6 +8,7 @@ import { listen } from '@tauri-apps/api/event'
 
 import type { PermissionsPort } from '@/data/permissions'
 import * as ipc from './ipc'
+import { streamWriterText } from './writer-stream'
 
 /** Event sent by the shell after any change; its payload is the id of the chat (`CHANGED_EVENT` in Rust). */
 const CHANGED_EVENT = 'permissions://changed'
@@ -19,6 +20,8 @@ export function createShellPermissions(): PermissionsPort {
     setMode: ipc.permissionsSetMode,
     attachFolder: ipc.permissionsAttachFolder,
     detachFolder: ipc.permissionsDetachFolder,
+    explainCommand: (input, options) =>
+      streamWriterText((id, events) => ipc.permissionExplain(id, input, events), ipc.permissionExplainCancel, options),
     subscribe(onChange) {
       // `listen` is asynchronous: a caller that stops before it is ready must still end up unsubscribed.
       const unlisten = listen<string>(CHANGED_EVENT, ({ payload }) => onChange(payload))

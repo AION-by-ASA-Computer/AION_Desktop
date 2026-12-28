@@ -12,10 +12,10 @@ Dettagli tecnici degli script e perché di ogni impostazione: [build/README.md](
 
 | Sistema | File | Come si aggiorna |
 | --- | --- | --- |
-| Windows x64 | `AION-Agents-Desktop_<versione>_x86_64-pc-windows-msvc-setup.exe` | Da sola |
-| Windows ARM64 | `AION-Agents-Desktop_<versione>_aarch64-pc-windows-msvc-setup.exe` | Da sola |
-| macOS Apple Silicon | `AION-Agents-Desktop_<versione>_aarch64-apple-darwin.dmg` | Da sola |
-| macOS Intel | `AION-Agents-Desktop_<versione>_x86_64-apple-darwin.dmg` | Da sola |
+| Windows x64 | `AION-Desktop_<versione>_x86_64-pc-windows-msvc-setup.exe` | Da sola |
+| Windows ARM64 | `AION-Desktop_<versione>_aarch64-pc-windows-msvc-setup.exe` | Da sola |
+| macOS Apple Silicon | `AION-Desktop_<versione>_aarch64-apple-darwin.dmg` | Da sola |
+| macOS Intel | `AION-Desktop_<versione>_x86_64-apple-darwin.dmg` | Da sola |
 | Linux x64 | `…_x86_64-unknown-linux-gnu.AppImage` e `….deb` | L'AppImage da sola; il `.deb` si reinstalla a mano |
 | Linux ARM64 | `…_aarch64-unknown-linux-gnu.AppImage` e `….deb` | Come sopra |
 
@@ -54,9 +54,9 @@ payload dell'updater su macOS, il `.dmg` non è usabile), 6 firme `.sig` (una pe
 6. **Il job finale** controlla che i file siano tutti, unisce i checksum in `SHA256SUMS.txt`, scrive `latest.json` e crea una
    **bozza** di GitHub Release (se la bozza esiste già, per una nuova esecuzione, ne aggiorna i file). Non pubblica mai e rifiuta
    di toccare una release già pubblicata.
-7. **Controlla la bozza** (Releases → la bozza `AION Agents Desktop vX.Y.Z`): ci sono tutti i file, le note dicono quali
+7. **Controlla la bozza** (Releases → la bozza `AION Desktop vX.Y.Z`): ci sono tutti i file, le note dicono quali
    piattaforme sono firmate, almeno un installer si apre. Se vuoi note più lunghe nell'app, modifica la riga `notes` di
-   `latest.json` nella bozza (di default è `AION Agents Desktop X.Y.Z`).
+   `latest.json` nella bozza (di default è `AION Desktop X.Y.Z`).
 8. **Pubblica come release normale**, **non** come pre-release: l'app cerca `releases/latest/download/latest.json` e GitHub
    ignora le pre-release in `latest`. Solo da questo momento le app installate vedono la nuova versione; la bozza è invisibile.
 
@@ -100,7 +100,7 @@ per verificare il download, confronta lo SHA-256 con `SHA256SUMS.txt` della rele
   *Impostazioni di Sistema → Privacy e sicurezza*, scorri fino al messaggio sull'app bloccata e premi **Apri comunque**,
   poi conferma. Serve macOS 13 o successivo; scarica il `.dmg`
   giusto: `aarch64` per i Mac Apple Silicon, `x86_64` per quelli Intel. Alternativa da terminale:
-  `xattr -dr com.apple.quarantine "/Applications/AION Agents Desktop.app"`.
+  `xattr -dr com.apple.quarantine "/Applications/AION Desktop.app"`.
 - **Windows**: avvia il `-setup.exe`. SmartScreen mostra «Windows ha protetto il PC»: premi **Ulteriori informazioni** e poi
   **Esegui comunque**. Non servono diritti di amministratore: l'app si installa nel profilo dell'utente. Scegli `x86_64` per i
   PC Intel e AMD, `aarch64` per quelli con processore ARM (per esempio Snapdragon).

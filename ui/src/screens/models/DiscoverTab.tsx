@@ -1,48 +1,57 @@
 /**
- * "Discover" tab: the whole catalog, ordered by how well each model fits this computer.
+ * "Discover" tab: choose and download models.
  *
- * Role: choose and download models. A toolbar filters and searches; every row shows the fit
- * badge, the recommended quantization with size/context/speed, and expands to the full ladder
- * of quantizations (so the user can pick a bigger or smaller one than recommended). Downloads
- * show progress inline (pause / resume / cancel). The license dialog collects acceptance for
- * models that need it; the shell enforces it. Used by: ModelsPage.
+ * Role: two lists. "Recommended" is AION's catalog, ordered by how well each model fits this computer: every row
+ * offers the version recommended here and opens to all of them. "All of Hugging Face" is `HfBrowser`. Downloads
+ * show their progress in place (pause, resume, cancel). A model whose license asks for it is downloaded only
+ * after the user accepts; the shell enforces it. Used by: ModelsSection.
  */
 import { useMemo, useState } from 'react'
-import { Download, HardDrive, Pause, Play, Plus, Search, Trash2, X } from 'lucide-react'
+import { ChevronDown, Download, Pause, Play, Plus, Scale, Trash2, X } from 'lucide-react'
+
 import { cn } from '@/lib/cn'
 import {
-  formatBytes, formatContext, modelsApi, type CatalogEntry, type DownloadProgress, type Fit, type QuantAssessment,
+  ENGINE_NAME, formatBytes, modelsApi, type CatalogEntry, type DownloadProgress, type Fit, type QuantAssessment,
 } from '../../backend/models/api'
-import { useT } from '@/i18n/use-t'
 import { AddModel } from './AddModel'
+import { FIT_TONE } from './fit'
 import { HfBrowser } from './HfBrowser'
+import { sortRows, type SortOrder } from './listSort'
+import { ModelRow, VersionTable } from './ModelRow'
 import type { ModelsData } from './useModels'
-import { DataTable } from './DataTable'
-import type { Column } from './tableSort'
-import { Badge, Btn, EngineBadge, type Tone } from './ui'
+import { Badge, Bar, Btn, Capabilities, Confirm, Facts, Notice, Pick, SearchField, Status, Tabs, type T } from './ui'
 
-type T = ReturnType<typeof useT>
+/** Best first. */
+const FIT_RANK: Record<Fit, number> = { good: 0, slow: 1, not_suitable: 2 }
+const FILTERS = ['all', 'fits', 'installed', 'tools', 'reasoning'] as const
+type Filter = (typeof FILTERS)[number]
 
-const FIT_TONE: Record<Fit, Tone> = { good: 'good', slow: 'warn', not_suitable: 'bad' }
-type Filter = 'all' | 'fits' | 'installed' | 'tools' | 'reasoning'
-const FILTERS: Filter[] = ['all', 'fits', 'installed', 'tools', 'reasoning']
+/** The version recommended for this computer (or none when nothing fits). */
+const chosenOf = (e: CatalogEntry): QuantAssessment | undefined => e.recommendation.quants.find((q) => q.quant_id === e.recommendation.chosen_quant)
 
-/** Inline progress bar with controls. */
-export function Progress({ p, t }: { p: DownloadProgress; t: T }) {
-  const pct = p.total_bytes ? Math.min(100, (p.downloaded_bytes / p.total_bytes) * 100) : 0
+const ORDERS: SortOrder<CatalogEntry>[] = [
+  { id: 'fit', by: (e) => FIT_RANK[e.recommendation.fit], dir: 'asc' },
+  { id: 'name', by: (e) => e.name, dir: 'asc' },
+  { id: 'speed', by: (e) => chosenOf(e)?.est_tokens_per_s, dir: 'desc' },
+  { id: 'size', by: (e) => chosenOf(e)?.size_bytes, dir: 'asc' },
+]
+
+/** Progress of a download under way, with its controls. */
+export function Progress({ p, onResume, t }: { p: DownloadProgress; onResume?: () => void; t: T }) {
   return (
-    <div className="flex min-w-[11rem] flex-col gap-1">
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-        <div className="h-full bg-primary transition-[width]" style={{ width: `${pct}%` }} />
-      </div>
-      <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground tabular-nums">
-        <span>{p.state === 'verifying' ? t('desktop.models.verifying') : `${formatBytes(p.downloaded_bytes)} / ${formatBytes(p.total_bytes)}`}</span>
-        <span className="flex items-center">
+    <div className="ml-auto w-44">
+      <Bar value={p.total_bytes ? p.downloaded_bytes / p.total_bytes : 0} />
+      <div className="mt-1 flex items-center justify-between gap-1 text-xs tabular-nums text-muted-foreground">
+        <span className="whitespace-nowrap">{p.state === 'verifying' ? t('desktop.models.verifying') : `${formatBytes(p.downloaded_bytes)} / ${formatBytes(p.total_bytes)}`}</span>
+        <span className="flex">
           {p.state === 'downloading' ? (
-            <Btn size="sm" variant="ghost" className="h-6 px-1.5" aria-label={t('desktop.models.pause')} onClick={() => void modelsApi.downloadPause(p.model_id, p.quant_id)}><Pause className="h-3 w-3" aria-hidden /></Btn>
+            <Btn size="icon" variant="ghost" className="h-7 w-7" aria-label={t('desktop.models.pause')} title={t('desktop.models.pause')} onClick={() => void modelsApi.downloadPause(p.model_id, p.quant_id)}><Pause className="h-3.5 w-3.5" aria-hidden /></Btn>
+          ) : null}
+          {p.state === 'paused' && onResume ? (
+            <Btn size="icon" variant="ghost" className="h-7 w-7 text-foreground" aria-label={t('desktop.models.resume')} title={t('desktop.models.resume')} onClick={onResume}><Play className="h-3.5 w-3.5" aria-hidden /></Btn>
           ) : null}
           {p.state === 'downloading' || p.state === 'paused' ? (
-            <Btn size="sm" variant="ghost" className="h-6 px-1.5" aria-label={t('desktop.models.cancel')} onClick={() => void modelsApi.downloadCancel(p.model_id, p.quant_id)}><X className="h-3 w-3" aria-hidden /></Btn>
+            <Btn size="icon" variant="ghost" className="h-7 w-7" aria-label={t('desktop.models.cancel')} title={t('desktop.models.cancel')} onClick={() => void modelsApi.downloadCancel(p.model_id, p.quant_id)}><X className="h-3.5 w-3.5" aria-hidden /></Btn>
           ) : null}
         </span>
       </div>
@@ -50,141 +59,63 @@ export function Progress({ p, t }: { p: DownloadProgress; t: T }) {
   )
 }
 
-/** Action cell for one quant: download / progress / installed + delete. */
-/** `emphasis` marks the recommended download (brand-coloured); other versions use a quiet button. */
-function QuantAction({ e, q, data, t, onLicense, emphasis = false }: { e: CatalogEntry; q: QuantAssessment; data: ModelsData; t: T; onLicense: (e: CatalogEntry, quant: string) => void; emphasis?: boolean }) {
+/** A version of a model, for the actions that need both. */
+interface Version {
+  e: CatalogEntry
+  q: QuantAssessment
+}
+
+/** The action of one version: download, progress, or installed (with delete). */
+function VersionAction({ v, data, onDownload, onDelete, t }: { v: Version; data: ModelsData; onDownload: (v: Version, accepted?: boolean) => void; onDelete: (v: Version) => void; t: T }) {
+  const { e, q } = v
   const live = data.downloads[`${e.id}/${q.quant_id}`]
-  const active = live && ['downloading', 'paused', 'verifying'].includes(live.state)
   if (q.installed) {
     return (
-      <span className="inline-flex items-center gap-1.5">
-        <Badge tone="good"><HardDrive className="h-3 w-3" aria-hidden />{t('desktop.models.installed')}</Badge>
-        <Btn size="sm" variant="danger" className="h-7 px-2" aria-label={t('desktop.models.delete')} title={t('desktop.models.delete')} onClick={() => void modelsApi.remove(e.id, q.quant_id).then(data.reload)}>
-          <Trash2 className="h-3.5 w-3.5" aria-hidden />
+      <span className="inline-flex items-center gap-1">
+        <Status tone="good">{t('desktop.models.installed')}</Status>
+        <Btn size="icon" variant="ghost" aria-label={`${t('desktop.models.delete')} ${e.name} ${q.quant_id}`} title={t('desktop.models.delete')} onClick={() => onDelete(v)}>
+          <Trash2 className="h-4 w-4" aria-hidden />
         </Btn>
       </span>
     )
   }
-  if (active && live) {
-    return live.state === 'paused' ? (
-      <span className="inline-flex items-center gap-2">
-        <Btn size="sm" variant="primary" onClick={() => start(e, q.quant_id, data, onLicense)}><Play className="h-3.5 w-3.5" aria-hidden />{t('desktop.models.resume')}</Btn>
-        <Progress p={live} t={t} />
-      </span>
-    ) : <Progress p={live} t={t} />
-  }
+  // Resuming needs no new consent to the license: it was given when the download started.
+  if (live && ['downloading', 'paused', 'verifying'].includes(live.state)) return <Progress p={live} t={t} onResume={() => onDownload(v, true)} />
   return (
     <span className="inline-flex flex-col items-end gap-1">
-      <Btn size="sm" variant={emphasis ? 'primary' : 'secondary'} disabled={!q.fits} onClick={() => start(e, q.quant_id, data, onLicense)}>
-        <Download className="h-3.5 w-3.5" aria-hidden />{t('desktop.models.download')}
-      </Btn>
-      {live?.state === 'failed' ? <span role="alert" className="max-w-[16rem] text-right text-[11px] text-destructive">{live.error}</span> : null}
+      <Btn size="sm" disabled={!q.fits} onClick={() => onDownload(v)}><Download className="h-4 w-4" aria-hidden />{t('desktop.models.download')}</Btn>
+      {live?.state === 'failed' ? <span role="alert" className="max-w-52 text-right text-xs text-destructive dark:text-red-400">{live.error}</span> : null}
     </span>
   )
 }
 
-/** Starts a download, asking for license acceptance first when the model requires it. */
-function start(e: CatalogEntry, quant: string, data: ModelsData, onLicense: (e: CatalogEntry, quant: string) => void) {
-  if (e.license.requires_acceptance) onLicense(e, quant)
-  else void modelsApi.downloadStart(e.id, quant, false).then(data.reload)
-}
-
-/** Table with every quantization of one model. */
-function Ladder({ e, data, t, onLicense }: { e: CatalogEntry; data: ModelsData; t: T; onLicense: (e: CatalogEntry, quant: string) => void }) {
-  const chosen = e.recommendation.chosen_quant
+/** Asks to accept the license of a model before its download. */
+export function LicenseDialog({ model, license, onAccept, onClose, t }: { model: string; license: string; onAccept: () => void; onClose: () => void; t: T }) {
   return (
-    <div className="overflow-x-auto border-t border-border/60 bg-muted/30 px-4 py-3">
-      <table className="w-full text-xs tabular-nums">
-        <thead className="text-left text-muted-foreground">
-          <tr>
-            <th className="py-1 pr-3 font-medium">{t('desktop.models.col.quant')}</th>
-            <th className="py-1 pr-3 font-medium">{t('desktop.models.col.size')}</th>
-            <th className="py-1 pr-3 font-medium">{t('desktop.models.col.context')}</th>
-            <th className="py-1 pr-3 font-medium">{t('desktop.models.col.where')}</th>
-            <th className="py-1 pr-3 font-medium">{t('desktop.models.col.speed')}</th>
-            <th className="py-1 text-right font-medium" />
-          </tr>
-        </thead>
-        <tbody>
-          {e.recommendation.quants.map((q) => (
-            <tr key={q.quant_id} className={cn('border-t border-border/40', !q.fits && !q.installed && 'text-muted-foreground')}>
-              <td className="py-2 pr-3 font-medium">
-                {q.quant_id} {q.quant_id === chosen ? <Badge tone="info" className="ml-1">{t('desktop.models.recommended')}</Badge> : null}
-              </td>
-              <td className="py-2 pr-3">{formatBytes(q.size_bytes)}</td>
-              <td className="py-2 pr-3">{q.context_tokens ? formatContext(q.context_tokens) : '–'}</td>
-              <td className="py-2 pr-3">{q.placement ? t(`desktop.models.placement.${q.placement}`) : q.blocked_by ? t(`desktop.models.blocked.${q.blocked_by}`) : '–'}</td>
-              <td className="py-2 pr-3">{q.est_tokens_per_s ? `~${Math.round(q.est_tokens_per_s)} t/s` : '–'}</td>
-              <td className="py-2 text-right"><QuantAction e={e} q={q} data={data} t={t} onLicense={onLicense} emphasis={q.quant_id === chosen} /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {e.custom ? (
-        <div className="mt-2 flex justify-end">
-          <Btn size="sm" variant="danger" onClick={() => void modelsApi.customRemove(e.id).then(data.reload)}><Trash2 className="h-3.5 w-3.5" aria-hidden />{t('desktop.models.removeCustom')}</Btn>
-        </div>
-      ) : null}
-    </div>
+    <Confirm
+      icon={<Scale className="h-5 w-5" aria-hidden />}
+      title={t('desktop.models.license.title')}
+      body={t('desktop.models.license.body', { model, license })}
+      confirm={t('desktop.models.license.accept')}
+      cancel={t('desktop.models.license.dismiss')}
+      onConfirm={onAccept}
+      onClose={onClose}
+    />
   )
 }
 
-/** Order of the fit badges when sorting: best first. */
-const FIT_RANK: Record<Fit, number> = { good: 0, slow: 1, not_suitable: 2 }
-
-/** The version recommended for this computer (or none when nothing fits). */
-const chosenOf = (e: CatalogEntry): QuantAssessment | undefined => e.recommendation.quants.find((q) => q.quant_id === e.recommendation.chosen_quant)
-
-/** Columns of the recommended-models table. The action cell downloads the recommended version. */
-function columnsFor(t: T, data: ModelsData, onLicense: (e: CatalogEntry, quant: string) => void): Column<CatalogEntry>[] {
-  return [
-    {
-      id: 'name', header: t('desktop.models.col.model'), sort: (e) => e.name,
-      render: (e) => (
-        <div className="min-w-[10rem]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-medium">{e.name}</span>
-            {e.custom ? <Badge>{t('desktop.models.custom')}</Badge> : null}
-            {e.capabilities.includes('tools') ? <Badge tone="info">{t('desktop.models.cap.tools')}</Badge> : null}
-            {e.capabilities.includes('reasoning') ? <Badge tone="info">{t('desktop.models.cap.reasoning')}</Badge> : null}
-          </div>
-          <div className="text-xs text-muted-foreground">{e.developer} · {e.license.id}</div>
-        </div>
-      ),
-    },
-    { id: 'engine', header: t('desktop.models.col.engine'), sort: (e) => e.engine, render: (e) => <EngineBadge engine={e.engine} /> },
-    {
-      id: 'params', priority: 'low', header: t('desktop.models.col.params'), sort: (e) => e.total_params_b, align: 'right',
-      render: (e) => <>{e.total_params_b}B{e.active_params_b < e.total_params_b ? <span className="block text-[11px] text-muted-foreground">{e.active_params_b}B {t('desktop.models.active')}</span> : null}</>,
-    },
-    { id: 'fit', header: t('desktop.models.col.fit'), sort: (e) => FIT_RANK[e.recommendation.fit], render: (e) => <Badge tone={FIT_TONE[e.recommendation.fit]}>{t(`desktop.models.fit.${e.recommendation.fit}`)}</Badge> },
-    { id: 'quant', priority: 'mid', header: t('desktop.models.col.quant'), sort: (e) => chosenOf(e)?.quant_id, render: (e) => chosenOf(e)?.quant_id ?? '–' },
-    { id: 'size', priority: 'low', header: t('desktop.models.col.size'), sort: (e) => chosenOf(e)?.size_bytes, align: 'right', render: (e) => { const c = chosenOf(e); return c ? formatBytes(c.size_bytes) : '–' } },
-    { id: 'context', priority: 'low', header: t('desktop.models.col.context'), sort: (e) => chosenOf(e)?.context_tokens, align: 'right', render: (e) => { const c = chosenOf(e); return c?.context_tokens ? formatContext(c.context_tokens) : '–' } },
-    { id: 'speed', priority: 'mid', header: t('desktop.models.col.speed'), sort: (e) => chosenOf(e)?.est_tokens_per_s, align: 'right', render: (e) => { const c = chosenOf(e); return c?.est_tokens_per_s ? `~${Math.round(c.est_tokens_per_s)} t/s` : '–' } },
-    {
-      id: 'actions', header: '', className: 'text-right',
-      render: (e) => {
-        const c = chosenOf(e)
-        if (!c) return <span className="text-xs text-muted-foreground">{t(e.recommendation.quants.every((q) => q.blocked_by === 'disk') ? 'desktop.models.blocked.disk' : 'desktop.models.blocked.memory')}</span>
-        return <QuantAction e={e} q={c} data={data} t={t} onLicense={onLicense} emphasis />
-      },
-    },
-  ]
-}
-
-export function DiscoverTab({ data, t }: { data: ModelsData; t: T }) {
-  const [source, setSource] = useState<'curated' | 'hf'>('curated')
+/** The catalog recommended by AION, plus the models the user added. */
+function Catalog({ data, t }: { data: ModelsData; t: T }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
-  const [adding, setAdding] = useState(false)
-  const [pending, setPending] = useState<{ e: CatalogEntry; quant: string } | null>(null)
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
-  const columns = useMemo(() => columnsFor(t, data, (en, quant) => setPending({ e: en, quant })), [t, data])
+  const [order, setOrder] = useState('fit')
+  const [open, setOpen] = useState<string | null>(null)
+  const [licensing, setLicensing] = useState<Version | null>(null)
+  const [deleting, setDeleting] = useState<Version | null>(null)
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return (data.catalog ?? []).filter((e) => {
+    const rows = (data.catalog ?? []).filter((e) => {
       if (q && !`${e.name} ${e.developer} ${e.id}`.toLowerCase().includes(q)) return false
       switch (filter) {
         case 'fits': return e.recommendation.fit !== 'not_suitable'
@@ -194,97 +125,150 @@ export function DiscoverTab({ data, t }: { data: ModelsData; t: T }) {
         default: return true
       }
     })
-  }, [data.catalog, query, filter])
+    return sortRows(rows, ORDERS, order)
+  }, [data.catalog, query, filter, order])
 
-  const switcher = (
-    <div role="group" aria-label={t('desktop.models.source.label')} className="inline-flex self-start rounded-lg border border-border p-0.5">
-      {(['curated', 'hf'] as const).map((id) => (
-        <button key={id} type="button" aria-pressed={source === id} onClick={() => setSource(id)}
-          className={cn('focus-ring rounded-md px-3 py-1 text-xs font-medium transition', source === id ? 'bg-foreground/10 text-foreground' : 'text-muted-foreground hover:text-foreground')}>
-          {t(`desktop.models.source.${id}`)}
-        </button>
-      ))}
-    </div>
-  )
-  if (source === 'hf') {
-    return (
-      <div className="flex flex-col gap-4">
-        {switcher}
-        <HfBrowser data={data} t={t} />
-      </div>
-    )
+  const download = ({ e, q }: Version, accepted = false) => {
+    // The shell checks the acceptance again: the dialog only collects the user's consent.
+    if (e.license.requires_acceptance && !accepted) setLicensing({ e, q })
+    else void modelsApi.downloadStart(e.id, q.quant_id, accepted).then(data.reload)
   }
+  const action = (v: Version) => <VersionAction v={v} data={data} t={t} onDownload={download} onDelete={setDeleting} />
 
   return (
-    <div className="flex flex-col gap-4">
-      {switcher}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[12rem] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <input
-            value={query}
-            onChange={(ev) => setQuery(ev.target.value)}
-            placeholder={t('desktop.models.search')}
-            aria-label={t('desktop.models.search')}
-            className="focus-ring h-9 w-full rounded-lg border border-border bg-background pl-9 pr-3 text-sm"
-          />
-        </div>
-        <Btn onClick={() => setAdding(true)}><Plus className="h-4 w-4" aria-hidden />{t('desktop.models.add.button')}</Btn>
-      </div>
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('desktop.models.filters')}>
-        {FILTERS.map((f) => (
-          <button
-            key={f}
-            type="button"
-            aria-pressed={filter === f}
-            onClick={() => setFilter(f)}
-            className={cn('focus-ring rounded-full border px-3 py-1 text-xs font-medium transition', filter === f ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-muted')}
-          >
-            {t(`desktop.models.filter.${f}`)}
-          </button>
-        ))}
+    <>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <SearchField value={query} onChange={setQuery} label={t('desktop.models.search')} />
+        <Pick className="w-44" label={t('desktop.models.filters')} value={filter} onChange={(v) => setFilter(v as Filter)} options={FILTERS.map((f) => ({ value: f, label: t(`desktop.models.filter.${f}`) }))} />
+        <Pick className="w-44" label={t('desktop.models.sort.label')} value={order} onChange={setOrder} options={ORDERS.map((o) => ({ value: o.id, label: t(`desktop.models.sort.${o.id}`) }))} />
       </div>
 
       {data.catalog === null ? (
-        <p className="text-sm text-muted-foreground">{t('desktop.models.loading')}</p>
+        <p className="mt-6 text-sm text-muted-foreground">{t('desktop.models.loading')}</p>
       ) : shown.length === 0 ? (
-        <p className="rounded-2xl border border-dashed border-border px-6 py-8 text-center text-sm text-muted-foreground">{t('desktop.models.noResults')}</p>
+        <p className="st-panel mt-4 px-6 py-8 text-center text-sm text-muted-foreground">{t('desktop.models.noResults')}</p>
       ) : (
-        <DataTable
-          label={t('desktop.models.catalogTable')}
-          rows={shown}
-          columns={columns}
-          rowKey={(e) => e.id}
-          rowLabel={(e) => e.name}
-          initialSort={{ column: 'fit', dir: 'asc' }}
-          expanded={open}
-          onToggle={(k) => setOpen((p) => {
-            const n = new Set(p)
-            if (n.has(k)) n.delete(k)
-            else n.add(k)
-            return n
+        <div className="st-panel mt-4">
+          {shown.map((e) => {
+            const chosen = chosenOf(e)
+            const { fit, quants, chosen_quant } = e.recommendation
+            const expanded = open === e.id
+            return (
+              <ModelRow
+                key={e.id}
+                developer={e.developer}
+                name={e.name}
+                marks={
+                  <>
+                    <Capabilities of={e.capabilities} t={t} />
+                    {e.custom ? <Badge>{t('desktop.models.custom')}</Badge> : null}
+                  </>
+                }
+                facts={
+                  <Facts
+                    items={[
+                      e.developer,
+                      `${e.total_params_b}B${e.active_params_b < e.total_params_b ? ` (${e.active_params_b}B ${t('desktop.models.active')})` : ''}`,
+                      ENGINE_NAME[e.engine],
+                      e.license.id,
+                    ]}
+                  />
+                }
+                actions={
+                  <div className="flex items-center gap-1">
+                    {chosen ? action({ e, q: chosen }) : null}
+                    <Btn
+                      size="icon"
+                      variant="ghost"
+                      aria-expanded={expanded}
+                      aria-label={`${t('desktop.models.versions')} ${e.name}`}
+                      title={t('desktop.models.versions')}
+                      onClick={() => setOpen(expanded ? null : e.id)}
+                    >
+                      <ChevronDown className={cn('h-5 w-5 transition-transform', expanded && 'rotate-180')} aria-hidden />
+                    </Btn>
+                  </div>
+                }
+                detail={
+                  expanded ? (
+                    <>
+                      <VersionTable quants={quants} chosen={chosen_quant} t={t} action={(q) => action({ e, q })} />
+                      {e.arch_estimated ? <p className="mt-3 text-xs text-muted-foreground">{t('desktop.models.archEstimated')}</p> : null}
+                      {e.custom ? (
+                        <Btn size="sm" variant="danger" className="-ml-3 mt-2" onClick={() => void modelsApi.customRemove(e.id).then(data.reload)}>
+                          <Trash2 className="h-4 w-4" aria-hidden />{t('desktop.models.removeCustom')}
+                        </Btn>
+                      ) : null}
+                    </>
+                  ) : null
+                }
+              >
+                <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[0.93em] tabular-nums">
+                  <Status tone={FIT_TONE[fit]}>
+                    {chosen ? t(`desktop.models.fit.${fit}`) : t(quants.every((q) => q.blocked_by === 'disk') ? 'desktop.models.blocked.disk' : 'desktop.models.blocked.memory')}
+                  </Status>
+                  {chosen ? (
+                    <span className="text-muted-foreground">
+                      {chosen.quant_id} · {formatBytes(chosen.size_bytes)}{chosen.est_tokens_per_s ? ` · ~${Math.round(chosen.est_tokens_per_s)} t/s` : ''}
+                    </span>
+                  ) : null}
+                </p>
+              </ModelRow>
+            )
           })}
-          renderExpanded={(e) => <Ladder e={e} data={data} t={t} onLicense={(en, quant) => setPending({ e: en, quant })} />}
-        />
+        </div>
       )}
 
-      {adding ? <AddModel t={t} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); data.reload() }} /> : null}
-      {pending ? (
-        <div role="dialog" aria-modal="true" aria-label={t('desktop.models.license.title')} className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="max-w-md rounded-2xl border border-border bg-background p-5 shadow-xl">
-            <h3 className="text-base font-semibold">{t('desktop.models.license.title')}</h3>
-            <p className="mt-2 text-sm">{t('desktop.models.license.body', { model: pending.e.name, license: pending.e.license.id })}</p>
-            <div className="mt-4 flex justify-end gap-2">
-              <Btn variant="ghost" onClick={() => setPending(null)}>{t('desktop.models.license.dismiss')}</Btn>
-              <Btn variant="primary" onClick={() => {
-                // The shell re-checks this flag: the dialog only collects the user's consent.
-                void modelsApi.downloadStart(pending.e.id, pending.quant, true).then(data.reload)
-                setPending(null)
-              }}>{t('desktop.models.license.accept')}</Btn>
-            </div>
-          </div>
-        </div>
+      {licensing ? (
+        <LicenseDialog t={t} model={licensing.e.name} license={licensing.e.license.id} onClose={() => setLicensing(null)} onAccept={() => { download(licensing, true); setLicensing(null) }} />
       ) : null}
-    </div>
+      {deleting ? (
+        <Confirm
+          danger
+          icon={<Trash2 className="h-5 w-5" aria-hidden />}
+          title={t('desktop.models.deleteTitle')}
+          body={t('desktop.models.deleteBody', { model: `${deleting.e.name} ${deleting.q.quant_id}`, size: formatBytes(deleting.q.size_bytes) })}
+          confirm={t('desktop.models.delete')}
+          cancel={t('desktop.models.cancel')}
+          onClose={() => setDeleting(null)}
+          onConfirm={() => {
+            void modelsApi.remove(deleting.e.id, deleting.q.quant_id).then(data.reload)
+            setDeleting(null)
+          }}
+        />
+      ) : null}
+    </>
+  )
+}
+
+export function DiscoverTab({ data, t }: { data: ModelsData; t: T }) {
+  const [source, setSource] = useState<'curated' | 'hf'>('curated')
+  const [adding, setAdding] = useState(false)
+  const { hardware } = data
+  const gpu = hardware?.gpus[0]
+
+  return (
+    <>
+      {/* The verdicts of the lists depend on it. */}
+      {hardware ? (
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {t('desktop.models.computer', {
+            specs: [
+              gpu?.unified ? hardware.cpu_name : [hardware.cpu_name, gpu && `${gpu.name}${gpu.vram_total_bytes ? ` (${formatBytes(gpu.vram_total_bytes)})` : ''}`].filter(Boolean).join(' + '),
+              t('desktop.models.computerMemory', { size: formatBytes(hardware.ram_total_bytes) }),
+              t('desktop.models.stage.disk', { size: formatBytes(hardware.disk_free_bytes) }),
+            ].join(', '),
+          })}
+        </p>
+      ) : null}
+      {hardware?.warnings.map((w) => <Notice key={w} tone="warn" className="mt-3">{t(`desktop.models.warn.${w}`)}</Notice>)}
+
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+        <Tabs label={t('desktop.models.source.label')} value={source} onChange={setSource} tabs={(['curated', 'hf'] as const).map((id) => ({ id, label: t(`desktop.models.source.${id}`) }))} />
+        <Btn variant="ghost" onClick={() => setAdding(true)}><Plus className="h-4 w-4" aria-hidden />{t('desktop.models.add.button')}</Btn>
+      </div>
+      {source === 'hf' ? <HfBrowser data={data} t={t} /> : <Catalog data={data} t={t} />}
+      {adding ? <AddModel t={t} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); data.reload() }} /> : null}
+    </>
   )
 }

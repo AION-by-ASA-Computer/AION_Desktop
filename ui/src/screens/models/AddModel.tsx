@@ -8,12 +8,12 @@
  * Used by: DiscoverTab.
  */
 import { useState } from 'react'
-import { Loader2, Search, X } from 'lucide-react'
-import { errorCode, formatBytes, modelsApi, type HfHit, type HfRepo } from '../../backend/models/api'
-import { useT } from '@/i18n/use-t'
-import { Badge, Btn } from './ui'
+import { FileInput, Loader2, PackagePlus } from 'lucide-react'
 
-type T = ReturnType<typeof useT>
+import { Checkbox } from '@/components/ui/Checkbox'
+import { cn } from '@/lib/cn'
+import { errorCode, formatBytes, formatCount, modelsApi, type HfHit, type HfRepo } from '../../backend/models/api'
+import { Badge, Btn, Dialog, Notice, SearchField, Tabs, type T } from './ui'
 
 export function AddModel({ t, onClose, onAdded }: { t: T; onClose: () => void; onAdded: () => void }) {
   const [tab, setTab] = useState<'hf' | 'local'>('hf')
@@ -70,88 +70,81 @@ export function AddModel({ t, onClose, onAdded }: { t: T; onClose: () => void; o
       onAdded()
     })
 
+  /** Ticks or unticks a file of the repository. */
+  const toggleFile = (path: string, on: boolean) => {
+    const next = new Set(picked)
+    if (on) next.add(path)
+    else next.delete(path)
+    setPicked(next)
+  }
+  const spinner = busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null
+
   return (
-    <div role="dialog" aria-modal="true" aria-label={t('desktop.models.add.title')} className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-border bg-background shadow-xl">
-        <header className="flex items-center justify-between border-b border-border px-5 py-3">
-          <h3 className="text-base font-semibold">{t('desktop.models.add.title')}</h3>
-          <Btn variant="ghost" size="sm" onClick={onClose} aria-label={t('desktop.models.add.close')}><X className="h-4 w-4" aria-hidden /></Btn>
-        </header>
-        <div className="flex gap-1 border-b border-border px-5 pt-2" role="tablist">
-          {(['hf', 'local'] as const).map((id) => (
-            <button key={id} role="tab" aria-selected={tab === id} type="button" onClick={() => setTab(id)}
-              className={`focus-ring -mb-px rounded-t-md border-b-2 px-3 py-2 text-sm font-medium ${tab === id ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
-              {t(`desktop.models.add.tab_${id}`)}
-            </button>
-          ))}
+    <Dialog
+      icon={<PackagePlus className="h-5 w-5" aria-hidden />}
+      title={t('desktop.models.add.title')}
+      closeLabel={t('desktop.models.add.close')}
+      onClose={onClose}
+      footer={
+        tab === 'hf' && repo ? (
+          <>
+            <Btn variant="ghost" onClick={() => setRepo(null)}>{t('desktop.models.add.back')}</Btn>
+            <Btn variant="primary" disabled={busy || picked.size === 0} onClick={add}>{t('desktop.models.add.confirm')}</Btn>
+          </>
+        ) : (
+          <Btn variant="ghost" onClick={onClose}>{t('desktop.models.add.close')}</Btn>
+        )
+      }
+    >
+      <Tabs label={t('desktop.models.add.title')} value={tab} onChange={setTab} tabs={(['hf', 'local'] as const).map((id) => ({ id, label: t(`desktop.models.add.tab_${id}`) }))} />
+
+      {tab === 'local' ? (
+        <div className="mt-5 flex flex-col items-start gap-4">
+          <p className="text-sm leading-relaxed text-muted-foreground">{t('desktop.models.add.localHelp')}</p>
+          <Btn variant="primary" onClick={importLocal} disabled={busy}>{spinner ?? <FileInput className="h-4 w-4" aria-hidden />}{t('desktop.models.add.pick')}</Btn>
         </div>
+      ) : (
+        <div className="mt-5 flex flex-col gap-4">
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); search() }}>
+            <SearchField value={query} onChange={setQuery} label={t('desktop.models.add.placeholder')} />
+            <Btn type="submit" disabled={busy || !query.trim()}>{spinner}{t('desktop.models.add.search')}</Btn>
+          </form>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">
-          {tab === 'local' ? (
-            <div className="flex flex-col items-start gap-3">
-              <p className="text-sm text-muted-foreground">{t('desktop.models.add.localHelp')}</p>
-              <Btn variant="primary" onClick={importLocal} disabled={busy}>{busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}{t('desktop.models.add.pick')}</Btn>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-3">
-              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); search() }}>
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-                  <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('desktop.models.add.placeholder')} aria-label={t('desktop.models.add.placeholder')} className="focus-ring h-9 w-full rounded-lg border border-border bg-background pl-9 pr-3 text-sm" />
-                </div>
-                <Btn variant="primary" type="submit" disabled={busy || !query.trim()}>{busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}{t('desktop.models.add.search')}</Btn>
-              </form>
+          {!repo && hits ? (
+            hits.length === 0 ? <p className="text-sm text-muted-foreground">{t('desktop.models.noResults')}</p> : (
+              <ul className="st-panel overflow-hidden">
+                {hits.map((h) => (
+                  <li key={h.id}>
+                    <button type="button" onClick={() => open(h.id)} className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left text-sm outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.1]">
+                      <span className="truncate font-medium">{h.id}</span>
+                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{t('desktop.models.hf.downloads', { n: formatCount(h.downloads) })}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : null}
 
-              {!repo && hits ? (
-                hits.length === 0 ? <p className="text-sm text-muted-foreground">{t('desktop.models.noResults')}</p> : (
-                  <ul className="flex flex-col divide-y divide-border/60 rounded-xl border border-border">
-                    {hits.map((h) => (
-                      <li key={h.id}>
-                        <button type="button" onClick={() => open(h.id)} className="focus-ring flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm hover:bg-muted/60">
-                          <span className="truncate font-medium">{h.id}</span>
-                          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">↓ {h.downloads.toLocaleString()}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )
-              ) : null}
-
-              {repo ? (
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <strong className="truncate">{repo.repo}</strong>
-                    <Badge>{repo.license}</Badge>
-                    {repo.gated ? <Badge tone="warn">{t('desktop.models.add.gated')}</Badge> : null}
-                  </div>
-                  <ul className="flex flex-col divide-y divide-border/60 rounded-xl border border-border">
-                    {repo.files.map((f) => (
-                      <li key={f.path}>
-                        <label className={`flex items-center gap-3 px-3 py-2 text-sm ${f.sharded ? 'opacity-50' : 'cursor-pointer hover:bg-muted/60'}`}>
-                          <input type="checkbox" disabled={f.sharded} checked={picked.has(f.path)} onChange={(e) => {
-                            const next = new Set(picked)
-                            if (e.target.checked) next.add(f.path); else next.delete(f.path)
-                            setPicked(next)
-                          }} />
-                          <span className="min-w-0 flex-1 truncate">{f.path}</span>
-                          <Badge>{f.quant}</Badge>
-                          <span className="w-16 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{formatBytes(f.size_bytes)}</span>
-                          {f.sharded ? <Badge tone="warn">{t('desktop.models.add.sharded')}</Badge> : null}
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="flex justify-end gap-2">
-                    <Btn variant="ghost" onClick={() => setRepo(null)}>{t('desktop.models.add.back')}</Btn>
-                    <Btn variant="primary" disabled={busy || picked.size === 0} onClick={add}>{t('desktop.models.add.confirm')}</Btn>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          )}
-          {err ? <p role="alert" className="mt-3 text-sm text-destructive">{err}</p> : null}
+          {repo ? (
+            <>
+              <p className="flex flex-wrap items-center gap-2 text-sm">
+                <strong className="[overflow-wrap:anywhere]">{repo.repo}</strong>
+                <Badge>{repo.license}</Badge>
+                {repo.gated ? <Badge tone="warn">{t('desktop.models.add.gated')}</Badge> : null}
+              </p>
+              <ul className="st-panel">
+                {repo.files.map((f) => (
+                  <li key={f.path} className={cn('flex items-center justify-between gap-4 px-4 py-3', f.sharded && 'opacity-60')}>
+                    <Checkbox className="min-w-0 [overflow-wrap:anywhere]" disabled={f.sharded} checked={picked.has(f.path)} onChange={(on) => toggleFile(f.path, on)} label={f.path} />
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{f.sharded ? `${t('desktop.models.add.sharded')} · ` : ''}{formatBytes(f.size_bytes)}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
         </div>
-      </div>
-    </div>
+      )}
+      {err ? <Notice tone="bad" className="mt-4">{err}</Notice> : null}
+    </Dialog>
   )
 }

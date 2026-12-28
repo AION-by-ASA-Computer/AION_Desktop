@@ -11,6 +11,8 @@
 //! The draft travels on stdin and never on the command line, which any program of the computer can read.
 //! Used by the UI port `agentWriter` (`ui/src/data/agent-writer.ts`). JSON mode reference:
 //! `pi/bin/pi/docs/json.md`.
+//!
+//! `command_explainer.rs` reuses the machinery of a request (process, streaming, time limit, stop).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -91,7 +93,7 @@ enum Stop {
 }
 
 /// One running request: the process to kill and the reason it was stopped, if it was.
-struct Job {
+pub(crate) struct Job {
   request_id: String,
   inner: Mutex<JobInner>,
 }
@@ -103,7 +105,7 @@ struct JobInner {
 }
 
 impl Job {
-  fn new(request_id: &str) -> Arc<Self> {
+  pub(crate) fn new(request_id: &str) -> Arc<Self> {
     Arc::new(Self { request_id: request_id.to_string(), inner: Mutex::default() })
   }
 
@@ -150,7 +152,8 @@ impl Job {
   }
 }
 
-/// Managed Tauri state: the request in progress, if any. One at a time is enough (there is one editor)
+/// The request in progress, if any. Managed Tauri state of the editor, and wrapped by the one of
+/// `command_explainer.rs`. One at a time is enough (there is one editor)
 /// and keeps the number of pi processes bounded.
 #[derive(Default)]
 pub struct WriterState {
@@ -159,7 +162,7 @@ pub struct WriterState {
 
 impl WriterState {
   /// Registers a new request, or fails with `writer_busy` when another one is running.
-  fn begin(&self, request_id: &str) -> Result<Arc<Job>> {
+  pub(crate) fn begin(&self, request_id: &str) -> Result<Arc<Job>> {
     let mut current = lock(&self.current);
     if current.is_some() {
       return Err(StoreError::new("writer_busy", "another text is being written"));
@@ -170,13 +173,13 @@ impl WriterState {
   }
 
   /// Frees the slot once the request is over, however it ended.
-  fn end(&self) {
+  pub(crate) fn end(&self) {
     *lock(&self.current) = None;
   }
 
   /// Stops the request with this id. A request already over, or another one, is left alone: the click on
   /// "Stop" can cross the end of the writing.
-  fn cancel(&self, request_id: &str) {
+  pub(crate) fn cancel(&self, request_id: &str) {
     if let Some(job) = &*lock(&self.current)
       && job.request_id == request_id
     {
@@ -197,11 +200,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn failed(message: impl Into<String>) -> StoreError {
+pub(crate) fn failed(message: impl Into<String>) -> StoreError {
   StoreError::new("writer_failed", message)
 }
 
-fn invalid(message: impl Into<String>) -> StoreError {
+pub(crate) fn invalid(message: impl Into<String>) -> StoreError {
   StoreError::new("writer_invalid", message)
 }
 
@@ -260,13 +263,15 @@ fn user_message(input: &WriterInput) -> Result<String> {
 }
 
 /// Builds the one-shot pi command: one answer of the chosen model, printed as JSON lines, with everything
-/// that is not needed to write a text switched off.
-fn writer_command(
+/// that is not needed to write a text switched off. `thinking` is a level of pi's `--thinking`, which pi
+/// ignores for models without reasoning.
+pub(crate) fn one_shot_command(
   bin: &Path,
   data_dir: &Path,
   provider_env: &[(String, String)],
   model: &str,
-  kind: WriterKind,
+  thinking: &str,
+  system_prompt: &str,
 ) -> Result<Command> {
   let (provider, id) = split_model(model)?;
   let mut cmd = Command::new(bin);
@@ -280,10 +285,20 @@ fn writer_command(
     .args(["--no-prompt-templates", "--no-context-files", "--no-approve"])
     // Provider and id apart: pi then looks only among that provider's models and takes the exact id first.
     .args(["--provider", provider, "--model", id])
-    // A short reflection is enough for a rewrite; pi ignores the level for models without reasoning.
-    .args(["--thinking", "low", "--system-prompt", kind.system_prompt()]);
+    .args(["--thinking", thinking, "--system-prompt", system_prompt]);
   // No console window on Windows: `pi::pi_environment` already did `exec_path::prepare_child`.
   Ok(cmd)
+}
+
+/// The command of a rewrite. A short reflection is enough for it.
+fn writer_command(
+  bin: &Path,
+  data_dir: &Path,
+  provider_env: &[(String, String)],
+  model: &str,
+  kind: WriterKind,
+) -> Result<Command> {
+  one_shot_command(bin, data_dir, provider_env, model, "low", kind.system_prompt())
 }
 
 /// Reads a finished assistant message: the text it holds, or why it cannot be used.
@@ -322,7 +337,7 @@ fn strip_fence(text: &str) -> &str {
 ///
 /// `on_event` receives the text while it is written. The returned text is the authoritative one (from
 /// `message_end`), or the error says why there is none.
-fn run(
+pub(crate) fn run(
   job: &Arc<Job>,
   cmd: Command,
   message: &str,
@@ -348,7 +363,7 @@ fn run(
       if !line.is_empty() {
         // The raw line stays in `last` (it explains a failure to the user); the log gets a masked copy
         // because this pi works on the user's instructions text and provider errors may echo it.
-        log::warn!("pi (agent writer) stderr: {}", crate::log_redact::redact_line(&line));
+        log::warn!("pi (one-shot request) stderr: {}", crate::log_redact::redact_line(&line));
         last = line;
       }
     }

@@ -502,12 +502,6 @@
     "resume": "Riprendi",
     "delete": "Elimina",
     "delete_confirm": "Eliminare questa automazione?",
-    "delete_dialog_title": "Elimina automazione",
-    "delete_dialog_subtitle": "Conferma eliminazione permanente",
-    "delete_dialog_warning": "Attenzione: azione irreversibile",
-    "delete_dialog_desc": "Sei sicuro di voler eliminare l'automazione",
-    "delete_dialog_desc_end": "Tutte le prossime esecuzioni pianificate verranno rimosse definitivamente.",
-    "delete_dialog_btn": "Elimina definitivamente",
     "open_session": "Apri sessione fissa",
     "recent_runs": "Esecuzioni recenti",
     "runs_loading": "Caricamento esecuzioni…",
@@ -605,15 +599,8 @@
     "filter_active": "Attive",
     "filter_paused": "Ferme",
     "search_placeholder": "Cerca per nome o agente…",
-    "search_clear": "Cancella ricerca",
     "no_results": "Nessuna automazione trovata per i filtri selezionati.",
-    "section_active_title": "Automazioni attive",
-    "section_paused_title": "Automazioni in pausa",
     "options": "Opzioni automazione",
-    "deleting": "Eliminazione…",
-    "delete_field_name": "Nome automazione:",
-    "delete_field_schedule": "Pianificazione:",
-    "delete_field_agent": "Agente:",
     "field_permission": "Cosa può fare un'esecuzione?",
     "perm": {
       "ask": "Chiedi",
@@ -1060,7 +1047,7 @@
       "group_cloud": "Cloud (API)",
       "start_hint": "Scaricato: si avvia alla selezione (spegne quello attivo)",
       "running_hint": "In esecuzione su questo computer",
-      "unavailable_engine_missing": "Motore non installato (vedi Modelli)",
+      "unavailable_engine_missing": "Motore non installato (vedi Impostazioni, Modelli)",
       "unavailable_not_launchable": "Non avviabile da AION"
     },
     "capabilities": {
@@ -1727,7 +1714,6 @@
     "subtitle": "Aree di lavoro condivise: istruzioni, membri e chat del progetto.",
     "new": "Nuovo progetto",
     "loading": "Caricamento…",
-    "empty_title": "Nessun progetto",
     "empty_body": "Crea un progetto per lavorare con i colleghi su uno stesso argomento, con istruzioni e memoria comuni.",
     "role_owner": "Proprietario",
     "role_admin": "Admin",
@@ -1766,7 +1752,6 @@
     "leave": "Esci dal progetto",
     "settings": "Impostazioni del progetto",
     "delete": "Elimina progetto",
-    "delete_title": "Eliminare il progetto?",
     "delete_body": "Il progetto verrà eliminato con le sue istruzioni, la memoria e le chat di tutti i membri. L'operazione non si può annullare.",
     "delete_confirm": "Scrivi «{{name}}» per confermare",
     "chats_empty_title": "Nessuna chat in questo progetto",
@@ -1787,7 +1772,6 @@
     "you_own": "Sei il proprietario",
     "close": "Chiudi",
     "saving": "Salvataggio…",
-    "deleting": "Eliminazione…",
     "soul_subtitle": "SOUL.md · l'agente le legge in ogni chat del progetto",
     "soul_tab_write": "Scrivi",
     "soul_tab_preview": "Anteprima",
@@ -1808,7 +1792,6 @@
     "invite_partial": "{{count}} inviti non riusciti: riprova.",
     "leave_title": "Uscire dal progetto?",
     "leave_body": "Non vedrai più il progetto e le sue chat. Per rientrare dovrà invitarti di nuovo il proprietario.",
-    "danger_zone": "Zona pericolosa",
     "delete_hint": "Elimina il progetto con istruzioni, memoria e le chat di tutti i membri.",
     "composer_placeholder": "Scrivi per iniziare una nuova chat in {{name}}…",
     "memory": "Memoria",
@@ -1822,8 +1805,6 @@
     "launching": "Apro la chat nel progetto…",
     "section_owned_hint": "Li gestisci tu: istruzioni, documenti e membri.",
     "section_shared_hint": "Progetti a cui sei stato invitato: istruzioni e documenti condivisi, chat tue.",
-    "card_from_instructions": "Dalle istruzioni del progetto",
-    "card_no_summary_owner": "Nessuna descrizione. Aggiungila dalle impostazioni del progetto o scrivi le istruzioni.",
     "card_no_summary": "Nessuna descrizione.",
     "card_chats": "Tue chat",
     "card_docs": "Documenti",
@@ -1832,9 +1813,6 @@
     "search_projects": "Cerca progetti…",
     "search_projects_empty": "Nessun progetto corrisponde a “{{q}}”.",
     "tab_automations": "Automazioni",
-    "automations": "Automazioni",
-    "automations_new": "Nuova",
-    "automations_empty": "Nessuna automazione in questo progetto. Le esecuzioni compaiono tra le tue chat del progetto e usano istruzioni, documenti e memoria del progetto.",
     "automations_private": "Le automazioni sono private: solo tu vedi le tue.",
     "automations_not_allowed": "Le automazioni richiedono il permesso Job pianificati."
   },
@@ -1928,7 +1906,9 @@
       "actual_size": "Dimensione reale",
       "open_preview": "Apri anteprima"
     },
-    "tab_plan": "Piano"
+    "tab_plan": "Piano",
+    "tab_project": "Progetto",
+    "tabs_label": "Schede del pannello"
   },
   "prompt_debug": {
     "title": "Prompt",
@@ -2024,10 +2004,93 @@
     }
   },
   "desktop": {
+    "shell": {
+      "open": "Apri AION",
+      "quit": "Esci",
+      "background": "AION continua a lavorare in background e ti avvisa quando ha finito.",
+      "quitTitle": "Uscire da AION?",
+      "quitBody": "C'è un lavoro in corso. Se esci adesso si interrompe.",
+      "quitConfirm": "Esci comunque",
+      "quitCancel": "Continua a lavorare",
+      "automation": {
+        "startedTitle": "{{name}}: avviata",
+        "startedBody": "L'automazione è in corso. Ti avviso quando finisce.",
+        "doneTitle": "{{name}}: completata",
+        "doneBody": "L'automazione ha finito.",
+        "failedTitle": "{{name}}: non riuscita",
+        "failedBody": "L'automazione si è interrotta per un errore.",
+        "confirmTitle": "{{name}}: serve la tua conferma",
+        "confirmBody": "Un'azione è stata rifiutata perché richiede la tua approvazione.",
+        "skippedTitle": "{{name}}: saltata",
+        "stillRunning": "L'esecuzione precedente è ancora in corso.",
+        "unavailable": "L'agente o il progetto non è più disponibile: automazione in pausa.",
+        "openChat": "Apri la chat"
+      }
+    },
+    "notifications": {
+      "app": "AION",
+      "attention": "L'agente ha bisogno di te",
+      "attention_hint": "Ti fa una domanda, chiede un permesso o ha un piano da approvare. L'avviso arriva anche mentre usi AION, se stai guardando un'altra chat o un'altra pagina.",
+      "done": "L'agente ha finito",
+      "done_hint": "La risposta è pronta, oppure si è interrotta per un errore. L'avviso arriva solo mentre stai usando un altro programma.",
+      "automation_start": "Un'automazione è partita",
+      "automation_start_hint": "Un avviso all'inizio di ogni esecuzione programmata.",
+      "test": "Invia una notifica di prova",
+      "test_body": "Le notifiche di AION funzionano.",
+      "test_sent": "Inviata. Se non la vedi, controlla le notifiche di AION e la modalità Non disturbare nelle impostazioni del sistema.",
+      "test_failed": "Non è stato possibile inviare la notifica.",
+      "action": {
+        "reply": "Rispondi",
+        "open_chat": "Apri la chat",
+        "open_app": "Apri AION"
+      },
+      "reason": {
+        "done": "L'agente ha finito.",
+        "failed": "L'agente si è fermato per un errore.",
+        "question": "L'agente ti ha fatto una domanda.",
+        "permission": "L'agente chiede un permesso per continuare.",
+        "confirm": "L'agente chiede una conferma.",
+        "plan_questions": "L'agente ha delle domande sul piano.",
+        "plan_ready": "Il piano è pronto: aspetta la tua approvazione.",
+        "browser": "L'agente ha bisogno di te nel browser.",
+        "service": "Un servizio collegato chiede la tua approvazione."
+      },
+      "chats_title": "Nelle chat",
+      "automations_title": "Nelle automazioni",
+      "automation_end": "Quando un'automazione finisce o non riesce, AION ti avvisa sempre.",
+      "test_hint": "Inviane una di prova: se non compare, il sistema la sta bloccando.",
+      "example_title": "Ecco come ti avvisa AION",
+      "example_chat": "Preventivo Rossi",
+      "example_automation": "Riepilogo del lunedì"
+    },
+    "questions": {
+      "heading": "L'agente ha bisogno di un chiarimento",
+      "progress": "Domanda {{current}} di {{total}}",
+      "next": "Avanti",
+      "back": "Indietro",
+      "answers": "Le tue risposte",
+      "multi_hint": "Puoi scegliere più opzioni.",
+      "text_label": "Risposta libera: {{question}}",
+      "text_or": "Oppure scrivi quello che vuoi…",
+      "text_only": "Scrivi la risposta…",
+      "send": "Invia",
+      "skip": "Salta",
+      "skip_hint": "L'agente decide da solo",
+      "countdown": "Se non rispondi, tra {{time}} l'agente decide da solo",
+      "error": "Non è stato possibile inviare la risposta. Riprova.",
+      "blank": "Lasciata all'agente",
+      "skipped": "Domanda saltata: ha deciso l'agente.",
+      "expired": "Nessuna risposta.",
+      "plan_title": "Domande sul piano",
+      "plan_subtitle": "Rispondi per poter approvare il piano: l'agente lo aggiornerà.",
+      "plan_later": "Leggi prima il piano",
+      "plan_send": "Invia risposte",
+      "plan_answer": "Rispondi alle domande ({{count}})",
+      "plan_blocked": "Prima di eseguire il piano rispondi alle domande dell'agente.",
+      "plan_message": "Ecco le risposte alle tue domande sul piano. Aggiorna il piano di conseguenza."
+    },
     "nav": {
       "newChat": "Nuova chat",
-      "providers": "Modelli remoti",
-      "models": "Modelli",
       "agents": "Agenti",
       "language": "Lingua",
       "theme": "Tema",
@@ -2052,11 +2115,8 @@
       "agentLoadFailed": "Impossibile leggere gli agenti: {{error}}"
     },
     "models": {
-      "title": "Modelli",
-      "back": "Chat",
       "loading": "Caricamento dei modelli…",
       "error": "Impossibile leggere i modelli: {{error}}",
-      "subtitle": "Esegui modelli su questo computer o usa i tuoi provider cloud.",
       "tab": {
         "ready": "Pronti",
         "discover": "Scopri",
@@ -2067,18 +2127,14 @@
       "ready": {
         "emptyTitle": "Nessun modello locale scaricato",
         "emptyBody": "Scarica un modello da Scopri. Quelli adatti al tuo computer sono in cima all'elenco.",
-        "discover": "Scopri i modelli",
-        "table": "Modelli pronti da avviare"
+        "discover": "Scopri i modelli"
       },
       "start": "Avvia",
-      "switchTo": "Passa a questo",
+      "switchTo": "Usa questo",
       "startAnyway": "Avvia comunque",
       "startAnywayHint": "La memoria è poca: il sistema può rallentare o il modello può non caricarsi",
       "contextLabel": "Contesto",
       "context": "contesto {{ctx}}",
-      "speed": "~{{n}} token/s",
-      "speedApprox": "~{{n}} token/s (grezza)",
-      "noSpeed": "velocità non nota",
       "check": {
         "ok": "Risorse libere sufficienti",
         "tight": "Poco margine: chiudi altre app",
@@ -2196,19 +2252,15 @@
         "confirm": "Aggiungi al catalogo"
       },
       "rail": {
-        "resources": "Risorse",
         "redetect": "Rileva di nuovo",
         "loading": "Lettura…",
         "ram": "Memoria",
         "unified": "Memoria unificata",
-        "disk": "Disco libero",
         "free": "{{size}} liberi",
         "engineUse": "Motore AION",
         "otherUse": "Altre app",
         "engine": "Motore",
         "engineMissing": "Motore non trovato",
-        "engineHelp": "AION usa llama-server per i modelli locali. Installalo, oppure mettilo nella cartella qui sotto, poi riapri la pagina.",
-        "engineFolder": "Cartella: {{dir}}",
         "computer": "Questo computer",
         "cores": "{{n}} core",
         "graphics": "Grafica",
@@ -2217,7 +2269,8 @@
         "finetune": "Fine-tuning",
         "yes": "Supportato",
         "no": "Non supportato",
-        "installEngine": "Installa il motore"
+        "installEngine": "Installa il motore",
+        "cpu": "Processore"
       },
       "warn": {
         "gpu_detection_windows_non_nvidia": "Su Windows per ora si rilevano solo le GPU NVIDIA: questo PC è trattato come solo CPU."
@@ -2258,11 +2311,12 @@
         "mlxHelp": "Un modello MLX è una cartella di file; AION li scarica tutti e ne verifica dimensione e hash.",
         "add": "Aggiungi",
         "added": "Aggiunto",
-        "table": "Modelli su Hugging Face",
         "capability": "Capacità",
         "cap_all": "Qualsiasi capacità",
         "cap_tools": "Chiamata di strumenti",
-        "cap_reasoning": "Ragionamento"
+        "cap_reasoning": "Ragionamento",
+        "downloads": "{{n}} download",
+        "likes": "{{n}} mi piace"
       },
       "engines": {
         "managed": "Installato da AION",
@@ -2316,10 +2370,8 @@
       "strataFirstLaunch": "Strata scarica il modello al primo avvio, quindi il primo avvio può richiedere tempo. Vedrai la dimensione esatta prima che parta.",
       "filterAllEngines": "Tutti i motori",
       "readyFilter": {
-        "all": "Tutti",
         "startable": "Avviabili ora"
       },
-      "catalogTable": "Modelli consigliati",
       "adv": {
         "open": "Impostazioni avanzate",
         "title": "Avvio avanzato",
@@ -2330,9 +2382,9 @@
         "hardware": "Hardware",
         "speculative": "Risposte più veloci (decodifica speculativa)",
         "strata": "Strata",
-        "runsOn_llama_cpp": "gira su llama.cpp (GGUF).",
-        "runsOn_strata": "gira su Strata, che gestisce da sé file e drafter.",
-        "runsOn_omlx": "gira su oMLX (MLX).",
+        "runsOn_llama_cpp": "Gira su llama.cpp (GGUF).",
+        "runsOn_strata": "Gira su Strata, che gestisce da sé file e drafter.",
+        "runsOn_omlx": "Gira su oMLX (MLX).",
         "default": "Predefinito",
         "auto": "Auto",
         "customised": "Personalizzato",
@@ -2405,11 +2457,6 @@
         "downloadDrafterHint": "Un piccolo modello {{family}} con lo stesso vocabolario: si scarica da Hugging Face e viene selezionato da solo.",
         "noDrafterKnown": "Per questa famiglia non c'è un drafter noto: scegline uno tra i GGUF scaricati o cercalo in Scopri."
       },
-      "checkShort": {
-        "ok": "OK",
-        "tight": "Stretta",
-        "insufficient": "Insufficiente"
-      },
       "api": {
         "title": "API locale",
         "intro": "Un indirizzo fisso per tutte le app di questo computer (Hermes, un client di chat, uno script). Punta sempre al modello in esecuzione in questo momento: configuri ogni app una volta sola e non devi rifarlo quando cambi modello.",
@@ -2431,7 +2478,6 @@
         "keys": {
           "title": "Chiavi API",
           "intro": "Crea una chiave per ogni app: puoi eliminarne una senza toccare le altre. Le chiavi stanno nel portachiavi del sistema operativo e restano le stesse finché non le elimini.",
-          "empty": "Nessuna chiave. Creane una per collegare un'app.",
           "namePlaceholder": "Nome dell'app (per esempio Hermes)",
           "create": "Crea chiave",
           "created": "Nuova chiave. Resta disponibile qui: usa Mostra per rivederla.",
@@ -2474,7 +2520,6 @@
         "cancel": "Annulla",
         "close": "Chiudi",
         "noKey": "Chiave mancante",
-        "defaultUrl": "Indirizzo predefinito",
         "legacy": {
           "title": "Chiave {{kind}} salvata",
           "help": "Avevi già salvato questa chiave. Scegli il modello da usare con essa.",
@@ -2526,8 +2571,29 @@
           "missing_key": "Inserisci la chiave API (qualsiasi valore se il server non ne richiede).",
           "invalid_key": "La chiave contiene caratteri non validi.",
           "invalid_input": "Controlla il modulo: {{detail}}"
-        }
-      }
+        },
+        "deleteTitle": "Elimina la connessione"
+      },
+      "stage": {
+        "idle": "Nessun modello in esecuzione",
+        "idleHint": "Avviane uno dall'elenco: AION carica da solo il motore adatto.",
+        "needs": "{{name}}: servono {{need}}",
+        "disk": "{{size}} liberi su disco",
+        "engineHelp": "Serve per eseguire i modelli GGUF su questo computer."
+      },
+      "sort": {
+        "label": "Ordina per",
+        "name": "Per nome",
+        "memory": "Per memoria libera",
+        "speed": "Più veloci",
+        "size": "Più leggeri",
+        "fit": "Più adatti"
+      },
+      "versions": "Versioni",
+      "computer": "Adeguatezza calcolata su questo computer: {{specs}}.",
+      "computerMemory": "{{size}} di memoria",
+      "deleteTitle": "Elimina il modello",
+      "deleteBody": "{{model}} viene cancellato da questo computer e si liberano {{size}}. Per usarlo di nuovo dovrai riscaricarlo."
     },
     "agents": {
       "title": "I tuoi agenti",
@@ -2589,7 +2655,7 @@
       "improving": "L’AI sta scrivendo le istruzioni…",
       "improved": "Istruzioni migliorate.",
       "improveUndo": "Annulla",
-      "improveNoModel": "Per usare l’AI serve un modello: configurane uno nella pagina Modelli.",
+      "improveNoModel": "Per usare l’AI serve un modello: configurane uno in Impostazioni, Modelli.",
       "improveErrorBusy": "L’AI sta già scrivendo un altro testo. Riprova tra poco.",
       "improveErrorTimeout": "Il modello ci ha messo troppo tempo. Riprova o usa un modello più veloce.",
       "improveErrorUnavailable": "Funziona solo nell’app desktop.",
@@ -3163,6 +3229,12 @@
         "command": "L'agente vuole eseguire un comando",
         "read": "L'agente vuole leggere",
         "write": "L'agente vuole scrivere",
+        "described": "L'agente chiede il permesso di:",
+        "showCommand": "Mostra il comando",
+        "hideCommand": "Nascondi il comando",
+        "create": "L'agente vuole creare questo file",
+        "edit": "L'agente vuole modificare questo file",
+        "replace": "L'agente vuole sostituire tutto il contenuto di questo file",
         "tool": "L'agente vuole usare uno strumento che AION non conosce",
         "packages": "L'agente vuole installare pacchetti Python nell'ambiente di questa chat",
         "toolLabel": "Strumento",
@@ -3174,6 +3246,17 @@
         "from": "con il file generato: {{source}}",
         "lockedHint": "Chiudilo (ad esempio in Word o Excel) e riprova, oppure salva il risultato come copia accanto all'originale.",
         "plugin": "L'agente vuole agire con un plugin"
+      },
+      "explain": {
+        "show": "Spiegami meglio",
+        "hide": "Nascondi spiegazione",
+        "writing": "Sto leggendo il comando…",
+        "note": "Spiegazione scritta dall’AI: può contenere errori.",
+        "retry": "Riprova",
+        "errorTimeout": "Il modello ci ha messo troppo tempo.",
+        "errorBusy": "Sto già spiegando un altro comando. Riprova tra poco.",
+        "errorUnavailable": "Non c’è un modello disponibile per la spiegazione.",
+        "errorFailed": "Non è stato possibile spiegare il comando."
       },
       "warnings": {
         "network": "Usa la rete.",
@@ -3200,13 +3283,12 @@
     },
     "update": {
       "available": "È disponibile la versione {{version}}",
-      "restartNote": "L'installazione riavvia AION Agents Desktop; le tue chat restano al loro posto.",
+      "restartNote": "L'installazione riavvia AION Desktop; le tue chat restano al loro posto.",
       "reinstall": "Questa installazione non può aggiornarsi da sola: scarica e installa il nuovo pacchetto.",
       "downloading": "Download in corso {{progress}}…",
       "installing": "Installazione in corso, l'app si riavvierà…",
       "install": "Installa e riavvia",
       "later": "Più tardi",
-      "settingsTitle": "Informazioni e aggiornamenti",
       "currentVersion": "Versione {{version}}",
       "check": "Controlla aggiornamenti",
       "checking": "Controllo in corso…",
@@ -3223,10 +3305,62 @@
         "update_install_failed": "Non è stato possibile installare l'aggiornamento. Nulla è stato modificato; riprova più tardi."
       }
     },
-    "settingsIntro": "Collega OpenAI, Claude, Gemini o un tuo server.",
+    "settings": {
+      "desktop_only": "Questa sezione funziona solo nell'app desktop.",
+      "sections": {
+        "models": {
+          "title": "Modelli",
+          "intro": "Avvia modelli su questo computer o collega quelli dei tuoi provider."
+        },
+        "notifications": {
+          "title": "Notifiche",
+          "intro": "Scegli quando AION ti avvisa con una notifica del sistema. Nelle notifiche compaiono il titolo della chat e il motivo, mai il testo della conversazione."
+        },
+        "preferences": {
+          "title": "Preferenze",
+          "intro": "Aspetto e lingua di AION. Le modifiche si applicano subito e valgono solo su questo computer."
+        },
+        "ocr": {
+          "title": "OCR",
+          "intro": "Lettura del testo nelle scansioni e nelle foto di documenti."
+        },
+        "about": {
+          "title": "Info e aggiornamenti",
+          "intro": "La versione di AION installata e le nuove versioni disponibili."
+        }
+      },
+      "preferences": {
+        "theme": "Tema",
+        "theme_light": "Chiaro",
+        "theme_dark": "Scuro",
+        "theme_system": "Come il sistema",
+        "font": "Carattere",
+        "font_hint": "Il codice resta a spaziatura fissa.",
+        "size": "Dimensione del testo",
+        "size_hint": "Cambia nelle chat e nella maggior parte delle pagine.",
+        "size_smaller": "Riduci il testo",
+        "size_larger": "Ingrandisci il testo",
+        "size_value": "{{size}} px",
+        "size_reset": "Ripristina",
+        "language": "Lingua dell'app",
+        "language_hint": "Vale per menu e messaggi dell'app.",
+        "text": "Testo e lingua",
+        "size_pixels": "Dimensione del testo in pixel"
+      },
+      "ocr": {
+        "status": "Non ancora disponibile",
+        "today": "AION legge solo i documenti che contengono testo: un PDF fatto di sole scansioni risulta vuoto.",
+        "what_title": "Con l'OCR",
+        "what_body": "L'agente potrà leggere anche contratti scansionati, fatture e ricevute fotografate. Lo configurerai da questa pagina.",
+        "today_title": "Oggi",
+        "sample_1": "Ferramenta Rossi",
+        "sample_2": "Viti 4×40",
+        "sample_3": "Pennello",
+        "sample_total": "Totale 18,50 €"
+      }
+    },
     "projects": {
       "subtitle": "Ogni progetto è una cartella sul tuo computer: le chat del progetto lavorano lì dentro, con le sue istruzioni e i suoi documenti.",
-      "empty_body": "Crea un progetto per raccogliere in una cartella documenti, istruzioni e chat su uno stesso argomento. I file che l'agente crea restano nella cartella e li vedi nel Finder o in Esplora risorse.",
       "new_subtitle": "Una cartella di lavoro per l'agente",
       "folder": "Cartella",
       "folder_use_default": "Usa la cartella predefinita",
@@ -3238,8 +3372,6 @@
       "relink": "Ricollega…",
       "relink_hint": "Se sposti o rinomini la cartella, ricollegala qui. Rinominare il progetto non rinomina la cartella.",
       "open_folder": "Apri la cartella",
-      "card_chats": "Chat",
-      "card_files": "File",
       "chats": "Chat del progetto",
       "chats_empty_body": "Le chat aperte qui lavorano nella cartella del progetto e seguono le sue istruzioni.",
       "refresh": "Aggiorna",
@@ -3280,7 +3412,36 @@
         "project_folder_not_allowed": "Questa cartella non può essere usata per un progetto: scegline una più specifica (non la cartella home, la radice del disco o i dati di AION).",
         "conversation_not_in_project": "Questa chat non appartiene al progetto.",
         "projects_unavailable": "I progetti non sono disponibili in questa versione."
-      }
+      },
+      "new_tile": "Una cartella con istruzioni, documenti e chat sullo stesso argomento.",
+      "first_title": "Crea il tuo primo progetto",
+      "first_text": "Raccogli in una cartella documenti, istruzioni e chat su uno stesso argomento. I file che l'agente crea restano lì, sul tuo computer.",
+      "new_chat": "Nuova chat",
+      "open": "Apri",
+      "chats_one": "1 chat",
+      "chats_many": "{{count}} chat",
+      "files_one": "1 file",
+      "files_many": "{{count}} file",
+      "deleted": "«{{name}}» eliminato. La cartella è rimasta sul computer.",
+      "examples": {
+        "report": {
+          "name": "Relazione annuale",
+          "desc": "Raccogliere i dati dell'anno e scrivere la relazione, un capitolo alla volta."
+        },
+        "tender": {
+          "name": "Gara d'appalto",
+          "desc": "Leggere il bando, verificare i requisiti e preparare i documenti dell'offerta."
+        },
+        "research": {
+          "name": "Ricerca di mercato",
+          "desc": "Confrontare concorrenti e fonti, e tenere traccia di ciò che emerge."
+        },
+        "manual": {
+          "name": "Manuale di prodotto",
+          "desc": "Scrivere e aggiornare la documentazione partendo dai file tecnici."
+        }
+      },
+      "project_files": "File di progetto"
     },
     "schedules": {
       "subtitle": "Prompt che l'agente esegue per te a orari fissi, senza finestre aperte: personali e dei tuoi progetti.",
@@ -3292,7 +3453,24 @@
       "autostart_manual": "Hai scelto tu questa impostazione: le automazioni non la modificano più.",
       "autostart_failed": "Impossibile modificare l'impostazione.",
       "next_run": "Prossima esecuzione: {{when}}.",
-      "running_now": "{{n}} in corso."
+      "running_now": "{{n}} in corso.",
+      "new_tile": "Scrivi un compito, scegli quando: al resto pensa l'agente.",
+      "first_title": "Crea la tua prima automazione",
+      "first_text": "Scrivi cosa ti serve e quando: l'agente lo fa da solo, all'ora giusta. Parti da zero o da uno degli esempi.",
+      "filter_label": "Mostra",
+      "last_error": "Ultima esecuzione non riuscita",
+      "last_needs_confirmation": "Serve la tua conferma",
+      "full_access": "Accesso completo",
+      "started": "«{{name}}» è partita.",
+      "paused": "«{{name}}» è in pausa.",
+      "resumed": "«{{name}}» è di nuovo attiva.",
+      "deleted": "«{{name}}» eliminata.",
+      "delete_text": "Non verrà più eseguita e la sua cronologia va persa. Le chat già create restano. Non si può annullare.",
+      "runs_error": "Impossibile leggere le esecuzioni.",
+      "step_task": "Compito",
+      "step_when": "Quando",
+      "step_rules": "Regole",
+      "run": "Esegui"
     },
     "documents": {
       "copy": "Copia salvata",

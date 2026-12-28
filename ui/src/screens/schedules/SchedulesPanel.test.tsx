@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 /**
- * Render tests of the automations page against the in-memory `schedules` port: empty state, a listed
- * automation with its pause/resume action, the "only while AION is open" notice with the autostart
- * switch, and the search box. Rendered with react-dom + `act` (no testing-library in the project).
+ * Render tests of the automations page against the in-memory `schedules` port: first run with its examples, a poster
+ * and its actions (menu, delete), the "only while AION is open" note with the autostart switch, the search box and the
+ * steps of the editor. Rendered with react-dom + `act` (no testing-library in the project).
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -47,12 +47,12 @@ describe('SchedulesPanel', () => {
     await mount()
     expect(host.textContent).toContain(t('desktop.schedules.notice_title'))
     expect(host.querySelector('[role="switch"]')).not.toBeNull()
-    // The empty state offers templates, and no automation card exists.
+    // The first run offers examples, and no automation poster exists.
     expect(host.textContent).toContain('Inbox digest')
-    expect(host.textContent).not.toContain(t('schedulesPage.section_paused_title'))
+    expect(host.querySelector('h2')).toBeNull()
   })
 
-  // Scenario: an existing automation is listed, and pausing it moves it to the paused section.
+  // Scenario: an existing automation is listed, and pausing it marks its poster and offers to resume it.
   it('lists an automation and pauses it', async () => {
     const job = await data.schedules.create({
       name: 'Nightly sync',
@@ -71,7 +71,8 @@ describe('SchedulesPanel', () => {
     })
     expect((await data.schedules.list()).find((j) => j.id === job.id)?.enabled).toBe(false)
     expect(host.textContent).toContain('Nightly sync')
-    expect(host.textContent).toContain(t('schedulesPage.section_paused_title'))
+    expect(host.querySelector('.po-off .po-st')?.textContent).toBe(t('schedulesPage.section_paused'))
+    expect(host.querySelector('.po-off .go')?.textContent).toBe(t('schedulesPage.resume'))
   })
 
   // Scenario: the search box filters the list by name.
@@ -97,5 +98,56 @@ describe('SchedulesPanel', () => {
     })
     expect(host.textContent).toContain('Alpha report')
     expect(host.textContent).not.toContain('Beta report')
+  })
+
+  // Scenario: deleting from the poster menu asks first; only the confirmation deletes.
+  it('deletes an automation after a confirmation', async () => {
+    await data.schedules.create({ name: 'Old report', cron_expression: '0 9 * * *', timezone: 'UTC', profile_slug: 'generic_assistant', prompt: 'x', session_mode: 'new', permission_mode: 'auto' })
+    await mount()
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="menuitem"].del')!.click())
+    expect(await data.schedules.list()).toHaveLength(1)
+    await act(async () => document.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
+    expect(await data.schedules.list()).toHaveLength(0)
+    expect(host.textContent).toContain(t('desktop.schedules.deleted', { name: 'Old report' }))
+  })
+
+  // Scenario: an example opens the editor filled with its schedule; three steps later the automation exists.
+  it('creates an automation from an example', async () => {
+    await mount()
+    const example = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(t('schedulesPage.templates.weekly.name')))!
+    await act(async () => example.click())
+    const next = () => act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!.click())
+    await next()
+    await next()
+    await next()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect((await data.schedules.list()).map((j) => [j.name, j.cron_expression])).toEqual([[t('schedulesPage.templates.weekly.name'), '0 17 * * 5']])
+  })
+
+  // Scenario: the colour picked in the editor is saved and stays when the automation is renamed; only the one with a single day has a calendar.
+  it('saves the colour and shows the calendar', async () => {
+    const base = { timezone: 'UTC', profile_slug: 'aion_std', prompt: 'p', session_mode: 'new', permission_mode: 'auto' } as const
+    const monthly = await data.schedules.create({ ...base, name: 'Monthly', cron_expression: '0 9 15 * *' })
+    await data.schedules.create({ ...base, name: 'Daily', cron_expression: '0 9 * * *' })
+    await mount()
+    expect([...host.querySelectorAll('.po-cal')].map((c) => c.closest('li')!.querySelector('h2')!.textContent)).toEqual(['Monthly'])
+    expect(host.querySelector('.po-cal i')!.textContent).toBe('15')
+    await act(async () => host.querySelector('.po-cal')!.closest('li')!.querySelector<HTMLButtonElement>('.hit')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>(`[role="radio"][aria-label="${t('desktop.agents.colors.plum')}"]`)!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!.click())
+    const stored = async () => (await data.schedules.list()).find((j) => j.id === monthly.id)!
+    expect((await stored()).color).toBe('plum')
+    await data.schedules.update(monthly.id, { name: 'Renamed' })
+    expect((await stored()).color).toBe('plum')
+  })
+
+  // Scenario: the first step without a name does not go on and says what is missing.
+  it('does not leave the first step without a name', async () => {
+    await mount()
+    await act(async () => host.querySelector<HTMLButtonElement>('button.ag-nw')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!.click())
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toBe(t('schedulesPage.form_required'))
+    expect(document.querySelector('[aria-current="step"]')?.textContent).toBe(t('desktop.schedules.step_task'))
   })
 })

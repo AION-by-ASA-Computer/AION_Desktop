@@ -30,9 +30,9 @@ export interface AgentExample {
 /** The six examples, in the order the Inizio step shows them (the first four are also the first-run buttons). */
 export const EXAMPLES: readonly AgentExample[] = [
   { id: 'email', color: 'blue', symbol: 'mail', skillHints: ['email', 'mail'] },
-  { id: 'documents', color: 'teal', symbol: 'file-text', skillHints: ['document', 'file-search', 'pdf'] },
+  { id: 'documents', color: 'teal', symbol: 'file-text', skillHints: ['document', 'docx', 'pptx', 'file-search', 'pdf'] },
   { id: 'translate', color: 'violet', symbol: 'languages', skillHints: ['translat', 'traduc'] },
-  { id: 'numbers', color: 'green', symbol: 'calculator', skillHints: ['chart', 'spreadsheet', 'invoice', 'fattur'] },
+  { id: 'numbers', color: 'green', symbol: 'calculator', skillHints: ['chart', 'spreadsheet', 'xlsx', 'invoice', 'fattur'] },
   { id: 'study', color: 'ochre', symbol: 'graduation-cap', skillHints: [] },
   { id: 'ideas', color: 'orange', symbol: 'lightbulb', skillHints: [] },
 ]

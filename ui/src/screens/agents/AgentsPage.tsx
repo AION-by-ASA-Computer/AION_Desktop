@@ -9,8 +9,10 @@
  * Rendered by `screens/Agents.tsx` at `/profiles`.
  */
 import { AlertTriangle, Copy, Ellipsis, Loader2, Plus, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 
+import { anchorOf, type MenuAnchor } from '@/components/poster/menu-anchor'
+import { PosterMenu } from '@/components/poster/PosterMenu'
 import { useData } from '@/data/data-context'
 import type { AgentProfile } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
@@ -21,72 +23,11 @@ import { agentErrorText, copyOf } from './agent-form'
 import { colorStyle, lookOf, SymbolIcon } from './agent-look'
 import { AgentEditorDialog } from './AgentEditorDialog'
 import { DeleteAgentDialog } from './DeleteAgentDialog'
-import './agents.css'
+import '@/components/poster/styles'
 
-/** Where the open "more actions" menu sits (viewport pixels, below its button) and whose menu it is. */
-interface MenuState {
+/** The open "more actions" menu: where it sits and whose it is. */
+interface MenuState extends MenuAnchor {
   agent: AgentProfile
-  top: number
-  right: number
-  /** The button that opened it, to give focus back on close. */
-  trigger: HTMLElement
-}
-
-/**
- * Menu of the less common actions of one agent (duplicate, delete). Keyboard: arrows move, Esc closes and
- * returns focus to the button, a click outside closes.
- */
-function PosterMenu({ menu, onClose, onDuplicate, onDelete }: { menu: MenuState; onClose: () => void; onDuplicate: () => void; onDelete: () => void }) {
-  const t = useT()
-  const ref = useRef<HTMLDivElement | null>(null)
-
-  const close = useCallback(
-    (restoreFocus: boolean) => {
-      onClose()
-      if (restoreFocus) menu.trigger.focus()
-    },
-    [menu.trigger, onClose],
-  )
-
-  // Focus the first item on open; close on any pointer press outside the menu.
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>('button')?.focus()
-    const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node) && !menu.trigger.contains(e.target as Node)) close(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [close, menu.trigger])
-
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      close(true)
-      return
-    }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-    e.preventDefault()
-    const items = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])
-    const at = items.indexOf(document.activeElement as HTMLButtonElement)
-    const step = e.key === 'ArrowDown' ? 1 : -1
-    items[(at + step + items.length) % items.length]?.focus()
-  }
-
-  return (
-    <div ref={ref} role="menu" className="ag-menu ag-scope" style={{ top: menu.top, right: menu.right }} onKeyDown={onKey}>
-      <button type="button" role="menuitem" onClick={onDuplicate}>
-        <Copy aria-hidden />
-        {t('desktop.agents.duplicate')}
-      </button>
-      {/* The built-in agent can be duplicated and edited, never deleted. */}
-      {menu.agent.builtin ? null : (
-        <button type="button" role="menuitem" className="del" onClick={onDelete}>
-          <Trash2 aria-hidden />
-          {t('desktop.agents.delete')}
-        </button>
-      )}
-    </div>
-  )
 }
 
 /**
@@ -96,6 +37,7 @@ function PosterMenu({ menu, onClose, onDuplicate, onDelete }: { menu: MenuState;
  */
 function Poster({
   agent,
+  index,
   wide,
   busy,
   onChat,
@@ -103,6 +45,8 @@ function Poster({
   onMenu,
 }: {
   agent: AgentProfile
+  /** Place in the grid, for the staggered entrance. */
+  index: number
   wide: boolean
   busy: boolean
   onChat: () => void
@@ -112,7 +56,7 @@ function Poster({
   const t = useT()
   const look = lookOf(agent)
   return (
-    <li className={`ag-ps${wide ? ' w' : ''}`} style={colorStyle(look.color)}>
+    <li className={`ag-ps${wide ? ' w' : ''}`} style={{ ...colorStyle(look.color), '--i': index } as CSSProperties}>
       <SymbolIcon symbol={look.symbol} className="big" />
       <h2>{agent.name}</h2>
       {agent.description ? <p>{agent.description}</p> : null}
@@ -249,8 +193,7 @@ export default function AgentsPage() {
   const openMenu = (agent: AgentProfile, trigger: HTMLElement) => {
     // Pressing the trigger of the menu that is already open closes it.
     if (menu?.trigger === trigger) return setMenu(null)
-    const rect = trigger.getBoundingClientRect()
-    setMenu({ agent, trigger, top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) })
+    setMenu({ agent, ...anchorOf(trigger) })
   }
 
   // Only the built-in agent exists: first run.
@@ -288,11 +231,12 @@ export default function AgentsPage() {
         ) : null}
 
         {agents ? (
-          <ul className="ag-gr">
-            {agents.map((agent) => (
+          <ul className="ag-gr po-gr">
+            {agents.map((agent, i) => (
               <Poster
                 key={agent.slug}
                 agent={agent}
+                index={i}
                 // The built-in agent is double width, except at first run where it shares the row with the invitation.
                 wide={agent.builtin && !first}
                 busy={busy}
@@ -302,7 +246,7 @@ export default function AgentsPage() {
               />
             ))}
             {first ? (
-              <li className="ag-nw">
+              <li className="ag-nw" style={{ '--i': agents.length } as CSSProperties}>
                 <Plus aria-hidden />
                 {/* The title is the button and its hit area covers the whole tile (`.hit` in agents.css): the tile
                     itself cannot be a button, because it contains the example buttons. */}
@@ -325,7 +269,7 @@ export default function AgentsPage() {
                 </div>
               </li>
             ) : (
-              <li className="ag-w">
+              <li className="ag-w" style={{ '--i': agents.length } as CSSProperties}>
                 <button type="button" className="ag-nw" onClick={() => openEditor(null)}>
                   <Plus aria-hidden />
                   <b>{t('desktop.agents.newAgent')}</b>
@@ -339,15 +283,25 @@ export default function AgentsPage() {
 
       {menu ? (
         <PosterMenu
-          menu={menu}
+          anchor={menu}
           onClose={() => setMenu(null)}
-          onDuplicate={() => void duplicate(menu.agent)}
-          onDelete={() => {
-            const agent = menu.agent
-            setMenu(null)
-            setDeleteError(null)
-            setDeleting(agent)
-          }}
+          items={[
+            { icon: Copy, label: t('desktop.agents.duplicate'), onSelect: () => void duplicate(menu.agent) },
+            // The built-in agent can be duplicated and edited, never deleted.
+            ...(menu.agent.builtin
+              ? []
+              : [
+                  {
+                    icon: Trash2,
+                    label: t('desktop.agents.delete'),
+                    danger: true,
+                    onSelect: () => {
+                      setDeleteError(null)
+                      setDeleting(menu.agent)
+                    },
+                  },
+                ]),
+          ]}
         />
       ) : null}
       {toast ? (

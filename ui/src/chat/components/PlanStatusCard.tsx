@@ -5,6 +5,7 @@
  * (`review`) shows its size and a "Rivedi piano" button; a running plan (`executing`) shows one dot per
  * step (green = done, pulsing red = current) and the text of the current step. Both open the dock's
  * Piano tab through `onOpen`. Finished/cleared plans render nothing (the dock tab keeps the summary).
+ * A proposed plan with open questions of the agent offers to answer them instead (`onAnswer`).
  * Pure presentation: the plan snapshot comes from `usePlanState`, owned by `ChatView`.
  * Used by: `chat/ChatView.tsx`.
  */
@@ -18,12 +19,17 @@ type Props = {
   plan: PlanExecutionState | null
   /** Opens the dock's Piano tab. */
   onOpen: () => void
+  /** Opens the dialog with the agent's questions about the plan. */
+  onAnswer: () => void
+  /** A turn is running: the questions cannot be answered now. */
+  busy: boolean
 }
 
-export function PlanStatusCard({ plan, onOpen }: Props) {
+export function PlanStatusCard({ plan, onOpen, onAnswer, busy }: Props) {
   const t = useT()
   if (!plan || (plan.status !== 'review' && plan.status !== 'executing')) return null
   const total = plan.steps.length
+  const openQuestions = plan.status === 'review' && !busy ? (plan.questions?.length ?? 0) : 0
   const activeIdx = plan.status === 'executing' ? plan.steps.findIndex((s) => !s.completed) : -1
   return (
     <div
@@ -58,7 +64,7 @@ export function PlanStatusCard({ plan, onOpen }: Props) {
         )}
         <button
           type="button"
-          onClick={onOpen}
+          onClick={openQuestions > 0 ? onAnswer : onOpen}
           className={cn(
             'ml-auto shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
             plan.status === 'review'
@@ -66,7 +72,9 @@ export function PlanStatusCard({ plan, onOpen }: Props) {
               : 'bg-secondary text-foreground hover:bg-muted',
           )}
         >
-          {t(plan.status === 'review' ? 'plan.card.review' : 'plan.card.open')}
+          {openQuestions > 0
+            ? t('desktop.questions.plan_answer', { count: openQuestions })
+            : t(plan.status === 'review' ? 'plan.card.review' : 'plan.card.open')}
         </button>
       </div>
       {plan.status === 'executing' && activeIdx >= 0 ? (

@@ -502,12 +502,6 @@
     "resume": "Resume",
     "delete": "Delete",
     "delete_confirm": "Delete this automation?",
-    "delete_dialog_title": "Delete automation",
-    "delete_dialog_subtitle": "Confirm permanent deletion",
-    "delete_dialog_warning": "Warning: irreversible action",
-    "delete_dialog_desc": "Are you sure you want to delete the automation",
-    "delete_dialog_desc_end": "All future scheduled executions will be permanently removed.",
-    "delete_dialog_btn": "Delete permanently",
     "open_session": "Open fixed session",
     "recent_runs": "Recent runs",
     "runs_loading": "Loading runs…",
@@ -605,15 +599,8 @@
     "filter_active": "Active",
     "filter_paused": "Paused",
     "search_placeholder": "Search by name or agent…",
-    "search_clear": "Clear search",
     "no_results": "No automations match the selected filters.",
-    "section_active_title": "Active automations",
-    "section_paused_title": "Paused automations",
     "options": "Automation options",
-    "deleting": "Deleting…",
-    "delete_field_name": "Automation name:",
-    "delete_field_schedule": "Schedule:",
-    "delete_field_agent": "Agent:",
     "field_permission": "What can a run do?",
     "perm": {
       "ask": "Ask",
@@ -1060,7 +1047,7 @@
       "group_cloud": "Cloud (API)",
       "start_hint": "Downloaded: starts when selected (stops the running one)",
       "running_hint": "Running on this computer",
-      "unavailable_engine_missing": "Engine not installed (see Models)",
+      "unavailable_engine_missing": "Engine not installed (see Settings, Models)",
       "unavailable_not_launchable": "Cannot be started by AION"
     },
     "capabilities": {
@@ -1727,7 +1714,6 @@
     "subtitle": "Shared workspaces: project instructions, members and chats.",
     "new": "New project",
     "loading": "Loading…",
-    "empty_title": "No projects",
     "empty_body": "Create a project to work with colleagues on the same topic, with shared instructions and memory.",
     "role_owner": "Owner",
     "role_admin": "Admin",
@@ -1766,7 +1752,6 @@
     "leave": "Leave the project",
     "settings": "Project settings",
     "delete": "Delete project",
-    "delete_title": "Delete the project?",
     "delete_body": "The project will be deleted with its instructions, memory and every member's chats. This cannot be undone.",
     "delete_confirm": "Type “{{name}}” to confirm",
     "chats_empty_title": "No chats in this project yet",
@@ -1787,7 +1772,6 @@
     "you_own": "You are the owner",
     "close": "Close",
     "saving": "Saving…",
-    "deleting": "Deleting…",
     "soul_subtitle": "SOUL.md · the agent reads it in every chat of the project",
     "soul_tab_write": "Write",
     "soul_tab_preview": "Preview",
@@ -1808,7 +1792,6 @@
     "invite_partial": "{{count}} invites failed: try again.",
     "leave_title": "Leave the project?",
     "leave_body": "You will no longer see the project and its chats. The owner will have to invite you again.",
-    "danger_zone": "Danger zone",
     "delete_hint": "Delete the project with its instructions, memory and every member's chats.",
     "composer_placeholder": "Write to start a new chat in {{name}}…",
     "memory": "Memory",
@@ -1822,8 +1805,6 @@
     "launching": "Opening the chat in the project…",
     "section_owned_hint": "You manage them: instructions, documents and members.",
     "section_shared_hint": "Projects you were invited to: shared instructions and documents, your own chats.",
-    "card_from_instructions": "From the project instructions",
-    "card_no_summary_owner": "No description yet. Add one in the project settings, or write the instructions.",
     "card_no_summary": "No description yet.",
     "card_chats": "Your chats",
     "card_docs": "Documents",
@@ -1832,9 +1813,6 @@
     "search_projects": "Search projects…",
     "search_projects_empty": "No project matches “{{q}}”.",
     "tab_automations": "Automations",
-    "automations": "Automations",
-    "automations_new": "New",
-    "automations_empty": "No automations in this project. Runs appear among your chats of the project and use its instructions, documents and memory.",
     "automations_private": "Automations are private: only you see yours.",
     "automations_not_allowed": "Automations need the Scheduled jobs permission."
   },
@@ -1928,7 +1906,9 @@
       "actual_size": "Actual size",
       "open_preview": "Open preview"
     },
-    "tab_plan": "Plan"
+    "tab_plan": "Plan",
+    "tab_project": "Project",
+    "tabs_label": "Panel tabs"
   },
   "prompt_debug": {
     "title": "Prompt",
@@ -2024,10 +2004,93 @@
     }
   },
   "desktop": {
+    "shell": {
+      "open": "Open AION",
+      "quit": "Quit",
+      "background": "AION keeps working in the background and lets you know when it is done.",
+      "quitTitle": "Quit AION?",
+      "quitBody": "Work is still in progress. If you quit now, it is interrupted.",
+      "quitConfirm": "Quit anyway",
+      "quitCancel": "Keep working",
+      "automation": {
+        "startedTitle": "{{name}}: started",
+        "startedBody": "The automation is running. You will be told when it ends.",
+        "doneTitle": "{{name}}: finished",
+        "doneBody": "The automation completed.",
+        "failedTitle": "{{name}}: failed",
+        "failedBody": "The automation stopped because of an error.",
+        "confirmTitle": "{{name}}: needs your confirmation",
+        "confirmBody": "An action was refused because it needs your approval.",
+        "skippedTitle": "{{name}}: skipped",
+        "stillRunning": "The previous run is still in progress.",
+        "unavailable": "Its agent or project is no longer available: the automation is paused.",
+        "openChat": "Open chat"
+      }
+    },
+    "notifications": {
+      "app": "AION",
+      "attention": "The agent needs you",
+      "attention_hint": "It asks a question or a permission, or has a plan to approve. You are told even while you use AION, if you are looking at another chat or page.",
+      "done": "The agent has finished",
+      "done_hint": "The answer is ready, or it stopped because of an error. You are told only while you are using another program.",
+      "automation_start": "An automation has started",
+      "automation_start_hint": "A notice at the start of every scheduled run.",
+      "test": "Send a test notification",
+      "test_body": "AION notifications work.",
+      "test_sent": "Sent. If you do not see it, check AION's notifications and Do Not Disturb in the system settings.",
+      "test_failed": "The notification could not be sent.",
+      "action": {
+        "reply": "Answer",
+        "open_chat": "Open chat",
+        "open_app": "Open AION"
+      },
+      "reason": {
+        "done": "The agent has finished.",
+        "failed": "The agent stopped because of an error.",
+        "question": "The agent asked you a question.",
+        "permission": "The agent asks for a permission to go on.",
+        "confirm": "The agent asks for a confirmation.",
+        "plan_questions": "The agent has questions about the plan.",
+        "plan_ready": "The plan is ready and waits for your approval.",
+        "browser": "The agent needs you in the browser.",
+        "service": "A connected service asks for your approval."
+      },
+      "chats_title": "In chats",
+      "automations_title": "In automations",
+      "automation_end": "When an automation finishes or fails, AION always tells you.",
+      "test_hint": "Send a test one: if it does not appear, the system is blocking it.",
+      "example_title": "This is how AION tells you",
+      "example_chat": "Ross quote",
+      "example_automation": "Monday summary"
+    },
+    "questions": {
+      "heading": "The agent needs a clarification",
+      "progress": "Question {{current}} of {{total}}",
+      "next": "Next",
+      "back": "Back",
+      "answers": "Your answers",
+      "multi_hint": "You can choose more than one.",
+      "text_label": "Free answer: {{question}}",
+      "text_or": "Or write whatever you want…",
+      "text_only": "Write your answer…",
+      "send": "Send",
+      "skip": "Skip",
+      "skip_hint": "The agent decides by itself",
+      "countdown": "Without an answer, the agent decides by itself in {{time}}",
+      "error": "The answer could not be sent. Try again.",
+      "blank": "Left to the agent",
+      "skipped": "Question skipped: the agent decided.",
+      "expired": "No answer.",
+      "plan_title": "Questions about the plan",
+      "plan_subtitle": "Answer to be able to approve the plan: the agent will update it.",
+      "plan_later": "Read the plan first",
+      "plan_send": "Send answers",
+      "plan_answer": "Answer the questions ({{count}})",
+      "plan_blocked": "Answer the agent's questions before running the plan.",
+      "plan_message": "Here are the answers to your questions about the plan. Update the plan accordingly."
+    },
     "nav": {
       "newChat": "New chat",
-      "providers": "Remote models",
-      "models": "Models",
       "agents": "Agents",
       "language": "Language",
       "theme": "Theme",
@@ -2052,11 +2115,8 @@
       "agentLoadFailed": "Could not read the agents: {{error}}"
     },
     "models": {
-      "title": "Models",
-      "back": "Chat",
       "loading": "Loading models…",
       "error": "Could not read the models: {{error}}",
-      "subtitle": "Run models on this computer or use your cloud providers.",
       "tab": {
         "ready": "Ready",
         "discover": "Discover",
@@ -2067,18 +2127,14 @@
       "ready": {
         "emptyTitle": "No local model downloaded yet",
         "emptyBody": "Download a model from Discover. The ones that fit your computer are listed first.",
-        "discover": "Discover models",
-        "table": "Models ready to start"
+        "discover": "Discover models"
       },
       "start": "Start",
-      "switchTo": "Switch to this",
+      "switchTo": "Use this",
       "startAnyway": "Start anyway",
       "startAnywayHint": "Memory is short: the system may slow down or the model may fail to load",
       "contextLabel": "Context",
       "context": "{{ctx}} context",
-      "speed": "~{{n}} tokens/s",
-      "speedApprox": "~{{n}} tokens/s (rough)",
-      "noSpeed": "speed unknown",
       "check": {
         "ok": "Enough free resources",
         "tight": "Little margin: close other apps",
@@ -2196,19 +2252,15 @@
         "confirm": "Add to catalog"
       },
       "rail": {
-        "resources": "Resources",
         "redetect": "Detect again",
         "loading": "Reading…",
         "ram": "Memory",
         "unified": "Unified memory",
-        "disk": "Free disk",
         "free": "{{size}} free",
         "engineUse": "AION engine",
         "otherUse": "Other apps",
         "engine": "Engine",
         "engineMissing": "Engine not found",
-        "engineHelp": "AION needs llama-server to run local models. Install it, or place it in the folder below, then reopen this page.",
-        "engineFolder": "Folder: {{dir}}",
         "computer": "This computer",
         "cores": "{{n}} cores",
         "graphics": "Graphics",
@@ -2217,7 +2269,8 @@
         "finetune": "Fine-tuning",
         "yes": "Supported",
         "no": "Not supported",
-        "installEngine": "Install the engine"
+        "installEngine": "Install the engine",
+        "cpu": "Processor"
       },
       "warn": {
         "gpu_detection_windows_non_nvidia": "Only NVIDIA GPUs are detected on Windows for now; this PC is treated as CPU-only."
@@ -2258,11 +2311,12 @@
         "mlxHelp": "An MLX model is a folder of files; AION downloads all of them and checks their size and hash.",
         "add": "Add",
         "added": "Added",
-        "table": "Models on Hugging Face",
         "capability": "Capability",
         "cap_all": "Any capability",
         "cap_tools": "Tool calling",
-        "cap_reasoning": "Reasoning"
+        "cap_reasoning": "Reasoning",
+        "downloads": "{{n}} downloads",
+        "likes": "{{n}} likes"
       },
       "engines": {
         "managed": "Installed by AION",
@@ -2316,10 +2370,8 @@
       "strataFirstLaunch": "Strata downloads the model the first time you start it, so the first launch can take a while. You will see the exact size before it starts.",
       "filterAllEngines": "All engines",
       "readyFilter": {
-        "all": "All",
         "startable": "Can start now"
       },
-      "catalogTable": "Recommended models",
       "adv": {
         "open": "Advanced settings",
         "title": "Advanced start",
@@ -2330,9 +2382,9 @@
         "hardware": "Hardware",
         "speculative": "Faster answers (speculative decoding)",
         "strata": "Strata",
-        "runsOn_llama_cpp": "runs on llama.cpp (GGUF).",
-        "runsOn_strata": "runs on Strata, which manages its own files and drafter.",
-        "runsOn_omlx": "runs on oMLX (MLX).",
+        "runsOn_llama_cpp": "Runs on llama.cpp (GGUF).",
+        "runsOn_strata": "Runs on Strata, which manages its own files and drafter.",
+        "runsOn_omlx": "Runs on oMLX (MLX).",
         "default": "Default",
         "auto": "Auto",
         "customised": "Custom",
@@ -2405,11 +2457,6 @@
         "downloadDrafterHint": "A small {{family}} model with the same vocabulary: it is fetched from Hugging Face and selected automatically.",
         "noDrafterKnown": "No known drafter for this family: pick one of the downloaded GGUF models or look for one in Discover."
       },
-      "checkShort": {
-        "ok": "OK",
-        "tight": "Tight",
-        "insufficient": "Not enough"
-      },
       "api": {
         "title": "Local API",
         "intro": "One fixed address for every app on this computer (Hermes, a chat client, a script). It always points at the model that is running now, so you configure each app once and never again when you switch model.",
@@ -2431,7 +2478,6 @@
         "keys": {
           "title": "API keys",
           "intro": "Create one key per app: you can delete one without touching the others. Keys are kept in the operating system keychain and stay the same until you delete them.",
-          "empty": "No key yet. Create one to connect an app.",
           "namePlaceholder": "App name (for example Hermes)",
           "create": "Create key",
           "created": "New key. It stays available here: use Show to see it again.",
@@ -2474,7 +2520,6 @@
         "cancel": "Cancel",
         "close": "Close",
         "noKey": "Key missing",
-        "defaultUrl": "Default address",
         "legacy": {
           "title": "Saved {{kind}} key",
           "help": "You saved this key before. Choose the model to use with it.",
@@ -2526,8 +2571,29 @@
           "missing_key": "Enter the API key (any value if the server needs none).",
           "invalid_key": "The key contains invalid characters.",
           "invalid_input": "Check the form: {{detail}}"
-        }
-      }
+        },
+        "deleteTitle": "Delete the connection"
+      },
+      "stage": {
+        "idle": "No model is running",
+        "idleHint": "Start one from the list: AION loads the right engine by itself.",
+        "needs": "{{name}}: needs {{need}}",
+        "disk": "{{size}} free on disk",
+        "engineHelp": "It is needed to run GGUF models on this computer."
+      },
+      "sort": {
+        "label": "Sort by",
+        "name": "By name",
+        "memory": "By free memory",
+        "speed": "Fastest",
+        "size": "Lightest",
+        "fit": "Best fit"
+      },
+      "versions": "Versions",
+      "computer": "Fit worked out for this computer: {{specs}}.",
+      "computerMemory": "{{size}} of memory",
+      "deleteTitle": "Delete the model",
+      "deleteBody": "{{model}} is deleted from this computer, which frees {{size}}. To use it again you will have to download it again."
     },
     "agents": {
       "title": "Your agents",
@@ -2589,7 +2655,7 @@
       "improving": "AI is writing the instructions…",
       "improved": "Instructions improved.",
       "improveUndo": "Undo",
-      "improveNoModel": "AI needs a model: set one up on the Models page.",
+      "improveNoModel": "AI needs a model: set one up in Settings, Models.",
       "improveErrorBusy": "AI is already writing another text. Try again in a moment.",
       "improveErrorTimeout": "The model took too long. Try again or use a faster model.",
       "improveErrorUnavailable": "Works only in the desktop app.",
@@ -3163,6 +3229,12 @@
         "command": "The agent wants to run a command",
         "read": "The agent wants to read",
         "write": "The agent wants to write",
+        "described": "The agent asks permission to:",
+        "showCommand": "Show the command",
+        "hideCommand": "Hide the command",
+        "create": "The agent wants to create this file",
+        "edit": "The agent wants to change this file",
+        "replace": "The agent wants to replace the whole content of this file",
         "tool": "The agent wants to use a tool AION does not know",
         "packages": "The agent wants to install Python packages in this chat's environment",
         "toolLabel": "Tool",
@@ -3174,6 +3246,17 @@
         "from": "with the generated file: {{source}}",
         "lockedHint": "Close it (for example in Word or Excel) and retry, or save the result as a copy next to the original.",
         "plugin": "The agent wants to act through a plugin"
+      },
+      "explain": {
+        "show": "Explain more",
+        "hide": "Hide explanation",
+        "writing": "Reading the command…",
+        "note": "Explanation written by AI: it may contain mistakes.",
+        "retry": "Try again",
+        "errorTimeout": "The model took too long.",
+        "errorBusy": "Another command is being explained. Try again shortly.",
+        "errorUnavailable": "No model is available for the explanation.",
+        "errorFailed": "The command could not be explained."
       },
       "warnings": {
         "network": "It uses the network.",
@@ -3200,13 +3283,12 @@
     },
     "update": {
       "available": "Version {{version}} is available",
-      "restartNote": "Installing restarts AION Agents Desktop; your chats are kept.",
+      "restartNote": "Installing restarts AION Desktop; your chats are kept.",
       "reinstall": "This installation cannot update itself: download and install the new package to get it.",
       "downloading": "Downloading {{progress}}…",
       "installing": "Installing, the app will restart…",
       "install": "Install and restart",
       "later": "Later",
-      "settingsTitle": "About and updates",
       "currentVersion": "Version {{version}}",
       "check": "Check for updates",
       "checking": "Checking…",
@@ -3223,10 +3305,62 @@
         "update_install_failed": "The update could not be installed. Nothing was changed; try again later."
       }
     },
-    "settingsIntro": "Connect OpenAI, Claude, Gemini or your own server.",
+    "settings": {
+      "desktop_only": "This section works only in the desktop app.",
+      "sections": {
+        "models": {
+          "title": "Models",
+          "intro": "Run models on this computer or connect those of your providers."
+        },
+        "notifications": {
+          "title": "Notifications",
+          "intro": "Choose when AION sends you a system notification. Notifications show the title of the chat and the reason, never the text of the conversation."
+        },
+        "preferences": {
+          "title": "Preferences",
+          "intro": "Look and language of AION. Changes apply at once, on this computer only."
+        },
+        "ocr": {
+          "title": "OCR",
+          "intro": "Reading the text in scans and photos of documents."
+        },
+        "about": {
+          "title": "About and updates",
+          "intro": "The installed version of AION and the new versions available."
+        }
+      },
+      "preferences": {
+        "theme": "Theme",
+        "theme_light": "Light",
+        "theme_dark": "Dark",
+        "theme_system": "Same as system",
+        "font": "Font",
+        "font_hint": "Code stays in a fixed-width font.",
+        "size": "Text size",
+        "size_hint": "Changes in chats and on most pages.",
+        "size_smaller": "Make text smaller",
+        "size_larger": "Make text larger",
+        "size_value": "{{size}} px",
+        "size_reset": "Reset",
+        "language": "App language",
+        "language_hint": "For the menus and messages of the app.",
+        "text": "Text and language",
+        "size_pixels": "Text size in pixels"
+      },
+      "ocr": {
+        "status": "Not available yet",
+        "today": "AION reads only documents that contain text: a PDF made only of scans looks empty to it.",
+        "what_title": "With OCR",
+        "what_body": "The agent will also be able to read scanned contracts, invoices and photographed receipts. You will set it up on this page.",
+        "today_title": "Today",
+        "sample_1": "Ross Hardware",
+        "sample_2": "Screws 4×40",
+        "sample_3": "Paint brush",
+        "sample_total": "Total €18.50"
+      }
+    },
     "projects": {
       "subtitle": "Each project is a folder on your computer: the project's chats work inside it, with its instructions and documents.",
-      "empty_body": "Create a project to keep documents, instructions and chats about one topic in a folder. Files the agent creates stay in the folder, where you see them in Finder or File Explorer.",
       "new_subtitle": "A working folder for the agent",
       "folder": "Folder",
       "folder_use_default": "Use the default folder",
@@ -3238,8 +3372,6 @@
       "relink": "Relink…",
       "relink_hint": "If you move or rename the folder, relink it here. Renaming the project does not rename the folder.",
       "open_folder": "Open folder",
-      "card_chats": "Chats",
-      "card_files": "Files",
       "chats": "Project chats",
       "chats_empty_body": "Chats opened here work in the project folder and follow its instructions.",
       "refresh": "Refresh",
@@ -3280,7 +3412,36 @@
         "project_folder_not_allowed": "This folder cannot be used for a project: choose a more specific one (not your home folder, the disk root or AION's data).",
         "conversation_not_in_project": "This chat does not belong to the project.",
         "projects_unavailable": "Projects are not available in this version."
-      }
+      },
+      "new_tile": "A folder with instructions, documents and chats on one topic.",
+      "first_title": "Create your first project",
+      "first_text": "Keep documents, instructions and chats on one topic in a single folder. The files the agent creates stay there, on your computer.",
+      "new_chat": "New chat",
+      "open": "Open",
+      "chats_one": "1 chat",
+      "chats_many": "{{count}} chats",
+      "files_one": "1 file",
+      "files_many": "{{count}} files",
+      "deleted": "“{{name}}” deleted. Its folder is still on your computer.",
+      "examples": {
+        "report": {
+          "name": "Annual report",
+          "desc": "Gather the year's figures and write the report, one chapter at a time."
+        },
+        "tender": {
+          "name": "Tender",
+          "desc": "Read the call, check the requirements and prepare the bid documents."
+        },
+        "research": {
+          "name": "Market research",
+          "desc": "Compare competitors and sources, and keep track of what comes up."
+        },
+        "manual": {
+          "name": "Product manual",
+          "desc": "Write and update the documentation starting from the technical files."
+        }
+      },
+      "project_files": "Project files"
     },
     "schedules": {
       "subtitle": "Prompts the agent runs for you on a schedule, with no window open: personal ones and those of your projects.",
@@ -3292,7 +3453,24 @@
       "autostart_manual": "You chose this setting: automations no longer change it.",
       "autostart_failed": "Could not change the setting.",
       "next_run": "Next run: {{when}}.",
-      "running_now": "{{n}} running now."
+      "running_now": "{{n}} running now.",
+      "new_tile": "Write a task, choose when: the agent does the rest.",
+      "first_title": "Create your first automation",
+      "first_text": "Write what you need and when: the agent does it by itself, on time. Start from scratch or from one of the examples.",
+      "filter_label": "Show",
+      "last_error": "Last run failed",
+      "last_needs_confirmation": "Needs your confirmation",
+      "full_access": "Full access",
+      "started": "“{{name}}” has started.",
+      "paused": "“{{name}}” is paused.",
+      "resumed": "“{{name}}” is active again.",
+      "deleted": "“{{name}}” deleted.",
+      "delete_text": "It will no longer run and its history is lost. The chats it created stay. This can't be undone.",
+      "runs_error": "The runs can't be read.",
+      "step_task": "Task",
+      "step_when": "Schedule",
+      "step_rules": "Rules",
+      "run": "Run"
     },
     "documents": {
       "copy": "Copy saved",

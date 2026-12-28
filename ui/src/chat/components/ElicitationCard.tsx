@@ -2,7 +2,8 @@
  * Ported from AION_Agents chat-ui (`components/chat/ElicitationCard.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
  * Desktop addition: questions of the app's own permissions (`seg.permission`) have their own title and body
- * (`PermissionDetails`); buttons, states and the final notice are the same. The tool is shown by its readable
+ * (`PermissionDetails`); buttons, states and the final notice are the same. For a command, the agent's
+ * plain-words description is the text that stands out, on the card and in the notice. The tool is shown by its readable
  * name (`chat/lib/tool-names.ts`), the raw one in the tooltip.
  */
 /**
@@ -33,6 +34,7 @@ import { cn } from "@/lib/cn";
 import { useT } from "@/i18n/use-t";
 import { useData } from "@/data/data-context";
 import { PermissionDetails } from "@/chat/components/PermissionDetails";
+import { visibleText } from "@/chat/lib/visible-text";
 import { permissionSubject, permissionTitleKey } from "@/chat/lib/permission-text";
 import type { ElicitationSegment } from "@/domain/sse/types";
 import { isElicitationResolved } from "@/domain/sse/splitCompactTurn";
@@ -103,9 +105,16 @@ export function ElicitationNotice({
         <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
           <span aria-hidden className="text-muted-foreground/50">·</span>
           {permission ? (
-            <code className="max-w-[24rem] truncate font-mono text-[0.92em]" title={permissionSubject(permission)}>
-              {permissionSubject(permission)}
-            </code>
+            permission.description ? (
+              // The tooltip keeps the real command within reach of the sentence that describes it.
+              <span className="max-w-[24rem] truncate" title={visibleText(permission.command ?? "")}>
+                {permissionSubject(permission)}
+              </span>
+            ) : (
+              <code className="max-w-[24rem] truncate font-mono text-[0.92em]" title={permissionSubject(permission)}>
+                {permissionSubject(permission)}
+              </code>
+            )
           ) : (
             <span>{name}</span>
           )}
@@ -125,7 +134,7 @@ export function ElicitationNotice({
       </div>
       {detailed && permission ? (
         <div className="mt-1 text-[0.857em]">
-          <PermissionDetails request={permission} />
+          <PermissionDetails request={permission} expanded />
         </div>
       ) : null}
       {detailed && !permission && seg.message ? (
@@ -158,6 +167,8 @@ export function ElicitationCard({ seg, conversationId, toolsView = "partial" }: 
     ? // The exact name, not the prettified one: it is what gets approved.
       t(permissionTitleKey(permission))
     : t("chat.elicitation.heading", { server: name });
+  /** What the agent says its command does; the title then only introduces it. */
+  const description = permission?.description ? visibleText(permission.description) : null;
   const outcome = outcomeOf(seg, sentChoice);
 
   async function choose(value: string) {
@@ -203,7 +214,7 @@ export function ElicitationCard({ seg, conversationId, toolsView = "partial" }: 
     <div
       className="max-w-2xl rounded-xl border border-amber-500/35 bg-amber-500/[0.04] text-[0.857em] shadow-[0_1px_2px_hsl(var(--foreground)/0.04),0_4px_14px_-6px_hsl(38_92%_50%/0.18)]"
       role="group"
-      aria-label={heading}
+      aria-label={description ? `${heading} ${description}` : heading}
     >
       <div className="flex items-center gap-3 px-3 pt-2.5">
         <span
@@ -213,9 +224,14 @@ export function ElicitationCard({ seg, conversationId, toolsView = "partial" }: 
           <ShieldQuestion className="size-4" strokeWidth={1.9} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block font-semibold leading-snug text-foreground">
+          <span className={cn("block leading-snug", description ? "text-muted-foreground" : "font-semibold text-foreground")}>
             {heading}
           </span>
+          {description ? (
+            <span className="mt-0.5 block text-[1.08em] font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
+              {description}
+            </span>
+          ) : null}
           {/* For files and commands the body says it all: the name of pi's own tool would only be jargon. */}
           {permission?.kind === "path" || permission?.kind === "command" ? null : (
             <span className="mt-0.5 flex min-w-0 items-center gap-1.5 leading-snug text-muted-foreground">
@@ -226,7 +242,7 @@ export function ElicitationCard({ seg, conversationId, toolsView = "partial" }: 
         </span>
       </div>
 
-      {permission ? <PermissionDetails request={permission} /> : null}
+      {permission ? <PermissionDetails request={permission} explainIn={conversationId} /> : null}
 
       {seg.message ? (
         <div className="prose-chat mx-3 mt-2.5 max-h-56 overflow-y-auto rounded-lg bg-background/70 px-3 py-2 ring-1 ring-border/50">

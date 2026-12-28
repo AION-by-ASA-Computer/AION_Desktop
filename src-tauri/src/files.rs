@@ -381,6 +381,9 @@ fn can_end_before(next: char) -> bool {
 /// Why prefixes: file names may contain spaces, so where a path ends inside a sentence cannot be
 /// told from the text alone, only by asking the disk. A prefix never stops in the middle of a name
 /// or right before a `/`, so a missing file does not turn into a link to its parent folder.
+///
+/// Windows ignores dots and spaces at the end of a name, so there `report.txt.` "exists" whenever
+/// `report.txt` does: such prefixes are skipped, or the full stop of a sentence would join the link.
 fn longest_existing(text: &str, home: &Path) -> Option<String> {
   let mut limit = text.len().min(MAX_PATH_TEXT);
   while !text.is_char_boundary(limit) {
@@ -397,6 +400,7 @@ fn longest_existing(text: &str, home: &Path) -> Option<String> {
   ends
     .into_iter()
     .map(|end| &text[..end])
+    .filter(|prefix| !(cfg!(windows) && prefix.ends_with(['.', ' '])))
     .find(|prefix| local_path(prefix, home).is_some_and(|p| p.exists()))
     .map(str::to_string)
 }
@@ -811,7 +815,7 @@ mod tests {
     fs::write(dir.join("a file.txt"), "x").unwrap();
     let home = tmp.as_path();
     let file = format!("{}/My Folder/a file.txt", tmp.display());
-    for suffix in ["", ".", " is ready", ":12", ") and more"] {
+    for suffix in ["", ".", "...", ".  Then", " is ready", ":12", ") and more"] {
       assert_eq!(longest_existing(&format!("{file}{suffix}"), home), Some(file.clone()));
     }
     assert_eq!(

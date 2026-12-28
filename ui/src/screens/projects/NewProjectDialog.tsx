@@ -1,5 +1,5 @@
 /**
- * Creation dialog of a project: name, optional description and the folder of the project.
+ * Creation dialog of a project: name, colour, optional description and folder, beside the poster it will have.
  *
  * Ported from AION_Agents chat-ui (`components/projects/ProjectsPanel.tsx`, `NewProjectDialog`,
  * commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md. Desktop addition: the "Cartella" field.
@@ -10,13 +10,23 @@
  * Used by `ProjectsPage`.
  */
 import { useEffect, useState } from 'react'
-import { FolderOpen, FolderPlus, X } from 'lucide-react'
+import { AlertTriangle, FolderOpen, X } from 'lucide-react'
 
-import { ModalShell } from '@/components/ui/ModalShell'
+import { ColorField } from '@/components/poster/ColorPicker'
+import { PosterDialog } from '@/components/poster/PosterDialog'
 import { useData } from '@/data/data-context'
+import type { AgentColor } from '@/data/profiles'
 import type { FolderPick, Project } from '@/data/projects'
 import { useT } from '@/i18n/use-t'
-import { fieldCls, primaryBtn, projectErrorText, secondaryBtn } from './project-ui'
+import { colorFor } from '@/screens/agents/agent-look'
+import { projectErrorText, slugPreview } from './project-ui'
+import { ProjectSheets } from './ProjectSheets'
+
+/** What the form starts with when it comes from an example; an empty one starts blank. */
+export interface ProjectSeed {
+  name?: string
+  description?: string
+}
 
 /** Delay before asking the shell for the default folder of the name being typed. */
 const PREVIEW_DEBOUNCE_MS = 250
@@ -25,11 +35,14 @@ const PREVIEW_DEBOUNCE_MS = 250
  * The dialog. `onCreated` receives the new project (the caller navigates to its page); the projects
  * port announces the change to the sidebar itself.
  */
-export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (project: Project) => void }) {
+export function NewProjectDialog({ seed, onClose, onCreated }: { seed: ProjectSeed; onClose: () => void; onCreated: (project: Project) => void }) {
   const t = useT()
   const { projects } = useData()
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
+  const [name, setName] = useState(seed.name ?? '')
+  const [description, setDescription] = useState(seed.description ?? '')
+  /** Null until the user picks one: meanwhile the colour follows the name. */
+  const [color, setColor] = useState<AgentColor | null>(null)
+  const shownColor = color ?? colorFor(slugPreview(name))
   const [pick, setPick] = useState<FolderPick | null>(null)
   const [defaultPath, setDefaultPath] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -71,6 +84,7 @@ export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; 
         name: name.trim(),
         description: description.trim() || undefined,
         pickId: pick?.pickId,
+        color: shownColor,
       })
       onCreated(created)
     } catch (err) {
@@ -79,82 +93,66 @@ export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; 
     }
   }
 
+  const path = pick?.path ?? defaultPath
+  const dirty = name !== (seed.name ?? '') || description !== (seed.description ?? '') || color !== null || pick !== null
+
   return (
-    <ModalShell
-      icon={<FolderPlus className="h-5 w-5" aria-hidden />}
-      title={t('projects_ws.new_title')}
-      subtitle={t('desktop.projects.new_subtitle')}
-      closeLabel={t('btn.cancel')}
+    <PosterDialog
+      label={t('projects_ws.new_title')}
+      color={shownColor}
+      dirty={dirty}
+      busy={busy}
       onClose={onClose}
-      footer={
+      onSubmit={() => void submit()}
+      poster={
         <>
-          <button type="button" onClick={onClose} className={secondaryBtn}>
-            {t('btn.cancel')}
-          </button>
-          <button type="button" disabled={busy || !name.trim()} onClick={() => void submit()} className={primaryBtn}>
-            {busy ? t('projects_ws.creating') : t('projects_ws.create')}
-          </button>
+          <ProjectSheets name={name} />
+          <h2>{name.trim() || t('projects_ws.new_title')}</h2>
+          <p>{description.trim() || t('desktop.projects.new_subtitle')}</p>
         </>
       }
+      footer={
+        <button type="submit" className="ag-btn pri" disabled={busy || !name.trim()}>
+          {busy ? t('projects_ws.creating') : t('projects_ws.create')}
+        </button>
+      }
     >
-      <form
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void submit()
-        }}
-      >
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium">{t('projects_ws.field_name')}</span>
-          <input autoFocus maxLength={256} value={name} onChange={(e) => setName(e.target.value)} className={fieldCls} />
-        </label>
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium">
-            {t('projects_ws.field_description')}{' '}
-            <span className="font-normal text-muted-foreground">· {t('projects_ws.optional')}</span>
-          </span>
-          <textarea
-            rows={3}
-            maxLength={4000}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className={`${fieldCls} resize-none`}
-          />
-        </label>
+      <label className="ag-f">
+        <b>{t('projects_ws.field_name')}</b>
+        <input autoFocus className="ag-in" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <ColorField value={shownColor} onChange={setColor} />
+      <label className="ag-f">
+        <b>
+          {t('projects_ws.field_description')} <span className="font-normal text-muted-foreground">({t('projects_ws.optional')})</span>
+        </b>
+        <textarea className="ag-in" rows={3} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} />
+      </label>
 
-        {/* Folder of the project: the default one under Documents, or one chosen by the user. */}
-        <div className="space-y-1.5">
-          <span className="text-sm font-medium">{t('desktop.projects.folder')}</span>
-          <div className="flex items-center gap-2">
-            <p
-              className="min-w-0 flex-1 truncate rounded-xl border border-border/80 bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground dark:border-white/15"
-              title={pick?.path ?? defaultPath ?? undefined}
-            >
-              {pick?.path ?? defaultPath ?? '…'}
-            </p>
-            {pick ? (
-              <button
-                type="button"
-                className={secondaryBtn}
-                onClick={() => setPick(null)}
-                title={t('desktop.projects.folder_use_default')}
-                aria-label={t('desktop.projects.folder_use_default')}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            ) : null}
-            <button type="button" className={secondaryBtn} onClick={() => void chooseFolder()}>
-              <FolderOpen className="h-3.5 w-3.5" aria-hidden />
-              {t('desktop.projects.folder_choose')}
+      {/* Folder of the project: the default one under Documents, or one chosen by the user. */}
+      <div className="ag-f">
+        <b>{t('desktop.projects.folder')}</b>
+        <small>{pick ? t('desktop.projects.folder_hint_picked') : t('desktop.projects.folder_hint_default')}</small>
+        <div className="po-row">
+          <span className="ag-in po-path">{path ?? '…'}</span>
+          {pick ? (
+            <button type="button" className="ag-btn sq" onClick={() => setPick(null)} title={t('desktop.projects.folder_use_default')} aria-label={t('desktop.projects.folder_use_default')}>
+              <X aria-hidden />
             </button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {pick ? t('desktop.projects.folder_hint_picked') : t('desktop.projects.folder_hint_default')}
-          </p>
+          ) : null}
+          <button type="button" className="ag-btn" onClick={() => void chooseFolder()}>
+            <FolderOpen aria-hidden />
+            {t('desktop.projects.folder_choose')}
+          </button>
         </div>
+      </div>
 
-        {error ? <p className="text-xs text-destructive">{error}</p> : null}
-      </form>
-    </ModalShell>
+      {error ? (
+        <p role="alert" className="ag-err">
+          <AlertTriangle aria-hidden />
+          {error}
+        </p>
+      ) : null}
+    </PosterDialog>
   )
 }

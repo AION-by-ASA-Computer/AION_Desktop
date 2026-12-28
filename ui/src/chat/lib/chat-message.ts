@@ -51,7 +51,17 @@ export type ChatMessage = {
   completedAt?: string
   durationMs?: number
   generatedFiles?: { rp: string; label: string }[]
+  /** For the documents applied in this turn, by `AppliedDocument.id`: the chat file that shows their content. */
+  documentPreviews?: Record<string, DocumentPreview>
   branches?: MessageBranchInfo
+}
+
+/** A chat file with the content of an applied document (see `turn-output-files.ts`). */
+export interface DocumentPreview {
+  /** Chat-relative path (`workspace/...`). */
+  rp: string
+  /** It is the document itself, not the generated file it was copied from: it follows later changes. */
+  isDocument: boolean
 }
 
 /** Narrow check: live artifacts carry their `buffer`, stored ones a `storage_key`. */

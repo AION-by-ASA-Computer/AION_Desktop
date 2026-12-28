@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useData } from '@/data/data-context'
 import type { ConversationSummary } from '@/domain/entities'
+import { parseQuestions } from '@/domain/questions'
 import type { ChatChunk, PlanExecutionState } from '@/domain/sse/types'
 
 /** Conversation metadata key holding the last plan snapshot. */
@@ -28,11 +29,13 @@ export function parsePlanSnapshot(value: unknown): PlanExecutionState | null {
   const steps = v.steps
     .filter((s) => s && typeof s.text === 'string')
     .map((s, i) => ({ step: typeof s.step === 'number' ? s.step : i + 1, text: s.text, completed: s.completed === true }))
+  const questions = v.status === 'review' ? parseQuestions(v.questions) : null
   return {
     mode: v.mode === 'plan' || v.mode === 'execute' ? v.mode : 'normal',
     status: v.status,
     steps,
     revision: typeof v.revision === 'number' ? v.revision : 0,
+    ...(questions ? { questions } : {}),
   }
 }
 
@@ -93,7 +96,10 @@ export function usePlanState(
         if (chunk.type !== 'plan_execution') continue
         // `status: "none"` = the extension cleared the plan.
         const c = chunk as { type: 'plan_execution' } & PlanExecutionState
-        result = c.status === 'none' ? null : { mode: c.mode, status: c.status, steps: c.steps, revision: c.revision }
+        result =
+          c.status === 'none'
+            ? null
+            : { mode: c.mode, status: c.status, steps: c.steps, revision: c.revision, ...(c.questions ? { questions: c.questions } : {}) }
       }
       if (result === undefined) return undefined
       liveRef.current = true

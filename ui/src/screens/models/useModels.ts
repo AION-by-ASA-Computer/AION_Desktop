@@ -6,7 +6,7 @@
  * resources and downloads. Data arrives by events (`models://runtime`, `models://download`,
  * `models://resources`), not by polling per component; the shell only samples resources while
  * this hook asks it to (`watchResources(true)` on mount, `false` on unmount).
- * Used by: ModelsPage and the tabs under it.
+ * Used by: ModelsSection and the tabs under it.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {

@@ -3,14 +3,14 @@
  *
  * Ported from AION_Agents chat-ui (`components/projects/project-ui.tsx`, commit c860fcd, Apache-2.0);
  * see docs/ui-port-manifest.md. Pruned: `PersonAvatar` and the time buckets (no members, no grouped
- * chat list on the desktop); the dialog button / field classes come from `components/ui/ModalShell`,
+ * chat list on the desktop); the dialog button classes come from `components/ui/ModalShell`,
  * which already carries the same values. Desktop additions: {@link projectErrorText}, which turns a
- * {@link ProjectError} code into a translated sentence, and {@link formatSize}. The shared components
- * (`ProjectMark`, `SectionHeading`) live in `ProjectMark.tsx`, so this module exports no component
+ * {@link ProjectError} code into a translated sentence, and {@link formatSize}. The shared component
+ * `ProjectSheets` lives in its own file, so this module exports no component
  * (React Fast Refresh needs component modules to export only components).
  *
- * Projects follow the neutral AION look of the other sections: zinc surfaces, rounded-3xl containers
- * and the primary colour as the only accent.
+ * A project has the colour picked by the user, or one derived from its slug (`colorOf` in `agent-look.tsx`), used by its poster and page header;
+ * the rest of its page keeps the neutral surfaces of the app.
  */
 import { ProjectError } from '@/data/projects'
 import { getLocale } from '@/i18n/i18n-store'
@@ -18,7 +18,7 @@ import type { useT } from '@/i18n/use-t'
 
 import { secondaryBtn as modalSecondaryBtn } from '@/components/ui/ModalShell'
 
-export { fieldCls, primaryBtn } from '@/components/ui/ModalShell'
+export { primaryBtn } from '@/components/ui/ModalShell'
 
 /**
  * Secondary button of the project screens: the dialog one from `ModalShell`, laid out as a row so an
@@ -30,24 +30,41 @@ export const secondaryBtn = `${modalSecondaryBtn} inline-flex shrink-0 items-cen
 export const iconBtn =
   'focus-ring inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground dark:hover:bg-zinc-800'
 
-/** Destructive action (outlined red), used in the settings danger zone. */
-export const dangerBtn =
-  'focus-ring inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-destructive/40 px-3 py-1.5 text-xs font-semibold text-destructive transition hover:bg-destructive hover:text-white disabled:cursor-not-allowed disabled:opacity-50'
-
 /** Filled destructive button of the confirmation dialogs. */
 export const dangerFilledBtn =
   'focus-ring inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-destructive px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm'
-
-/** Outer frame of a project page section (chat list, side panel). */
-export const sectionCls = 'rounded-3xl border border-border/80 bg-card/60 shadow-xs dark:border-white/10'
 
 /** Error banner of the project screens. */
 export const errorBannerCls =
   'rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive sm:text-sm'
 
-/** Up to two initials of a name ("Piano marketing Q3" → "PM"). */
+/**
+ * Address a project called `name` would get, close enough to choose its colour before it exists: same rule as
+ * `slug_base` in `src-tauri/src/projects/store.rs`, without the suffix given to a repeated name.
+ */
+export function slugPreview(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-/, '')
+    .slice(0, 48)
+    .replace(/-+$/, '')
+  return slug || 'project'
+}
+
+/** "1 chat" / "12 chats": `what` picks the pair of texts (`desktop.projects.<what>_one` / `_many`). */
+export function countText(t: ReturnType<typeof useT>, what: 'chats' | 'files', count: number): string {
+  return count === 1 ? t(`desktop.projects.${what}_one`) : t(`desktop.projects.${what}_many`, { count })
+}
+
+/** Up to two initials of a name ("Piano marketing Q3" → "PM"), skipping short link words ("Gara d'appalto" → "GA"). */
 export function initials(name: string): string {
-  const words = name.trim().split(/[\s_\-.@]+/).filter(Boolean)
+  const all = name.trim().split(/[\s_\-.@'’]+/).filter(Boolean)
+  // Lower-case words of one or two letters ("di", "d", "of") say nothing, unless too little is left without them.
+  const main = all.filter((w) => !/^\p{Ll}{1,2}$/u.test(w))
+  const words = main.length >= 2 ? main : all
   if (words.length === 0) return '?'
   if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase()
   return (words[0]![0]! + words[1]![0]!).toUpperCase()

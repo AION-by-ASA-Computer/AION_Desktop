@@ -71,7 +71,7 @@ in the output. Re-run it whenever `Cargo.lock`, `pnpm-lock.yaml` or a pinned sid
 | Script | Purpose |
 | --- | --- |
 | `check-release-version.mjs` | Tag, `tauri.conf.json`, `Cargo.toml` and `Cargo.lock` must name the same version. |
-| `collect-installers.mjs` | Renames installers and updater payloads (with their `.sig`) to `AION-Agents-Desktop_<version>_<target>.<ext>` (no spaces: GitHub turns spaces into dots, which would break checksums) and writes SHA-256 sums; `--merge` verifies that all six platforms are present. |
+| `collect-installers.mjs` | Renames installers and updater payloads (with their `.sig`) to `AION-Desktop_<version>_<target>.<ext>` (no spaces: GitHub turns spaces into dots, which would break checksums) and writes SHA-256 sums; `--merge` verifies that all six platforms are present. |
 | `check-updater-config.mjs` | Fails early (before any compilation) when the updater is not ready: placeholder public key, wrong endpoint, `createUpdaterArtifacts` off, or an empty `TAURI_SIGNING_PRIVATE_KEY`. |
 | `make-latest-json.mjs` | Writes `latest.json` (see "Updates") from the collected payloads and their `.sig` files; fails on a missing platform, payload or malformed signature. |
 | `smoke-test-bundle.mjs` | Opens the finished installer (mount the DMG, unpack the deb/AppImage, silently install the NSIS setup) and runs `pi --version` and `uv --version` from inside it with `PI_OFFLINE=1`. |

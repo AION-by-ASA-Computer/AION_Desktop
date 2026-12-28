@@ -125,6 +125,7 @@ mod tests {
       created_at: "t".into(),
       updated_at: "t".into(),
       last_opened_at: None,
+      color: None,
     };
     let queue = ExtractQueue::default();
     let read = || -> Value {

@@ -17,6 +17,8 @@
 //! Network: one GitHub API call per refresh (branch → commit), then `raw.githubusercontent.com`
 //! for the catalog, never the API for content (60 calls per hour without a token).
 //!
+//! Plugins of the official catalog whose licence does not suit AION are left out (`excluded.rs`).
+//!
 //! Development builds also follow a catalog in a folder of this computer (`repo` is then its
 //! absolute path), to try plugins before publishing them: nothing is downloaded, and the catalog is
 //! read again at every listing. See [`local_folder`] and [`LOCAL_CATALOGS`].
@@ -34,7 +36,7 @@ use serde_json::Value;
 
 use super::download::{self, Endpoints, GithubSource};
 use super::store::{now_secs, write_atomic};
-use super::{Inspection, PERSONAL_PLUGIN, skill};
+use super::{Inspection, PERSONAL_PLUGIN, excluded, skill};
 use crate::layout;
 use crate::plugins_builtin::is_builtin;
 use crate::store::{Result, StoreError, is_safe_id};
@@ -248,13 +250,24 @@ fn save_sources(data: &Path, list: &[MarketSource]) -> Result<()> {
   write_atomic(&layout::plugins_marketplaces_file(data), &serde_json::to_string_pretty(&file)?)
 }
 
-/// The cached catalog of marketplace `id`, if it was ever read and is still readable.
+/// `catalog` without the entries AION does not offer because of their licence (see `excluded.rs`).
+/// Only the official marketplace is filtered.
+fn offered(mut catalog: Catalog) -> Catalog {
+  if catalog.id == OFFICIAL_ID {
+    let renames = &catalog.renames;
+    catalog.plugins.retain(|p| !excluded::is_excluded(&p.name, renames));
+  }
+  catalog
+}
+
+/// The cached catalog of marketplace `id`, if it was ever read and is still readable. Filtered here
+/// too: the file may come from a version of the app with a shorter list of exclusions.
 pub fn cached(data: &Path, id: &str) -> Option<Catalog> {
   if !is_safe_id(id) {
     return None;
   }
   let path = layout::plugins_market_cache_dir(data).join(format!("{id}.json"));
-  serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+  serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok().map(offered)
 }
 
 fn save_cache(data: &Path, catalog: &Catalog) -> Result<()> {
@@ -420,7 +433,8 @@ fn short_url(v: Option<&Value>) -> Option<String> {
 }
 
 /// Reads a `marketplace.json` read at `commit` of `repo`. Entries without a name are dropped;
-/// a name met twice keeps its first entry. Errors: `marketplace_invalid`.
+/// a name met twice keeps its first entry; the official catalog loses the entries of [`offered`].
+/// Errors: `marketplace_invalid`.
 pub fn parse_catalog(id: &str, repo: &str, commit: &str, text: &str) -> Result<Catalog> {
   let v: Value = serde_json::from_str(text)
     .map_err(|e| marketplace_invalid(format!("marketplace.json is not valid JSON: {e}")))?;
@@ -447,7 +461,7 @@ pub fn parse_catalog(id: &str, repo: &str, commit: &str, text: &str) -> Result<C
         .collect()
     })
     .unwrap_or_default();
-  Ok(Catalog {
+  Ok(offered(Catalog {
     id: id.to_string(),
     repo: repo.to_string(),
     commit: commit.to_string(),
@@ -462,7 +476,7 @@ pub fn parse_catalog(id: &str, repo: &str, commit: &str, text: &str) -> Result<C
     owner: v.get("owner").and_then(|o| short(o, "name")),
     plugins: entries,
     renames,
-  })
+  }))
 }
 
 /// Reads the current catalog of `source` from GitHub (without saving it). Errors:
@@ -775,6 +789,26 @@ pub(super) mod tests {
     assert_eq!(c.plugins.len(), 6, "duplicate and nameless entries are dropped");
     assert_eq!(c.plugins[0].description, "Says hello", "the first of two same names wins");
     assert_eq!(c.renames.get("gone"), Some(&None));
+  }
+
+  /// Scenario: a plugin excluded for its licence is missing from the official catalog, both when it
+  /// is read and when an older version of the app cached it, and cannot be installed by name; the
+  /// same name in a marketplace the user added is left alone.
+  #[test]
+  fn excluded_licences_are_not_offered() {
+    let text = r#"{"plugins":[{"name":"claude-security","source":"./plugins/a"},
+      {"name":"linear","source":"./plugins/b"}]}"#;
+    let names = |c: &Catalog| c.plugins.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&parse_catalog(OFFICIAL_ID, OFFICIAL_REPO, SHA, text).unwrap()), ["linear"]);
+    let other = parse_catalog("acme", "acme/market", SHA, text).unwrap();
+    assert_eq!(names(&other), ["claude-security", "linear"]);
+
+    // A cache written before the exclusion existed still lists the plugin.
+    let data = Tmp::new("mkt-excluded");
+    save_cache(&data.0, &Catalog { id: OFFICIAL_ID.into(), ..other }).unwrap();
+    assert_eq!(names(&cached(&data.0, OFFICIAL_ID).unwrap()), ["linear"]);
+    let err = entry(&data.0, OFFICIAL_ID, "claude-security").unwrap_err();
+    assert_eq!(err.code, "plugin_not_found");
   }
 
   /// Scenario: paths that would leave the marketplace repository are not installable.

@@ -290,7 +290,11 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
         // Remember which pi entry this turn's prompt became (before the stream closes, and awaited
         // by the next turn through `recording`).
         recording = sessionTurn ? sessionTurn.recordEntry() : Promise.resolve()
-        const segments = withErrorText(segmentsForPersist(state.segments), state.error, translate)
+        // pi can end without closing its cards (crash, forced stop): never store one that still asks.
+        const closed = state.segments.map((s) =>
+          s.kind === 'elicitation' && s.status === 'pending' ? { ...s, status: 'expired' as const } : s,
+        )
+        const segments = withErrorText(segmentsForPersist(closed), state.error, translate)
         if (segments.length > 0) {
           // Await the write BEFORE closing the stream: the chat view re-reads the history when the
           // stream ends, and with the shell adapter the write is an IPC round trip. A failed write
@@ -413,6 +417,19 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
     stop,
 
     async answerElicitation(_conversationId: string, elicitationId: string, answer: ElicitationAnswer) {
+      if (answer.action === 'respond' || answer.action === 'skip') {
+        const answers = answer.action === 'respond' ? answer.answers : null
+        // The dialog value is the JSON that `decodeReply` (pi/extensions/aion-ask-utils.ts) reads.
+        const value = JSON.stringify(answers ? { answers } : { skipped: true })
+        try {
+          await client.send({ type: 'extension_ui_response', id: elicitationId, value })
+        } catch (err) {
+          throw new Error('elicitation_expired', { cause: err })
+        }
+        const resolved = active?.translator.respond(elicitationId, answers)
+        if (resolved) active?.emit(resolved)
+        return
+      }
       // The option value was produced by the translator, so it says which dialog method it answers.
       const decoded = answer.action === 'accept' ? parseChoice(answer.choice) : null
       try {

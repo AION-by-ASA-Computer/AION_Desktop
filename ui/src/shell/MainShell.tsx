@@ -25,6 +25,8 @@ import { ChatHeader } from '@/shell/ChatHeader'
 import { GitBashNotice } from '@/shell/GitBashNotice'
 import { UpdateNotice } from '@/shell/UpdateNotice'
 import { AppShell } from '@/shell/AppShell'
+import { useBackgroundWork } from '@/shell/background-work'
+import { useAgentNotifications } from '@/shell/notifications/agent-notifications'
 import { ShellProvider } from '@/shell/ShellProvider'
 import { VersionTag } from '@/shell/VersionTag'
 import { Sidebar } from '@/shell/Sidebar/Sidebar'
@@ -35,7 +37,6 @@ import type { ShellSection } from '@/shell/use-conversation-threads'
 
 /** Header title key per non-chat section (the chat shows the conversation title instead). */
 const SECTION_TITLE_KEY: Partial<Record<ShellSection, string>> = {
-  models: 'desktop.nav.models',
   profiles: 'desktop.nav.agents',
   projects: 'sidebar.projects',
   settings: 'sidebar.settings',
@@ -86,6 +87,10 @@ function MainShellInner({ children }: { children: ReactNode }) {
   const sidebarOpen = useSidebarOpen()
   const isLgUp = useIsLgUp()
   const t = useT()
+  // System notifications of every chat, whatever page is open.
+  useAgentNotifications()
+  // The shell must know about running turns before it lets a closed window end the app.
+  useBackgroundWork()
 
   // Below lg the sidebar is a drawer, not a rail: only wide windows can be "collapsed".
   const sidebarCollapsed = !sidebarOpen && isLgUp

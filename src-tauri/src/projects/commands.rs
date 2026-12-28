@@ -67,6 +67,8 @@ pub struct ProjectView {
   pub created_at: String,
   pub updated_at: String,
   pub last_activity_at: String,
+  /// Colour id picked by the user; `None` = the UI derives one from the slug.
+  pub color: Option<String>,
 }
 
 /// Builds the view of `row`: reads the instructions and counts the documents (a scan that never
@@ -94,6 +96,7 @@ fn view(row: ProjectRow, activity: Activity, queue: &ExtractQueue) -> ProjectVie
     root_path: row.root_path,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    color: row.color,
   }
 }
 
@@ -223,6 +226,8 @@ pub async fn project_pick_folder(
 /// reset) keeps its id, so its instructions and extracted texts are reused.
 /// Errors: `project_name_required` / `_too_long`, `project_description_too_long`,
 /// `project_folder_missing`, `project_folder_not_allowed`, `project_folder_in_use`.
+// Half of the arguments are state injected by Tauri; the others are the flat fields the UI sends.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn project_create(
   app: AppHandle,
@@ -232,9 +237,11 @@ pub async fn project_create(
   name: String,
   description: Option<String>,
   pick_id: Option<String>,
+  color: Option<String>,
 ) -> Result<ProjectView> {
   let name = store::clean_name(&name)?;
   let description = store::clean_description(description.as_deref().unwrap_or(""))?;
+  let color = color.as_deref().map(crate::profiles::clean_color).transpose()?;
   // Resolve the folder: the user's choice, or a fresh default folder created now.
   let chosen = match pick_id.as_deref() {
     Some(id) => picks.take(id)?,
@@ -254,13 +261,13 @@ pub async fn project_create(
     // The id goes on disk first: a folder marked but not indexed is harmless (the next create
     // adopts it), an indexed project whose folder has no id could not be recognized after a move.
     disk::write_project_id(&root, &id)?;
-    store::insert(c, &id, &name, &description, &root)
+    store::insert(c, &id, &name, &description, &root, color.as_deref())
   })?;
   allow_preview(&app, &root);
   view_of(&index, &queue, &row.slug)
 }
 
-/// Renames and/or re-describes a project. The folder keeps its name (see `store::update`).
+/// Renames, re-describes and/or recolours a project. The folder keeps its name (see `store::update`).
 #[tauri::command]
 pub async fn project_update(
   index: State<'_, IndexState>,
@@ -268,12 +275,14 @@ pub async fn project_update(
   slug: String,
   name: Option<String>,
   description: Option<String>,
+  color: Option<String>,
 ) -> Result<ProjectView> {
   let name = name.as_deref().map(store::clean_name).transpose()?;
   let description = description.as_deref().map(store::clean_description).transpose()?;
+  let color = color.as_deref().map(crate::profiles::clean_color).transpose()?;
   index.with(|c| {
     let row = store::require(c, &slug)?;
-    store::update(c, &row.id, name.as_deref(), description.as_deref())
+    store::update(c, &row.id, name.as_deref(), description.as_deref(), color.as_deref())
   })?;
   view_of(&index, &queue, &slug)
 }

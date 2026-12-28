@@ -9,8 +9,10 @@
  * (`documents/commands.rs`). Results written before the ids existed still list the document, with
  * no download.
  *
- * Used by: `AppliedDocuments`.
+ * Used by: `AppliedDocuments` (the cards), `turn-output-files.ts` and `TurnTimeline` (which leave out the
+ * separate card of the generated file: it is the same document).
  */
+import { pathKey } from '@/chat/lib/workspace-path'
 import type { TurnSegment } from '@/domain/sse/types'
 
 /** Name of the tool, as pi reports it. */
@@ -30,6 +32,8 @@ export interface AppliedDocument {
   id: string
   /** The user's file, as the agent named it, or the copy written next to it. */
   path: string
+  /** The generated file in the working folder that was put there, as the agent named it; '' when unknown. */
+  source: string
   /** `created` (a new file), `replaced` (after a backup) or `copy` (`Name (1).ext`, original untouched). */
   mode: 'created' | 'replaced' | 'copy'
   /** Id for the download card; absent in results written before it existed. */
@@ -40,25 +44,44 @@ export interface AppliedDocument {
   backupId?: string
 }
 
-/** The successful `apply_file` calls of `segments`, in order. Failed or running ones are left out. */
+/**
+ * One document applied twice in a turn (the agent corrected its own work) is still one document for the user:
+ * the later call says what is on disk now, the first one what was there before the turn.
+ */
+function mergeRepeated(first: AppliedDocument, later: AppliedDocument): AppliedDocument {
+  const { backupId: laterBackup, ...rest } = later
+  // Created in this turn: the later backup only holds the agent's earlier version, not an original.
+  if (first.mode === 'created') return { ...rest, mode: 'created' }
+  const backupId = first.backupId ?? laterBackup
+  return { ...rest, ...(backupId ? { backupId } : {}) }
+}
+
+/**
+ * The documents written by the successful `apply_file` calls of `segments`, one entry per file, in order.
+ * Failed or running calls are left out.
+ */
 export function appliedDocuments(segments: readonly TurnSegment[]): AppliedDocument[] {
   const out: AppliedDocument[] = []
   for (const seg of segments) {
     if (seg.kind !== 'tool' || seg.name !== APPLY_TOOL || seg.status !== 'done' || seg.isError) continue
-    const input = (seg.input ?? {}) as { destination?: unknown; summary?: unknown }
+    const input = (seg.input ?? {}) as { source?: unknown; destination?: unknown; summary?: unknown }
     if (typeof input.destination !== 'string') continue
     const text = seg.output ?? ''
     const backupId = BACKUP_LINE.exec(text)?.[1]
     const documentId = DOCUMENT_LINE.exec(text)?.[1]
     const copyPath = COPY_LINE.exec(text)?.[1]
-    out.push({
+    const doc: AppliedDocument = {
       id: seg.id,
       path: copyPath ?? input.destination,
+      source: typeof input.source === 'string' ? input.source : '',
       mode: copyPath !== undefined ? 'copy' : backupId || !CREATED_LINE.test(text) ? 'replaced' : 'created',
       summary: typeof input.summary === 'string' ? input.summary : '',
       ...(documentId ? { documentId } : {}),
       ...(backupId ? { backupId } : {}),
-    })
+    }
+    const known = out.findIndex((d) => pathKey(d.path) === pathKey(doc.path))
+    if (known < 0) out.push(doc)
+    else out[known] = mergeRepeated(out[known], doc)
   }
   return out
 }

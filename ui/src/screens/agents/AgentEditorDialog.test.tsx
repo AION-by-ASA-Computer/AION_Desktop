@@ -12,7 +12,7 @@ import { createAppData, type AppData } from '@/data/index'
 import type { AgentProfile, ModelOption } from '@/domain/entities'
 import { t } from '@/i18n/i18n-store'
 import { AgentEditorDialog } from './AgentEditorDialog'
-import { pickModel } from './useInstructionsWriter'
+import { pickModel } from '@/chat/lib/composer-settings'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 

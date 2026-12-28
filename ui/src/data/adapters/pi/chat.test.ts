@@ -444,6 +444,59 @@ describe('approval cards (extension_ui_request)', () => {
   })
 })
 
+describe('questions of the agent (ask_user)', () => {
+  const questions = [{ question: 'Format?', options: [{ label: 'PDF' }], multiSelect: false }]
+  const request: PiRecord = {
+    type: 'extension_ui_request',
+    id: 'q1',
+    method: 'input',
+    title: `aion-question:${JSON.stringify({ v: 1, questions })}`,
+    timeout: 300000,
+  }
+  const events = (chunks: { type: string }[]) =>
+    chunks.filter((c) => c.type === 'tool_event').map((c) => (c as unknown as { event: Record<string, unknown> }).event)
+
+  /** Scenario: the question becomes a card (no generic tool card), the answer reaches pi and is kept. */
+  it('shows the card and forwards the answers', async () => {
+    const { pi, chat } = setup({ hold: true })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.emit({ type: 'tool_execution_start', toolCallId: 't', toolName: 'ask_user', args: { questions } })
+    pi.emit(request)
+    const answers = [{ selected: ['PDF'], text: 'A4' }]
+    await chat.answerElicitation('c', 'q1', { action: 'respond', answers })
+    pi.emit({ type: 'agent_settled', aborted: false })
+    const evs = events(await turn)
+    expect(pi.sent).toContainEqual({ type: 'extension_ui_response', id: 'q1', value: JSON.stringify({ answers }) })
+    expect(evs.map((e) => e.type)).toEqual(['mcp_elicitation', 'mcp_elicitation_resolved'])
+    expect(evs[0]).toMatchObject({ questions })
+    expect(evs[1]).toMatchObject({ status: 'answered', answers })
+  })
+
+  /** Scenario: skipping is an answer too (not a cancelled dialog), so the agent knows it must decide. */
+  it('forwards a skip', async () => {
+    const { pi, chat } = setup({ hold: true })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.emit(request)
+    await chat.answerElicitation('c', 'q1', { action: 'skip' })
+    pi.emit({ type: 'agent_settled', aborted: false })
+    expect(events(await turn).at(-1)).toMatchObject({ status: 'declined' })
+    expect(pi.sent).toContainEqual({ type: 'extension_ui_response', id: 'q1', value: '{"skipped":true}' })
+  })
+
+  /** Scenario: a question that cannot be read is cancelled, so the agent does not wait for nothing. */
+  it('cancels an unreadable question', async () => {
+    const { pi, chat } = setup({ hold: true })
+    const turn = drain(chat.runTurn({ conversationId: 'c', prompt: 'q' }))
+    await new Promise((r) => setTimeout(r, 0))
+    pi.emit({ ...request, title: 'aion-question:{' })
+    pi.emit({ type: 'agent_settled', aborted: false })
+    expect(events(await turn)).toEqual([])
+    expect(pi.sent).toContainEqual({ type: 'extension_ui_response', id: 'q1', cancelled: true })
+  })
+})
+
 describe('pi session per conversation (Phase 6)', () => {
   /** Wire a chat port that has a session sync; `log` records the order of sync calls and pi commands. */
   function withSession(opts: { failEnsure?: boolean; piOpts?: Parameters<typeof fakePi>[0] } = {}) {

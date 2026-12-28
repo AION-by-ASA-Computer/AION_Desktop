@@ -28,7 +28,8 @@
  *     status: "review" | "executing" | "done",
  *     steps: { step: number, text: string, completed: boolean }[],
  *     revision: number,                      // bumped on every change of the plan
- *     markdown: string                       // numbered list ("[x]"/"[ ]" once executing)
+ *     markdown: string,                      // numbered list ("[x]"/"[ ]" once executing)
+ *     questions?: UserQuestion[]             // only in "review": to be answered before approving
  *   }
  * `setWidget("aion-plan", undefined)` means "no plan to show". It is published on every change
  * and again on `session_start` (pi reloads extensions on every chat switch). A later step parses
@@ -42,6 +43,11 @@
  * the "all steps complete" wrap-up phrase. The tool is in `PI_TOOLS` (`pi.rs`) and in the
  * permission gate's `ALWAYS_ALLOWED` (it only touches this extension's state).
  *
+ * ## Questions (`ask_user`, registered by `aion-ask.ts`)
+ * While planning, the questions do not interrupt the run: `aion-ask` offers them on pi's event bus, this
+ * file keeps them in the state and publishes them with the plan. The UI asks them in a dialog before the
+ * plan can be approved and sends the answers as a normal message in plan mode, so the agent revises the plan.
+ *
  * Plan mode restricts tools in `tool_call`, NOT with `pi.setActiveTools`: that would drop the
  * `mcp__*` and `codemode` tools (see the `PI_TOOLS` comment in `src-tauri/src/pi.rs`).
  */
@@ -50,6 +56,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { ASK_EVENT, ASK_TOOL, type AskEvent } from "./aion-ask-utils.ts";
 import {
 	allStepsComplete,
 	applyPlanCommand,
@@ -161,6 +168,15 @@ export default function aionPlanExtension(pi: ExtensionAPI): void {
 		},
 	});
 
+	// Questions asked while planning: keep them for the end. Must stay synchronous, `aion-ask` reads `taken`
+	// right after emitting. Published by `agent_end` together with the plan.
+	pi.events.on(ASK_EVENT, (data) => {
+		if (state.mode !== "plan") return;
+		const event = data as AskEvent;
+		state = { ...state, questions: [...(state.questions ?? []), ...event.questions] };
+		event.taken = true;
+	});
+
 	// Plan mode: block everything that could change the world (see planToolVerdict), then cap the
 	// read-only exploration so the agent plans instead of doing the task (see PLAN_EXPLORATION_BUDGET).
 	pi.on("tool_call", async (event) => {
@@ -203,9 +219,14 @@ export default function aionPlanExtension(pi: ExtensionAPI): void {
 
 	// Inject hidden plan/execution context before a user prompt. Runs started by custom messages
 	// (e.g. background notifications) skip it: the previous context is still in the conversation.
-	pi.on("before_agent_start", async (event) => {
+	pi.on("before_agent_start", async (event, ctx) => {
 		if (event.messageType !== "user") return;
 		explorationUsed = 0; // new user prompt: new planning run, fresh exploration budget
+		// This message answers the open questions or moves on; the agent asks again what it still needs.
+		if (state.questions?.length) {
+			state = { ...state, questions: [] };
+			commit(ctx);
+		}
 
 		if (state.mode === "plan") {
 			// The draft may include the user's manual edits, so "change step 3" in chat refers to them.
@@ -226,7 +247,8 @@ Rules:
 - Do NOT carry out the request: do not collect all the data, do not produce the final answer or results, do not create or edit files.
 - Explore only as much as you need to write a concrete plan (for example a quick look at the structure of a website, a folder or a file), with at most a few read-only tool calls (hard limit: ${PLAN_EXPLORATION_BUDGET} browser/MCP/bash calls). If the request is already clear, do not explore at all.
 - File editing and writing tools are disabled; bash is limited to read-only commands.
-- If something is unclear, ask your questions in the same reply, after the plan.
+- If a doubt would change the plan, call ${ASK_TOOL} once with all your questions BEFORE writing the plan. It does not wait: the user answers after reading the plan. Then write the plan anyway, on the most reasonable assumptions. Never write questions in the reply.
+- If the user's message answers earlier questions, update the plan accordingly and do not ask them again.
 
 Then stop and answer with the plan as a numbered list under a "Plan:" header, one concrete step per line:
 
@@ -302,9 +324,22 @@ After finishing each step, call the \`${PLAN_STEP_TOOL}\` tool with that step's 
 
 		if (state.mode !== "plan" || !lastAssistant) return;
 
+		// Stopped by the user: do not follow up with a dialog about an unfinished plan.
+		if (lastAssistant.stopReason === "aborted") {
+			state = { ...state, questions: [] };
+			return;
+		}
+
 		// New draft from the agent: replaces the previous one (the prompt asked for the full plan).
 		const extracted = extractTodoItems(getTextContent(lastAssistant));
-		if (extracted.length === 0) return;
+		if (extracted.length === 0) {
+			// Questions but no plan: still publish them, or the user would see nothing to do.
+			if (state.questions?.length) {
+				state = { ...state, revision: state.revision + 1 };
+				commit(ctx);
+			}
+			return;
+		}
 		state = { ...state, steps: extracted, revision: state.revision + 1 };
 		commit(ctx);
 	});
@@ -315,7 +350,12 @@ After finishing each step, call the \`${PLAN_STEP_TOOL}\` tool with that step's 
 		const saved = entries.filter((e) => e.type === "custom" && e.customType === STATE_ENTRY).pop();
 		const data = saved?.data as Partial<PlanState> | undefined;
 		if (data && (data.mode === "normal" || data.mode === "plan" || data.mode === "execute") && Array.isArray(data.steps)) {
-			state = { mode: data.mode, steps: data.steps, revision: Number(data.revision) || 0 };
+			state = {
+				mode: data.mode,
+				steps: data.steps,
+				revision: Number(data.revision) || 0,
+				questions: Array.isArray(data.questions) ? data.questions : [],
+			};
 		}
 
 		// Resuming an execution: rebuild completion from [DONE:n] tags after the last execute marker only.

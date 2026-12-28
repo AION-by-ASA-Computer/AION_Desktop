@@ -1,0 +1,28 @@
+/*
+ * Memory bar of the Models section (`Stage.tsx`): what the other apps use, what the running model uses, and the
+ * room the model under the pointer would take.
+ *
+ * Role: the hatching of the preview and its motion, which utilities would not express well. Prefix `md-`.
+ */
+.md-bar { position: relative; display: flex; gap: 2px; height: 1rem; overflow: hidden; border-radius: 0.4rem; background: hsl(var(--foreground) / 0.1); }
+.md-bar > .other { background: hsl(var(--foreground) / 0.38); }
+.md-bar > .engine { background: hsl(var(--primary)); }
+
+/* Hatched because it is not there yet. The colour is that of the verdict written on the model's row. */
+.md-need {
+  --c: var(--success); position: absolute; inset-block: 0; border-radius: 0 0.4rem 0.4rem 0;
+  /* Opaque underneath: it covers the running model, whose place the new one would take. */
+  background: repeating-linear-gradient(-55deg, hsl(var(--c) / 0.95) 0 3px, hsl(var(--c) / 0.4) 3px 7px) hsl(var(--background));
+}
+.md-bar:has(.md-need) > .engine { opacity: 0.3; }
+.md-need.tight { --c: var(--warning); }
+.md-need.insufficient { --c: var(--destructive); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .md-bar > .other, .md-bar > .engine { transition: width 500ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms; }
+  .md-need { transition: width 260ms cubic-bezier(0.16, 1, 0.3, 1); animation: md-need-in 260ms cubic-bezier(0.16, 1, 0.3, 1); }
+}
+@keyframes md-need-in {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
