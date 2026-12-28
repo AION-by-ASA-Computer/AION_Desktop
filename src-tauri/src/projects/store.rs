@@ -35,6 +35,8 @@ pub struct ProjectRow {
   pub created_at: String,
   pub updated_at: String,
   pub last_opened_at: Option<String>,
+  /// Colour id from `profiles::COLORS`; `None` until the user picks one (the UI then derives it).
+  pub color: Option<String>,
 }
 
 impl ProjectRow {
@@ -46,7 +48,7 @@ impl ProjectRow {
 
 /// Columns of [`ProjectRow`], in the order [`row_of`] reads them.
 const COLUMNS: &str =
-  "id, slug, name, description, root_path, created_at, updated_at, last_opened_at";
+  "id, slug, name, description, root_path, created_at, updated_at, last_opened_at, color";
 
 fn row_of(r: &Row) -> rusqlite::Result<ProjectRow> {
   Ok(ProjectRow {
@@ -58,6 +60,7 @@ fn row_of(r: &Row) -> rusqlite::Result<ProjectRow> {
     created_at: r.get(5)?,
     updated_at: r.get(6)?,
     last_opened_at: r.get(7)?,
+    color: r.get(8)?,
   })
 }
 
@@ -126,20 +129,21 @@ fn unique_slug(conn: &Connection, name: &str) -> Result<String> {
   }
 }
 
-/// Inserts a project (name and description already cleaned, root canonical) with a fresh slug.
+/// Inserts a project (name, description and colour already cleaned, root canonical) with a fresh slug.
 pub fn insert(
   conn: &Connection,
   id: &str,
   name: &str,
   description: &str,
   root: &Path,
+  color: Option<&str>,
 ) -> Result<ProjectRow> {
   let slug = unique_slug(conn, name)?;
   let stamp = now(conn)?;
   conn.execute(
-    "INSERT INTO projects (id, slug, name, description, root_path, created_at, updated_at, last_opened_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
-    params![id, slug, name, description, root.to_string_lossy(), stamp],
+    "INSERT INTO projects (id, slug, name, description, root_path, created_at, updated_at, last_opened_at, color)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?7)",
+    params![id, slug, name, description, root.to_string_lossy(), stamp, color],
   )?;
   by_id(conn, id)?.ok_or_else(|| StoreError::new("internal", "project vanished after insert"))
 }
@@ -202,24 +206,25 @@ pub fn list(conn: &Connection) -> Result<Vec<(ProjectRow, Activity)>> {
   let mut stmt = conn.prepare(&sql)?;
   let rows = stmt
     .query_map([], |r| {
-      Ok((row_of(r)?, Activity { chats_count: r.get(8)?, last_activity_at: r.get(9)? }))
+      Ok((row_of(r)?, Activity { chats_count: r.get(9)?, last_activity_at: r.get(10)? }))
     })?
     .collect::<std::result::Result<Vec<_>, _>>()?;
   Ok(rows)
 }
 
-/// Renames and/or re-describes a project (values already cleaned). The folder is NOT renamed:
+/// Renames, re-describes and/or recolours a project (values already cleaned, `None` = unchanged). The folder is NOT renamed:
 /// paths already written in the chats and in the user's own shortcuts would break.
 pub fn update(
   conn: &Connection,
   id: &str,
   name: Option<&str>,
   description: Option<&str>,
+  color: Option<&str>,
 ) -> Result<()> {
   let stamp = now(conn)?;
   conn.execute(
-    "UPDATE projects SET name = COALESCE(?2, name), description = COALESCE(?3, description), updated_at = ?4 WHERE id = ?1",
-    params![id, name, description, stamp],
+    "UPDATE projects SET name = COALESCE(?2, name), description = COALESCE(?3, description), color = COALESCE(?4, color), updated_at = ?5 WHERE id = ?1",
+    params![id, name, description, color, stamp],
   )?;
   Ok(())
 }
@@ -352,7 +357,7 @@ mod tests {
   /// Inserts a project rooted at `/projects/<slug>` for the tests.
   fn project(conn: &Connection, name: &str) -> ProjectRow {
     let id = uuid::Uuid::new_v4().to_string();
-    insert(conn, &id, name, "", Path::new(&format!("/projects/{}", slug_base(name)))).unwrap()
+    insert(conn, &id, name, "", Path::new(&format!("/projects/{}", slug_base(name))), None).unwrap()
   }
 
   /// Scenario: slugs are ASCII, accents are folded, and a repeated name gets `-2`.
@@ -375,6 +380,21 @@ mod tests {
       clean_description(&"x".repeat(DESCRIPTION_MAX + 1)).unwrap_err().code,
       "project_description_too_long"
     );
+  }
+
+  /// Scenario: a project has no colour until one is picked; renaming it later keeps the colour, and
+  /// the chat -> project lookup reads the new column too.
+  #[test]
+  fn color_is_kept_by_other_changes() {
+    let conn = open_in_memory().unwrap();
+    let p = project(&conn, "P");
+    assert_eq!(p.color, None);
+    update(&conn, &p.id, None, None, Some("teal")).unwrap();
+    update(&conn, &p.id, Some("Renamed"), None, None).unwrap();
+    create_conversation(&conn, &p, "c1", None).unwrap();
+    let got = of_conversation(&conn, "c1").unwrap().unwrap();
+    assert_eq!((got.name.as_str(), got.color.as_deref()), ("Renamed", Some("teal")));
+    assert_eq!(list(&conn).unwrap()[0].0.color.as_deref(), Some("teal"));
   }
 
   /// Scenario: the same, an inner or an outer folder of an existing project overlaps it; a sibling does not.

@@ -741,7 +741,8 @@ mod tests {
     let conn = open_in_memory().unwrap();
     let folder = data.join("Gara");
     std::fs::create_dir_all(&folder).unwrap();
-    let project = crate::projects::store::insert(&conn, "p1", "Gara", "", &canon(&folder)).unwrap();
+    let project =
+      crate::projects::store::insert(&conn, "p1", "Gara", "", &canon(&folder), None).unwrap();
     crate::projects::store::create_conversation(&conn, &project, "a", None).unwrap();
     upsert_message(&conn, "a", &serde_json::json!({ "id": "m1", "role": "user", "content": "hi" }))
       .unwrap();

@@ -42,7 +42,7 @@ function ConnectionRow({ c, onEdit, onDelete, busy, t }: {
         <Facts
           items={[
             KIND_LABEL[c.kind],
-            c.context_window && t('desktop.models.remote.context', { n: formatTokens(c.context_window) }),
+            !!c.context_window && t('desktop.models.remote.context', { n: formatTokens(c.context_window) }),
             c.reasoning && t('desktop.models.remote.reasoning'),
             c.vision && t('desktop.models.remote.vision'),
           ]}

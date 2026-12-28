@@ -216,6 +216,15 @@ const MIGRATIONS: &[&str] = &[
   ALTER TABLE conversations ADD COLUMN anchor_json TEXT;
   CREATE INDEX conversations_side_threads ON conversations(parent_conversation_id, created_at);
   ",
+  // v8: the colour the user picked for a project or an automation (presentation only).
+  //
+  // - A short id from `profiles::COLORS`, checked by the two stores and never CSS. No CHECK here: a
+  //   colour added later would need a table rebuild.
+  // - NULL = never chosen (every row older than v8): the UI derives a stable colour from the name.
+  "
+  ALTER TABLE projects ADD COLUMN color TEXT;
+  ALTER TABLE automations ADD COLUMN color TEXT;
+  ",
 ];
 
 /// First schema version whose layout is `sessions/<session_dir>/...`. A database that was opened at
@@ -392,6 +401,29 @@ mod tests {
       [],
     );
     assert!(bad.is_err());
+  }
+
+  /// Scenario: a v7 database keeps its projects and automations; their colour starts as "never chosen".
+  #[test]
+  fn v8_adds_an_empty_color() {
+    let conn = Connection::open_in_memory().unwrap();
+    for sql in &MIGRATIONS[..7] {
+      conn.execute_batch(sql).unwrap();
+    }
+    conn
+      .execute_batch(
+        "PRAGMA user_version = 7;
+         INSERT INTO projects (id, slug, name, root_path, created_at, updated_at) VALUES ('p1','demo','Demo','/tmp/demo','t','t');
+         INSERT INTO automations (id, name, cron_expression, timezone, profile_slug, prompt, created_at, updated_at)
+           VALUES ('a1','Daily','0 9 * * *','UTC','aion_std','hi','t','t');",
+      )
+      .unwrap();
+    assert_eq!(migrate(&conn).unwrap(), 7);
+    for table in ["projects", "automations"] {
+      let color: Option<String> =
+        conn.query_row(&format!("SELECT color FROM {table}"), [], |r| r.get(0)).unwrap();
+      assert_eq!(color, None);
+    }
   }
 
   /// Scenario: a brand-new file reports version 0, which still counts as "layout reset".

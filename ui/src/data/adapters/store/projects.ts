@@ -194,6 +194,7 @@ export function createMemoryProjects(deps: { conversations: ConversationsPort; n
           created_at: stamp,
           updated_at: stamp,
           last_activity_at: stamp,
+          color: input.color ?? null,
         },
         soul: '',
         files: new Map(),
@@ -209,6 +210,7 @@ export function createMemoryProjects(deps: { conversations: ConversationsPort; n
       const p = require(slug)
       if (patch.name !== undefined) p.project.name = cleanName(patch.name)
       if (patch.description !== undefined) p.project.description = cleanDescription(patch.description)
+      if (patch.color !== undefined) p.project.color = patch.color
       touched(p)
       return view(p)
     },

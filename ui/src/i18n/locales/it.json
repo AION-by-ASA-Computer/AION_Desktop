@@ -502,12 +502,6 @@
     "resume": "Riprendi",
     "delete": "Elimina",
     "delete_confirm": "Eliminare questa automazione?",
-    "delete_dialog_title": "Elimina automazione",
-    "delete_dialog_subtitle": "Conferma eliminazione permanente",
-    "delete_dialog_warning": "Attenzione: azione irreversibile",
-    "delete_dialog_desc": "Sei sicuro di voler eliminare l'automazione",
-    "delete_dialog_desc_end": "Tutte le prossime esecuzioni pianificate verranno rimosse definitivamente.",
-    "delete_dialog_btn": "Elimina definitivamente",
     "open_session": "Apri sessione fissa",
     "recent_runs": "Esecuzioni recenti",
     "runs_loading": "Caricamento esecuzioni…",
@@ -605,15 +599,8 @@
     "filter_active": "Attive",
     "filter_paused": "Ferme",
     "search_placeholder": "Cerca per nome o agente…",
-    "search_clear": "Cancella ricerca",
     "no_results": "Nessuna automazione trovata per i filtri selezionati.",
-    "section_active_title": "Automazioni attive",
-    "section_paused_title": "Automazioni in pausa",
     "options": "Opzioni automazione",
-    "deleting": "Eliminazione…",
-    "delete_field_name": "Nome automazione:",
-    "delete_field_schedule": "Pianificazione:",
-    "delete_field_agent": "Agente:",
     "field_permission": "Cosa può fare un'esecuzione?",
     "perm": {
       "ask": "Chiedi",
@@ -1727,7 +1714,6 @@
     "subtitle": "Aree di lavoro condivise: istruzioni, membri e chat del progetto.",
     "new": "Nuovo progetto",
     "loading": "Caricamento…",
-    "empty_title": "Nessun progetto",
     "empty_body": "Crea un progetto per lavorare con i colleghi su uno stesso argomento, con istruzioni e memoria comuni.",
     "role_owner": "Proprietario",
     "role_admin": "Admin",
@@ -1766,7 +1752,6 @@
     "leave": "Esci dal progetto",
     "settings": "Impostazioni del progetto",
     "delete": "Elimina progetto",
-    "delete_title": "Eliminare il progetto?",
     "delete_body": "Il progetto verrà eliminato con le sue istruzioni, la memoria e le chat di tutti i membri. L'operazione non si può annullare.",
     "delete_confirm": "Scrivi «{{name}}» per confermare",
     "chats_empty_title": "Nessuna chat in questo progetto",
@@ -1787,7 +1772,6 @@
     "you_own": "Sei il proprietario",
     "close": "Chiudi",
     "saving": "Salvataggio…",
-    "deleting": "Eliminazione…",
     "soul_subtitle": "SOUL.md · l'agente le legge in ogni chat del progetto",
     "soul_tab_write": "Scrivi",
     "soul_tab_preview": "Anteprima",
@@ -1808,7 +1792,6 @@
     "invite_partial": "{{count}} inviti non riusciti: riprova.",
     "leave_title": "Uscire dal progetto?",
     "leave_body": "Non vedrai più il progetto e le sue chat. Per rientrare dovrà invitarti di nuovo il proprietario.",
-    "danger_zone": "Zona pericolosa",
     "delete_hint": "Elimina il progetto con istruzioni, memoria e le chat di tutti i membri.",
     "composer_placeholder": "Scrivi per iniziare una nuova chat in {{name}}…",
     "memory": "Memoria",
@@ -1822,8 +1805,6 @@
     "launching": "Apro la chat nel progetto…",
     "section_owned_hint": "Li gestisci tu: istruzioni, documenti e membri.",
     "section_shared_hint": "Progetti a cui sei stato invitato: istruzioni e documenti condivisi, chat tue.",
-    "card_from_instructions": "Dalle istruzioni del progetto",
-    "card_no_summary_owner": "Nessuna descrizione. Aggiungila dalle impostazioni del progetto o scrivi le istruzioni.",
     "card_no_summary": "Nessuna descrizione.",
     "card_chats": "Tue chat",
     "card_docs": "Documenti",
@@ -1832,9 +1813,6 @@
     "search_projects": "Cerca progetti…",
     "search_projects_empty": "Nessun progetto corrisponde a “{{q}}”.",
     "tab_automations": "Automazioni",
-    "automations": "Automazioni",
-    "automations_new": "Nuova",
-    "automations_empty": "Nessuna automazione in questo progetto. Le esecuzioni compaiono tra le tue chat del progetto e usano istruzioni, documenti e memoria del progetto.",
     "automations_private": "Le automazioni sono private: solo tu vedi le tue.",
     "automations_not_allowed": "Le automazioni richiedono il permesso Job pianificati."
   },
@@ -1928,7 +1906,9 @@
       "actual_size": "Dimensione reale",
       "open_preview": "Apri anteprima"
     },
-    "tab_plan": "Piano"
+    "tab_plan": "Piano",
+    "tab_project": "Progetto",
+    "tabs_label": "Schede del pannello"
   },
   "prompt_debug": {
     "title": "Prompt",
@@ -3381,7 +3361,6 @@
     },
     "projects": {
       "subtitle": "Ogni progetto è una cartella sul tuo computer: le chat del progetto lavorano lì dentro, con le sue istruzioni e i suoi documenti.",
-      "empty_body": "Crea un progetto per raccogliere in una cartella documenti, istruzioni e chat su uno stesso argomento. I file che l'agente crea restano nella cartella e li vedi nel Finder o in Esplora risorse.",
       "new_subtitle": "Una cartella di lavoro per l'agente",
       "folder": "Cartella",
       "folder_use_default": "Usa la cartella predefinita",
@@ -3393,8 +3372,6 @@
       "relink": "Ricollega…",
       "relink_hint": "Se sposti o rinomini la cartella, ricollegala qui. Rinominare il progetto non rinomina la cartella.",
       "open_folder": "Apri la cartella",
-      "card_chats": "Chat",
-      "card_files": "File",
       "chats": "Chat del progetto",
       "chats_empty_body": "Le chat aperte qui lavorano nella cartella del progetto e seguono le sue istruzioni.",
       "refresh": "Aggiorna",
@@ -3435,7 +3412,36 @@
         "project_folder_not_allowed": "Questa cartella non può essere usata per un progetto: scegline una più specifica (non la cartella home, la radice del disco o i dati di AION).",
         "conversation_not_in_project": "Questa chat non appartiene al progetto.",
         "projects_unavailable": "I progetti non sono disponibili in questa versione."
-      }
+      },
+      "new_tile": "Una cartella con istruzioni, documenti e chat sullo stesso argomento.",
+      "first_title": "Crea il tuo primo progetto",
+      "first_text": "Raccogli in una cartella documenti, istruzioni e chat su uno stesso argomento. I file che l'agente crea restano lì, sul tuo computer.",
+      "new_chat": "Nuova chat",
+      "open": "Apri",
+      "chats_one": "1 chat",
+      "chats_many": "{{count}} chat",
+      "files_one": "1 file",
+      "files_many": "{{count}} file",
+      "deleted": "«{{name}}» eliminato. La cartella è rimasta sul computer.",
+      "examples": {
+        "report": {
+          "name": "Relazione annuale",
+          "desc": "Raccogliere i dati dell'anno e scrivere la relazione, un capitolo alla volta."
+        },
+        "tender": {
+          "name": "Gara d'appalto",
+          "desc": "Leggere il bando, verificare i requisiti e preparare i documenti dell'offerta."
+        },
+        "research": {
+          "name": "Ricerca di mercato",
+          "desc": "Confrontare concorrenti e fonti, e tenere traccia di ciò che emerge."
+        },
+        "manual": {
+          "name": "Manuale di prodotto",
+          "desc": "Scrivere e aggiornare la documentazione partendo dai file tecnici."
+        }
+      },
+      "project_files": "File di progetto"
     },
     "schedules": {
       "subtitle": "Prompt che l'agente esegue per te a orari fissi, senza finestre aperte: personali e dei tuoi progetti.",
@@ -3447,7 +3453,24 @@
       "autostart_manual": "Hai scelto tu questa impostazione: le automazioni non la modificano più.",
       "autostart_failed": "Impossibile modificare l'impostazione.",
       "next_run": "Prossima esecuzione: {{when}}.",
-      "running_now": "{{n}} in corso."
+      "running_now": "{{n}} in corso.",
+      "new_tile": "Scrivi un compito, scegli quando: al resto pensa l'agente.",
+      "first_title": "Crea la tua prima automazione",
+      "first_text": "Scrivi cosa ti serve e quando: l'agente lo fa da solo, all'ora giusta. Parti da zero o da uno degli esempi.",
+      "filter_label": "Mostra",
+      "last_error": "Ultima esecuzione non riuscita",
+      "last_needs_confirmation": "Serve la tua conferma",
+      "full_access": "Accesso completo",
+      "started": "«{{name}}» è partita.",
+      "paused": "«{{name}}» è in pausa.",
+      "resumed": "«{{name}}» è di nuovo attiva.",
+      "deleted": "«{{name}}» eliminata.",
+      "delete_text": "Non verrà più eseguita e la sua cronologia va persa. Le chat già create restano. Non si può annullare.",
+      "runs_error": "Impossibile leggere le esecuzioni.",
+      "step_task": "Compito",
+      "step_when": "Quando",
+      "step_rules": "Regole",
+      "run": "Esegui"
     },
     "documents": {
       "copy": "Copia salvata",

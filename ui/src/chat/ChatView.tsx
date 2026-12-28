@@ -55,6 +55,7 @@ import { BrowserWaitNotice } from '@/dock/browser/BrowserWaitNotice'
 import { DockShell } from '@/dock/DockShell'
 import { SideThreadPanel } from '@/dock/SideThreadPanel'
 import { dockArtifactItems } from '@/dock/dock-artifacts'
+import { filesOfChat } from '@/dock/project-chat-files'
 import type { ChatChunk } from '@/domain/sse/types'
 import { useDockState } from '@/dock/useDockState'
 import { PlanStatusCard } from '@/chat/components/PlanStatusCard'
@@ -122,14 +123,21 @@ export function ChatView({ conversationId }: { conversationId: string }) {
   const isThread = Boolean(convo.conversation?.parent_conversation_id)
   const showThreadPanel = useCallback(() => setDockTab('thread'), [setDockTab])
   const sideThreads = useSideThreads(conversationId, showThreadPanel)
+  // Project of the chat: the dock lists its folder in a tab of its own.
+  const projectSlug = convo.conversation?.project_slug
   // Right dock state machine (Phase 5, Traccia A): tabs, file preview, auto-open gate, file list.
-  const dockState = useDockState(conversationId, planApi.plan !== null, sideThreads.target !== null)
+  const dockState = useDockState(conversationId, planApi.plan !== null, sideThreads.target !== null, Boolean(projectSlug))
   const { dockTab, notifyArtifactActivity, closeDock, openFilePreview, refreshFiles, sessionFiles } = dockState
   // Artifact rows derive from the same timelines the transcript renders (single source of truth).
   const dockArtifacts = useMemo(() => dockArtifactItems(feed.messages, feed.live), [feed])
   // Output files a turn produced through scripts (no write tool names them) get a card under that
   // answer, matched by modification time (chat/lib/turn-output-files.ts).
   const feedMessages = useMemo(() => attachTurnOutputFiles(feed.messages, sessionFiles), [feed.messages, sessionFiles])
+  // A project chat lists the whole project folder: the artifacts tab only shows what this chat made.
+  const chatFiles = useMemo(
+    () => (projectSlug ? filesOfChat(sessionFiles, feedMessages, dockArtifacts) : sessionFiles),
+    [projectSlug, sessionFiles, feedMessages, dockArtifacts],
+  )
   // Re-list the chat files when a turn ends, so the files it just made show up as cards. Deferred
   // to a microtask: refreshFiles sets loading state (react-hooks/set-state-in-effect).
   useEffect(() => {
@@ -375,6 +383,8 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       <DockShell
         state={dockState}
         artifacts={dockArtifacts}
+        chatFiles={chatFiles}
+        projectSlug={projectSlug}
         conversationId={conversationId}
         plan={planProps}
         threadPanel={threadPanel}
@@ -382,7 +392,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
     )
     setDockCloseHandler(dockState.closeDock)
     setDockToggleHandler(dockState.toggleDock)
-  }, [dockState, dockArtifacts, conversationId, planProps, threadPanel, setDock, setDockCloseHandler, setDockToggleHandler])
+  }, [dockState, dockArtifacts, chatFiles, projectSlug, conversationId, planProps, threadPanel, setDock, setDockCloseHandler, setDockToggleHandler])
 
   // First message parked by another screen (the project page's "start a chat" box): send it once the
   // empty chat is ready, i.e. its row and the model list are loaded, so the turn uses the chat's

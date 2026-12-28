@@ -5,32 +5,18 @@
  * is purely visual. Texts come from `desktop.agents.*` in the translations.
  * Used by: `AgentEditorDialog`.
  */
-import { Check, ChevronRight, Plus, Sparkles, Square, TriangleAlert } from 'lucide-react'
-import { useEffect, type KeyboardEvent, type RefObject } from 'react'
+import { ChevronRight, Plus, Sparkles, Square, TriangleAlert } from 'lucide-react'
+import { useEffect, type RefObject } from 'react'
 
-import { AGENT_COLORS, AGENT_LIMITS, type AgentColor, type AgentSymbol } from '@/data/profiles'
+import { ColorPicker } from '@/components/poster/ColorPicker'
+import { arrowKeys } from '@/components/poster/radio-keys'
+import { AGENT_LIMITS, type AgentColor, type AgentSymbol } from '@/data/profiles'
 import type { AgentProfileInput } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
-import { COLOR_HSL, colorStyle, isAgentColor, isAgentSymbol, NEW_AGENT_LOOK, PICKABLE_SYMBOLS, SymbolIcon } from './agent-look'
+import { colorStyle, isAgentColor, isAgentSymbol, NEW_AGENT_LOOK, PICKABLE_SYMBOLS, SymbolIcon } from './agent-look'
 import { EXAMPLES, type AgentExample } from './agent-examples'
 import { showCounter } from './agent-form'
 import { writerErrorText, type InstructionsWriter } from './useInstructionsWriter'
-
-/**
- * Arrow-key navigation of a radio group (roving tabindex): moves focus and selection to the neighbouring
- * radio, wrapping around. Only the selected radio is in the tab order, as WAI-ARIA expects.
- */
-function arrowKeys(e: KeyboardEvent<HTMLElement>) {
-  const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
-  if (!step) return
-  const radios = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
-  const at = radios.indexOf(document.activeElement as HTMLButtonElement)
-  if (at < 0) return
-  e.preventDefault()
-  const next = radios[(at + step + radios.length) % radios.length]
-  next.focus()
-  next.click()
-}
 
 /** Inizio: pick one of the ready examples or start from scratch. */
 export function StartStep({ onExample, onScratch }: { onExample: (example: AgentExample) => void; onScratch: () => void }) {
@@ -119,23 +105,7 @@ export function LookStep({
           <span className="ag-lb" id="ag-lc">
             {t('desktop.agents.color')}
           </span>
-          <div className="ag-sws" role="radiogroup" aria-labelledby="ag-lc" onKeyDown={arrowKeys}>
-            {AGENT_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                role="radio"
-                aria-checked={color === c}
-                tabIndex={color === c ? 0 : -1}
-                aria-label={t(`desktop.agents.colors.${c}`)}
-                title={t(`desktop.agents.colors.${c}`)}
-                style={{ '--f': COLOR_HSL[c] } as React.CSSProperties}
-                onClick={() => onChange({ color: c })}
-              >
-                <Check aria-hidden />
-              </button>
-            ))}
-          </div>
+          <ColorPicker value={color} onChange={(c) => onChange({ color: c })} labelledBy="ag-lc" />
         </fieldset>
         <fieldset style={colorStyle(color)}>
           <span className="ag-lb" id="ag-ls">

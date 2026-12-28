@@ -32,12 +32,13 @@ import { StreamingContentPreview } from "@/dock/StreamingContentPreview";
 import { filterUserVisibleSessionFiles, sessionFileKind } from "@/lib/session-file-paths";
 import { isRenderedDocument } from "@/dock/preview/file-kind";
 import { sessionDownloadUrl } from "@/chat/api-shim";
+import { PanelHeading, panelActionCls } from "@/components/panel/PanelHeading";
 import { FileActionButtons } from "@/dock/FileActionButtons";
 import type { SessionFileRow } from "@/domain/entities";
 
 /** Row action buttons (open / download): shown on hover so the list stays quiet. */
 const ROW_ACTION_BUTTON =
-  "focus-ring opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0";
+  "focus-ring opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0";
 
 export type DockArtifactItem = {
   key: string;
@@ -347,8 +348,9 @@ export function ArtifactsPanel({
         {/* Folder Header Row */}
         <button
           type="button"
+          aria-expanded={isExpanded}
           onClick={() => toggleFolder(folderKey, isExpanded)}
-          className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted/40 transition-colors select-none cursor-pointer"
+          className="focus-ring w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold text-foreground hover:bg-muted/40 transition-colors select-none cursor-pointer"
         >
           <div className="flex min-w-0 items-center gap-2">
             {isExpanded ? <ChevronDown size={14} className="shrink-0 text-muted-foreground/75" /> : <ChevronRight size={14} className="shrink-0 text-muted-foreground/75" />}
@@ -364,13 +366,13 @@ export function ArtifactsPanel({
             <div className="min-w-0 text-left">
               <span className="block truncate">{folderTitle}</span>
               {folderHint ? (
-                <span className="block truncate text-[0.786em] font-normal text-muted-foreground/60" title={folderHint}>
+                <span className="block truncate text-[0.917em] font-normal text-muted-foreground" title={folderHint}>
                   {folderHint}
                 </span>
               ) : null}
             </div>
           </div>
-          <span className="text-[0.714em] bg-muted/65 text-muted-foreground px-1.5 py-0.5 rounded-full border border-border/30">
+          <span className="shrink-0 pl-2 font-normal tabular-nums text-muted-foreground">
             {files.length + extraCount}
           </span>
         </button>
@@ -379,8 +381,8 @@ export function ArtifactsPanel({
         {isExpanded && (
           <div className="border-t border-border/35 bg-card/10 p-2 space-y-1 animate-in fade-in-50 duration-150">
             {files.length === 0 && !hasExtra ? (
-              <p className="text-[0.786em] text-muted-foreground/50 italic py-2 px-3 pl-8 select-none">
-                {t("artifacts.empty_folder") || "Nessun file presente."}
+              <p className="py-1.5 pl-8 pr-3 text-xs text-muted-foreground">
+                {t("artifacts.empty_folder")}
               </p>
             ) : (
               files.map((file, idx) => {
@@ -425,7 +427,7 @@ export function ArtifactsPanel({
                         : undefined
                     }
                     className={cn(
-                      "group relative flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-card/65 hover:text-foreground transition-all duration-150 pl-8",
+                      "focus-ring group relative flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-card/65 hover:text-foreground transition-all duration-150 pl-8",
                       activate && "cursor-pointer",
                     )}
                   >
@@ -438,7 +440,7 @@ export function ArtifactsPanel({
                           {displayName}
                         </span>
                         {file.size_bytes !== undefined && (
-                          <span className="shrink-0 text-[0.714em] text-muted-foreground/50">
+                          <span className="shrink-0 text-[0.917em] tabular-nums text-muted-foreground">
                             {formatBytes(file.size_bytes)}
                           </span>
                         )}
@@ -514,7 +516,7 @@ export function ArtifactsPanel({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") handleItemClick(item.id);
                 }}
-                className="group relative flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 pl-8 text-xs text-muted-foreground transition-all duration-150 hover:bg-card/65 hover:text-foreground"
+                className="focus-ring group relative flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 pl-8 text-xs text-muted-foreground transition-all duration-150 hover:bg-card/65 hover:text-foreground"
                 title={item.savedPath || item.title}
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -525,7 +527,7 @@ export function ArtifactsPanel({
                     <span className="truncate text-xs font-medium text-foreground/85 group-hover:text-foreground">
                       {name}
                     </span>
-                    <span className="shrink-0 text-[0.714em] text-muted-foreground/50">
+                    <span className="shrink-0 text-[0.917em] text-muted-foreground">
                       {item.streaming ? t("artifacts.source.live") : item.downloadUrl ? "" : t("artifacts.in_memory")}
                     </span>
                   </div>
@@ -556,29 +558,17 @@ export function ArtifactsPanel({
     ) : null;
 
   return (
-    <div className="space-y-4 p-3">
-      {/* Session Files Section */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between px-1 py-1 border-b border-border/15 pb-2 mb-3">
-          <h3 className="text-[0.786em] font-bold uppercase tracking-wider text-muted-foreground/60 flex items-center gap-1.5 select-none">
-            <Folder size={12} />
-            {t("artifacts.session_files")}
-          </h3>
-          {onRefreshFiles && (
-            <button
-              type="button"
-              onClick={onRefreshFiles}
-              className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[0.714em] text-muted-foreground/60 hover:text-foreground hover:bg-muted/50 transition-all select-none"
-              title={t("artifacts.refresh")}
-            >
-              <RefreshCw size={10} className={cn(loadingFiles && "animate-spin")} />
-              {t("artifacts.refresh")}
-            </button>
-          )}
-        </div>
-        
-        {/* Session files (uploads + workspace) are the whole panel on the desktop:
-          project/knowledge sections were dropped (docs/ui-port-manifest.md). */}
+    <div className="space-y-3 p-3">
+      <PanelHeading title={t("artifacts.session_files")}>
+        {onRefreshFiles ? (
+          <button type="button" onClick={onRefreshFiles} className={panelActionCls} title={t("artifacts.refresh")} aria-label={t("artifacts.refresh")}>
+            <RefreshCw className={cn("size-4", loadingFiles && "animate-spin")} aria-hidden />
+          </button>
+        ) : null}
+      </PanelHeading>
+
+      {/* Session files (uploads + workspace) are the whole panel on the desktop: knowledge sections were dropped
+          (docs/ui-port-manifest.md) and a project has its own dock tab. */}
       <div className="space-y-2.5">
         {/* What the user attached, what the agent produced for them, then
             the code it wrote to produce it (with the artifact history). */}
@@ -586,7 +576,6 @@ export function ArtifactsPanel({
         {renderFolder("uploads", uploadsFiles)}
         {renderFolder("output", outputFiles)}
         {renderFolder("workspace", scriptFiles, artifactRows, extraArtifacts.length)}
-      </div>
       </div>
     </div>
   );

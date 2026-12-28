@@ -1,7 +1,7 @@
 /** Tests of the default colour and symbol of agents that never chose one. */
 import { describe, expect, it } from 'vitest'
 import { AGENT_COLORS, AGENT_SYMBOLS } from '@/data/profiles'
-import { COLOR_HSL, isAgentColor, lookOf, PICKABLE_SYMBOLS, SYMBOL_ICON } from './agent-look'
+import { colorFor, COLOR_HSL, isAgentColor, lookOf, PICKABLE_SYMBOLS, SYMBOL_ICON } from './agent-look'
 
 describe('lookOf', () => {
   /** Scenario: the built-in agent is always red with sparkles, whatever is stored. */
@@ -29,5 +29,13 @@ describe('lookOf', () => {
     for (const s of AGENT_SYMBOLS) expect(SYMBOL_ICON[s]).toBeTruthy()
     expect(PICKABLE_SYMBOLS).not.toContain('sparkles')
     expect(PICKABLE_SYMBOLS).toHaveLength(AGENT_SYMBOLS.length - 1)
+  })
+
+  // Scenario: an automation or a project stores no colour → it gets a stable one, never the grey, spread over the palette.
+  it('derives a stable colour from a key', () => {
+    expect(colorFor(' Morning Briefing ')).toBe(colorFor('morning briefing'))
+    const seen = new Set(Array.from({ length: 60 }, (_, i) => colorFor(`project-${i}`)))
+    expect(seen.has('graphite')).toBe(false)
+    expect(seen.size).toBe(8)
   })
 })

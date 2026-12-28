@@ -759,6 +759,7 @@ mod tests {
               session_mode: mode.into(),
               project_id: None,
               permission_mode: "ask".into(),
+              color: None,
             },
           )
         })

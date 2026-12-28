@@ -2,7 +2,7 @@
  * Hook shared by the automations page and the project tab: loads the automations through the
  * `schedules` port, keeps them fresh and exposes the row actions (pause/resume, run now, delete).
  *
- * Role: both screens show the same cards with the same actions, so the data handling lives here once.
+ * Role: both screens show the same posters with the same actions, so the data handling lives here once.
  * The list is reloaded whenever the port announces a change (`schedules.subscribe`): an edit made in the
  * dialog, a run that started or finished in the Rust shell, a pause by the shell itself.
  * Failures of an action are returned as a translated message in `error` (a code of the shell gets its own
@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { useData } from '@/data/data-context'
-import type { Automation } from '@/data/schedules'
+import type { Automation, AutomationRun } from '@/data/schedules'
 import { useT } from '@/i18n/use-t'
 
 import { automationErrorKey } from './schedules-logic'
@@ -23,11 +23,14 @@ export interface UseAutomations {
   projectNames: ReadonlyMap<string, string>
   /** Agent display names by profile slug, so cards show the name the user gave, not the stable slug. */
   agentNames: ReadonlyMap<string, string>
+  /** Latest run by automation id: the posters show when it is running or went wrong. */
+  lastRuns: ReadonlyMap<string, AutomationRun>
   /** Last failure ready to show; null when there is none. */
   error: string | null
   reload: () => Promise<void>
-  toggle: (job: Automation) => Promise<void>
-  runNow: (job: Automation) => Promise<void>
+  /** The actions resolve to whether they worked; a failure is explained by `error`. */
+  toggle: (job: Automation) => Promise<boolean>
+  runNow: (job: Automation) => Promise<boolean>
   remove: (job: Automation) => Promise<boolean>
 }
 
@@ -40,6 +43,7 @@ export function useAutomations(projectSlug?: string): UseAutomations {
   const [jobs, setJobs] = useState<Automation[] | null>(null)
   const [projectNames, setProjectNames] = useState<ReadonlyMap<string, string>>(new Map())
   const [agentNames, setAgentNames] = useState<ReadonlyMap<string, string>>(new Map())
+  const [lastRuns, setLastRuns] = useState<ReadonlyMap<string, AutomationRun>>(new Map())
   const [error, setError] = useState<string | null>(null)
 
   /** Translated text of a failure, whatever was thrown. */
@@ -62,6 +66,10 @@ export function useAutomations(projectSlug?: string): UseAutomations {
         .list()
         .then((all) => setAgentNames(new Map(all.map((a) => [a.slug, a.name]))))
         .catch(() => undefined)
+      // Latest runs: a detail of the posters, so a failure only leaves it out.
+      void Promise.all(list.map((j) => schedules.runs(j.id, 1)))
+        .then((all) => setLastRuns(new Map(all.flatMap(([run]) => (run ? [[run.automation_id, run]] : [])))))
+        .catch(() => undefined)
       // Project names are only needed to label cards outside a project tab.
       if (!projectSlug && list.some((j) => j.project_id)) {
         const all = await projects.list()
@@ -80,47 +88,26 @@ export function useAutomations(projectSlug?: string): UseAutomations {
     return schedules.subscribe(() => void reload())
   }, [schedules, reload])
 
-  const toggle = useCallback(
-    async (job: Automation) => {
+  /** Runs an action and reloads the list. The reload clears `error`, so a failure is reported after it. */
+  const act = useCallback(
+    async (action: () => Promise<unknown>): Promise<boolean> => {
       setError(null)
       try {
-        if (job.enabled) await schedules.pause(job.id)
-        else await schedules.resume(job.id)
-      } catch (err) {
-        setError(describe(err))
-      }
-      await reload()
-    },
-    [schedules, describe, reload],
-  )
-
-  const runNow = useCallback(
-    async (job: Automation) => {
-      setError(null)
-      try {
-        await schedules.runNow(job.id)
-      } catch (err) {
-        setError(describe(err))
-      }
-      await reload()
-    },
-    [schedules, describe, reload],
-  )
-
-  const remove = useCallback(
-    async (job: Automation) => {
-      setError(null)
-      try {
-        await schedules.delete(job.id)
+        await action()
         await reload()
         return true
       } catch (err) {
+        await reload()
         setError(describe(err))
         return false
       }
     },
-    [schedules, describe, reload],
+    [describe, reload],
   )
 
-  return { jobs, projectNames, agentNames, error, reload, toggle, runNow, remove }
+  const toggle = useCallback((job: Automation) => act(() => (job.enabled ? schedules.pause(job.id) : schedules.resume(job.id))), [act, schedules])
+  const runNow = useCallback((job: Automation) => act(() => schedules.runNow(job.id)), [act, schedules])
+  const remove = useCallback((job: Automation) => act(() => schedules.delete(job.id)), [act, schedules])
+
+  return { jobs, projectNames, agentNames, lastRuns, error, reload, toggle, runNow, remove }
 }

@@ -27,8 +27,8 @@ const api = (): DockStateApi => captured.api!
 const chrome = (): ShellChromeState => captured.chrome!
 
 /** Probe: mounts the dock hook for one conversation and captures its api + the shell chrome. */
-function DockProbe({ conversationId, hasPlan = false, hasThread = false }: { conversationId: string; hasPlan?: boolean; hasThread?: boolean }) {
-  const a = useDockState(conversationId, hasPlan, hasThread)
+function DockProbe({ conversationId, hasPlan = false, hasThread = false, hasProject = false }: { conversationId: string; hasPlan?: boolean; hasThread?: boolean; hasProject?: boolean }) {
+  const a = useDockState(conversationId, hasPlan, hasThread, hasProject)
   const c = useShellChrome()
   useEffect(() => {
     captured.api = a
@@ -38,12 +38,12 @@ function DockProbe({ conversationId, hasPlan = false, hasThread = false }: { con
 }
 
 /** Mount the probe over real providers; returns the data object for seeding. */
-async function mount(data: AppData, conversationId = 'c1', hasThread = false) {
+async function mount(data: AppData, conversationId = 'c1', hasThread = false, hasProject = false) {
   await act(async () => {
     root.render(
       <DataProvider value={data}>
         <ShellProvider>
-          <DockProbe conversationId={conversationId} hasThread={hasThread} />
+          <DockProbe conversationId={conversationId} hasThread={hasThread} hasProject={hasProject} />
         </ShellProvider>
       </DataProvider>,
     )
@@ -73,6 +73,12 @@ describe('useDockState', () => {
     expect(api().dockTab).toBe('none')
     expect(api().availableTabs).toEqual(['artifacts', 'browser'])
     expect(api().filePreview).toBeNull()
+  })
+
+  /** Scenario: a project chat also offers the files of its project, beside the artifacts. */
+  it('offers the project tab in a project chat', async () => {
+    await mount(createAppData(), 'c1', false, true)
+    expect(api().availableTabs).toEqual(['artifacts', 'project', 'browser'])
   })
 
   /** Scenario: artifact activity auto-opens the artifacts tab, at most once per turn. */

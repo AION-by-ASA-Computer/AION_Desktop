@@ -34,7 +34,7 @@ html[data-theme='dark'] .ag-scope,
 .ag-btn.pri:hover { background: hsl(var(--foreground) / 0.86); }
 .ag-btn.q { border-color: transparent; font-weight: 550; color: hsl(var(--muted-foreground)); padding: 0 11px; }
 .ag-btn.q:hover { color: hsl(var(--foreground)); }
-.ag-btn.sq { width: 36px; padding: 0; }
+.ag-btn.sq { width: 36px; padding: 0; flex: none; }
 .ag-btn.del:hover { color: hsl(var(--dt)); background: hsl(var(--destructive) / 0.12); }
 .ag-btn.del-now { color: hsl(var(--dt)); border-color: hsl(var(--destructive) / 0.4); }
 .ag-btn.del-now:hover { background: hsl(var(--destructive) / 0.12); }

@@ -331,6 +331,7 @@ mod tests {
             session_mode: "new".into(),
             project_id: None,
             permission_mode: "auto".into(),
+            color: None,
           };
           store::insert(c, id, &new)?;
           set_due(c, id, due_at);

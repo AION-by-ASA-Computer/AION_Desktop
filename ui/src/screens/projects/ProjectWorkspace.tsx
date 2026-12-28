@@ -1,5 +1,6 @@
 /**
- * The page of one project (`/projects/<slug>`): header with the project folder, a starter composer that
+ * The page of one project (`/projects/<slug>`): coloured header with the project folder (same colour and paper
+ * sheets as its poster), a starter composer that
  * opens a new chat in the project (the chat composer, see `ProjectComposer`), the project's chats (with folders) and the side panel with the
  * documents of the folder and the instructions.
  *
@@ -31,9 +32,10 @@ import { useShellActions } from '@/shell/shell-context'
 import { useProjectChatTree } from '@/shell/use-sidebar-projects'
 import { ProjectChatTree } from './ProjectChatTree'
 import { ProjectComposer } from './ProjectComposer'
-import { ProjectMark } from './ProjectMark'
-import { errorBannerCls, iconBtn, projectErrorText, secondaryBtn } from './project-ui'
+import { colorOf, colorStyle } from '@/screens/agents/agent-look'
+import { errorBannerCls, projectErrorText, secondaryBtn } from './project-ui'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
+import { ProjectSheets } from './ProjectSheets'
 import { ProjectSidePanel } from './ProjectSidePanel'
 
 /** Remembers whether the side panel is open, across projects and restarts. */
@@ -156,38 +158,22 @@ export default function ProjectWorkspace({ slug }: { slug: string }) {
             {t('projects_ws.back_to_list')}
           </Link>
 
-          <header className="flex items-start gap-4">
-            <ProjectMark name={project.name} size="lg" />
-            <div className="min-w-0 flex-1">
-              <h1 className="truncate text-2xl font-bold tracking-tight text-foreground">{project.name}</h1>
-              <p className="mt-1 truncate font-mono text-xs text-muted-foreground" title={project.root_path}>
-                {project.root_path}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                className={iconBtn}
-                onClick={() => setSettingsOpen(true)}
-                title={t('projects_ws.settings')}
-                aria-label={t('projects_ws.settings')}
-              >
-                <Settings className="h-4 w-4" aria-hidden />
-              </button>
-              <button
-                type="button"
-                className={iconBtn}
-                onClick={togglePanel}
-                aria-pressed={panelOpen}
-                title={t('projects_ws.panel_label')}
-                aria-label={t('projects_ws.panel_label')}
-              >
-                {panelOpen ? (
-                  <PanelRightClose className="h-4 w-4" aria-hidden />
-                ) : (
-                  <PanelRightOpen className="h-4 w-4" aria-hidden />
-                )}
-              </button>
+          <header className="po-hero ag-scope">
+            <div className={`ag-ps${project.missing ? ' po-off' : ''}`} style={colorStyle(colorOf(project.color, project.slug))}>
+              <ProjectSheets name={project.name} />
+              <h1>{project.name}</h1>
+              {project.description?.trim() ? <p>{project.description}</p> : null}
+              <span className="po-path">{project.root_path}</span>
+              <div className="ac">
+                <button type="button" className="ag-btn" onClick={() => setSettingsOpen(true)}>
+                  <Settings aria-hidden />
+                  {t('projects_ws.settings')}
+                </button>
+                <button type="button" className="ag-btn" onClick={togglePanel} aria-pressed={panelOpen}>
+                  {panelOpen ? <PanelRightClose aria-hidden /> : <PanelRightOpen aria-hidden />}
+                  {t('projects_ws.panel_label')}
+                </button>
+              </div>
             </div>
           </header>
 
@@ -203,12 +189,6 @@ export default function ProjectWorkspace({ slug }: { slug: string }) {
           ) : null}
 
           {error ? <div className={errorBannerCls}>{error}</div> : null}
-
-          {project.description?.trim() ? (
-            <p className="max-w-[72ch] whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
-              {project.description}
-            </p>
-          ) : null}
 
           {/* `pb-3` adds a little air between the composer and the chats below (on top of the column's gap).
               `relative z-20` lifts the composer (and the menus that open from it) above the chat list below:
@@ -227,9 +207,10 @@ export default function ProjectWorkspace({ slug }: { slug: string }) {
       </div>
 
       {/* Side panel: documents of the folder and instructions. A column beside the page from lg; below
-          (the window can be 900px wide) a drawer over the content, so the main column is not squeezed. */}
+          (the window can be 900px wide) a drawer over the content, so the main column is not squeezed.
+          Same floating card as the dock of a chat (`shell/AppShell.tsx`). */}
       {panelOpen ? (
-        <div className="fixed inset-y-0 right-0 z-40 w-[min(360px,90vw)] shadow-2xl lg:static lg:z-auto lg:w-[360px] lg:shrink-0 lg:shadow-none xl:w-[400px]">
+        <div className="fixed inset-y-3 right-3 z-40 w-[min(360px,calc(100vw-1.5rem))] overflow-hidden rounded-3xl border border-black/[0.08] bg-background shadow-xl dark:border-white/[0.09] lg:static lg:z-auto lg:my-3 lg:mr-3 lg:w-[360px] lg:shrink-0 xl:w-[400px]">
           <ProjectSidePanel project={project} onClose={togglePanel} onInstructionsSaved={() => void load()} />
         </div>
       ) : null}

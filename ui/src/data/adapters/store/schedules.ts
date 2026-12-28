@@ -206,6 +206,7 @@ export function createMemorySchedules(deps: MemorySchedulesDeps = {}): Schedules
         next_run_at: estimateNextRun(input.cron_expression, ts),
         created_at: ts.toISOString(),
         updated_at: ts.toISOString(),
+        color: input.color ?? null,
       }
       const out = save(row)
       changed()
