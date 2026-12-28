@@ -90,6 +90,7 @@ pub struct Notice<'a> {
   pub chat: Option<&'a str>,
   /// A new notification with the same tag takes the place of the old one (Windows only). Without it
   /// the chat is the tag.
+  #[cfg_attr(not(windows), allow(dead_code))]
   pub tag: Option<&'a str>,
 }
 
