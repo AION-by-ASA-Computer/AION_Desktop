@@ -447,6 +447,8 @@ struct Launch {
   python: Option<Arc<crate::python::PythonEnvs>>,
   /// Who this pi is for the agent browser, which is shared by all of them.
   caller: Caller,
+  /// Whether the user is away, for the agent's questions; `None` for an automation run, which has none.
+  away: Option<gate::Away>,
 }
 
 impl PiProcess {
@@ -458,7 +460,7 @@ impl PiProcess {
     let home = app.path().home_dir().map_err(|e| format!("cannot resolve the home folder: {e}"))?;
     let record_event = lane.event(RECORD_EVENT);
     let exit_event = lane.event(EXIT_EVENT);
-    let (records, exits) = (app.clone(), app.clone());
+    let (records, exits, presence) = (app.clone(), app.clone(), app.clone());
     let launch = Launch {
       aion_dir: lane.aion_dir(&data_dir),
       interactive: true,
@@ -473,6 +475,7 @@ impl PiProcess {
       // Managed by `lib.rs` before the main pi starts.
       python: app.try_state::<Arc<crate::python::PythonEnvs>>().map(|s| s.inner().clone()),
       caller: Caller::Lane(lane),
+      away: Some(Arc::new(move || crate::lifecycle::user_away(&presence))),
     };
     let chats = Arc::new(IndexStore(app.clone()));
     Self::spawn(&bin, &data_dir, &home, &provider_env(app), chats, launch)
@@ -497,6 +500,7 @@ impl PiProcess {
       on_exit: None,
       python: None,
       caller: Caller::Automation,
+      away: None,
     };
     Self::spawn(bin, data_dir, home, provider_env, chats, launch)
   }
@@ -510,7 +514,7 @@ impl PiProcess {
     chats: Arc<dyn ChatStore>,
     launch: Launch,
   ) -> Result<Self, String> {
-    let Launch { aion_dir, interactive, sink, on_exit, python, caller } = launch;
+    let Launch { aion_dir, interactive, sink, on_exit, python, caller, away } = launch;
     // The nonce of the private MCP channel is valid for this process only. Local MCP servers must
     // not inherit the provider keys pi holds, so the bridge also learns which variables to blank.
     let nonce = mcp_bridge::new_nonce();
@@ -544,7 +548,8 @@ impl PiProcess {
         chats,
         python,
       )
-      .for_run(plugins_file.clone(), interactive),
+      .for_run(plugins_file.clone(), interactive)
+      .with_presence(away),
     );
     let bridge = Arc::new(
       Bridge::new(
@@ -1466,6 +1471,7 @@ pub(crate) mod tests {
           on_exit: None,
           python: None,
           caller: Caller::Lane(lane),
+          away: None,
         };
         PiProcess::spawn(&bin, &dir, &dir, &[], Arc::new(Memory::default()), launch)
       }));
@@ -1786,6 +1792,8 @@ pub(crate) mod tests {
     gate: Arc<Gate>,
     /// Mode and grants of the chat.
     chats: Arc<Memory>,
+    /// Set by a test to play the app hidden in the tray.
+    away: Arc<AtomicBool>,
     records: mpsc::Receiver<Value>,
     seen: mpsc::Receiver<String>,
     /// What the model will do, one entry per request (see [`scripted_model_server`]).
@@ -1843,7 +1851,9 @@ pub(crate) mod tests {
         stores(),
       ));
       let chats = Arc::new(Memory::default());
-      let gate = Arc::new(Gate::new(
+      let away = Arc::new(AtomicBool::new(false));
+      let is_away = away.clone();
+      let gate = Gate::new(
         expected,
         data_dir.clone(),
         root.join("home"),
@@ -1852,7 +1862,9 @@ pub(crate) mod tests {
         chats.clone(),
         // Python support without uv: `bash` gets the chat's folders and variables, no `.venv`.
         Some(Arc::new(crate::python::PythonEnvs::with_uv(data_dir.clone(), None))),
-      ));
+      );
+      let gate =
+        Arc::new(gate.with_presence(Some(Arc::new(move || is_away.load(Ordering::SeqCst)))));
       let (tx, records) = mpsc::channel::<Value>();
       let forwarded = Arc::new(Mutex::new(String::new()));
       let (reader_bridge, reader_gate) = (bridge.clone(), gate.clone());
@@ -1888,6 +1900,7 @@ pub(crate) mod tests {
         bridge,
         gate,
         chats,
+        away,
         records,
         seen,
         script,
@@ -2003,6 +2016,7 @@ pub(crate) mod tests {
   /// Scenario (real pi, fake model): `ask_user` in a normal chat sends the question to the WebView with
   /// the 5 minutes of timeout, waits, and gives the model the answer in the same run. Five questions in
   /// one request still go through (the limit of 4 is soft) but the model is told to stop asking.
+  /// With the app in the tray no question is shown and the agent decides by itself.
   /// In Plan Mode nothing is asked during the run: the questions are published with the plan widget and
   /// the next user message clears them.
   #[test]
@@ -2057,6 +2071,17 @@ pub(crate) mod tests {
       assert!(body.contains("Word") && body.contains("in A4"), "{body}");
       assert_eq!(body.contains("You have asked 5 questions"), n == 5, "{body}");
     }
+
+    // The window is closed during the same pi process, so the state cannot be a startup setting.
+    pi.away.store(true, Ordering::SeqCst);
+    ask(1);
+    pi.send(r#"{"id":"p","type":"prompt","message":"do it"}"#);
+    pi.wait_for("agent_settled", &|r| {
+      assert_ne!(r["method"], "input", "no card while the user is away: {r}");
+      r["type"] == "agent_settled"
+    });
+    assert!(last_body().contains("The user is away"));
+    pi.away.store(false, Ordering::SeqCst);
 
     pi.send(r#"{"id":"mode","type":"prompt","message":"/aion-plan mode plan"}"#);
     ask(1);

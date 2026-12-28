@@ -2,14 +2,14 @@
 
 Stato: **proposta** del 23 dicembre 2026, nessun codice scritto. Perimetro deciso lo stesso giorno:
 **dentro** `read_document` e la skill Microsoft 365; **rimandati** Gmail, altri plugin e OCR (§7). Resta aperta la licenza (§9).
-Continua `docs/piano-sandbox-agente.md` (Python della chat, `apply_file`, skill `office-documents`), che resta valido.
+Continua `docs/piano-sandbox-agente.md` (Python della chat, `apply_file`, skill `docx`, `xlsx`, `pptx`), che resta valido.
 
 ## 1. In breve
 
 - **Un solo modo di leggere.** Qualsiasi fonte porta a un file su disco;
   `read_document` riceve il percorso e restituisce il testo. Non sa da dove arriva il file.
 - **Si aggiunge la lettura, non si rifà la modifica.** Creare e modificare Word, Excel e PowerPoint resta a
-  `office-documents` + script Python + `apply_file`.
+  skill `docx`, `xlsx` o `pptx` + script Python + `apply_file`.
 - **Si riusa ciò che c'è**: l'estrattore PDF, l'ambiente Python condiviso, le regole dei permessi.
 - **Niente nuovo server MCP né nuovo plugin**: è uno strumento di base, come `read` e `apply_file`.
 
@@ -30,7 +30,7 @@ Obiettivo: una sola chiamata, uguale per ogni fonte.
 
 | Componente | Cosa fa oggi | Decisione |
 |---|---|---|
-| Skill `office-documents` | Legge, crea e modifica file Office con script Python | **Resta.** Cambia solo il passo «capire un documento» del §1 della skill: usa `read_document` |
+| Skill `docx`, `xlsx`, `pptx` | Legge, crea e modifica file Office con script Python | **Resta.** Cambia solo il passo «capire un documento» del §1 della skill: usa `read_document` |
 | `apply_file` (`src-tauri/src/documents/`) | Sostituisce il file dell'utente con backup e ripristino | **Resta invariato** |
 | `sandbox_install`, `.venv` della chat, `shared-env` | Python per gli script dell'agente | **Restano.** `read_document` usa `shared-env` per i file Office |
 | `extract.rs` + `extract_pdf.py` | PDF → Markdown per allegati della chat e documenti dei progetti | **Riusato** come convertitore PDF |
@@ -44,8 +44,8 @@ Obiettivo: una sola chiamata, uguale per ogni fonte.
 | Richiesta | Strumento |
 |---|---|
 | «Cosa dice questo contratto?», «Riassumi l'allegato» | `read_document` |
-| «Quali formule usa il foglio?», stili, struttura interna | Script Python (`office-documents`) |
-| «Cambia il prezzo nell'offerta», «Crea un Word» | Script Python (`office-documents`) + `apply_file` |
+| «Quali formule usa il foglio?», stili, struttura interna | Script Python (skill del formato) |
+| «Cambia il prezzo nell'offerta», «Crea un Word» | Script Python (skill del formato) + `apply_file` |
 
 Il testo di `read_document` serve a capire, mai a ricostruire il file: rigenerare un documento dal Markdown ne
 perderebbe la formattazione. Va scritto nella descrizione dello strumento e nella skill.
@@ -60,8 +60,8 @@ perderebbe la formattazione. Va scritto nella descrizione dello strumento e nell
 | `.docx` | **Errore**: mancano le dipendenze `[docx]` |
 | `.pdf` | **Errore**: mancano le dipendenze `[pdf]` |
 
-La skill `office-documents` consiglia proprio `python -m markitdown "….docx"`: oggi quel comando fallisce e l'agente
-deve ripiegare su uno script con `python-docx`. Si corregge nella fase 0, a prescindere dal resto.
+La skill `docx` evita quel comando e legge con uno script `python-docx`; quando il pacchetto sarà completo l'agente potrà
+usare `markitdown` anche per i `.docx`. Si corregge nella fase 0, a prescindere dal resto.
 
 ## 4. Quale convertitore
 
@@ -173,7 +173,7 @@ Ogni fase è utile da sola e si può pubblicare senza la successiva.
 ### Fase 1: `read_document`
 1. `documents/read.rs`: tipo di file, convertitore, pagine, limite, cache.
 2. Strumento, regola dei permessi, operazione del gate, `PI_TOOLS`, scheda di conferma nella UI.
-3. Skill `office-documents` (solo il passo di lettura), `long-documents` (frase sui PDF), `file-server` in AION_Plugins:
+3. Skill `docx`, `xlsx`, `pptx` (solo il passo di lettura), `long-documents` (frase sui PDF), `file-server` in AION_Plugins:
    per PDF e Office trova il percorso e chiama `read_document`.
 4. Confronto tra convertitore permissivo e pymupdf sul campione del §8, prima di scegliere (§9).
 5. `architettura.md`, README di `aion_extract` e, se serve, `CLAUDE.md`.
@@ -207,7 +207,7 @@ prova mostra che serve codice, ci si ferma e se ne riparla.
   dopo la cache, PDF protetto, PDF senza testo, tipo non supportato, intervallo di pagine non valido, interruzione.
 - **Campione reale** per convertitori e collaudo: contratto, fattura, manuale con tabelle, PDF a due colonne,
   scansione, Excel con più fogli. Senza dati di clienti nel repository, che è pubblico.
-- **Prova con un modello piccolo**: deve scegliere da solo `read_document` per leggere e `office-documents` per modificare.
+- **Prova con un modello piccolo**: deve scegliere da solo `read_document` per leggere e la skill del formato per modificare.
 
 ## 9. Decisione aperta: la licenza di pymupdf
 

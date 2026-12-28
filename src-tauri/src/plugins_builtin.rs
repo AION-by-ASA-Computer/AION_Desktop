@@ -48,6 +48,8 @@ pub const BUILTIN_FILES: &[(&str, &str)] = &[
   (".mcp.json", include_str!("../../pi/plugins/aion/.mcp.json")),
   ("skills/browser/SKILL.md", include_str!("../../pi/plugins/aion/skills/browser/SKILL.md")),
   ("skills/charts/SKILL.md", include_str!("../../pi/plugins/aion/skills/charts/SKILL.md")),
+  // One skill per Office format, so the model loads only the instructions of the file it works on.
+  ("skills/docx/SKILL.md", include_str!("../../pi/plugins/aion/skills/docx/SKILL.md")),
   (
     "skills/file-search/SKILL.md",
     include_str!("../../pi/plugins/aion/skills/file-search/SKILL.md"),
@@ -56,10 +58,8 @@ pub const BUILTIN_FILES: &[(&str, &str)] = &[
     "skills/long-documents/SKILL.md",
     include_str!("../../pi/plugins/aion/skills/long-documents/SKILL.md"),
   ),
-  (
-    "skills/office-documents/SKILL.md",
-    include_str!("../../pi/plugins/aion/skills/office-documents/SKILL.md"),
-  ),
+  ("skills/pptx/SKILL.md", include_str!("../../pi/plugins/aion/skills/pptx/SKILL.md")),
+  ("skills/xlsx/SKILL.md", include_str!("../../pi/plugins/aion/skills/xlsx/SKILL.md")),
 ];
 
 /// Every file of `pi/plugins/aion-gmail/` (see [`BUILTIN_FILES`]).

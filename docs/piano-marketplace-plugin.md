@@ -151,6 +151,23 @@ registro.
 - AION non rivede i 316 plugin. Se vorremo promuoverne alcuni a «verificati», entreranno nel catalogo AION con il loro
   SHA (§9).
 
+### Plugin esclusi per la licenza
+
+Controllo del 24 dicembre 2026 sulle 316 voci del commit `c9308d8`. L'app toglie dal catalogo ufficiale 25 plugin
+(`src-tauri/src/plugins/excluded.rs`, con il motivo accanto a ogni nome), così non si vedono e non si installano:
+
+- **vietati o limitati per noi**: `claude-security` (solo prodotti Anthropic), `sonarqube` (niente AI esterna al
+  programma), `zocks-advisor` (uso commerciale solo con consenso);
+- **proprietari o con limiti**: `remember`, `sentry-cli`, `pigment`, `databricks`, `mergify`, `unity`, `zyte-web-data`,
+  `semgrep`, `legalzoom`;
+- **GPL e AGPL**: `build-with-wordpress`, `postiz`;
+- **senza licenza**: `browser-use`, `circleback`, `clay`, `figma`, `learn-with-coursera`, `prisma`, `servicenow-sdk`,
+  `sonatype-guide`, `vanguard-advisor-tools`;
+- **licenza non verificabile** (repository non raggiungibile): `sumup`, `vibe-prospecting`.
+
+Le voci aggiunte dopo quel commit non sono state controllate: il controllo va ripetuto prima di ogni release. Restano
+una scelta dell'utente le fonti aggiunte a mano e i link GitHub; un plugin già installato non viene toccato.
+
 ## 7. Fasi
 
 | Fase | Contenuto | Stima |

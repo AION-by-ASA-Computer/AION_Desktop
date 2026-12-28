@@ -47,6 +47,8 @@ pub enum NoticeKind {
   Attention,
   /// "Send a test notification" in Settings.
   Test,
+  /// Something worth knowing about the app itself (`lifecycle.rs`); nothing to do about it.
+  Info,
 }
 
 /// Cuts `text` to `max` characters, adding an ellipsis when something was removed.
@@ -66,7 +68,7 @@ fn attention_for(kind: NoticeKind) -> Option<UserAttentionType> {
   match kind {
     NoticeKind::Done => Some(UserAttentionType::Informational),
     NoticeKind::Attention => Some(UserAttentionType::Critical),
-    NoticeKind::Test => None,
+    NoticeKind::Test | NoticeKind::Info => None,
   }
 }
 
@@ -86,6 +88,10 @@ pub struct Notice<'a> {
   pub action: Option<&'a str>,
   /// Chat to open on click; without it a click only brings the window back.
   pub chat: Option<&'a str>,
+  /// A new notification with the same tag takes the place of the old one (Windows only). Without it
+  /// the chat is the tag.
+  #[cfg_attr(not(windows), allow(dead_code))]
+  pub tag: Option<&'a str>,
 }
 
 /// AION's logo as a file, because the systems load the picture of a notification from disk.
@@ -219,7 +225,7 @@ pub async fn notify_show(
     return false;
   }
   let chat = conversation_id.as_deref();
-  show(&app, kind, &Notice { title: &title, body: &body, action: Some(&action), chat });
+  show(&app, kind, &Notice { title: &title, body: &body, action: Some(&action), chat, tag: None });
   true
 }
 

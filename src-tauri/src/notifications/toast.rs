@@ -94,8 +94,8 @@ pub fn register(app_id: &str, name: &str, logo: Option<&Path>) -> std::io::Resul
 }
 
 /// Shows `notice` as `app_id`; `on_click` runs, on a thread of Windows, when the user clicks the
-/// notification or its button. A new notification of the same chat replaces the previous one, so
-/// "asked you a question" does not stay next to "has finished".
+/// notification or its button. A new notification with the same tag, or of the same chat, replaces
+/// the previous one, so "asked you a question" does not stay next to "has finished".
 pub fn show(
   app_id: &str,
   notice: &Notice,
@@ -105,9 +105,9 @@ pub fn show(
   let xml = XmlDocument::new()?;
   xml.LoadXml(&HSTRING::from(toast_xml(notice, logo)))?;
   let toast = ToastNotification::CreateToastNotification(&xml)?;
-  if let Some(chat) = notice.chat {
-    // Tags hold at most 64 characters; a chat id is a UUID.
-    toast.SetTag(&HSTRING::from(chat.chars().take(64).collect::<String>()))?;
+  if let Some(tag) = notice.tag.or(notice.chat) {
+    // Tags hold at most 64 characters; the ids used here are UUIDs.
+    toast.SetTag(&HSTRING::from(tag.chars().take(64).collect::<String>()))?;
     toast.SetGroup(&HSTRING::from("chat"))?;
   }
   toast.Activated(&TypedEventHandler::new(move |_, _| {
@@ -132,7 +132,7 @@ mod tests {
   use super::*;
 
   fn notice<'a>(title: &'a str, action: Option<&'a str>) -> Notice<'a> {
-    Notice { title, body: "L'agente ha finito.", action, chat: Some("c1") }
+    Notice { title, body: "L'agente ha finito.", action, chat: Some("c1"), tag: None }
   }
 
   /// Scenario: whatever is in a chat title, Windows can read the notification and shows it verbatim.
@@ -170,6 +170,7 @@ mod tests {
       body: "L'agente ti ha fatto una domanda.",
       action: Some("Rispondi"),
       chat: Some("real-test"),
+      tag: None,
     };
     show(id, &notice, Some(url.as_str()), || {}).unwrap();
     std::thread::sleep(std::time::Duration::from_secs(8));

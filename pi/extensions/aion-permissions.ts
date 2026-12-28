@@ -36,12 +36,16 @@
  * never over a file open in Word or Excel (`src-tauri/src/documents/apply.rs`). See
  * `docs/piano-sandbox-agente.md`, "3. Flusso dei documenti dell'utente".
  *
+ * It also lends its channel to `aion-ask`, which must know whether the app is hidden in the tray before
+ * asking a question (`PRESENCE_EVENT`): one private channel is enough.
+ *
  * Loaded by the shell with `--extension` (`rpc_command` in `src-tauri/src/pi.rs`). pi reloads
  * extensions when the chat changes, so state that must survive a reload lives on `globalThis`.
  */
 import { createBashToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { PRESENCE_EVENT, type PresenceEvent } from "./aion-ask-utils.ts";
 
 /** Title prefix of a channel request; the shell matches it together with the nonce. */
 const CHANNEL_PREFIX = "aion-permissions:";
@@ -112,6 +116,8 @@ interface Reply {
   documentId?: string | null;
   backupId?: string | null;
   message?: string;
+  /** Answer of `presence`: the app is hidden in the tray. */
+  away?: boolean;
 }
 
 /**
@@ -188,6 +194,12 @@ export default function aionPermissions(pi: ExtensionAPI) {
       // The prompt will fail visibly in the app (`profile_activate`), and every call is blocked here.
       console.error(`[aion-permissions] not ready: ${e}`);
     });
+  });
+
+  // The promise is set synchronously: `aion-ask` reads it as soon as the event has been emitted.
+  pi.events.on(PRESENCE_EVENT, (data) => {
+    const event = data as PresenceEvent;
+    event.away = ask(event.ctx, { op: "presence" }).then((reply) => reply.away === true);
   });
 
   // --- bash without the keys ----------------------------------------------------------------------

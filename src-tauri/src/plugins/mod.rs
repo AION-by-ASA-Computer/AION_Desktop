@@ -35,6 +35,7 @@
 
 pub(crate) mod config;
 mod download;
+mod excluded;
 mod icons;
 mod import;
 mod launch;

@@ -12,6 +12,9 @@
  * `ASK_TIMEOUT_MS`; the agent then goes on with an assumption.
  *
  * Special cases:
+ * - App hidden in the tray: nothing is shown either. The shell is asked at every call (`PRESENCE_EVENT`,
+ *   answered by `aion-permissions`), because the user may close or reopen the window in the middle of a
+ *   run. The agent decides, and lists its choices in the final answer.
  * - Plan Mode: nothing is shown during the run. `aion-plan` takes the questions (event `ASK_EVENT`) and
  *   publishes them with the plan; the UI asks them before the plan can be approved.
  * - Automations (`AION_UNATTENDED=1`, set by `pi.rs`): nobody can answer, so the tool is not registered
@@ -31,8 +34,10 @@ import {
 	decodeReply,
 	encodeRequest,
 	normalizeQuestions,
+	PRESENCE_EVENT,
 	resultText,
 	type AskEvent,
+	type PresenceEvent,
 } from "./aion-ask-utils.ts";
 
 /** System prompt section of a run nobody attends (rendered as `<unattended_run>`). */
@@ -46,6 +51,17 @@ export default function aionAskExtension(pi: ExtensionAPI): void {
 				"When something is unclear, choose the most reasonable option, complete the task and state your assumptions in the final answer.";
 		});
 		return;
+	}
+
+	/** Whether the app is hidden in the tray. Without an answer the user counts as present: they are asked. */
+	async function userAway(ctx: unknown): Promise<boolean> {
+		const event: PresenceEvent = { ctx };
+		pi.events.emit(PRESENCE_EVENT, event);
+		try {
+			return (await event.away) === true;
+		} catch {
+			return false;
+		}
 	}
 
 	/** Questions asked since the user's last message, for the soft limit. */
@@ -105,6 +121,14 @@ export default function aionAskExtension(pi: ExtensionAPI): void {
 						},
 					],
 					details: {},
+				};
+			}
+
+			// Not counted as asked: the user saw nothing.
+			if (await userAway(ctx)) {
+				return {
+					content: [{ type: "text", text: resultText(questions, { kind: "away" }, asked) }],
+					details: { outcome: "away" },
 				};
 			}
 

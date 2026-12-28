@@ -60,5 +60,7 @@ describe('resultText', () => {
   it('tells the agent to go on when nobody answers', () => {
     expect(resultText([q], { kind: 'unanswered' }, 1)).toContain('within 5 minutes')
     expect(resultText([q], { kind: 'skipped' }, 1)).toContain('most reasonable assumption')
+    // App in the tray: the agent decides and reports its choices at the end.
+    expect(resultText([q], { kind: 'away' }, 0)).toMatch(/not shown.*final answer/s)
   })
 })

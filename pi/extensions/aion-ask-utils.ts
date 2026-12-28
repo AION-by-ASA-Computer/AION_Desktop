@@ -34,6 +34,20 @@ export interface AskEvent {
 	taken: boolean;
 }
 
+/**
+ * Event through which `aion-ask` learns whether the user is away. `aion-permissions` answers it, because
+ * it owns the private channel to the shell, the only one who knows what the window is doing.
+ */
+export const PRESENCE_EVENT = "aion-ask:presence";
+
+/** Payload of {@link PRESENCE_EVENT}. The listener sets `away` synchronously; the promise may reject. */
+export interface PresenceEvent {
+	/** pi's context of the running tool, needed to talk to the shell. */
+	ctx: unknown;
+	/** True when the app is hidden in the tray. */
+	away?: Promise<boolean>;
+}
+
 /** One choice offered to the user. */
 export interface QuestionOption {
 	label: string;
@@ -59,8 +73,15 @@ export interface UserAnswer {
 	text: string;
 }
 
-/** How a round of questions ended. `unanswered` = the timeout elapsed or the dialog was dismissed. */
-export type AskOutcome = { kind: "answered"; answers: UserAnswer[] } | { kind: "skipped" } | { kind: "unanswered" };
+/**
+ * How a round of questions ended. `unanswered` = the timeout elapsed or the dialog was dismissed;
+ * `away` = nothing was shown, because the app is hidden in the tray.
+ */
+export type AskOutcome =
+	| { kind: "answered"; answers: UserAnswer[] }
+	| { kind: "skipped" }
+	| { kind: "unanswered" }
+	| { kind: "away" };
 
 /** Options that only repeat the free-text box, which the card always shows. */
 const OTHER_LABEL = /^(other|something else|altro)\b[\s.…:]*$/i;
@@ -142,6 +163,15 @@ export function resultText(questions: UserQuestion[], outcome: AskOutcome, asked
 	}
 	if (outcome.kind === "unanswered") {
 		return `The user did not answer within ${ASK_TIMEOUT_MS / 60_000} minutes. Do not ask again: continue with the most reasonable assumption and state it briefly in your reply.`;
+	}
+	if (outcome.kind === "away") {
+		// The user reads the choices only in the final answer, so they must all be there. What cannot be
+		// undone is left out: a wrong guess there is worse than an incomplete job.
+		return (
+			"The user is away (the app is in the background), so the questions were not shown. Do not repeat them: for each one choose the most reasonable option, preferring what is easy to undo, and complete the task. " +
+			"If a choice would have effects that cannot be undone, leave that part out and say so. " +
+			"At the end of your final answer add a short section, in the user's language, that lists each question with the choice you made and why, so the user can change it."
+		);
 	}
 	const lines = questions.map((q, i) => {
 		const a = outcome.answers[i];

@@ -140,6 +140,8 @@ pub fn run() {
     // Closing the window hides it to the tray while automations are enabled or the agent is
     // working (lifecycle.rs).
     .on_window_event(lifecycle::on_window_event)
+    // Before the window exists: the UI calls its commands as soon as it loads.
+    .manage(lifecycle::Lifecycle::default())
     .setup(|app| {
       // Local models: catalog, hardware cache and downloads (see `models/`). Managed BEFORE pi so
       // pi's startup can read the runtime state (see `pi.rs`, `provider_env`).
@@ -203,14 +205,16 @@ pub fn run() {
         log::warn!("cannot close the interrupted automation runs: {}", err.message);
       }
 
-      // Fire automations from now on (catch-up of slots missed while the app was closed included).
-      // After the orphan cleanup above, so a leftover `running` row can never look like a live run.
-      app.manage(automations::scheduler::SchedulerState::default());
-      automations::scheduler::start(app.handle());
       // Tray, close-to-tray state, background start and the login entry (needs the index above).
       lifecycle::setup(app.handle());
       // Clicks on system notifications: before the first one can be shown.
       notifications::setup(app.handle());
+
+      // Fire automations from now on (catch-up of slots missed while the app was closed included).
+      // After the orphan cleanup above, so a leftover `running` row can never look like a live run,
+      // and after the two lines above: a run announces its start, in the language of the user.
+      app.manage(automations::scheduler::SchedulerState::default());
+      automations::scheduler::start(app.handle());
 
       // The index was just reset to the per-chat layout: delete what the old layout left behind.
       if app.state::<store::IndexState>().legacy_layout_reset() {
@@ -315,6 +319,10 @@ pub fn run() {
       automations::scheduler::automation_status,
       lifecycle::autostart_status,
       lifecycle::autostart_set,
+      lifecycle::turns_running,
+      lifecycle::shell_texts_set,
+      lifecycle::automation_start_notice_get,
+      lifecycle::automation_start_notice_set,
       notifications::notify_show,
       permissions::commands::permissions_get,
       permissions::commands::permissions_set_mode,

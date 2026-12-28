@@ -18,6 +18,13 @@ describe('ready examples', () => {
     expect(matchingSkills(byId('study'), plugins)).toEqual([])
   })
 
+  /** Scenario: the built-in Office skills are named after their format; each goes to the example it suits. */
+  it('matches the Office skills by file format', () => {
+    const plugins = [plugin('aion', ['docx', 'pptx', 'xlsx'])]
+    expect(matchingSkills(byId('documents'), plugins).map((m) => m.skill)).toEqual(['docx', 'pptx'])
+    expect(matchingSkills(byId('numbers'), plugins).map((m) => m.skill)).toEqual(['xlsx'])
+  })
+
   /** Scenario: the example fills the text and the look; with no matching skill `plugins` stays omitted (default kept). */
   it('fills name, look and instructions and leaves plugins out without a match', () => {
     const input = applyExample(byId('email'), [plugin('p', ['charts'])], t)

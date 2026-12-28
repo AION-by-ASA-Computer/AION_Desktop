@@ -2,7 +2,7 @@
   "name": "aion",
   "version": "1.0.0",
   "displayName": "AION",
-  "description": "Skills and tools bundled with AION Desktop: long documents, charts, searching files and the agent browser.",
+  "description": "Skills and tools bundled with AION Desktop: Word, Excel and PowerPoint files, long documents, charts, searching files and the agent browser.",
   "author": {
     "name": "AION"
   },
