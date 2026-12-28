@@ -15,8 +15,7 @@ describe('conversationIdFromPath', () => {
 describe('sectionFromPath', () => {
   /** Scenario: each desktop screen highlights its own nav entry; unknown paths count as chat. */
   it('maps paths to sections', () => {
-    expect(sectionFromPath('/models')).toBe('models')
-    expect(sectionFromPath('/settings/providers')).toBe('settings')
+    expect(sectionFromPath('/settings/models')).toBe('settings')
     expect(sectionFromPath('/plugins')).toBe('plugins')
     expect(sectionFromPath('/projects/x')).toBe('projects')
     expect(sectionFromPath('/c/abc')).toBe('chat')

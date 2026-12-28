@@ -535,9 +535,17 @@ Avvisano l'utente quando non sta guardando la chat. Codice: `ui/src/shell/notifi
 - **Testo**: titolo della chat e motivo, mai il contenuto della conversazione, perché può comparire sulla schermata di blocco.
 - **Aspetto**: nome e logo di AION, titolo della chat, motivo e un pulsante (Rispondi, Apri la chat, Apri AION). Su Windows la notifica è scritta da noi (`notifications/toast.rs`, API WinRT) e firmata con un'identità registrata in `HKCU\Software\Classes\AppUserModelId`; il pulsante è rosso su Windows 11. Se fallisce, si usa il plugin. Su Linux passa dal plugin con logo e pulsante, se l'ambiente li mostra; su macOS l'icona è sempre quella dell'app. Cornice, caratteri e posizione sono del sistema operativo.
 - **Clic**: su notifica o pulsante riporta la finestra davanti e apre la chat (`notification://open`). Su Windows una nuova notifica della stessa chat sostituisce la precedente. Su Linux il clic dipende dall'ambiente desktop. Per questo anche l'icona nella barra o nel Dock chiede attenzione.
-- **Impostazioni**: tre interruttori (serve l'utente, l'agente ha finito, parte un'automazione) e una notifica di prova. I sistemi non dicono all'app se l'utente ha disattivato le notifiche.
+- **Impostazioni → Notifiche**: tre interruttori (serve l'utente, l'agente ha finito, parte un'automazione) e una notifica di prova. I sistemi non dicono all'app se l'utente ha disattivato le notifiche.
 - **Sviluppo**: con `tauri dev` su Windows l'identità è separata (`com.aion-asa.desktop.dev`), così non cambia quella dell'app installata; su macOS la notifica appare a nome del Terminale.
 - **Da verificare a mano**: app installata su Windows, macOS (il plugin usa l'API `NSUserNotification`, deprecata da Apple), GNOME e KDE.
+
+### Impostazioni
+
+Pagina `/settings/<sezione>` con il menù flottante delle sezioni a sinistra, che diventa una barra in alto se lo spazio è poco (`ui/src/screens/settings/`, elenco in `sections.ts`): Modelli, Notifiche, Preferenze, OCR, Info e aggiornamenti. `/settings` apre la prima.
+
+- **Modelli** (`ui/src/screens/models/ModelsSection.tsx`): schede Pronti, Scopri, Motori, Remoti e API; quella aperta è nell'indirizzo (`?tab=remote`). Il vecchio indirizzo `/models` porta qui e la barra laterale non ha più una voce propria. Vedi [modelli-locali.md](modelli-locali.md).
+- **Preferenze**: tema (chiaro, scuro, come il sistema), carattere (Inter, System UI, Georgia: nomi propri, non si traducono), dimensione del testo (da 8 a 20 px, con i pulsanti o scrivendo il numero) e lingua. I limiti della dimensione sono in `chat-font-scale.ts` e ripetuti in `index.html`. Stanno nel `localStorage`, quindi valgono per il dispositivo; `index.html` le applica prima del primo disegno. I caratteri sono solo quelli inclusi nell'app o già nel sistema: non si scarica nulla.
+- **OCR**: per ora solo la pagina, che dice che la funzione non c'è ancora. Motore e opzioni andranno qui.
 
 ## Ambiente Python al primo avvio
 
@@ -595,7 +603,7 @@ Licenze verificate su PyPI il 2026-12-14. Vanno verificate anche quelle delle di
 ## Modelli LLM
 
 ### Provider esterni
-- L'utente collega un modello remoto dalla scheda "Remoti" della schermata Modelli: tipo (OpenAI, Anthropic, Google Gemini, compatibile OpenAI), chiave API, indirizzo (obbligatorio solo per i compatibili) e modello scelto da quelli elencati dal provider. La chiave va nel portachiavi di sistema tramite la shell, mai in un file.
+- L'utente collega un modello remoto dalla scheda "Remoti" della sezione Modelli delle impostazioni: tipo (OpenAI, Anthropic, Google Gemini, compatibile OpenAI), chiave API, indirizzo (obbligatorio solo per i compatibili) e modello scelto da quelli elencati dal provider. La chiave va nel portachiavi di sistema tramite la shell, mai in un file.
 - Una connessione è un modello; si possono avere più connessioni anche dello stesso tipo. Il pulsante "Testa connessione" chiede l'elenco dei modelli al provider (la chiave viaggia in un header, mai nell'URL) e mostra latenza e modelli.
 - **Solo modelli AION**: il selettore della chat mostra solo i modelli installati dall'Hub (provider `aion-local`) e le connessioni remote (`aion-remote-*`). Prima di ogni avvio di pi (`pi::provider_env` → `models/pi_config.rs`) la shell toglie da `models.json` i provider non AION, da `settings.json` il modello predefinito estraneo e da `auth.json` ogni credenziale, e rimuove dall'ambiente di pi le variabili delle chiavi dei provider ereditate dal terminale; la UI filtra comunque l'elenco (`isAionProvider`) e la chat non usa mai un modello fuori elenco (`resolveModel`).
 - Ogni connessione abilitata si registra in pi come provider personalizzato `aion-remote-<tipo>-<id>` in `models.json`.

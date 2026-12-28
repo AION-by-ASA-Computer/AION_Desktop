@@ -26,9 +26,9 @@ test("expectedKinds per target", () => {
 
 // Scenario: released names never contain spaces (GitHub would turn them into dots and break checksums).
 test("assetName is space-free and carries version and target", () => {
-  assert.equal(assetName("0.1.0", "x86_64-pc-windows-msvc", "nsis"), "AION-Agents-Desktop_0.1.0_x86_64-pc-windows-msvc-setup.exe");
-  assert.equal(assetName("0.1.0", "aarch64-apple-darwin", "dmg"), "AION-Agents-Desktop_0.1.0_aarch64-apple-darwin.dmg");
-  assert.equal(assetName("0.1.0", "x86_64-apple-darwin", "apptargz"), "AION-Agents-Desktop_0.1.0_x86_64-apple-darwin.app.tar.gz");
+  assert.equal(assetName("0.1.0", "x86_64-pc-windows-msvc", "nsis"), "AION-Desktop_0.1.0_x86_64-pc-windows-msvc-setup.exe");
+  assert.equal(assetName("0.1.0", "aarch64-apple-darwin", "dmg"), "AION-Desktop_0.1.0_aarch64-apple-darwin.dmg");
+  assert.equal(assetName("0.1.0", "x86_64-apple-darwin", "apptargz"), "AION-Desktop_0.1.0_x86_64-apple-darwin.app.tar.gz");
   for (const kind of ["nsis", "dmg", "apptargz", "appimage", "deb"]) assert.ok(!/\s/.test(assetName("1.2.3", "t", kind)));
 });
 
@@ -44,10 +44,10 @@ test("the CLI collects, renames and checksums the installers", async () => {
     const bundle = join(work, "bundle");
     mkdirSync(join(bundle, "appimage"), { recursive: true });
     mkdirSync(join(bundle, "deb"), { recursive: true });
-    mkdirSync(join(bundle, "macos", "AION Agents Desktop.app"), { recursive: true });
-    writeFileSync(join(bundle, "appimage", "AION Agents Desktop_0.1.0_amd64.AppImage"), "appimage-bytes");
-    writeFileSync(join(bundle, "appimage", "AION Agents Desktop_0.1.0_amd64.AppImage.sig"), "appimage-sig");
-    writeFileSync(join(bundle, "deb", "AION Agents Desktop_0.1.0_amd64.deb"), "deb-bytes");
+    mkdirSync(join(bundle, "macos", "AION Desktop.app"), { recursive: true });
+    writeFileSync(join(bundle, "appimage", "AION Desktop_0.1.0_amd64.AppImage"), "appimage-bytes");
+    writeFileSync(join(bundle, "appimage", "AION Desktop_0.1.0_amd64.AppImage.sig"), "appimage-sig");
+    writeFileSync(join(bundle, "deb", "AION Desktop_0.1.0_amd64.deb"), "deb-bytes");
     assert.equal(findInstaller(bundle, "nsis"), null);
 
     const out = join(work, "out");
@@ -57,13 +57,13 @@ test("the CLI collects, renames and checksums the installers", async () => {
     const version = readVersions().tauri;
     const files = readdirSync(out).sort();
     assert.deepEqual(files, [
-      `AION-Agents-Desktop_${version}_${target}.AppImage`,
-      `AION-Agents-Desktop_${version}_${target}.AppImage.sig`,
-      `AION-Agents-Desktop_${version}_${target}.deb`,
+      `AION-Desktop_${version}_${target}.AppImage`,
+      `AION-Desktop_${version}_${target}.AppImage.sig`,
+      `AION-Desktop_${version}_${target}.deb`,
       `SHA256SUMS-${target}.txt`,
     ]);
     const sums = readFileSync(join(out, `SHA256SUMS-${target}.txt`), "utf8");
-    assert.equal(readFileSync(join(out, `AION-Agents-Desktop_${version}_${target}.AppImage.sig`), "utf8"), "appimage-sig");
+    assert.equal(readFileSync(join(out, `AION-Desktop_${version}_${target}.AppImage.sig`), "utf8"), "appimage-sig");
     for (const f of files.filter((n) => !n.startsWith("SHA256SUMS"))) {
       assert.ok(sums.includes(`${await sha256File(join(out, f))}  ${f}\n`), f);
     }
@@ -78,17 +78,17 @@ test("the CLI collects the macOS updater payload with its signature", () => {
   try {
     const bundle = join(work, "bundle");
     mkdirSync(join(bundle, "dmg"), { recursive: true });
-    mkdirSync(join(bundle, "macos", "AION Agents Desktop.app"), { recursive: true });
-    writeFileSync(join(bundle, "dmg", "AION Agents Desktop_0.1.0_aarch64.dmg"), "dmg");
-    writeFileSync(join(bundle, "macos", "AION Agents Desktop.app.tar.gz"), "tgz");
-    writeFileSync(join(bundle, "macos", "AION Agents Desktop.app.tar.gz.sig"), "sig");
+    mkdirSync(join(bundle, "macos", "AION Desktop.app"), { recursive: true });
+    writeFileSync(join(bundle, "dmg", "AION Desktop_0.1.0_aarch64.dmg"), "dmg");
+    writeFileSync(join(bundle, "macos", "AION Desktop.app.tar.gz"), "tgz");
+    writeFileSync(join(bundle, "macos", "AION Desktop.app.tar.gz.sig"), "sig");
     const out = join(work, "out");
     execFileSync(process.execPath, [SCRIPT, "--target", "aarch64-apple-darwin", "--bundle-dir", bundle, "--out", out]);
     const v = readVersions().tauri;
     assert.deepEqual(readdirSync(out).sort(), [
-      `AION-Agents-Desktop_${v}_aarch64-apple-darwin.app.tar.gz`,
-      `AION-Agents-Desktop_${v}_aarch64-apple-darwin.app.tar.gz.sig`,
-      `AION-Agents-Desktop_${v}_aarch64-apple-darwin.dmg`,
+      `AION-Desktop_${v}_aarch64-apple-darwin.app.tar.gz`,
+      `AION-Desktop_${v}_aarch64-apple-darwin.app.tar.gz.sig`,
+      `AION-Desktop_${v}_aarch64-apple-darwin.dmg`,
       "SHA256SUMS-aarch64-apple-darwin.txt",
     ]);
   } finally {
@@ -102,7 +102,7 @@ test("the CLI fails when the signature of an updater payload is missing", () => 
   try {
     const bundle = join(work, "bundle");
     mkdirSync(join(bundle, "nsis"), { recursive: true });
-    writeFileSync(join(bundle, "nsis", "AION Agents Desktop_0.1.0_x64-setup.exe"), "exe");
+    writeFileSync(join(bundle, "nsis", "AION Desktop_0.1.0_x64-setup.exe"), "exe");
     assert.throws(
       () => execFileSync(process.execPath, [SCRIPT, "--target", "x86_64-pc-windows-msvc", "--bundle-dir", bundle, "--out", join(work, "o")], { stdio: "pipe" }),
       (e) => /no signature next to/.test(String(e.stderr)),

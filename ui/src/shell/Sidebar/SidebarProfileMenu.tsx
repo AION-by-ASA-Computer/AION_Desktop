@@ -3,8 +3,8 @@
  *
  * Ported from AION_Agents chat-ui (`components/layout/SidebarProfileMenu.tsx`, commit c860fcd,
  * Apache-2.0); see docs/ui-port-manifest.md. Reduced for the desktop: no login/logout, admin panel
- * or server-side language sync (there are no accounts); the language list, which the web version
- * keeps on the settings page, is offered here as the brief requires. Language changes go through
+ * or server-side language sync (there are no accounts); language and theme are shortcuts to
+ * choices that are also in Settings → Preferences. Language changes go through
  * the local `i18n-store` only. Used by `Sidebar`, in the expanded footer and in the collapsed rail.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -144,7 +144,7 @@ export function SidebarProfileMenu({
           </div>
         </div>
 
-        {/* Language: a collapsible list (the web app keeps it in Settings). */}
+        {/* Language: a collapsible list (also in Settings → Preferences). */}
         <div className="rounded-lg px-1 py-0.5">
           <button
             type="button"

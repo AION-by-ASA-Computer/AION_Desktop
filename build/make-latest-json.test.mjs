@@ -33,11 +33,11 @@ test("buildLatestJson lists the six platforms with renamed asset URLs", () => {
   ]);
   assert.equal(
     m.platforms["windows-x86_64"].url,
-    "https://github.com/o/r/releases/download/v0.1.1/AION-Agents-Desktop_0.1.1_x86_64-pc-windows-msvc-setup.exe",
+    "https://github.com/o/r/releases/download/v0.1.1/AION-Desktop_0.1.1_x86_64-pc-windows-msvc-setup.exe",
   );
   assert.equal(
     m.platforms["darwin-aarch64"].url,
-    "https://github.com/o/r/releases/download/v0.1.1/AION-Agents-Desktop_0.1.1_aarch64-apple-darwin.app.tar.gz",
+    "https://github.com/o/r/releases/download/v0.1.1/AION-Desktop_0.1.1_aarch64-apple-darwin.app.tar.gz",
   );
   assert.ok(m.platforms["linux-aarch64"].url.endsWith("_aarch64-unknown-linux-gnu.AppImage"));
   assert.equal(m.platforms["linux-x86_64"].signature, FAKE_SIG);
@@ -49,7 +49,7 @@ test("buildLatestJson reads each signature next to its payload", () => {
   buildLatestJson({ ...base, readSig: (n) => (asked.push(n), FAKE_SIG) });
   assert.equal(asked.length, 6);
   assert.ok(asked.every((n) => n.endsWith(".sig")));
-  assert.ok(asked.includes("AION-Agents-Desktop_0.1.1_x86_64-apple-darwin.app.tar.gz.sig"));
+  assert.ok(asked.includes("AION-Desktop_0.1.1_x86_64-apple-darwin.app.tar.gz.sig"));
 });
 
 // Scenario: a missing .sig, or one that is empty or not a minisign file, fails with the platform named.
@@ -87,7 +87,7 @@ test("the CLI writes latest.json and refuses a missing payload", () => {
     assert.equal(Object.keys(m.platforms).length, 6);
     assert.ok(Number.isFinite(Date.parse(m.pub_date)));
 
-    rmSync(join(work, `AION-Agents-Desktop_${v}_aarch64-apple-darwin.app.tar.gz`));
+    rmSync(join(work, `AION-Desktop_${v}_aarch64-apple-darwin.app.tar.gz`));
     assert.throws(
       () => execFileSync(process.execPath, [SCRIPT, "--dir", work, "--repo", "o/r", "--out", out], { stdio: "pipe" }),
       (e) => /payload .*app\.tar\.gz not found/.test(String(e.stderr)),

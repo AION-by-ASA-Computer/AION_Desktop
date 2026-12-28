@@ -1,4 +1,5 @@
 # AION Agents Desktop
+# AION Desktop
 
 App desktop (Windows, macOS e Linux) che fa girare un assistente AION in locale, senza server.
 Shell **Tauri 2** in Rust, **pi** come unico backend (`pi --mode rpc`) e UI **React + Vite** costruita con i componenti di chat-ui di AION_Agents.

@@ -1,7 +1,7 @@
 [package]
 name = "AION-Agents-Desktop"
 version = "0.1.0"
-description = "AION Agents Desktop"
+description = "AION Desktop"
 authors = ["AION by ASA Computer srl"]
 repository = "https://github.com/AION-by-ASA-Computer/AION_Desktop"
 edition = "2024"

@@ -1060,7 +1060,7 @@
       "group_cloud": "Cloud (API)",
       "start_hint": "Downloaded: starts when selected (stops the running one)",
       "running_hint": "Running on this computer",
-      "unavailable_engine_missing": "Engine not installed (see Models)",
+      "unavailable_engine_missing": "Engine not installed (see Settings, Models)",
       "unavailable_not_launchable": "Cannot be started by AION"
     },
     "capabilities": {
@@ -2049,14 +2049,12 @@
     },
     "notifications": {
       "app": "AION",
-      "title": "Notifications",
-      "intro": "AION lets you know when you are not looking at the chat. The text of your chats never appears in notifications.",
-      "attention": "When you are needed",
-      "attention_hint": "The agent asks a question or a permission, or has a plan to approve.",
-      "done": "When the agent has finished",
-      "done_hint": "The answer is ready, or it stopped because of an error.",
-      "automation_start": "When an automation starts",
-      "automation_start_hint": "A notice at the start of every scheduled run, replaced by the final one. The outcome is always announced.",
+      "attention": "The agent needs you",
+      "attention_hint": "It asks a question or a permission, or has a plan to approve. You are told even while you use AION, if you are looking at another chat or page.",
+      "done": "The agent has finished",
+      "done_hint": "The answer is ready, or it stopped because of an error. You are told only while you are using another program.",
+      "automation_start": "An automation has started",
+      "automation_start_hint": "A notice at the start of every scheduled run.",
       "test": "Send a test notification",
       "test_body": "AION notifications work.",
       "test_sent": "Sent. If you do not see it, check AION's notifications and Do Not Disturb in the system settings.",
@@ -2076,7 +2074,14 @@
         "plan_ready": "The plan is ready and waits for your approval.",
         "browser": "The agent needs you in the browser.",
         "service": "A connected service asks for your approval."
-      }
+      },
+      "chats_title": "In chats",
+      "automations_title": "In automations",
+      "automation_end": "When an automation finishes or fails, AION always tells you.",
+      "test_hint": "Send a test one: if it does not appear, the system is blocking it.",
+      "example_title": "This is how AION tells you",
+      "example_chat": "Ross quote",
+      "example_automation": "Monday summary"
     },
     "questions": {
       "heading": "The agent needs a clarification",
@@ -2106,8 +2111,6 @@
     },
     "nav": {
       "newChat": "New chat",
-      "providers": "Remote models",
-      "models": "Models",
       "agents": "Agents",
       "language": "Language",
       "theme": "Theme",
@@ -2132,11 +2135,8 @@
       "agentLoadFailed": "Could not read the agents: {{error}}"
     },
     "models": {
-      "title": "Models",
-      "back": "Chat",
       "loading": "Loading models…",
       "error": "Could not read the models: {{error}}",
-      "subtitle": "Run models on this computer or use your cloud providers.",
       "tab": {
         "ready": "Ready",
         "discover": "Discover",
@@ -2147,18 +2147,14 @@
       "ready": {
         "emptyTitle": "No local model downloaded yet",
         "emptyBody": "Download a model from Discover. The ones that fit your computer are listed first.",
-        "discover": "Discover models",
-        "table": "Models ready to start"
+        "discover": "Discover models"
       },
       "start": "Start",
-      "switchTo": "Switch to this",
+      "switchTo": "Use this",
       "startAnyway": "Start anyway",
       "startAnywayHint": "Memory is short: the system may slow down or the model may fail to load",
       "contextLabel": "Context",
       "context": "{{ctx}} context",
-      "speed": "~{{n}} tokens/s",
-      "speedApprox": "~{{n}} tokens/s (rough)",
-      "noSpeed": "speed unknown",
       "check": {
         "ok": "Enough free resources",
         "tight": "Little margin: close other apps",
@@ -2276,19 +2272,15 @@
         "confirm": "Add to catalog"
       },
       "rail": {
-        "resources": "Resources",
         "redetect": "Detect again",
         "loading": "Reading…",
         "ram": "Memory",
         "unified": "Unified memory",
-        "disk": "Free disk",
         "free": "{{size}} free",
         "engineUse": "AION engine",
         "otherUse": "Other apps",
         "engine": "Engine",
         "engineMissing": "Engine not found",
-        "engineHelp": "AION needs llama-server to run local models. Install it, or place it in the folder below, then reopen this page.",
-        "engineFolder": "Folder: {{dir}}",
         "computer": "This computer",
         "cores": "{{n}} cores",
         "graphics": "Graphics",
@@ -2297,7 +2289,8 @@
         "finetune": "Fine-tuning",
         "yes": "Supported",
         "no": "Not supported",
-        "installEngine": "Install the engine"
+        "installEngine": "Install the engine",
+        "cpu": "Processor"
       },
       "warn": {
         "gpu_detection_windows_non_nvidia": "Only NVIDIA GPUs are detected on Windows for now; this PC is treated as CPU-only."
@@ -2338,11 +2331,12 @@
         "mlxHelp": "An MLX model is a folder of files; AION downloads all of them and checks their size and hash.",
         "add": "Add",
         "added": "Added",
-        "table": "Models on Hugging Face",
         "capability": "Capability",
         "cap_all": "Any capability",
         "cap_tools": "Tool calling",
-        "cap_reasoning": "Reasoning"
+        "cap_reasoning": "Reasoning",
+        "downloads": "{{n}} downloads",
+        "likes": "{{n}} likes"
       },
       "engines": {
         "managed": "Installed by AION",
@@ -2396,10 +2390,8 @@
       "strataFirstLaunch": "Strata downloads the model the first time you start it, so the first launch can take a while. You will see the exact size before it starts.",
       "filterAllEngines": "All engines",
       "readyFilter": {
-        "all": "All",
         "startable": "Can start now"
       },
-      "catalogTable": "Recommended models",
       "adv": {
         "open": "Advanced settings",
         "title": "Advanced start",
@@ -2410,9 +2402,9 @@
         "hardware": "Hardware",
         "speculative": "Faster answers (speculative decoding)",
         "strata": "Strata",
-        "runsOn_llama_cpp": "runs on llama.cpp (GGUF).",
-        "runsOn_strata": "runs on Strata, which manages its own files and drafter.",
-        "runsOn_omlx": "runs on oMLX (MLX).",
+        "runsOn_llama_cpp": "Runs on llama.cpp (GGUF).",
+        "runsOn_strata": "Runs on Strata, which manages its own files and drafter.",
+        "runsOn_omlx": "Runs on oMLX (MLX).",
         "default": "Default",
         "auto": "Auto",
         "customised": "Custom",
@@ -2485,11 +2477,6 @@
         "downloadDrafterHint": "A small {{family}} model with the same vocabulary: it is fetched from Hugging Face and selected automatically.",
         "noDrafterKnown": "No known drafter for this family: pick one of the downloaded GGUF models or look for one in Discover."
       },
-      "checkShort": {
-        "ok": "OK",
-        "tight": "Tight",
-        "insufficient": "Not enough"
-      },
       "api": {
         "title": "Local API",
         "intro": "One fixed address for every app on this computer (Hermes, a chat client, a script). It always points at the model that is running now, so you configure each app once and never again when you switch model.",
@@ -2511,7 +2498,6 @@
         "keys": {
           "title": "API keys",
           "intro": "Create one key per app: you can delete one without touching the others. Keys are kept in the operating system keychain and stay the same until you delete them.",
-          "empty": "No key yet. Create one to connect an app.",
           "namePlaceholder": "App name (for example Hermes)",
           "create": "Create key",
           "created": "New key. It stays available here: use Show to see it again.",
@@ -2554,7 +2540,6 @@
         "cancel": "Cancel",
         "close": "Close",
         "noKey": "Key missing",
-        "defaultUrl": "Default address",
         "legacy": {
           "title": "Saved {{kind}} key",
           "help": "You saved this key before. Choose the model to use with it.",
@@ -2606,8 +2591,29 @@
           "missing_key": "Enter the API key (any value if the server needs none).",
           "invalid_key": "The key contains invalid characters.",
           "invalid_input": "Check the form: {{detail}}"
-        }
-      }
+        },
+        "deleteTitle": "Delete the connection"
+      },
+      "stage": {
+        "idle": "No model is running",
+        "idleHint": "Start one from the list: AION loads the right engine by itself.",
+        "needs": "{{name}}: needs {{need}}",
+        "disk": "{{size}} free on disk",
+        "engineHelp": "It is needed to run GGUF models on this computer."
+      },
+      "sort": {
+        "label": "Sort by",
+        "name": "By name",
+        "memory": "By free memory",
+        "speed": "Fastest",
+        "size": "Lightest",
+        "fit": "Best fit"
+      },
+      "versions": "Versions",
+      "computer": "Fit worked out for this computer: {{specs}}.",
+      "computerMemory": "{{size}} of memory",
+      "deleteTitle": "Delete the model",
+      "deleteBody": "{{model}} is deleted from this computer, which frees {{size}}. To use it again you will have to download it again."
     },
     "agents": {
       "title": "Your agents",
@@ -2669,7 +2675,7 @@
       "improving": "AI is writing the instructions…",
       "improved": "Instructions improved.",
       "improveUndo": "Undo",
-      "improveNoModel": "AI needs a model: set one up on the Models page.",
+      "improveNoModel": "AI needs a model: set one up in Settings, Models.",
       "improveErrorBusy": "AI is already writing another text. Try again in a moment.",
       "improveErrorTimeout": "The model took too long. Try again or use a faster model.",
       "improveErrorUnavailable": "Works only in the desktop app.",
@@ -3297,13 +3303,12 @@
     },
     "update": {
       "available": "Version {{version}} is available",
-      "restartNote": "Installing restarts AION Agents Desktop; your chats are kept.",
+      "restartNote": "Installing restarts AION Desktop; your chats are kept.",
       "reinstall": "This installation cannot update itself: download and install the new package to get it.",
       "downloading": "Downloading {{progress}}…",
       "installing": "Installing, the app will restart…",
       "install": "Install and restart",
       "later": "Later",
-      "settingsTitle": "About and updates",
       "currentVersion": "Version {{version}}",
       "check": "Check for updates",
       "checking": "Checking…",
@@ -3320,7 +3325,60 @@
         "update_install_failed": "The update could not be installed. Nothing was changed; try again later."
       }
     },
-    "settingsIntro": "Connect OpenAI, Claude, Gemini or your own server.",
+    "settings": {
+      "desktop_only": "This section works only in the desktop app.",
+      "sections": {
+        "models": {
+          "title": "Models",
+          "intro": "Run models on this computer or connect those of your providers."
+        },
+        "notifications": {
+          "title": "Notifications",
+          "intro": "Choose when AION sends you a system notification. Notifications show the title of the chat and the reason, never the text of the conversation."
+        },
+        "preferences": {
+          "title": "Preferences",
+          "intro": "Look and language of AION. Changes apply at once, on this computer only."
+        },
+        "ocr": {
+          "title": "OCR",
+          "intro": "Reading the text in scans and photos of documents."
+        },
+        "about": {
+          "title": "About and updates",
+          "intro": "The installed version of AION and the new versions available."
+        }
+      },
+      "preferences": {
+        "theme": "Theme",
+        "theme_light": "Light",
+        "theme_dark": "Dark",
+        "theme_system": "Same as system",
+        "font": "Font",
+        "font_hint": "Code stays in a fixed-width font.",
+        "size": "Text size",
+        "size_hint": "Changes in chats and on most pages.",
+        "size_smaller": "Make text smaller",
+        "size_larger": "Make text larger",
+        "size_value": "{{size}} px",
+        "size_reset": "Reset",
+        "language": "App language",
+        "language_hint": "For the menus and messages of the app.",
+        "text": "Text and language",
+        "size_pixels": "Text size in pixels"
+      },
+      "ocr": {
+        "status": "Not available yet",
+        "today": "AION reads only documents that contain text: a PDF made only of scans looks empty to it.",
+        "what_title": "With OCR",
+        "what_body": "The agent will also be able to read scanned contracts, invoices and photographed receipts. You will set it up on this page.",
+        "today_title": "Today",
+        "sample_1": "Ross Hardware",
+        "sample_2": "Screws 4×40",
+        "sample_3": "Paint brush",
+        "sample_total": "Total €18.50"
+      }
+    },
     "projects": {
       "subtitle": "Each project is a folder on your computer: the project's chats work inside it, with its instructions and documents.",
       "empty_body": "Create a project to keep documents, instructions and chats about one topic in a folder. Files the agent creates stay in the folder, where you see them in Finder or File Explorer.",

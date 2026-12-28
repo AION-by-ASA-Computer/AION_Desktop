@@ -2,7 +2,7 @@
  * Root component: composition root of the data ports, the app frame and the route table.
  *
  * Routes: `/` redirects to a fresh `/c/<uuid>` (a new, empty conversation); `/c/:id` is the chat
- * (`ChatView`); `/models`, `/profiles` (the user's agents), `/plugins`, `/schedules` (automations), `/projects` (project list), `/projects/<slug>` (one project) and `/settings` are the desktop screens. Everything renders inside `MainShell` so the conversation sidebar is always
+ * (`ChatView`); `/profiles` (the user's agents), `/plugins`, `/schedules` (automations), `/projects` (project list), `/projects/<slug>` (one project) and `/settings`, `/settings/<section>` are the desktop screens. `/models`, the old address of the models, opens their section of the settings. Everything renders inside `MainShell` so the conversation sidebar is always
  * there. Unknown paths fall back to a new chat, like the web app.
  *
  * Only the chat is in the main file, because the app opens on it. The other screens are separate files: they are read
@@ -22,14 +22,12 @@ const SCREENS = {
   plugins: () => import('@/screens/Plugins'),
   schedules: () => import('@/screens/Schedules'),
   projects: () => import('@/screens/Projects'),
-  models: () => import('@/screens/Models'),
   settings: () => import('@/screens/Settings'),
 }
 const Agents = lazy(SCREENS.agents)
 const Plugins = lazy(SCREENS.plugins)
 const Schedules = lazy(SCREENS.schedules)
 const Projects = lazy(SCREENS.projects)
-const Models = lazy(SCREENS.models)
 const Settings = lazy(SCREENS.settings)
 
 /** Wait after the start before loading the other screens: long enough for the chat to be on screen and usable. */
@@ -44,6 +42,15 @@ function RedirectToNewChat() {
   return null
 }
 
+/** The models moved into the settings: `/models` keeps working, tab included (`?tab=`). */
+function RedirectToModels() {
+  const router = useRouter()
+  useEffect(() => {
+    router.replace(`/settings/models${window.location.search}`)
+  }, [router])
+  return null
+}
+
 /** The chat of the id in the URL; `key` remounts it per chat so no state leaks between chats. */
 function ChatRoute() {
   const id = useConversationIdFromPath()
@@ -54,8 +61,8 @@ function ChatRoute() {
 function Routes() {
   const pathname = usePathname()
   if (pathname.startsWith('/c/')) return <ChatRoute />
-  if (pathname === '/settings') return <Settings />
-  if (pathname === '/models') return <Models />
+  if (pathname === '/settings' || pathname.startsWith('/settings/')) return <Settings />
+  if (pathname === '/models') return <RedirectToModels />
   if (pathname === '/profiles') return <Agents />
   if (pathname === '/plugins') return <Plugins />
   if (pathname === '/schedules') return <Schedules />

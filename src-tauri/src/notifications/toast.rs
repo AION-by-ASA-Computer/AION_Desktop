@@ -163,7 +163,7 @@ mod tests {
   fn a_real_notification() {
     let id = "com.aion-asa.desktop.test";
     let logo = Path::new(env!("CARGO_MANIFEST_DIR")).join("icons").join("icon.png");
-    register(id, "AION Agents Desktop", Some(&logo)).unwrap();
+    register(id, "AION Desktop", Some(&logo)).unwrap();
     let url = tauri::Url::from_file_path(&logo).unwrap();
     let notice = Notice {
       title: "Preventivo Rossi",
