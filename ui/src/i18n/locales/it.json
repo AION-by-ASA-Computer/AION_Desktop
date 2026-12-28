@@ -2024,6 +2024,29 @@
     }
   },
   "desktop": {
+    "shell": {
+      "open": "Apri AION",
+      "quit": "Esci",
+      "background": "AION continua a lavorare in background e ti avvisa quando ha finito.",
+      "quitTitle": "Uscire da AION?",
+      "quitBody": "C'è un lavoro in corso. Se esci adesso si interrompe.",
+      "quitConfirm": "Esci comunque",
+      "quitCancel": "Continua a lavorare",
+      "automation": {
+        "startedTitle": "{{name}}: avviata",
+        "startedBody": "L'automazione è in corso. Ti avviso quando finisce.",
+        "doneTitle": "{{name}}: completata",
+        "doneBody": "L'automazione ha finito.",
+        "failedTitle": "{{name}}: non riuscita",
+        "failedBody": "L'automazione si è interrotta per un errore.",
+        "confirmTitle": "{{name}}: serve la tua conferma",
+        "confirmBody": "Un'azione è stata rifiutata perché richiede la tua approvazione.",
+        "skippedTitle": "{{name}}: saltata",
+        "stillRunning": "L'esecuzione precedente è ancora in corso.",
+        "unavailable": "L'agente o il progetto non è più disponibile: automazione in pausa.",
+        "openChat": "Apri la chat"
+      }
+    },
     "notifications": {
       "app": "AION",
       "title": "Notifiche",
@@ -2032,6 +2055,8 @@
       "attention_hint": "L'agente ti fa una domanda, chiede un permesso o ha un piano da approvare.",
       "done": "Quando l'agente ha finito",
       "done_hint": "La risposta è pronta oppure si è interrotta per un errore.",
+      "automation_start": "Quando parte un'automazione",
+      "automation_start_hint": "Un avviso all'inizio di ogni esecuzione programmata, sostituito da quello finale. L'esito viene comunicato sempre.",
       "test": "Invia una notifica di prova",
       "test_body": "Le notifiche di AION funzionano.",
       "test_sent": "Inviata. Se non la vedi, controlla le notifiche di AION e la modalità Non disturbare nelle impostazioni del sistema.",

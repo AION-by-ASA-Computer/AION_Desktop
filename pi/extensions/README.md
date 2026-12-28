@@ -46,6 +46,7 @@ Stato: esistono `aion-permissions`, `aion-prompt`, `aion-plugins` e `aion-mcp`.
   `translate.ts` li trasforma nell'evento `chart` e `ChartBlock` li disegna. Il tool è in `PI_TOOLS` e in `ALWAYS_ALLOWED`.
 
 - `aion-ask` registra il tool `ask_user`: l'agente fa domande con opzioni e testo libero e prosegue nello stesso turno.
+  Con l'app nel tray non mostra nulla e l'agente decide da solo (evento `aion-ask:presence`, risponde `aion-permissions`).
   Contratto, timeout (300 s) e limite morbido (4 domande per richiesta) sono in `aion-ask-utils.ts`, testato in
   `ui/src/pi-extensions/`. In modalità Piano le domande passano ad `aion-plan` (evento `aion-ask:questions`), che le
   pubblica con il piano; con `AION_UNATTENDED=1` (automazioni) il tool non viene registrato.

@@ -48,6 +48,9 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// the scheduled one (same convention as AION Agents).
 const MANUAL_PREFIX: &str = "[Manual trigger]\n";
 
+/// Reason stored for a run skipped because the previous one of the same automation had not ended.
+pub const ALREADY_RUNNING: &str = "already running";
+
 /// Automations running right now. One automation never runs twice at once: a second firing (slow
 /// run, "run now" during a scheduled run) is recorded as `skipped`.
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
@@ -96,6 +99,8 @@ pub struct RunContext<'a> {
   pub model: Option<(&'a str, &'a str)>,
   /// Receives `(event name, payload)` for [`RUN_EVENT`] and [`CHANGED_EVENT`].
   pub emit: &'a dyn Fn(&str, Value),
+  /// Called with the automation once its run really begins, i.e. was not skipped.
+  pub started: &'a dyn Fn(&AutomationRow),
 }
 
 /// Runs automation `automation_id` once. Called by "run now" (`trigger = "manual"`), by the
@@ -141,6 +146,7 @@ pub fn execute_as(
     timeout: RUN_TIMEOUT,
     model: None,
     emit: &emit,
+    started: &|automation| super::notify::notify_start(app, automation, trigger, run_id),
   };
   let run = run_with(&ctx, automation_id, trigger, run_id)?;
   // After the run is recorded: tell the user (the app may be hidden in the tray).
@@ -165,7 +171,7 @@ pub fn run_with(
   // One run at a time per automation. The skipped attempt is still recorded so the history shows it.
   let Some(_lock) = JobLock::acquire(automation_id) else {
     ctx.index.with(|c| store::insert_run(c, run_id, automation_id, trigger))?;
-    return finish(ctx, &automation, run_id, "skipped", None, Some("already running"), None);
+    return finish(ctx, &automation, run_id, "skipped", None, Some(ALREADY_RUNNING), None);
   };
   ctx.index.with(|c| store::insert_run(c, run_id, automation_id, trigger))?;
   (ctx.emit)(RUN_EVENT, run_event(run_id, automation_id, "running", None));
@@ -187,6 +193,7 @@ pub fn run_with(
     ctx.index.with(|c| store::mark_fired(c, automation_id, Utc::now()))?;
   }
 
+  (ctx.started)(&automation);
   let outcome = match run_turn(ctx, &automation, project.as_ref(), trigger, run_id) {
     Ok(outcome) => outcome,
     Err(message) => {
@@ -731,6 +738,7 @@ mod tests {
         timeout: Duration::from_secs(60),
         model: None,
         emit,
+        started: &|_| {},
       }
     }
 
@@ -771,7 +779,9 @@ mod tests {
     let b = Bench::new();
     let emit = |_: &str, _: Value| {};
     b.automation("a1", "ghost", "new");
-    let run = run_with(&b.ctx(&emit), "a1", "scheduler", "r1").unwrap();
+    let never = |_: &AutomationRow| panic!("a skipped run does not announce its start");
+    let ctx = RunContext { started: &never, ..b.ctx(&emit) };
+    let run = run_with(&ctx, "a1", "scheduler", "r1").unwrap();
     assert_eq!(run.status, "skipped");
     assert_eq!(run.error_message.as_deref(), Some("profile_missing"));
     let row = b.index.with(|c| store::get(c, "a1")).unwrap().unwrap();

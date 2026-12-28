@@ -13,7 +13,7 @@
 //!   built from the request kept HERE, so it cannot invent one.
 //!
 //! Requests (`op`): `hello` (the extension is loaded), `authorize`, `answer`, `output`, `install`,
-//! `apply`; see [`Gate::handle`]. Every unexpected situation ends in a refusal.
+//! `apply`, `presence`; see [`Gate::handle`]. Every unexpected situation ends in a refusal.
 //!
 //! The gate also hands the extension the environment of the active chat's `bash` (its Python
 //! `.venv`, temporary folders, see `python/session.rs`) with every `bash` call it allows, and runs
@@ -202,6 +202,9 @@ struct State {
   applies: Vec<Approved>,
 }
 
+/// Tells whether the user is away, i.e. the app is hidden in the tray (`lifecycle::user_away`).
+pub type Away = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// One pi process's end of the channel.
 pub struct Gate {
   nonce: String,
@@ -222,6 +225,8 @@ pub struct Gate {
   interactive: bool,
   /// Questions refused while `interactive` is false.
   denied_asks: Mutex<Vec<DeniedAsk>>,
+  /// `None` when nobody can tell: the user then counts as present.
+  away: Option<Away>,
 }
 
 fn deny(reason: impl Into<String>) -> Value {
@@ -258,7 +263,15 @@ impl Gate {
       plugins_file,
       interactive: true,
       denied_asks: Mutex::default(),
+      away: None,
     }
+  }
+
+  /// Lets the agent know when nobody would see its questions (`presence`, used by `aion-ask`). It
+  /// changes nothing for permissions: only the user can give one, so their card waits.
+  pub fn with_presence(mut self, away: Option<Away>) -> Self {
+    self.away = away;
+    self
   }
 
   /// Configures this gate for one automation run: plugin choices come from the run's own file and,
@@ -342,6 +355,7 @@ impl Gate {
   ///   `applied` (with `path`, `mode` — `created`, `replaced` or `copy` —, `documentId` for the
   ///   download card and `backupId` when the original was saved) or `locked`
   ///   (with the `details` of the card that offers retry / copy / refuse).
+  /// * `presence {}` -> `away`: the app is hidden in the tray, a question would not be seen.
   ///
   /// An `allow` for `bash` carries `env`, the variables of the chat's environment
   /// (`python::session::BashEnv`) that the extension applies to the command it is about to start.
@@ -353,6 +367,9 @@ impl Gate {
       "output" => self.output(req),
       "install" => self.install(req),
       "apply" => self.apply(req),
+      "presence" => {
+        Ok(json!({ "ok": true, "away": self.away.as_ref().is_some_and(|away| away()) }))
+      }
       other => Err(StoreError::new("invalid_input", format!("unknown op {other:?}"))),
     };
     // The extension refuses the call on `ok: false`.

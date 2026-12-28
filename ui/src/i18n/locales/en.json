@@ -2024,6 +2024,29 @@
     }
   },
   "desktop": {
+    "shell": {
+      "open": "Open AION",
+      "quit": "Quit",
+      "background": "AION keeps working in the background and lets you know when it is done.",
+      "quitTitle": "Quit AION?",
+      "quitBody": "Work is still in progress. If you quit now, it is interrupted.",
+      "quitConfirm": "Quit anyway",
+      "quitCancel": "Keep working",
+      "automation": {
+        "startedTitle": "{{name}}: started",
+        "startedBody": "The automation is running. You will be told when it ends.",
+        "doneTitle": "{{name}}: finished",
+        "doneBody": "The automation completed.",
+        "failedTitle": "{{name}}: failed",
+        "failedBody": "The automation stopped because of an error.",
+        "confirmTitle": "{{name}}: needs your confirmation",
+        "confirmBody": "An action was refused because it needs your approval.",
+        "skippedTitle": "{{name}}: skipped",
+        "stillRunning": "The previous run is still in progress.",
+        "unavailable": "Its agent or project is no longer available: the automation is paused.",
+        "openChat": "Open chat"
+      }
+    },
     "notifications": {
       "app": "AION",
       "title": "Notifications",
@@ -2032,6 +2055,8 @@
       "attention_hint": "The agent asks a question or a permission, or has a plan to approve.",
       "done": "When the agent has finished",
       "done_hint": "The answer is ready, or it stopped because of an error.",
+      "automation_start": "When an automation starts",
+      "automation_start_hint": "A notice at the start of every scheduled run, replaced by the final one. The outcome is always announced.",
       "test": "Send a test notification",
       "test_body": "AION notifications work.",
       "test_sent": "Sent. If you do not see it, check AION's notifications and Do Not Disturb in the system settings.",

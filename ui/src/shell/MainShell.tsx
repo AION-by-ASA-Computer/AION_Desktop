@@ -25,6 +25,7 @@ import { ChatHeader } from '@/shell/ChatHeader'
 import { GitBashNotice } from '@/shell/GitBashNotice'
 import { UpdateNotice } from '@/shell/UpdateNotice'
 import { AppShell } from '@/shell/AppShell'
+import { useBackgroundWork } from '@/shell/background-work'
 import { useAgentNotifications } from '@/shell/notifications/agent-notifications'
 import { ShellProvider } from '@/shell/ShellProvider'
 import { VersionTag } from '@/shell/VersionTag'
@@ -89,6 +90,8 @@ function MainShellInner({ children }: { children: ReactNode }) {
   const t = useT()
   // System notifications of every chat, whatever page is open.
   useAgentNotifications()
+  // The shell must know about running turns before it lets a closed window end the app.
+  useBackgroundWork()
 
   // Below lg the sidebar is a drawer, not a rail: only wide windows can be "collapsed".
   const sidebarCollapsed = !sidebarOpen && isLgUp
