@@ -1,184 +1,151 @@
 /**
- * "Progetti" page (route `/projects`): the user's projects as cards, plus the creation dialog.
+ * "Progetti" page (route `/projects`): a grid of posters, one per project, in the style of the Agents page.
  *
- * Ported from AION_Agents chat-ui (`components/projects/ProjectsPanel.tsx`, commit c860fcd,
- * Apache-2.0); see docs/ui-port-manifest.md. Pruned: the "shared with you" group, owners and member
- * avatars (one local user), the feature gate and the `setHeader` section header (the desktop pages
- * carry their own title, like Agents). Desktop additions: every card shows the project folder and
- * warns when that folder is gone (moved or renamed in the file manager), and the creation dialog
- * chooses the folder (`NewProjectDialog`).
+ * Role: lists the projects, the most recently used first (double width), and runs their actions: open, start a chat in the
+ * project, settings, open the folder, delete. A project whose folder is gone (moved or renamed in the file manager) says
+ * so and offers no chat: its page explains and relinks it. With no project the page shows ready examples.
+ * Ported from AION_Agents (`components/projects/ProjectsPanel.tsx`, see docs/ui-port-manifest.md) and then redrawn.
  *
- * Data: `projects.list()` on mount and on every `PROJECTS_CHANGED_EVENT` (a project created, renamed
- * or deleted elsewhere). A card opens the project page `/projects/<slug>`.
+ * Data: `projects.list()` on mount and on every `PROJECTS_CHANGED_EVENT` (a project created, renamed or deleted anywhere).
+ * Side effects: `projects.createConversation` + navigation to `/c/<id>` for a new chat, `projects.reveal`.
  * Rendered by `screens/Projects.tsx`.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUpRight, FileText, FolderKanban, MessageSquare, Plus, ScrollText, Search } from 'lucide-react'
+import { AlertTriangle, Clock, Ellipsis, FileText, FolderOpen, Loader2, MessageSquare, Plus, Search, Settings, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 
+import { tileSpan } from '@/components/poster/grid-fill'
+import { anchorOf, type MenuAnchor } from '@/components/poster/menu-anchor'
+import { PosterMenu } from '@/components/poster/PosterMenu'
+import { useToast } from '@/components/poster/useToast'
+import '@/components/poster/styles'
 import { useData } from '@/data/data-context'
 import { PROJECTS_CHANGED_EVENT, type Project } from '@/data/projects'
 import { useT } from '@/i18n/use-t'
-import { cn } from '@/lib/cn'
+import { randomUUID } from '@/lib/uuid'
 import { Link, useRouter } from '@/router'
-import { NewProjectDialog } from './NewProjectDialog'
-import { ProjectMark } from './ProjectMark'
-import { errorBannerCls, formatRelative, primaryBtn, projectErrorText } from './project-ui'
+import { colorFor, colorOf, colorStyle } from '@/screens/agents/agent-look'
+import { DeleteProjectDialog } from './DeleteProjectDialog'
+import { NewProjectDialog, type ProjectSeed } from './NewProjectDialog'
+import { countText, formatRelative, projectErrorText, slugPreview } from './project-ui'
+import { ProjectSettingsDialog } from './ProjectSettingsDialog'
+import { ProjectSheets } from './ProjectSheets'
 
 /** The search box appears once the list is long enough to need it. */
 const SEARCH_FROM = 7
 
-/** Sort key: most recent activity first (latest chat, else the project's own update). */
-function activityKey(p: Project): string {
-  return p.last_activity_at || p.updated_at || p.created_at || ''
-}
+/** First-run examples: texts in `desktop.projects.examples.<id>`. */
+const EXAMPLES = ['report', 'tender', 'research', 'manual']
 
-/** One figure of a card ("3" under "Chat"): fixed labels, so no plural forms are needed. */
-function Stat({ icon, value, label }: { icon: ReactNode; value: number; label: string }) {
-  return (
-    <div className="min-w-0">
-      <div className="flex items-center gap-1.5 text-muted-foreground">
-        {icon}
-        <span className="truncate text-[11px]">{label}</span>
-      </div>
-      <p className="mt-0.5 text-lg font-semibold leading-none tabular-nums text-foreground">{value}</p>
-    </div>
-  )
-}
+/** Sort key: most recent activity first (latest chat, else the project's own update). */
+const activityKey = (p: Project): string => p.last_activity_at || p.updated_at || p.created_at || ''
+
+const hrefOf = (p: Project) => `/projects/${encodeURIComponent(p.slug)}`
 
 /**
- * One project card. Header: monogram, name and folder path (or the "folder not found" warning).
- * Body: what the project is about (description, else the start of its instructions). Figures: chats
- * and files. Footer: last activity. `featured` (latest project, wide screens): two columns wide.
+ * One project. A click anywhere that is not another button opens it: the hit area of "Open" covers the poster (`.hit`).
+ * @param wide double width (the latest project); @param index place in the grid, for the staggered entrance
  */
-function ProjectCard({ project, featured = false }: { project: Project; featured?: boolean }) {
+function ProjectPoster({ project, wide, index, busy, onChat, onMenu }: { project: Project; wide: boolean; index: number; busy: boolean; onChat: () => void; onMenu: (trigger: HTMLElement) => void }) {
   const t = useT()
-  const active = formatRelative(project.last_activity_at || project.updated_at || project.created_at)
-  const summary = project.description?.trim() || project.soul_excerpt?.trim() || ''
-  const fromSoul = !project.description?.trim() && Boolean(project.soul_excerpt?.trim())
-
+  // Without a description, the start of the instructions says what the project is about.
+  const summary = project.description?.trim() || project.soul_excerpt?.trim()
+  const active = formatRelative(activityKey(project))
   return (
-    <Link
-      href={`/projects/${encodeURIComponent(project.slug)}`}
-      className={cn(
-        'focus-ring group flex h-full flex-col overflow-hidden rounded-3xl border border-border/80 bg-card shadow-xs transition-[border-color,box-shadow] duration-200 hover:border-primary/30 hover:shadow-[0_10px_30px_-12px_rgb(0_0_0/0.22)] dark:border-white/10 dark:hover:border-primary/40',
-        featured && 'lg:col-span-2',
-      )}
-    >
-      <div className="flex items-start gap-3.5 border-b border-border/60 bg-gradient-to-b from-primary/[0.07] to-primary/[0.01] px-5 pb-4 pt-5 dark:border-white/10">
-        <ProjectMark name={project.name} size={featured ? 'lg' : 'md'} />
-        <div className="min-w-0 flex-1 pt-0.5">
-          <h3 className={cn('truncate font-semibold tracking-tight text-foreground', featured ? 'text-lg' : 'text-[15px]')}>
-            {project.name}
-          </h3>
-          {project.missing ? (
-            <p className="mt-0.5 flex items-center gap-1 truncate text-xs font-medium text-amber-700 dark:text-amber-400">
-              <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
-              {t('desktop.projects.folder_missing_short')}
-            </p>
-          ) : (
-            <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={project.root_path}>
-              {project.root_path}
-            </p>
-          )}
-        </div>
-        <ArrowUpRight
-          className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/50 transition-[transform,color] duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-primary"
-          aria-hidden
-        />
+    <li className={`ag-ps${wide ? ' w' : ''}${project.missing ? ' po-off' : ''}`} style={{ ...colorStyle(colorOf(project.color, project.slug)), '--i': index } as CSSProperties}>
+      <ProjectSheets name={project.name} />
+      {project.missing ? (
+        <span className="po-st">
+          <AlertTriangle aria-hidden />
+          {t('desktop.projects.folder_missing_short')}
+        </span>
+      ) : null}
+      <h2>{project.name}</h2>
+      {summary ? <p>{summary}</p> : null}
+      <div className="po-meta">
+        <span>
+          <MessageSquare aria-hidden />
+          {countText(t, 'chats', project.chats_count)}
+        </span>
+        <span>
+          <FileText aria-hidden />
+          {countText(t, 'files', project.documents_count)}
+        </span>
+        {active ? (
+          <span title={t('projects_ws.card_active', { when: active })}>
+            <Clock aria-hidden />
+            {active}
+          </span>
+        ) : null}
       </div>
-
-      <div className="flex flex-1 flex-col px-5 pb-5 pt-4">
-        {summary ? (
-          <p className={cn('text-[13px] leading-relaxed text-foreground/80', featured ? 'line-clamp-4 max-w-[68ch]' : 'line-clamp-3')}>
-            {fromSoul ? (
-              <ScrollText
-                className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-muted-foreground"
-                aria-label={t('projects_ws.card_from_instructions')}
-              />
-            ) : null}
-            {summary}
-          </p>
-        ) : (
-          <p className="text-[13px] leading-relaxed text-muted-foreground">{t('projects_ws.card_no_summary_owner')}</p>
+      <div className="ac">
+        {project.missing ? null : (
+          <button type="button" className="ag-btn go" onClick={onChat} disabled={busy}>
+            {t('desktop.projects.new_chat')}
+          </button>
         )}
-
-        <div className="mt-auto pt-5">
-          <div className="grid grid-cols-2 gap-3 border-t border-border/60 pt-4 dark:border-white/10">
-            <Stat
-              icon={<MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-              value={project.chats_count ?? 0}
-              label={t('desktop.projects.card_chats')}
-            />
-            <Stat
-              icon={<FileText className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-              value={project.documents_count ?? 0}
-              label={t('desktop.projects.card_files')}
-            />
-          </div>
-          {active ? (
-            <p className="mt-4 text-right text-[11px] text-muted-foreground">{t('projects_ws.card_active', { when: active })}</p>
-          ) : null}
-        </div>
+        <Link href={hrefOf(project)} className="ag-btn hit">
+          {t('desktop.projects.open')}
+        </Link>
+        <button
+          type="button"
+          className="ag-btn sq"
+          aria-haspopup="menu"
+          aria-label={t('desktop.agents.moreFor', { name: project.name })}
+          title={t('desktop.agents.more')}
+          onClick={(e) => onMenu(e.currentTarget)}
+        >
+          <Ellipsis aria-hidden />
+        </button>
       </div>
-    </Link>
+    </li>
   )
 }
 
-/** Search (long lists only) and the cards, sorted by activity. */
-function ProjectGrid({ projects, query, onQueryChange }: { projects: Project[]; query: string; onQueryChange: (q: string) => void }) {
+/** First run: the invitation to create a project beside four examples, which open the dialog already filled. */
+function FirstRun({ onCreate }: { onCreate: (seed: ProjectSeed) => void }) {
   const t = useT()
-  const q = query.trim().toLowerCase()
-  const visible = useMemo(
-    () =>
-      [...projects]
-        .filter(
-          (p) =>
-            !q ||
-            p.name.toLowerCase().includes(q) ||
-            (p.description ?? '').toLowerCase().includes(q) ||
-            (p.soul_excerpt ?? '').toLowerCase().includes(q),
-        )
-        .sort((a, b) => activityKey(b).localeCompare(activityKey(a))),
-    [projects, q],
-  )
-
   return (
-    <div className="space-y-6">
-      {projects.length >= SEARCH_FROM ? (
-        <label className="flex max-w-md items-center gap-2 rounded-xl border border-border/80 bg-background px-3 py-2 transition focus-within:border-zinc-400 focus-within:ring-2 focus-within:ring-zinc-400/20 dark:border-white/10 dark:bg-zinc-900/60">
-          <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-          <input
-            value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
-            placeholder={t('projects_ws.search_projects')}
-            aria-label={t('projects_ws.search_projects')}
-            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/80"
-          />
-        </label>
-      ) : null}
-      {q && visible.length === 0 ? (
-        <p className="px-1 text-sm text-muted-foreground">{t('projects_ws.search_projects_empty', { q: query.trim() })}</p>
-      ) : (
-        <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {visible.map((p, i) => (
-            // The latest project is wider, unless a search is narrowing the list.
-            <ProjectCard key={p.slug} project={p} featured={i === 0 && visible.length > 1 && !q} />
-          ))}
-        </div>
-      )}
+    <div className="po-first">
+      <button type="button" className="ag-nw" onClick={() => onCreate({})}>
+        <Plus aria-hidden />
+        <b>{t('desktop.projects.first_title')}</b>
+        <p>{t('desktop.projects.first_text')}</p>
+      </button>
+      <ul className="po-exs">
+        {EXAMPLES.map((id, i) => {
+          const name = t(`desktop.projects.examples.${id}.name`)
+          const description = t(`desktop.projects.examples.${id}.desc`)
+          return (
+            <li key={id} style={{ '--i': i + 1 } as CSSProperties}>
+              <button type="button" className="ag-ps po-ex" style={colorStyle(colorFor(slugPreview(name)))} onClick={() => onCreate({ name, description })}>
+                <ProjectSheets name={name} />
+                <b className="t">{name}</b>
+                <span className="d">{description}</span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }
 
-/** The page: title and "Nuovo progetto", then the cards or the empty state. */
+/** The page. */
 export default function ProjectsPage() {
   const t = useT()
   const router = useRouter()
   const { projects: port } = useData()
+  const { text: toast, say } = useToast()
+  /** Null until the first load finished. */
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
   const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [menu, setMenu] = useState<(MenuAnchor & { project: Project }) | null>(null)
+  /** Seed of the open creation dialog (empty for a blank one); null when closed. */
+  const [creating, setCreating] = useState<ProjectSeed | null>(null)
+  const [settings, setSettings] = useState<Project | null>(null)
+  const [deleting, setDeleting] = useState<Project | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -199,48 +166,136 @@ export default function ProjectsPage() {
     return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, onChanged)
   }, [load])
 
+  const q = query.trim().toLowerCase()
+  const visible = useMemo(
+    () =>
+      [...(projects ?? [])]
+        .filter((p) => !q || [p.name, p.description, p.soul_excerpt].some((text) => (text ?? '').toLowerCase().includes(q)))
+        .sort((a, b) => activityKey(b).localeCompare(activityKey(a))),
+    [projects, q],
+  )
+
+  /** Opens a new chat of `project`: its row is created first, so the chat already belongs to the project when it opens. */
+  const startChat = async (project: Project) => {
+    setError(null)
+    setBusy(true)
+    const id = randomUUID()
+    try {
+      await port.createConversation(project.slug, id)
+      router.push(`/c/${id}`)
+    } catch (err) {
+      setError(projectErrorText(err, t))
+      setBusy(false)
+    }
+  }
+
+  const items = (project: Project) => [
+    { icon: Settings, label: t('projects_ws.settings'), onSelect: () => setSettings(project) },
+    // A folder that is gone cannot be opened.
+    ...(project.missing
+      ? []
+      : [{ icon: FolderOpen, label: t('desktop.projects.open_folder'), onSelect: () => void port.reveal(project.slug).catch((err: unknown) => setError(projectErrorText(err, t))) }]),
+    { icon: Trash2, label: t('projects_ws.delete'), danger: true, onSelect: () => setDeleting(project) },
+  ]
+
+  const count = projects?.length ?? 0
+
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('projects_ws.title')}</h1>
-            <p className="mt-1 max-w-[70ch] text-sm text-muted-foreground">{t('desktop.projects.subtitle')}</p>
+    <div className="ag-page ag-scope">
+      <div className="ag-wr">
+        <div className="ag-h">
+          <div>
+            <h1>{t('projects_ws.title')}</h1>
+            <p>{t('desktop.projects.subtitle')}</p>
           </div>
-          {projects && projects.length > 0 ? (
-            <button type="button" onClick={() => setCreating(true)} className={primaryBtn}>
-              <Plus className="h-4 w-4" aria-hidden />
+          {count > 0 ? (
+            <button type="button" className="ag-btn pri" onClick={() => setCreating({})}>
+              <Plus aria-hidden />
               {t('projects_ws.new')}
             </button>
           ) : null}
         </div>
 
-        {error ? <div className={errorBannerCls}>{error}</div> : null}
+        {error ? (
+          <p role="alert" className="ag-err-banner">
+            <AlertTriangle aria-hidden />
+            {error}
+          </p>
+        ) : null}
 
         {projects === null ? (
-          <p className="text-sm text-muted-foreground">{t('projects_ws.loading')}</p>
-        ) : projects.length === 0 && !error ? (
-          <div className="flex flex-col items-center rounded-3xl border border-dashed border-border px-6 py-16 text-center dark:border-white/15">
-            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10 text-primary">
-              <FolderKanban className="h-5 w-5" aria-hidden />
-            </div>
-            <h2 className="text-base font-semibold">{t('projects_ws.empty_title')}</h2>
-            <p className="mt-1.5 max-w-[52ch] text-sm text-muted-foreground">{t('desktop.projects.empty_body')}</p>
-            <button type="button" onClick={() => setCreating(true)} className={`${primaryBtn} mt-6`}>
-              <Plus className="h-4 w-4" aria-hidden />
-              {t('projects_ws.new')}
-            </button>
+          <p className="ag-none">
+            <Loader2 className="mx-auto mb-2 animate-spin" size={16} aria-hidden />
+            {t('projects_ws.loading')}
+          </p>
+        ) : null}
+
+        {projects !== null && count === 0 && !error ? <FirstRun onCreate={setCreating} /> : null}
+
+        {count >= SEARCH_FROM ? (
+          <div className="po-bar">
+            <label className="ag-find" style={{ marginLeft: 0 }}>
+              <Search aria-hidden />
+              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('projects_ws.search_projects')} aria-label={t('projects_ws.search_projects')} />
+            </label>
           </div>
-        ) : (
-          <ProjectGrid projects={projects} query={query} onQueryChange={setQuery} />
-        )}
+        ) : null}
+
+        {q && visible.length === 0 ? <p className="ag-none">{t('projects_ws.search_projects_empty', { q: query.trim() })}</p> : null}
+        {visible.length > 0 ? (
+          <ul className="ag-gr po-gr">
+            {visible.map((p, i) => (
+              <ProjectPoster
+                key={p.slug}
+                project={p}
+                index={i}
+                // The latest project is wider, unless a search is narrowing the list.
+                wide={i === 0 && !q}
+                busy={busy}
+                onChat={() => void startChat(p)}
+                // Pressing the button of the menu that is already open closes it.
+                onMenu={(trigger) => setMenu(menu?.trigger === trigger ? null : { project: p, ...anchorOf(trigger) })}
+              />
+            ))}
+            {q ? null : (
+              <li className="po-new" style={tileSpan(visible.length)}>
+                <button type="button" className="ag-nw" onClick={() => setCreating({})}>
+                  <Plus aria-hidden />
+                  <b>{t('projects_ws.new')}</b>
+                  <p>{t('desktop.projects.new_tile')}</p>
+                </button>
+              </li>
+            )}
+          </ul>
+        ) : null}
       </div>
-      {creating ? (
-        <NewProjectDialog
-          onClose={() => setCreating(false)}
-          onCreated={(p) => {
-            setCreating(false)
-            router.push(`/projects/${encodeURIComponent(p.slug)}`)
+
+      {menu ? <PosterMenu anchor={menu} items={items(menu.project)} onClose={() => setMenu(null)} /> : null}
+      {toast ? (
+        <p role="status" className="ag-toast">
+          {toast}
+        </p>
+      ) : null}
+      {creating ? <NewProjectDialog seed={creating} onClose={() => setCreating(null)} onCreated={(p) => router.push(hrefOf(p))} /> : null}
+      {/* A relink keeps the settings open, on the updated project; the list reloads by itself on the port's event. */}
+      {settings ? (
+        <ProjectSettingsDialog
+          project={settings}
+          onClose={() => setSettings(null)}
+          onSaved={setSettings}
+          onDeleted={() => {
+            say(t('desktop.projects.deleted', { name: settings.name }))
+            setSettings(null)
+          }}
+        />
+      ) : null}
+      {deleting ? (
+        <DeleteProjectDialog
+          project={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            say(t('desktop.projects.deleted', { name: deleting.name }))
+            setDeleting(null)
           }}
         />
       ) : null}

@@ -11,6 +11,7 @@
  * and the chat header / dock (project badge, project files). Implementations: `adapters/shell/projects.ts`
  * (Tauri) and `adapters/store/projects.ts` (browser preview and tests). Interfaces only.
  */
+import type { AgentColor } from '@/data/profiles'
 import type { ChatFolder, ConversationSummary } from '@/domain/entities'
 
 /** A project as the screens show it (the vendor `Project` without members, plus its folder). */
@@ -37,6 +38,8 @@ export interface Project {
   updated_at: string
   /** Later of `updated_at` and the latest chat of the project: the sidebar lists recent ones first. */
   last_activity_at: string
+  /** Colour id picked by the user (`AGENT_COLORS`); null = the screens derive one from the slug (`colorOf`). */
+  color: string | null
 }
 
 /** What a file of the project folder is (drives the icon and the extraction). */
@@ -92,6 +95,7 @@ export interface ProjectInput {
   description?: string
   /** Folder chosen with {@link ProjectsPort.pickFolder}; omitted = `~/Documents/AION/<name>`. */
   pickId?: string
+  color?: AgentColor
 }
 
 /** Error code carried by {@link ProjectError}. */
@@ -144,8 +148,8 @@ export interface ProjectsPort {
    * chosen folder (empty or not) becomes the project folder and its files stay where they are.
    */
   create(input: ProjectInput): Promise<Project>
-  /** Rename and/or re-describe. The folder is never renamed (chats keep their paths). */
-  update(slug: string, patch: { name?: string; description?: string }): Promise<Project>
+  /** Rename, re-describe and/or recolour. The folder is never renamed (chats keep their paths). */
+  update(slug: string, patch: { name?: string; description?: string; color?: AgentColor }): Promise<Project>
   /** Points the project at another folder (after it was moved or renamed). */
   relink(slug: string, pickId: string): Promise<Project>
   /** Deletes the project and its chats. The folder and the user's files are left untouched. */

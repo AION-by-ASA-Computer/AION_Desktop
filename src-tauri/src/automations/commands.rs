@@ -42,6 +42,8 @@ pub struct NewInput {
   pub project_slug: Option<String>,
   /// `ask`, `auto` or `full`.
   pub permission_mode: String,
+  /// Colour id from `profiles::COLORS`; omitted when never chosen.
+  pub color: Option<String>,
 }
 
 /// Fields of an automation that may change (`None` = unchanged). The project never changes.
@@ -56,6 +58,7 @@ pub struct PatchInput {
   pub session_mode: Option<String>,
   pub session_id: Option<String>,
   pub permission_mode: Option<String>,
+  pub color: Option<String>,
 }
 
 /// Fails with `profile_missing` unless agent `slug` exists.
@@ -124,6 +127,7 @@ pub fn create(conn: &Connection, data: &Path, id: &str, input: NewInput) -> Resu
       session_mode: input.session_mode,
       project_id,
       permission_mode: input.permission_mode,
+      color: input.color,
     },
   )?;
   match &input.session_id {
@@ -166,6 +170,7 @@ pub fn update(
       prompt: patch.prompt,
       session_mode: patch.session_mode,
       permission_mode: patch.permission_mode,
+      color: patch.color,
     },
   )?;
   match &patch.session_id {
@@ -337,6 +342,7 @@ mod tests {
       session_id: None,
       project_slug: None,
       permission_mode: "ask".into(),
+      color: None,
     }
   }
 
@@ -413,7 +419,7 @@ mod tests {
         // A chat inside a project is out of scope for a classic automation.
         let root = dir.join("proj");
         std::fs::create_dir_all(&root).unwrap();
-        let project = projects::store::insert(c, "p1", "Proj", "", &root)?;
+        let project = projects::store::insert(c, "p1", "Proj", "", &root, None)?;
         projects::store::create_conversation(c, &project, "pchat", None)?;
         let err = update(
           c,

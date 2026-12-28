@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "AION Agents Desktop",
+  "productName": "AION Desktop",
   "version": "0.1.0",
   "identifier": "com.aion-asa.desktop",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "AION Agents Desktop",
+        "title": "AION Desktop",
         "width": 1200,
         "height": 800,
         "minWidth": 900,
@@ -25,7 +25,10 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/sessions/*/uploads/**", "$APPDATA/sessions/*/workspace/**"]
+        "scope": [
+          "$APPDATA/sessions/*/uploads/**",
+          "$APPDATA/sessions/*/workspace/**"
+        ]
       }
     }
   },

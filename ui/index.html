@@ -1,52 +1,64 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <!-- AION Agents logo (256x256 PNG, same artwork as the Tauri app icons in src-tauri/icons) -->
-    <link rel="icon" type="image/png" href="/favicon.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AION Agents Desktop</title>
-    <!-- Pre-paint init scripts, ported from chat-ui's app/layout.tsx (which Next renders but Vite does not):
-         they set theme, language and font size before the first paint to avoid a flash.
+
+<head>
+  <meta charset="UTF-8" />
+  <!-- AION Agents logo (256x256 PNG, same artwork as the Tauri app icons in src-tauri/icons) -->
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AION Desktop</title>
+  <!-- Pre-paint init scripts, ported from chat-ui's app/layout.tsx (which Next renders but Vite does not):
+         they set theme, font, language and text size before the first paint to avoid a flash.
          Branding init is left out: it is tied to the AION server (phase 2+). -->
-    <script>
-      try {
-        var t = localStorage.getItem('aion-chat-theme');
-        document.documentElement.setAttribute('data-theme', t === 'light' || t === 'dark' ? t : 'dark');
-      } catch (e) {
-        document.documentElement.setAttribute('data-theme', 'dark');
+  <script>
+    try {
+      var t = localStorage.getItem('aion-chat-theme');
+      // 'system' follows the operating system; same rule as src/lib/theme/chat-theme.ts.
+      if (t === 'system') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', t === 'light' || t === 'dark' ? t : 'dark');
+    } catch (e) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    }
+  </script>
+  <script>
+    // UI font; same list as src/lib/theme/ui-font.ts. Without the attribute the default font applies.
+    try {
+      var f = localStorage.getItem('aion-ui-font');
+      if (f === 'inter' || f === 'system' || f === 'serif') document.documentElement.setAttribute('data-ui-font', f);
+    } catch (e) { }
+  </script>
+  <script>
+    try {
+      var supported = ['it', 'en'];
+      var l = localStorage.getItem('aion_chat_language');
+      var nav = (navigator.language || 'en').split('-')[0];
+      document.documentElement.lang = l && supported.indexOf(l) !== -1 ? l : supported.indexOf(nav) !== -1 ? nav : 'en';
+    } catch (e) {
+      document.documentElement.lang = 'en';
+    }
+  </script>
+  <script>
+    try {
+      var stored = localStorage.getItem('aion-chat-font-size');
+      var px = 14;
+      if (stored) {
+        var n = parseInt(stored, 10);
+        if (!isNaN(n)) px = Math.min(20, Math.max(8, n)); // same limits as chat-font-scale.ts
       }
-    </script>
-    <script>
-      try {
-        var supported = ['it', 'en'];
-        var l = localStorage.getItem('aion_chat_language');
-        var nav = (navigator.language || 'en').split('-')[0];
-        document.documentElement.lang = l && supported.indexOf(l) !== -1 ? l : supported.indexOf(nav) !== -1 ? nav : 'en';
-      } catch (e) {
-        document.documentElement.lang = 'en';
-      }
-    </script>
-    <script>
-      try {
-        var stored = localStorage.getItem('aion-chat-font-size');
-        var px = 14;
-        if (stored) {
-          var n = parseInt(stored, 10);
-          if (!isNaN(n)) px = Math.min(18, Math.max(12, n));
-        }
-        var root = document.documentElement;
-        root.style.setProperty('--aion-chat-font-size', px + 'px');
-        root.style.setProperty('--aion-chat-code-font-size', Math.round(px * 0.75 * 10) / 10 + 'px');
-        root.setAttribute('data-chat-font-size', String(px));
-      } catch (e) {
-        document.documentElement.style.setProperty('--aion-chat-font-size', '14px');
-        document.documentElement.style.setProperty('--aion-chat-code-font-size', '10.5px');
-      }
-    </script>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+      var root = document.documentElement;
+      root.style.setProperty('--aion-chat-font-size', px + 'px');
+      root.style.setProperty('--aion-chat-code-font-size', Math.round(px * 0.75 * 10) / 10 + 'px');
+      root.setAttribute('data-chat-font-size', String(px));
+    } catch (e) {
+      document.documentElement.style.setProperty('--aion-chat-font-size', '14px');
+      document.documentElement.style.setProperty('--aion-chat-code-font-size', '10.5px');
+    }
+  </script>
+</head>
+
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
 </html>

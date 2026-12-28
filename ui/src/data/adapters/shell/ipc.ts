@@ -336,10 +336,10 @@ export const projectGet = (slug: string) => call<Project>('project_get', { slug 
 export const projectDefaultLocation = (name: string) => call<string>('project_default_location', { name })
 /** Opens the native folder dialog in the shell. Null when cancelled; the path is for display only. */
 export const projectPickFolder = () => call<{ pick_id: string; path: string } | null>('project_pick_folder')
-export const projectCreate = (name: string, description: string | null, pickId: string | null) =>
-  call<Project>('project_create', { name, description, pickId })
-export const projectUpdate = (slug: string, name: string | null, description: string | null) =>
-  call<Project>('project_update', { slug, name, description })
+export const projectCreate = (name: string, description: string | null, pickId: string | null, color: string | null) =>
+  call<Project>('project_create', { name, description, pickId, color })
+export const projectUpdate = (slug: string, name: string | null, description: string | null, color: string | null) =>
+  call<Project>('project_update', { slug, name, description, color })
 export const projectRelink = (slug: string, pickId: string) => call<Project>('project_relink', { slug, pickId })
 export const projectDelete = (slug: string) => call<void>('project_delete', { slug })
 export const projectSoulGet = (slug: string) => call<ProjectInstructions>('project_soul_get', { slug })

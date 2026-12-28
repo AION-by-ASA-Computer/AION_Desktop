@@ -2,7 +2,7 @@
  * Pure helpers of the automations screens (filtering, counting, translation keys).
  *
  * Role: keeps the decisions that do not need React out of `SchedulesPanel`, `AutomationsSection` and the
- * cards, so they can be unit-tested (`schedules-logic.test.ts`). No I/O.
+ * posters, so they can be unit-tested (`schedules-logic.test.ts`). No I/O.
  */
 import { formatTime24, parseCronExpression } from '@/lib/cron/schedule-builder'
 import { AutomationError, type Automation, type AutomationRunStatus } from '@/data/schedules'
@@ -66,33 +66,66 @@ export function splitAutomations(
   }
 }
 
-/** Number of automations shown by a tab, given the split. */
-export function visibleCount(split: SplitAutomations, tab: FilterTab): number {
-  return (tab !== 'paused' ? split.active.length : 0) + (tab !== 'active' ? split.paused.length : 0)
+/** What a new automation starts with when it comes from an example; an empty one starts blank. */
+export interface AutomationSeed {
+  name?: string
+  prompt?: string
+  cron?: string
 }
 
-/** Formats an ISO UTC instant in the automation's own zone, so it matches the cron the user wrote. */
-export function formatInZone(isoUtc: string, tz?: string | null): string {
-  const d = new Date(isoUtc)
-  if (isNaN(d.getTime())) return isoUtc
+/**
+ * What the clock of an automation shows: the time of day of a schedule with one, or `every`, the minutes between two runs
+ * of a schedule that repeats within the hour. All null for a hand-written cron with no single time.
+ */
+export function clockOf(cronExpression: string): { hour: number | null; minute: number | null; every: number | null } {
+  const st = parseCronExpression(cronExpression)
+  if (st.frequency === 'custom') return { hour: null, minute: null, every: null }
+  if (st.frequency === 'every_n_minutes') return { hour: null, minute: st.everyNMinutes % 60, every: st.everyNMinutes }
+  if (st.frequency === 'hourly') return { hour: null, minute: st.minute, every: 60 }
+  return { hour: st.hour, minute: st.minute, every: null }
+}
+
+/**
+ * The one day an automation runs on, for its calendar: a weekday (0 = Sunday) or a day of the month. Null when no single
+ * day was chosen (every day, Monday to Friday, within the hour, a hand-written cron with several days).
+ */
+export function dayOf(cronExpression: string): { weekday: number } | { monthDay: number } | null {
+  const st = parseCronExpression(cronExpression)
+  // Cron also accepts 7 for Sunday.
+  if (st.frequency === 'weekly') return { weekday: st.dayOfWeek % 7 }
+  if (st.frequency === 'monthly') return { monthDay: st.dayOfMonth }
+  return null
+}
+
+/**
+ * Next run as people say it: "oggi, 09:00", "domani, 09:00", "venerdì, 17:00", then the date from a week on. In the zone
+ * of the automation, so the hour matches the schedule the user wrote.
+ */
+export function formatNextRun(isoUtc: string, tz: string | null | undefined, locale: string, now: Date = new Date()): string {
+  const at = new Date(isoUtc)
+  if (isNaN(at.getTime())) return isoUtc
   try {
-    return d.toLocaleString(undefined, {
-      timeZone: tz || undefined,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    })
+    const timeZone = tz || undefined
+    /** Calendar day in that zone, as a day number, so midnight and daylight saving do not count as distance. */
+    const dayOf = (d: Date) => Date.parse(`${new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)}T00:00:00Z`) / 86_400_000
+    const days = dayOf(at) - dayOf(now)
+    const time = at.toLocaleTimeString(locale, { timeZone, hour: '2-digit', minute: '2-digit', hour12: false })
+    const day =
+      days === 0 || days === 1
+        ? new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(days, 'day')
+        : days > 1 && days < 7
+          ? at.toLocaleDateString(locale, { timeZone, weekday: 'long' })
+          : at.toLocaleDateString(locale, { timeZone, day: 'numeric', month: 'short' })
+    return `${day}, ${time}`
   } catch {
     // Unknown zone name (older data): the local zone is better than nothing.
-    return d.toLocaleString()
+    return at.toLocaleString(locale)
   }
 }
+
 /**
- * One-line human text of a cron expression ("Every day at 09:00"), shown on cards and in the delete
- * dialog; expressions the simple builder cannot express are shown as they are.
+ * One-line human text of a cron expression ("Every day at 09:00"), shown on posters and in the
+ * dialogs; expressions the simple builder cannot express are shown as they are.
  *
  * @param tr translator (`useT()`)
  */
@@ -110,5 +143,7 @@ export function describeCronHuman(
     day: tr(`schedulesPage.cron.weekday.${st.dayOfWeek}`),
     dom: st.dayOfMonth,
     n: st.everyNMinutes,
+    // Used by the hourly summary; without it the placeholder showed up raw.
+    minute: st.minute,
   });
 }

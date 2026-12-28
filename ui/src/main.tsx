@@ -1,5 +1,5 @@
 /**
- * Entry point of the UI: loads the global styles, mounts the language and font-size sync
+ * Entry point of the UI: loads the global styles, mounts the language and appearance sync
  * components (they apply the stored preferences after load) and renders `App`.
  */
 import { StrictMode } from 'react'
@@ -9,13 +9,13 @@ import 'katex/dist/katex.min.css'
 import '@/styles/globals.css'
 import '@/styles/desktop.css'
 import { LanguageSync } from '@/i18n/LanguageSync'
-import { FontSizeSync } from '@/lib/theme/FontSizeSync'
+import { AppearanceSync } from '@/lib/theme/AppearanceSync'
 import App from './App'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <LanguageSync />
-    <FontSizeSync />
+    <AppearanceSync />
     <App />
   </StrictMode>,
 )

@@ -1,25 +1,42 @@
 /**
- * "Engines" tab: the programs that run models, and how to get them.
+ * "Engines" tab: the programs that run models, how to get them, and what this computer offers them.
  *
- * Role: shows the three engines AION drives itself and picks between from what each model needs:
- * llama.cpp (GGUF; AION installs it, with a one-click install of the build that matches this
- * computer's OS, CPU and GPU), Strata (Strata packs) and oMLX (MLX models, Apple Silicon). The
- * last two are separate apps the user installs, so their cards show whether they were found and
- * how to install them. Below, the engines the user may already run, Ollama and LM Studio, whose
- * models can be used from AION without copying them. Data comes from
- * `useModels` (engine) and from `modelsApi.externalStatus` (detected apps); actions call the
- * shell, which verifies the download (SHA-256) and wires pi. Used by: ModelsPage.
+ * Role: shows the three engines AION drives itself and picks between from what each model needs: llama.cpp (GGUF;
+ * installed by AION with one click, in the build that matches this computer's OS, CPU and GPU), Strata (Strata
+ * packs) and oMLX (MLX models, Apple Silicon). The last two are separate apps the user installs, so their rows
+ * say whether they were found and how to install them. Then the engines the user may already run, Ollama and
+ * LM Studio, whose models can be used from AION without copying them, and the detected hardware. Data comes from
+ * `useModels` and `modelsApi.externalStatus`; actions call the shell, which verifies the download (SHA-256) and
+ * wires pi. Used by: ModelsSection.
  */
-import { useEffect, useState } from 'react'
-import { CheckCircle2, Copy, Download, ExternalLink, Loader2, PlugZap, RefreshCw } from 'lucide-react'
-import { errorCode, formatBytes, modelsApi, type EnginePlan, type EngineStatus, type ExternalEngine, type InstallProgress } from '../../backend/models/api'
-import { useT } from '@/i18n/use-t'
-import type { ModelsData } from './useModels'
-import { Badge, Btn, Dot } from './ui'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Check, Copy, Download, ExternalLink, Loader2, RefreshCw } from 'lucide-react'
 
-type T = ReturnType<typeof useT>
+import { SettingsGroup, SettingsRow } from '@/screens/settings/parts'
+import { errorCode, formatBytes, modelsApi, type EnginePlan, type EngineStatus, type ExternalEngine, type InstallProgress } from '../../backend/models/api'
+import type { ModelsData } from './useModels'
+import { Badge, Bar, Btn, Notice, Status, type T } from './ui'
 
 const BUSY = new Set(['resolving', 'downloading', 'verifying', 'extracting'])
+
+/** One engine: its name and state, what it is for, its action on the right and any detail below. */
+function EngineRow({ name, state, help, action, children }: { name: string; state: ReactNode; help: string; action?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="px-6 py-5">
+      <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
+        <div className="min-w-56 flex-1">
+          <h3 className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold">{name}{state}</h3>
+          <p className="mt-1 max-w-[64ch] text-[0.93em] leading-snug text-muted-foreground">{help}</p>
+        </div>
+        {action}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** Small print of a row: paths, versions. */
+const Detail = ({ children }: { children: ReactNode }) => <p className="mt-2 text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">{children}</p>
 
 /** The engine AION installs and runs itself. */
 function OwnEngine({ data, t }: { data: ModelsData; t: T }) {
@@ -28,7 +45,7 @@ function OwnEngine({ data, t }: { data: ModelsData; t: T }) {
   const [progress, setProgress] = useState<InstallProgress | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
-  // What would be installed (shown on the button) and any installation already under way.
+  // What would be installed (shown under the button) and any installation already under way.
   useEffect(() => {
     // The error is stored as a code and translated at render time, so this effect does not
     // depend on `t` (whose identity changes) and runs once.
@@ -48,56 +65,52 @@ function OwnEngine({ data, t }: { data: ModelsData; t: T }) {
   }, [refreshEngine])
 
   const busy = progress ? BUSY.has(progress.state) : false
-  const pct = progress && progress.total_bytes ? Math.min(100, (progress.downloaded_bytes / progress.total_bytes) * 100) : 0
+  const found = !!engine?.found
   const install = () => {
     setErr(null)
     modelsApi.engineInstall().catch((e) => setErr(errorCode(e).text))
   }
 
   return (
-    <section className="rounded-2xl border border-border bg-card/60 p-4">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold">llama.cpp</h3>
-            <Badge tone="info">{t('desktop.models.engines.managed')}</Badge>
-            {engine?.found ? <Badge tone="good"><CheckCircle2 className="h-3 w-3" aria-hidden />{t('desktop.models.engines.ready')}</Badge> : <Badge tone="bad">{t('desktop.models.rail.engineMissing')}</Badge>}
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">{t('desktop.models.engines.llamaHelp')}</p>
-          {engine?.found ? (
-            <p className="mt-2 break-all text-xs text-muted-foreground">
-              {engine.installed_tag ? t('desktop.models.engines.installed', { tag: engine.installed_tag, variant: engine.installed_variant ?? '' }) : t('desktop.models.engines.external')}
-              {' · '}
-              {engine.path}
-            </p>
-          ) : null}
+    <EngineRow
+      name="llama.cpp"
+      state={engine ? <Status tone={found ? 'good' : 'bad'}>{t(found ? 'desktop.models.engines.ready' : 'desktop.models.rail.engineMissing')}</Status> : null}
+      help={t('desktop.models.engines.llamaHelp')}
+      action={
+        <div className="flex flex-col items-end gap-1.5">
+          <Btn variant={found ? 'secondary' : 'primary'} disabled={busy || !plan} onClick={install}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : found ? <RefreshCw className="h-4 w-4" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
+            {t(found ? 'desktop.models.engines.reinstall' : 'desktop.models.engines.install')}
+          </Btn>
+          {plan ? <span className="text-xs tabular-nums text-muted-foreground">{plan.variant}, {formatBytes(plan.size_bytes)}</span> : null}
         </div>
-        <Btn variant={engine?.found ? 'secondary' : 'primary'} disabled={busy || !plan} onClick={install}>
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : engine?.found ? <RefreshCw className="h-4 w-4" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
-          {engine?.found ? t('desktop.models.engines.reinstall') : t('desktop.models.engines.install')}
-          {plan ? <span className="text-[11px] opacity-80">· {plan.variant} · {formatBytes(plan.size_bytes)}</span> : null}
-        </Btn>
-      </div>
+      }
+    >
+      {found ? (
+        <Detail>
+          {engine?.installed_tag ? t('desktop.models.engines.installed', { tag: engine.installed_tag, variant: engine.installed_variant ?? '' }) : t('desktop.models.engines.external')}
+          {' · '}{engine?.path}
+        </Detail>
+      ) : engine ? (
+        <Detail>{t('desktop.models.engines.manual', { dir: engine.runtime_dir })}</Detail>
+      ) : null}
       {busy && progress ? (
-        <div className="mt-3">
-          <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-            <div className="h-full bg-primary transition-[width]" style={{ width: `${pct}%` }} />
-          </div>
-          <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+        <div className="mt-4">
+          <Bar value={progress.total_bytes ? progress.downloaded_bytes / progress.total_bytes : 0} />
+          <p className="mt-1.5 text-xs tabular-nums text-muted-foreground">
             {t(`desktop.models.engines.state.${progress.state}`)}
             {progress.total_bytes ? ` · ${formatBytes(progress.downloaded_bytes)} / ${formatBytes(progress.total_bytes)}` : ''}
           </p>
         </div>
       ) : null}
-      {progress?.state === 'failed' && progress.error ? <p role="alert" className="mt-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{progress.error}</p> : null}
-      {err ? <p role="alert" className="mt-3 text-xs text-destructive">{err === 'unsupported_platform' ? t('desktop.models.engines.unsupported') : err}</p> : null}
-      {!engine?.found ? <p className="mt-3 break-all text-[11px] text-muted-foreground">{t('desktop.models.engines.manual', { dir: engine?.runtime_dir ?? '' })}</p> : null}
-    </section>
+      {progress?.state === 'failed' && progress.error ? <Notice tone="bad" className="mt-3">{progress.error}</Notice> : null}
+      {err ? <Notice tone="bad" className="mt-3">{err === 'unsupported_platform' ? t('desktop.models.engines.unsupported') : err}</Notice> : null}
+    </EngineRow>
   )
 }
 
-/** An engine AION drives but does not install (Strata, oMLX): status and how to get it. */
-function AppEngineCard({ e, t }: { e: EngineStatus; t: T }) {
+/** An engine AION drives but does not install (Strata, oMLX): state and how to get it. */
+function AppEngine({ e, t }: { e: EngineStatus; t: T }) {
   const [copied, setCopied] = useState(false)
   const copy = (text: string) => {
     void navigator.clipboard?.writeText(text).then(() => {
@@ -106,70 +119,91 @@ function AppEngineCard({ e, t }: { e: EngineStatus; t: T }) {
     })
   }
   return (
-    <section className="rounded-2xl border border-border bg-card/60 p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-sm font-semibold">{e.name}</h3>
-        <Badge>{t(`desktop.models.engines.format.${e.format}`)}</Badge>
-        <Badge>{e.license}</Badge>
-        {!e.supported_here ? <Badge tone="warn">{t('desktop.models.engines.notForThisComputer')}</Badge>
-          : e.installed ? <Badge tone="good"><CheckCircle2 className="h-3 w-3" aria-hidden />{t('desktop.models.engines.found')}</Badge>
-          : <Badge tone="bad">{t('desktop.models.engines.notInstalled')}</Badge>}
-      </div>
-      <p className="mt-1 text-xs text-muted-foreground">{t(`desktop.models.engines.help_${e.engine}`)}</p>
+    <EngineRow
+      name={e.name}
+      state={
+        <Status tone={e.installed && e.supported_here ? 'good' : 'neutral'}>
+          {t(!e.supported_here ? 'desktop.models.engines.notForThisComputer' : e.installed ? 'desktop.models.engines.found' : 'desktop.models.engines.notInstalled')}
+        </Status>
+      }
+      help={t(`desktop.models.engines.help_${e.engine}`)}
+      action={<span className="text-xs text-muted-foreground">{e.license}</span>}
+    >
       {e.installed ? (
-        <p className="mt-2 break-all text-xs text-muted-foreground">{e.version ? `${e.version} · ` : ''}{e.path}</p>
+        <Detail>{e.version ? `${e.version} · ` : ''}{e.path}</Detail>
       ) : e.supported_here && e.install ? (
-        <div className="mt-3 flex flex-col gap-2">
-          <p className="text-xs">{t('desktop.models.engines.installIt', { name: e.name })}</p>
+        <div className="mt-4 text-[0.93em]">
           {e.install.command ? (
-            <div className="flex items-start gap-2 rounded-lg bg-muted px-3 py-2">
-              <code className="min-w-0 flex-1 break-all font-mono text-[11px] leading-relaxed">{e.install.command}</code>
-              <Btn size="sm" variant="ghost" className="h-7 shrink-0 px-2" aria-label={t('desktop.models.engines.copy')} onClick={() => copy(e.install!.command!)}>
-                {copied ? <CheckCircle2 className="h-3.5 w-3.5 text-success" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
-              </Btn>
-            </div>
+            <>
+              <p className="mb-2">{t('desktop.models.engines.installIt', { name: e.name })}</p>
+              <div className="flex items-start gap-2 rounded-xl bg-foreground/[0.06] py-2 pl-4 pr-2">
+                <code className="min-w-0 flex-1 self-center break-all font-mono text-xs leading-relaxed">{e.install.command}</code>
+                <Btn size="icon" variant="ghost" aria-label={t('desktop.models.engines.copy')} title={t('desktop.models.engines.copy')} onClick={() => copy(e.install!.command!)}>
+                  {copied ? <Check className="h-4 w-4 text-success" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
+                </Btn>
+              </div>
+            </>
           ) : null}
-          <a href={e.install.url} target="_blank" rel="noreferrer" className="focus-ring inline-flex w-fit items-center gap-1 rounded text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">
-            <ExternalLink className="h-3 w-3" aria-hidden />{t('desktop.models.engines.releases', { name: e.name })}
+          <p className="mt-2 text-muted-foreground">{t('desktop.models.engines.afterInstall')}</p>
+          <a href={e.install.url} target="_blank" rel="noreferrer" className="focus-ring mt-2 inline-flex items-center gap-1.5 rounded underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">
+            {t('desktop.models.engines.releases', { name: e.name })}<ExternalLink className="h-3.5 w-3.5" aria-hidden />
           </a>
-          <p className="text-[11px] text-muted-foreground">{t('desktop.models.engines.afterInstall')}</p>
         </div>
       ) : null}
-    </section>
+    </EngineRow>
   )
 }
 
 /** One external engine (Ollama or LM Studio) and its models. */
-function ExternalCard({ e, onToggle, busy, t }: { e: ExternalEngine; onToggle: () => void; busy: boolean; t: T }) {
+function ExternalRow({ e, onToggle, busy, t }: { e: ExternalEngine; onToggle: () => void; busy: boolean; t: T }) {
   return (
-    <section className="rounded-2xl border border-border bg-card/60 p-4">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold">{e.name}</h3>
-            <Dot tone={e.running ? 'good' : 'neutral'} />
-            <span className="text-xs text-muted-foreground">
-              {e.running ? t('desktop.models.engines.running') : e.installed ? t('desktop.models.engines.notRunning') : t('desktop.models.engines.notInstalled')}
-            </span>
-            {e.connected ? <Badge tone="good"><PlugZap className="h-3 w-3" aria-hidden />{t('desktop.models.engines.connected')}</Badge> : null}
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {e.running ? t('desktop.models.engines.modelCount', { n: e.models.length }) : e.installed ? t('desktop.models.engines.startIt', { name: e.name }) : t('desktop.models.engines.getIt', { name: e.name })}
-          </p>
-        </div>
-        <Btn variant={e.connected ? 'secondary' : 'primary'} disabled={busy || (!e.running && !e.connected)} onClick={onToggle}>
-          {e.connected ? t('desktop.models.engines.disconnect') : t('desktop.models.engines.connect')}
-        </Btn>
-      </div>
+    <EngineRow
+      name={e.name}
+      state={
+        <Status tone={e.connected || e.running ? 'good' : 'neutral'}>
+          {t(`desktop.models.engines.${e.connected ? 'connected' : e.running ? 'running' : e.installed ? 'notRunning' : 'notInstalled'}`)}
+        </Status>
+      }
+      help={
+        e.connected
+          ? t('desktop.models.engines.connectedHint')
+          : e.running
+            ? t('desktop.models.engines.modelCount', { n: e.models.length })
+            : t(e.installed ? 'desktop.models.engines.startIt' : 'desktop.models.engines.getIt', { name: e.name })
+      }
+      // Nothing to connect to while the app is closed: the text says to open it.
+      action={
+        e.running || e.connected ? (
+          <Btn variant={e.connected ? 'ghost' : 'secondary'} disabled={busy} onClick={onToggle}>{t(e.connected ? 'desktop.models.engines.disconnect' : 'desktop.models.engines.connect')}</Btn>
+        ) : null
+      }
+    >
       {e.running && e.models.length ? (
         <ul className="mt-3 flex flex-wrap gap-1.5">
-          {e.models.map((m) => (
-            <li key={m.id}><Badge>{m.id}{m.size_bytes ? ` · ${formatBytes(m.size_bytes)}` : ''}</Badge></li>
-          ))}
+          {e.models.map((m) => <li key={m.id}><Badge>{m.id}{m.size_bytes ? ` · ${formatBytes(m.size_bytes)}` : ''}</Badge></li>)}
         </ul>
       ) : null}
-      {e.connected ? <p className="mt-3 text-[11px] text-muted-foreground">{t('desktop.models.engines.connectedHint')}</p> : null}
-    </section>
+    </EngineRow>
+  )
+}
+
+/** What AION detected about this computer: it decides which models fit and which engine build is installed. */
+function Computer({ data, t }: { data: ModelsData; t: T }) {
+  const { hardware } = data
+  if (!hardware) return null
+  const gpu = hardware.gpus[0]
+  const facts: Array<[string, string]> = [
+    [t('desktop.models.rail.cpu'), `${hardware.cpu_name}${hardware.physical_cores ? ` · ${t('desktop.models.rail.cores', { n: hardware.physical_cores })}` : ''}`],
+    [t('desktop.models.rail.graphics'), gpu ? `${gpu.name}${gpu.vram_total_bytes ? ` · ${formatBytes(gpu.vram_total_bytes)}` : ''}` : t('desktop.models.rail.noGpu')],
+    [t(gpu?.unified ? 'desktop.models.rail.unified' : 'desktop.models.rail.ram'), formatBytes(hardware.ram_total_bytes)],
+    [t('desktop.models.rail.backend'), hardware.backend.toUpperCase()],
+    [t('desktop.models.rail.finetune'), t(hardware.finetune.eligible ? 'desktop.models.rail.yes' : 'desktop.models.rail.no')],
+  ]
+  return (
+    <SettingsGroup title={t('desktop.models.rail.computer')} action={<Btn variant="ghost" onClick={data.redetect}><RefreshCw className="h-4 w-4" aria-hidden />{t('desktop.models.rail.redetect')}</Btn>}>
+      {facts.map(([title, value]) => <SettingsRow key={title} title={title}><p className="text-sm tabular-nums text-muted-foreground">{value}</p></SettingsRow>)}
+      {hardware.warnings.map((w) => <p key={w} className="px-6 py-5 text-[0.93em] leading-snug text-warning">{t(`desktop.models.warn.${w}`)}</p>)}
+    </SettingsGroup>
   )
 }
 
@@ -196,23 +230,16 @@ export function EnginesTab({ data, t }: { data: ModelsData; t: T }) {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div>
-        <h2 className="mb-1 text-sm font-semibold">{t('desktop.models.engines.title')}</h2>
-        <p className="mb-3 text-xs text-muted-foreground">{t('desktop.models.engines.autoSwitch')}</p>
-        <div className="flex flex-col gap-3">
-          <OwnEngine data={data} t={t} />
-          {apps === null ? <p className="text-sm text-muted-foreground">{t('desktop.models.loading')}</p> : apps.map((e) => <AppEngineCard key={e.engine} e={e} t={t} />)}
-        </div>
-      </div>
-      <div>
-        <h2 className="mb-1 text-sm font-semibold">{t('desktop.models.engines.othersTitle')}</h2>
-        <p className="mb-3 text-xs text-muted-foreground">{t('desktop.models.engines.othersHelp')}</p>
-        {err ? <p role="alert" className="mb-2 text-xs text-destructive">{err}</p> : null}
-        <div className="flex flex-col gap-3">
-          {external === null ? <p className="text-sm text-muted-foreground">{t('desktop.models.loading')}</p> : external.map((e) => <ExternalCard key={e.kind} e={e} busy={busy} onToggle={() => toggle(e)} t={t} />)}
-        </div>
-      </div>
-    </div>
+    <>
+      <SettingsGroup title={t('desktop.models.engines.title')} intro={t('desktop.models.engines.autoSwitch')}>
+        <OwnEngine data={data} t={t} />
+        {apps?.map((e) => <AppEngine key={e.engine} e={e} t={t} />)}
+      </SettingsGroup>
+      {err ? <Notice tone="bad" className="mt-6">{err}</Notice> : null}
+      <SettingsGroup title={t('desktop.models.engines.othersTitle')} intro={t('desktop.models.engines.othersHelp')}>
+        {external === null ? <p className="px-6 py-5 text-sm text-muted-foreground">{t('desktop.models.loading')}</p> : external.map((e) => <ExternalRow key={e.kind} e={e} busy={busy} onToggle={() => toggle(e)} t={t} />)}
+      </SettingsGroup>
+      <Computer data={data} t={t} />
+    </>
   )
 }

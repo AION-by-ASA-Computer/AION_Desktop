@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
 
 use super::cron;
+use crate::profiles::clean_color;
 use crate::store::conversations::now;
 use crate::store::{Result, StoreError};
 
@@ -59,6 +60,8 @@ pub struct AutomationRow {
   pub next_run_at: Option<String>,
   pub created_at: String,
   pub updated_at: String,
+  /// Colour id from `profiles::COLORS`; `None` until the user picks one (the UI then derives it).
+  pub color: Option<String>,
 }
 
 /// One row of `automation_runs`.
@@ -90,6 +93,7 @@ pub struct NewAutomation {
   /// Fixed at creation, like the project of a chat.
   pub project_id: Option<String>,
   pub permission_mode: String,
+  pub color: Option<String>,
 }
 
 /// Fields [`update`] may change; `None` leaves a field as it is. The project never changes.
@@ -103,6 +107,7 @@ pub struct AutomationPatch {
   pub prompt: Option<String>,
   pub session_mode: Option<String>,
   pub permission_mode: Option<String>,
+  pub color: Option<String>,
 }
 
 /// Which automations [`pause_for`] pauses.
@@ -116,7 +121,7 @@ pub enum PauseTarget<'a> {
 
 const COLUMNS: &str = "id, name, description, cron_expression, timezone, profile_slug, prompt, \
   session_mode, session_id, project_id, permission_mode, enabled, pause_reason, next_run_at, \
-  created_at, updated_at";
+  created_at, updated_at, color";
 
 fn row_of(r: &Row) -> rusqlite::Result<AutomationRow> {
   Ok(AutomationRow {
@@ -136,6 +141,7 @@ fn row_of(r: &Row) -> rusqlite::Result<AutomationRow> {
     next_run_at: r.get(13)?,
     created_at: r.get(14)?,
     updated_at: r.get(15)?,
+    color: r.get(16)?,
   })
 }
 
@@ -223,7 +229,7 @@ fn permission_mode_of(raw: &str) -> Result<String> {
 
 /// Inserts an automation (enabled, active) and computes its first `next_run_at`.
 /// Errors: `automation_limit_reached`, the `clean_*` codes, `invalid_cron`, `invalid_timezone`,
-/// `invalid_input` (bad enum value, unknown project).
+/// `invalid_input` (bad enum value, unknown colour).
 pub fn insert(conn: &Connection, id: &str, new: &NewAutomation) -> Result<AutomationRow> {
   let count: i64 = conn.query_row("SELECT count(*) FROM automations", [], |r| r.get(0))?;
   if count >= MAX_AUTOMATIONS {
@@ -235,6 +241,7 @@ pub fn insert(conn: &Connection, id: &str, new: &NewAutomation) -> Result<Automa
   let profile = clean_profile(&new.profile_slug)?;
   let session_mode = session_mode_of(&new.session_mode)?;
   let permission_mode = permission_mode_of(&new.permission_mode)?;
+  let color = new.color.as_deref().map(clean_color).transpose()?;
   let expr = cron::validate(&new.cron_expression, &new.timezone)?;
   let tz = new.timezone.trim();
   let next = cron::next_after(&expr, tz, Utc::now())?;
@@ -249,8 +256,8 @@ pub fn insert(conn: &Connection, id: &str, new: &NewAutomation) -> Result<Automa
   }
   conn.execute(
     "INSERT INTO automations (id, name, description, cron_expression, timezone, profile_slug, prompt,
-       session_mode, project_id, permission_mode, enabled, next_run_at, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?12, ?12)",
+       session_mode, project_id, permission_mode, enabled, next_run_at, created_at, updated_at, color)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?12, ?12, ?13)",
     params![
       id,
       name,
@@ -263,7 +270,8 @@ pub fn insert(conn: &Connection, id: &str, new: &NewAutomation) -> Result<Automa
       new.project_id,
       permission_mode,
       iso(next),
-      stamp
+      stamp,
+      color
     ],
   )?;
   get(conn, id)?.ok_or_else(|| StoreError::new("internal", "automation vanished after insert"))
@@ -319,6 +327,7 @@ pub fn update(conn: &Connection, id: &str, patch: &AutomationPatch) -> Result<Au
     .map(permission_mode_of)
     .transpose()?
     .unwrap_or(cur.permission_mode);
+  let color = patch.color.as_deref().map(clean_color).transpose()?.or(cur.color);
   let tz = patch.timezone.as_deref().map(str::trim).unwrap_or(&cur.timezone).to_string();
   let expr = cron::validate(patch.cron_expression.as_deref().unwrap_or(&cur.cron_expression), &tz)?;
   let schedule_changed = expr != cur.cron_expression || tz != cur.timezone;
@@ -331,7 +340,7 @@ pub fn update(conn: &Connection, id: &str, patch: &AutomationPatch) -> Result<Au
   conn.execute(
     "UPDATE automations SET name = ?2, description = ?3, cron_expression = ?4, timezone = ?5,
        profile_slug = ?6, prompt = ?7, session_mode = ?8, permission_mode = ?9, next_run_at = ?10,
-       updated_at = ?11 WHERE id = ?1",
+       updated_at = ?11, color = ?12 WHERE id = ?1",
     params![
       id,
       name,
@@ -343,7 +352,8 @@ pub fn update(conn: &Connection, id: &str, patch: &AutomationPatch) -> Result<Au
       session_mode,
       permission_mode,
       next,
-      now(conn)?
+      now(conn)?,
+      color
     ],
   )?;
   get(conn, id)?.ok_or_else(|| StoreError::new("internal", "automation vanished after update"))
@@ -513,6 +523,7 @@ mod tests {
       session_mode: "fixed".into(),
       project_id: None,
       permission_mode: "auto".into(),
+      color: None,
     }
   }
 
@@ -543,6 +554,22 @@ mod tests {
     assert_eq!(list_all(&conn).unwrap().len(), 2);
     assert_eq!(get(&conn, "a1").unwrap().unwrap().id, "a1");
     assert!(get(&conn, "zzz").unwrap().is_none());
+  }
+
+  /// Scenario: the colour picked at creation survives other edits, can be changed, and an unknown id
+  /// is refused.
+  #[test]
+  fn color_is_stored_and_checked() {
+    let conn = open_in_memory().unwrap();
+    let mut new = new_auto("x");
+    new.color = Some("plum".into());
+    assert_eq!(insert(&conn, "a1", &new).unwrap().color.as_deref(), Some("plum"));
+    let patch = AutomationPatch { name: Some("y".into()), ..Default::default() };
+    assert_eq!(update(&conn, "a1", &patch).unwrap().color.as_deref(), Some("plum"));
+    let patch = AutomationPatch { color: Some("teal".into()), ..Default::default() };
+    assert_eq!(update(&conn, "a1", &patch).unwrap().color.as_deref(), Some("teal"));
+    let bad = AutomationPatch { color: Some("#fff".into()), ..Default::default() };
+    assert_eq!(update(&conn, "a1", &bad).unwrap_err().code, "invalid_input");
   }
 
   /// Scenario: invalid input is refused with stable codes and nothing is stored.

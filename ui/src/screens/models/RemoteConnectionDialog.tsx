@@ -9,32 +9,17 @@
  * stored one. Changing the type, address or key invalidates the last test, so the model list never
  * belongs to different settings than the ones saved. Used by: RemoteTab.
  */
-import { useEffect, useState, type ReactNode } from 'react'
-import { CheckCircle2, Loader2, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { CheckCircle2, ChevronDown, Cloud, Loader2 } from 'lucide-react'
 import { modelsApi, type RemoteConnection, type RemoteKind, type RemoteTest } from '../../backend/models/api'
-import { useT } from '@/i18n/use-t'
-import { Select } from '@/components/ui/Select'
 import { Checkbox } from '@/components/ui/Checkbox'
 import { Switch } from '@/components/ui/Switch'
-import { Btn } from './ui'
+import { Btn, Dialog, FIELD, Field, Notice, Pick, type T } from './ui'
 import {
   DEFAULT_URL, KIND_LABEL, REMOTE_KINDS, canSave, canTest, formatTokens, needsBaseUrl, parseTokens, remoteErrorText, resolveParams, suggestName,
 } from './remote'
 
-type T = ReturnType<typeof useT>
-
-const CONTROL = 'focus-ring h-9 w-full rounded-lg border border-border bg-background px-3 text-sm font-normal'
-
-/** A labelled form row with an optional explanation underneath. */
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return (
-    <label className="flex flex-col gap-1 text-xs font-medium">
-      {label}
-      {children}
-      {hint ? <span className="text-[11px] font-normal text-muted-foreground">{hint}</span> : null}
-    </label>
-  )
-}
+const CONTROL = `${FIELD} w-full`
 
 /**
  * @param editing the connection being edited, or null to create one
@@ -152,16 +137,26 @@ export function RemoteConnectionDialog({ editing, presetKind, keyStored, onClose
       .finally(() => setBusy(null))
   }
 
+  const title = t(editing ? 'desktop.models.remote.dialog.editTitle' : 'desktop.models.remote.dialog.addTitle')
   return (
-    <div role="dialog" aria-modal="true" aria-label={editing ? t('desktop.models.remote.dialog.editTitle') : t('desktop.models.remote.dialog.addTitle')} className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="flex max-h-full w-full max-w-lg flex-col gap-4 overflow-y-auto rounded-2xl border border-border bg-background p-5 shadow-xl">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold">{editing ? t('desktop.models.remote.dialog.editTitle') : t('desktop.models.remote.dialog.addTitle')}</h2>
-          <Btn variant="ghost" size="sm" onClick={onClose} aria-label={t('desktop.models.remote.close')}><X className="h-4 w-4" aria-hidden /></Btn>
-        </div>
-
+    <Dialog
+      icon={<Cloud className="h-5 w-5" aria-hidden />}
+      title={title}
+      closeLabel={t('desktop.models.remote.close')}
+      onClose={onClose}
+      footer={
+        <>
+          <Btn variant="ghost" onClick={onClose}>{t('desktop.models.remote.cancel')}</Btn>
+          <Btn variant="primary" disabled={!canSave(form) || busy !== null} onClick={save}>
+            {busy === 'save' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
+            {t(busy === 'save' ? 'desktop.models.remote.dialog.saving' : 'desktop.models.remote.dialog.save')}
+          </Btn>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-5">
         <Field label={t('desktop.models.remote.dialog.type')}>
-          <Select
+          <Pick
             value={kind}
             disabled={Boolean(editing)}
             onChange={(k) => { setKind(k as RemoteKind); invalidate() }}
@@ -208,7 +203,7 @@ export function RemoteConnectionDialog({ editing, presetKind, keyStored, onClose
 
         <Field label={t('desktop.models.remote.dialog.model')} hint={test && test.models.length === 0 ? t('desktop.models.remote.dialog.modelManualHelp') : undefined}>
           {test && test.models.length > 0 ? (
-            <Select
+            <Pick
               mono
               value={modelId}
               onChange={(id) => pickModel(id)}
@@ -240,9 +235,13 @@ export function RemoteConnectionDialog({ editing, presetKind, keyStored, onClose
           />
         </Field>
 
-        <details open={advancedOpen} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)} className="rounded-xl border border-border/70 p-3">
-          <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{t('desktop.models.remote.dialog.advanced')} · {t('desktop.models.remote.dialog.advancedAuto')}</summary>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <details open={advancedOpen} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)} className="group">
+          <summary className="focus-ring flex cursor-pointer list-none items-center gap-2 rounded-lg text-sm font-medium [&::-webkit-details-marker]:hidden">
+            <ChevronDown className="h-4 w-4 -rotate-90 transition-transform group-open:rotate-0" aria-hidden />
+            {t('desktop.models.remote.dialog.advanced')}
+            <span className="font-normal text-muted-foreground">{t('desktop.models.remote.dialog.advancedAuto')}</span>
+          </summary>
+          <div className="mt-4 grid gap-x-4 gap-y-5 sm:grid-cols-2">
           <Field label={t('desktop.models.remote.dialog.context')} hint={context && parseTokens(context) ? formatTokens(parseTokens(context) ?? 0) : undefined}>
             <input inputMode="numeric" value={context} onChange={(e) => edited(setContext)(e.target.value)} className={CONTROL} />
           </Field>
@@ -256,7 +255,7 @@ export function RemoteConnectionDialog({ editing, presetKind, keyStored, onClose
 
         {/* A switch with a state-dependent explanation: the user must understand that this decides
             whether the model is offered in the chat's model picker. */}
-        <div className="rounded-xl border border-border/70 p-3">
+        <div className="rounded-2xl bg-foreground/[0.05] px-4 py-3.5">
           <Switch
             checked={enabled}
             onChange={setEnabled}
@@ -265,16 +264,8 @@ export function RemoteConnectionDialog({ editing, presetKind, keyStored, onClose
           />
         </div>
 
-        {err ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{err}</p> : null}
-
-        <div className="flex justify-end gap-2">
-          <Btn onClick={onClose}>{t('desktop.models.remote.cancel')}</Btn>
-          <Btn variant="primary" disabled={!canSave(form) || busy !== null} onClick={save}>
-            {busy === 'save' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
-            {busy === 'save' ? t('desktop.models.remote.dialog.saving') : t('desktop.models.remote.dialog.save')}
-          </Btn>
-        </div>
+        {err ? <Notice tone="bad">{err}</Notice> : null}
       </div>
-    </div>
+    </Dialog>
   )
 }

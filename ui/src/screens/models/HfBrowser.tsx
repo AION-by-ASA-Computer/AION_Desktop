@@ -5,70 +5,30 @@
  * engine: GGUF (llama.cpp), MLX (oMLX, Apple Silicon) and Strata packs (Strata); the engine is
  * chosen from what the model needs, never by the user. A listing sorted by trending / downloads / likes /
  * recent, a name search and an "only what fits my computer" switch (the shell keeps scanning
- * pages until it has enough matches). Each card shows an *estimated* fit from the repository's
+ * pages until it has enough matches). Each row shows an *estimated* fit from the repository's
  * metadata; opening it asks the shell for the exact figures from the real files, and a version
  * can then be downloaded (the shell registers the model and starts the verified download).
  * Used by: DiscoverTab.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { Download, Loader2, Lock, Search } from 'lucide-react'
+import { ChevronDown, Download, Loader2, Lock } from 'lucide-react'
+
+import { Checkbox } from '@/components/ui/Checkbox'
+import { getLocale } from '@/i18n/i18n-store'
 import { cn } from '@/lib/cn'
 import {
-  ENGINE_NAME, errorCode, formatBytes, formatContext, formatCount, modelsApi, type BrowsePage, type Fit, type HfAssessment, type HfCard, type Listing, type SortKey,
+  ENGINE_NAME, errorCode, formatBytes, formatCount, modelsApi, type BrowsePage, type HfAssessment, type HfCard, type Listing, type SortKey,
 } from '../../backend/models/api'
-import { useT } from '@/i18n/use-t'
-import { Progress } from './DiscoverTab'
+import { LicenseDialog, Progress } from './DiscoverTab'
+import { FIT_TONE } from './fit'
+import { ModelRow, VersionTable } from './ModelRow'
 import type { ModelsData } from './useModels'
-import { DataTable } from './DataTable'
-import type { Column } from './tableSort'
-import { Badge, Btn, EngineBadge, type Tone } from './ui'
+import { Badge, Btn, Capabilities, Facts, Notice, Pick, SearchField, Status, type T } from './ui'
 
-type T = ReturnType<typeof useT>
-const FIT_TONE: Record<Fit, Tone> = { good: 'good', slow: 'warn', not_suitable: 'bad' }
 const SORTS: SortKey[] = ['trending', 'downloads', 'likes', 'recent']
 const LISTINGS: Listing[] = ['gguf', 'mlx', 'strata']
-/** Order of the fit badges when sorting: best first. */
-const FIT_RANK: Record<Fit, number> = { good: 0, slow: 1, not_suitable: 2 }
-type CapFilter = 'all' | 'tools' | 'reasoning'
-
-/** Columns of the Hugging Face table. Sorting reorders the loaded rows; the sort chooser above picks what the Hub returns. */
-function columnsFor(t: T): Column<HfCard>[] {
-  return [
-    {
-      id: 'name', header: t('desktop.models.col.model'), sort: (c) => c.name,
-      render: (c) => (
-        <div className="min-w-[10rem]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="break-all font-medium">{c.name}</span>
-            {c.gated ? <Badge tone="warn"><Lock className="h-3 w-3" aria-hidden />{t('desktop.models.add.gated')}</Badge> : null}
-            {c.capabilities.includes('tools') ? <Badge tone="info">{t('desktop.models.cap.tools')}</Badge> : null}
-            {c.capabilities.includes('reasoning') ? <Badge tone="info">{t('desktop.models.cap.reasoning')}</Badge> : null}
-          </div>
-          <div className="text-xs text-muted-foreground">{c.developer} · {c.license}</div>
-        </div>
-      ),
-    },
-    { id: 'engine', header: t('desktop.models.col.engine'), sort: (c) => c.engine, render: (c) => <EngineBadge engine={c.engine} /> },
-    {
-      id: 'params', priority: 'mid', header: t('desktop.models.col.params'), sort: (c) => c.params_b, align: 'right',
-      render: (c) => <>{c.params_b}B{c.moe ? <span className="block text-[11px] text-muted-foreground">{c.active_params_b}B {t('desktop.models.active')}</span> : null}</>,
-    },
-    {
-      id: 'fit', header: t('desktop.models.col.fit'), sort: (c) => (c.arch_supported ? FIT_RANK[c.estimate.fit] : 3),
-      render: (c) => (c.arch_supported ? <Badge tone={FIT_TONE[c.estimate.fit]}>{t(`desktop.models.fit.${c.estimate.fit}`)}</Badge> : <Badge tone="warn">{t('desktop.models.hf.unsupported')}</Badge>),
-    },
-    {
-      id: 'estimate', priority: 'low', header: t('desktop.models.col.estimate'), sort: (c) => c.estimate.size_bytes,
-      render: (c) => (c.estimate.quant ? (
-        <span className="text-xs tabular-nums"><span className="font-medium">{c.estimate.quant}</span> · {c.estimate.size_bytes ? formatBytes(c.estimate.size_bytes) : ''}{c.estimate.context_tokens ? ` · ${formatContext(c.estimate.context_tokens)}` : ''}</span>
-      ) : <span className="text-xs text-muted-foreground">{t('desktop.models.blocked.memory')}</span>),
-    },
-    { id: 'speed', header: t('desktop.models.col.speed'), sort: (c) => c.estimate.tokens_per_s, align: 'right', render: (c) => (c.estimate.tokens_per_s ? `~${Math.round(c.estimate.tokens_per_s)} t/s` : '–') },
-    { id: 'downloads', priority: 'mid', header: t('desktop.models.col.downloads'), sort: (c) => c.downloads, align: 'right', render: (c) => formatCount(c.downloads) },
-    { id: 'likes', priority: 'low', header: t('desktop.models.col.likes'), sort: (c) => c.likes, align: 'right', render: (c) => formatCount(c.likes) },
-    { id: 'updated', priority: 'low', header: t('desktop.models.col.updated'), sort: (c) => c.updated, render: (c) => c.updated.slice(0, 10) },
-  ]
-}
+const CAPS = ['all', 'tools', 'reasoning'] as const
+type CapFilter = (typeof CAPS)[number]
 
 /** Exact versions of one repository, with download buttons. */
 function Detail({ card, data, t }: { card: HfCard; data: ModelsData; t: T }) {
@@ -97,76 +57,68 @@ function Detail({ card, data, t }: { card: HfCard; data: ModelsData; t: T }) {
       .finally(() => setPending(null))
   }
 
-  if (err && !a) return <p role="alert" className="border-t border-border/60 px-4 py-3 text-xs text-destructive">{err}</p>
-  if (!a) return <p className="border-t border-border/60 px-4 py-3 text-xs text-muted-foreground"><Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" aria-hidden />{t('desktop.models.hf.reading')}</p>
+  if (err && !a) return <Notice tone="bad">{err}</Notice>
+  if (!a) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{t('desktop.models.hf.reading')}</p>
   const chosen = a.entry.recommendation.chosen_quant
   const blocked = !a.arch_supported || !a.runnable_here
   // A model added earlier (Strata keeps no files) shows as added instead of offering the button again.
   const added = (quantId: string) => a.engine === 'strata' && data.ready?.some((r) => r.model_id === a.entry.id && r.quant_id === quantId)
+  const notes = [
+    a.engine === 'strata' && t(a.launchable ? 'desktop.models.hf.strataHelp' : 'desktop.models.hf.strataNoRecipe'),
+    a.engine === 'omlx' && t('desktop.models.hf.mlxHelp'),
+    a.entry.arch_estimated && t('desktop.models.archEstimated'),
+  ].filter((note): note is string => !!note)
   return (
-    <div className="overflow-x-auto border-t border-border/60 bg-muted/30 px-4 py-3">
+    <div className="flex flex-col gap-3">
       {!a.arch_supported ? (
-        <p role="note" className="mb-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">{t('desktop.models.hf.unsupportedArch', { arch: a.architecture ?? '?' })}</p>
+        <Notice tone="warn">{t('desktop.models.hf.unsupportedArch', { arch: a.architecture ?? '?' })}</Notice>
       ) : !a.runnable_here ? (
-        <p role="note" className="mb-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">{t('desktop.models.hf.unsupportedPlatform', { engine: ENGINE_NAME[a.engine] })}</p>
+        <Notice tone="warn">{t('desktop.models.hf.unsupportedPlatform', { engine: ENGINE_NAME[a.engine] })}</Notice>
       ) : null}
-      {a.engine === 'strata' ? <p className="mb-2 text-[11px] text-muted-foreground">{t(a.launchable ? 'desktop.models.hf.strataHelp' : 'desktop.models.hf.strataNoRecipe')}</p> : null}
-      {a.engine === 'omlx' ? <p className="mb-2 text-[11px] text-muted-foreground">{t('desktop.models.hf.mlxHelp')}</p> : null}
-      {a.entry.arch_estimated ? <p className="mb-2 text-[11px] text-muted-foreground">{t('desktop.models.archEstimated')}</p> : null}
-      <table className="w-full text-xs tabular-nums">
-        <thead className="text-left text-muted-foreground">
-          <tr>
-            <th className="py-1 pr-3 font-medium">{t('desktop.models.col.quant')}</th>
-            <th className="py-1 pr-3 font-medium">{t('desktop.models.col.size')}</th>
-            <th className="py-1 pr-3 font-medium">{t('desktop.models.col.context')}</th>
-            <th className="py-1 pr-3 font-medium">{t('desktop.models.col.where')}</th>
-            <th className="py-1 pr-3 font-medium">{t('desktop.models.col.speed')}</th>
-            <th className="py-1" />
-          </tr>
-        </thead>
-        <tbody>
-          {a.entry.recommendation.quants.map((q) => {
-            const live = data.downloads[`${a.entry.id}/${q.quant_id}`]
-            const active = live && ['downloading', 'paused', 'verifying'].includes(live.state)
-            return (
-              <tr key={q.quant_id} className={cn('border-t border-border/40', !q.fits && !q.installed && 'text-muted-foreground')}>
-                <td className="py-2 pr-3 font-medium">{q.quant_id} {q.quant_id === chosen ? <Badge tone="info" className="ml-1">{t('desktop.models.recommended')}</Badge> : null}</td>
-                <td className="py-2 pr-3">{formatBytes(q.size_bytes)}</td>
-                <td className="py-2 pr-3">{q.context_tokens ? formatContext(q.context_tokens) : '–'}</td>
-                <td className="py-2 pr-3">{q.placement ? t(`desktop.models.placement.${q.placement}`) : q.blocked_by ? t(`desktop.models.blocked.${q.blocked_by}`) : '–'}</td>
-                <td className="py-2 pr-3">{q.est_tokens_per_s ? `~${Math.round(q.est_tokens_per_s)} t/s` : '–'}</td>
-                <td className="py-2 text-right">
-                  {added(q.quant_id) ? <Badge tone="good">{t('desktop.models.hf.added')}</Badge>
-                    : a.engine !== 'strata' && (q.installed || live?.state === 'done') ? <Badge tone="good">{t('desktop.models.installed')}</Badge>
-                    : active && live ? <Progress p={live} t={t} />
-                    : (
-                      <Btn size="sm" variant={q.quant_id === chosen ? 'primary' : 'secondary'} disabled={blocked || (a.engine !== 'strata' && !q.fits) || !a.launchable || a.gated || pending === q.quant_id}
-                        onClick={() => (a.entry.license.requires_acceptance ? setAccept(q.quant_id) : download(q.quant_id, false))}>
-                        {pending === q.quant_id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Download className="h-3.5 w-3.5" aria-hidden />}
-                        {a.engine === 'strata' ? t('desktop.models.hf.add') : t('desktop.models.download')}
-                      </Btn>
-                    )}
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-      {a.gated ? <p className="mt-2 text-[11px] text-warning">{t('desktop.models.hf.gatedHelp')}</p> : null}
-      {err ? <p role="alert" className="mt-2 text-xs text-destructive">{err}</p> : null}
-      {accept ? (
-        <div role="dialog" aria-modal="true" aria-label={t('desktop.models.license.title')} className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="max-w-md rounded-2xl border border-border bg-background p-5 shadow-xl">
-            <h3 className="text-base font-semibold">{t('desktop.models.license.title')}</h3>
-            <p className="mt-2 text-sm">{t('desktop.models.license.body', { model: card.name, license: a.entry.license.id })}</p>
-            <div className="mt-4 flex justify-end gap-2">
-              <Btn variant="ghost" onClick={() => setAccept(null)}>{t('desktop.models.license.dismiss')}</Btn>
-              <Btn variant="primary" onClick={() => { download(accept, true); setAccept(null) }}>{t('desktop.models.license.accept')}</Btn>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {a.gated ? <Notice tone="warn">{t('desktop.models.hf.gatedHelp')}</Notice> : null}
+      {notes.map((note) => <p key={note} className="text-[0.93em] leading-snug text-muted-foreground">{note}</p>)}
+      <VersionTable
+        quants={a.entry.recommendation.quants}
+        chosen={chosen}
+        t={t}
+        action={(q) => {
+          const live = data.downloads[`${a.entry.id}/${q.quant_id}`]
+          if (added(q.quant_id)) return <Status tone="good">{t('desktop.models.hf.added')}</Status>
+          if (a.engine !== 'strata' && (q.installed || live?.state === 'done')) return <Status tone="good">{t('desktop.models.installed')}</Status>
+          if (live && ['downloading', 'paused', 'verifying'].includes(live.state)) {
+            return <Progress p={live} t={t} onResume={() => void modelsApi.downloadStart(a.entry.id, q.quant_id, a.entry.license.requires_acceptance).then(data.reload)} />
+          }
+          return (
+            <Btn
+              size="sm"
+              disabled={blocked || (a.engine !== 'strata' && !q.fits) || !a.launchable || a.gated || pending === q.quant_id}
+              onClick={() => (a.entry.license.requires_acceptance ? setAccept(q.quant_id) : download(q.quant_id, false))}
+            >
+              {pending === q.quant_id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
+              {a.engine === 'strata' ? t('desktop.models.hf.add') : t('desktop.models.download')}
+            </Btn>
+          )
+        }}
+      />
+      {err ? <Notice tone="bad">{err}</Notice> : null}
+      {accept ? <LicenseDialog t={t} model={card.name} license={a.entry.license.id} onClose={() => setAccept(null)} onAccept={() => { download(accept, true); setAccept(null) }} /> : null}
     </div>
+  )
+}
+
+/** How well a model of the list would run here, estimated from its size. */
+function Estimate({ c, t }: { c: HfCard; t: T }) {
+  if (!c.arch_supported) return <Status tone="neutral">{t('desktop.models.hf.unsupported')}</Status>
+  const { fit, quant, size_bytes, tokens_per_s } = c.estimate
+  return (
+    <>
+      <Status tone={FIT_TONE[fit]}>{t(quant ? `desktop.models.fit.${fit}` : 'desktop.models.blocked.memory')}</Status>
+      {quant ? (
+        <span className="text-muted-foreground">
+          {[quant, size_bytes && formatBytes(size_bytes), tokens_per_s && `~${Math.round(tokens_per_s)} t/s`].filter(Boolean).join(' · ')} ({t('desktop.models.hf.estimated')})
+        </span>
+      ) : null}
+    </>
   )
 }
 
@@ -178,7 +130,7 @@ export function HfBrowser({ data, t }: { data: ModelsData; t: T }) {
   const [listing, setListing] = useState<Listing>('gguf')
   // Filters applied to the rows already loaded (the Hub cannot filter by these).
   const [cap, setCap] = useState<CapFilter>('all')
-  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set())
+  const [open, setOpen] = useState<string | null>(null)
   // The listing of one query, tagged with the query's key: while the key of the state differs
   // from the current one, the new query is still loading (no setState needed to say so).
   const key = `${listing}|${sort}|${search}|${onlyFitting}`
@@ -204,7 +156,6 @@ export function HfBrowser({ data, t }: { data: ModelsData; t: T }) {
   const cursor = current?.cursor ?? null
   const err = current?.error ?? null
   const shown = useMemo(() => items.filter((c) => cap === 'all' || c.capabilities.includes(cap)), [items, cap])
-  const columns = useMemo(() => columnsFor(t), [t])
 
   /** Appends the next page to the current listing. */
   const loadMore = () => {
@@ -218,62 +169,71 @@ export function HfBrowser({ data, t }: { data: ModelsData; t: T }) {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div role="tablist" aria-label={t('desktop.models.hf.family')} className="flex flex-wrap gap-1.5">
-        {LISTINGS.map((l) => (
-          <button key={l} type="button" role="tab" aria-selected={listing === l} onClick={() => setListing(l)}
-            className={cn('focus-ring rounded-lg border px-3 py-1.5 text-left text-sm transition', listing === l ? 'border-foreground/40 bg-foreground/10 font-medium' : 'border-border text-muted-foreground hover:bg-muted')}>
-            {t(`desktop.models.hf.family_${l}`)}
-          </button>
-        ))}
-      </div>
-      <form className="flex flex-wrap items-center gap-2" onSubmit={(ev) => { ev.preventDefault(); setSearch(input.trim()) }}>
-        <div className="relative min-w-[12rem] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <input value={input} onChange={(ev) => setInput(ev.target.value)} placeholder={t('desktop.models.hf.search')} aria-label={t('desktop.models.hf.search')} className="focus-ring h-9 w-full rounded-lg border border-border bg-background pl-9 pr-3 text-sm" />
-        </div>
-        <select value={sort} onChange={(ev) => setSort(ev.target.value as SortKey)} aria-label={t('desktop.models.hf.sort')} className="focus-ring h-9 rounded-lg border border-border bg-background px-2 text-sm">
-          {SORTS.map((s) => <option key={s} value={s}>{t(`desktop.models.hf.sortBy.${s}`)}</option>)}
-        </select>
-        <select value={cap} onChange={(ev) => setCap(ev.target.value as CapFilter)} aria-label={t('desktop.models.hf.capability')} className="focus-ring h-9 rounded-lg border border-border bg-background px-2 text-sm">
-          {(['all', 'tools', 'reasoning'] as const).map((c) => <option key={c} value={c}>{t(`desktop.models.hf.cap_${c}`)}</option>)}
-        </select>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={onlyFitting} onChange={(ev) => setOnlyFitting(ev.target.checked)} />
-          {t('desktop.models.hf.onlyFitting')}
-        </label>
+    <>
+      <form className="mt-4 flex flex-wrap items-center gap-2" onSubmit={(ev) => { ev.preventDefault(); setSearch(input.trim()) }}>
+        <SearchField value={input} onChange={setInput} label={t('desktop.models.hf.search')} />
+        <Btn type="submit" disabled={input.trim() === search}>{t('desktop.models.add.search')}</Btn>
       </form>
-      <p className="text-xs text-muted-foreground">{t(`desktop.models.hf.help_${listing}`)}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Pick className="w-48" label={t('desktop.models.hf.family')} value={listing} onChange={(v) => setListing(v as Listing)} options={LISTINGS.map((l) => ({ value: l, label: t(`desktop.models.hf.family_${l}`) }))} />
+        <Pick className="w-48" label={t('desktop.models.hf.sort')} value={sort} onChange={(v) => setSort(v as SortKey)} options={SORTS.map((s) => ({ value: s, label: t(`desktop.models.hf.sortBy.${s}`) }))} />
+        <Pick className="w-48" label={t('desktop.models.hf.capability')} value={cap} onChange={(v) => setCap(v as CapFilter)} options={CAPS.map((c) => ({ value: c, label: t(`desktop.models.hf.cap_${c}`) }))} />
+      </div>
+      <Checkbox className="mt-4" checked={onlyFitting} onChange={setOnlyFitting} label={t('desktop.models.hf.onlyFitting')} />
+      <p className="mt-3 max-w-[70ch] text-[0.93em] leading-snug text-muted-foreground">{t(`desktop.models.hf.help_${listing}`)}</p>
 
-      {err ? <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{err}</p> : null}
-      {items.length === 0 && loading ? (
-        <p className="text-sm text-muted-foreground"><Loader2 className="mr-1 inline h-4 w-4 animate-spin" aria-hidden />{t('desktop.models.hf.loading')}</p>
+      {err ? <Notice tone="bad" className="mt-4">{err}</Notice> : null}
+      {loading ? (
+        <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{t('desktop.models.hf.loading')}</p>
       ) : shown.length === 0 && !err ? (
-        <p className="rounded-2xl border border-dashed border-border px-6 py-8 text-center text-sm text-muted-foreground">{t('desktop.models.noResults')}</p>
+        <p className="st-panel mt-4 px-6 py-8 text-center text-sm text-muted-foreground">{t('desktop.models.noResults')}</p>
       ) : (
-        <DataTable
-          label={t('desktop.models.hf.table')}
-          rows={shown}
-          columns={columns}
-          rowKey={(c) => c.repo}
-          rowLabel={(c) => c.repo}
-          expanded={openRows}
-          onToggle={(k) => setOpenRows((p) => {
-            const n = new Set(p)
-            if (n.has(k)) n.delete(k)
-            else n.add(k)
-            return n
+        <div className="st-panel mt-4">
+          {shown.map((c) => {
+            const expanded = open === c.repo
+            return (
+              <ModelRow
+                key={c.repo}
+                developer={c.developer}
+                name={c.name}
+                marks={
+                  <>
+                    <Capabilities of={c.capabilities} t={t} />
+                    {c.gated ? <Badge tone="warn"><Lock className="h-3 w-3" aria-hidden />{t('desktop.models.add.gated')}</Badge> : null}
+                  </>
+                }
+                facts={
+                  <Facts
+                    items={[
+                      c.developer,
+                      `${c.params_b}B${c.moe ? ` (${c.active_params_b}B ${t('desktop.models.active')})` : ''}`,
+                      c.license,
+                      t('desktop.models.hf.downloads', { n: formatCount(c.downloads) }),
+                      t('desktop.models.hf.likes', { n: formatCount(c.likes) }),
+                      new Date(c.updated).toLocaleDateString(getLocale(), { dateStyle: 'medium' }),
+                    ]}
+                  />
+                }
+                actions={
+                  <Btn size="sm" variant="ghost" aria-expanded={expanded} aria-label={`${t('desktop.models.versions')} ${c.name}`} onClick={() => setOpen(expanded ? null : c.repo)}>
+                    {t('desktop.models.versions')}
+                    <ChevronDown className={cn('h-5 w-5 transition-transform', expanded && 'rotate-180')} aria-hidden />
+                  </Btn>
+                }
+                detail={expanded ? <Detail card={c} data={data} t={t} /> : null}
+              >
+                <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[0.93em] tabular-nums"><Estimate c={c} t={t} /></p>
+              </ModelRow>
+            )
           })}
-          rowClassName={(c) => (c.runnable_here ? undefined : 'opacity-70')}
-          renderExpanded={(c) => <Detail card={c} data={data} t={t} />}
-        />
+        </div>
       )}
       {cursor ? (
-        <Btn className="self-center" disabled={moreBusy} onClick={loadMore}>
+        <Btn className="mx-auto mt-5 flex" disabled={moreBusy} onClick={loadMore}>
           {moreBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
           {t('desktop.models.hf.more')}
         </Btn>
       ) : null}
-    </div>
+    </>
   )
 }

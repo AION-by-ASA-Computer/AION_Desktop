@@ -97,7 +97,7 @@ Strata passa sempre da questa finestra.
 
 I motori partono su una porta e con una chiave casuali a ogni avvio: puntarci un'altra app vorrebbe dire
 riconfigurarla a ogni cambio di modello. Per questo la shell espone un **gateway locale** (`src-tauri/src/models/gateway.rs`)
-con un indirizzo fisso, mostrato nella scheda **API** della schermata Modelli.
+con un indirizzo fisso, mostrato nella scheda **API** della sezione Modelli delle impostazioni.
 
 - **URL fisso**: `http://127.0.0.1:11500/v1` (porta modificabile dalla scheda; se è occupata all'avvio si usa la
   successiva e la scheda lo segnala). Il gateway ascolta solo su 127.0.0.1 e inoltra al motore in esecuzione in quel
@@ -134,12 +134,16 @@ che non servono più al nuovo motore e avvia il modello sul motore giusto (con l
 da disco restano sempre su llama.cpp. Serve la rete per leggere il repository; offline il modello non parte e
 l'errore lo spiega.
 
-## Le liste sono tabelle
+## Le liste
 
-*Pronti*, *Consigliati* e *Tutto Hugging Face* sono tabelle (`DataTable.tsx`): si ordina cliccando sull'intestazione
-(di nuovo per invertire; i valori mancanti vanno sempre in fondo), si filtra per testo, motore, capacità e
-"avviabili ora" / "adatti al mio PC". Su Hugging Face l'ordinamento a colonna riordina le righe già caricate,
-mentre il selettore sopra decide cosa restituisce l'Hub.
+*Pronti*, *Consigliati* e *Tutto Hugging Face* usano la stessa riga (`ModelRow.tsx`): nome, dati, giudizio a parole,
+azioni a destra; le versioni di un modello si aprono sotto. Accanto al menù delle impostazioni non c'è spazio per
+una tabella a molte colonne, quindi l'ordine si sceglie da un menu (`listSort.ts`; i valori mancanti vanno sempre
+in fondo). Si filtra per testo, motore, capacità e "avviabili ora" / "adatti al mio PC". Su Hugging Face l'ordine
+è quello restituito dall'Hub.
+
+In cima a *Pronti* il riquadro `Stage.tsx` mostra il modello in esecuzione e la memoria. Quando si punta un modello
+dell'elenco, la barra della memoria mostra a righe lo spazio che occuperebbe, al posto di quello in esecuzione.
 
 ## Motore: avvio di llama-server
 
@@ -183,7 +187,7 @@ mentre il selettore sopra decide cosa restituisce l'Hub.
 
 `resources.rs`. A differenza della raccomandazione (che usa i totali della macchina), il controllo di avvio usa la memoria **libera adesso**: pesi + cache KV al contesto scelto + 0,6 GiB, contro il 90% (verde) o il 100% (giallo) di ciò che è libero; oltre, rosso. Se il modello è già in memoria nel motore, quella parte conta come recuperabile. Se non entra, propone il contesto più grande che entra.
 
-Il campionamento live (RAM, VRAM, memoria del motore) è attivo **solo mentre la schermata Modelli è aperta** (`models_resources_watch`, ogni 2 s, evento `models://resources`): è l'unica eccezione a "niente polling" ed è dichiarata nel codice.
+Il campionamento live (RAM, VRAM, memoria del motore) è attivo **solo mentre la sezione Modelli è aperta** (`models_resources_watch`, ogni 2 s, evento `models://resources`): è l'unica eccezione a "niente polling" ed è dichiarata nel codice.
 
 ## Modelli personalizzati
 

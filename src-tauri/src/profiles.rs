@@ -140,6 +140,17 @@ pub trait SkillSource {
 /// Mirrored by `AGENT_COLORS` in `ui/src/data/profiles.ts`.
 pub const COLORS: [&str; 9] =
   ["red", "orange", "ochre", "green", "teal", "blue", "violet", "plum", "graphite"];
+
+/// Checks a colour picked for a project or an automation, which wear the same [`COLORS`] as the agents.
+/// Called by `projects::store` and `automations::store`. Error `invalid_input` for an unknown id.
+pub fn clean_color(raw: &str) -> Result<String> {
+  if COLORS.contains(&raw) {
+    Ok(raw.to_string())
+  } else {
+    Err(StoreError::new("invalid_input", format!("unknown color {raw:?}")))
+  }
+}
+
 /// Symbols an agent can wear, as short ids (names of the icons the UI draws). The file never holds SVG.
 /// Mirrored by `AGENT_SYMBOLS` in `ui/src/data/profiles.ts`.
 pub const SYMBOLS: [&str; 25] = [
