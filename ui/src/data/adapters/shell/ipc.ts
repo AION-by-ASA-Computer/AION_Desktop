@@ -325,6 +325,10 @@ export const localPathReveal = (path: string) => call<void>('local_path_reveal',
 export const filesSaveCopy = (conversationId: string, relativePath: string) =>
   call<string | null>('files_save_copy', { conversationId, relativePath })
 
+/** Save a PDF made by the UI through a native save dialog (raw IPC body, like {@link filesUpload}); null = dialog closed. */
+export const filesSavePdf = (name: string, bytes: Uint8Array) =>
+  call<string | null>('files_save_pdf', bytes as unknown as Record<string, unknown>, { headers: { 'x-file-name': encodeURIComponent(name) } })
+
 /** App data folder, used to build asset-protocol URLs. */
 export const appPaths = () => call<{ data_dir: string }>('app_paths')
 

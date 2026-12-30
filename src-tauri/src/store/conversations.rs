@@ -60,7 +60,7 @@ fn summary_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
     .query_row(
       "SELECT c.id, c.profile_slug, c.title, c.metadata, c.updated_at, c.created_at, c.folder_id, c.forked_from_id, c.root_id,
               (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id),
-              p.slug, p.name, p.root_path
+              p.slug, p.name, p.root_path, p.color
        FROM conversations c LEFT JOIN projects p ON p.id = c.project_id WHERE c.id = ?1",
       [id],
       |r| {
@@ -78,6 +78,7 @@ fn summary_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
           r.get::<_, Option<String>>(10)?,
           r.get::<_, Option<String>>(11)?,
           r.get::<_, Option<String>>(12)?,
+          r.get::<_, Option<String>>(13)?,
         ))
       },
     )
@@ -96,6 +97,7 @@ fn summary_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
     project_slug,
     project_name,
     project_root,
+    project_color,
   )) = row
   else {
     return Ok(None);
@@ -114,6 +116,8 @@ fn summary_of(conn: &Connection, id: &str) -> Result<Option<Value>> {
     // Project of the chat (null for a classic chat): the header badge links back to the project.
     "project_slug": project_slug,
     "project_name": project_name,
+    // Colour picked by the user (null = derived from the slug): the badge looks like the project poster.
+    "project_color": project_color,
     // The project folder: the dock previews `workspace/...` files of a project chat from there.
     "project_root": project_root,
   });

@@ -1042,7 +1042,7 @@
       "full": "Completa",
       "plus_tooltip": "Aggiungi file o configura opzioni",
       "drag_drop_title": "Rilascia i file qui",
-      "drag_drop_desc": "Trascina e rilascia i documenti per allegarli a questa conversazione"
+      "drag_drop_desc": "Trascina e rilascia foto e documenti per allegarli a questa conversazione"
     },
     "profile": {
       "label": "Agente",
@@ -1196,7 +1196,8 @@
       "done": "Caricamento completato",
       "failed": "Caricamento fallito",
       "retry": "Riprova",
-      "send_blocked": "Attendi il termine del caricamento file"
+      "send_blocked": "Attendi il termine del caricamento file",
+      "pasted_image": "Immagine incollata"
     },
     "voice": {
       "start": "Detta un messaggio",
@@ -1269,8 +1270,8 @@
       "error_generic": "Non è stato possibile inviare la risposta. Riprova."
     },
     "attach": {
-      "unsupported": "Tipo di file non supportato. Puoi allegare immagini (PNG, JPEG, GIF o WebP, fino a 8 MB), PDF (fino a 50 MB) e file di testo o codice (fino a 1 MB).",
-      "not_readable": "I documenti Office non sono ancora leggibili dall'agente: allega un PDF o un file di testo, oppure esporta il contenuto in testo.",
+      "unsupported": "Tipo di file non supportato. Puoi allegare immagini (PNG, JPEG, GIF o WebP, fino a 8 MB), PDF, Word, Excel e PowerPoint (fino a 50 MB) e file di testo o codice (fino a 1 MB).",
+      "not_readable": "Questo formato non è leggibile dall'agente: salva il documento come .docx, .xlsx, .pptx o PDF e allegalo di nuovo.",
       "upload_failed": "Impossibile salvare il file nella cartella della chat. Riprova."
     }
   },

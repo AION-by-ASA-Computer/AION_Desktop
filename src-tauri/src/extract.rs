@@ -1,14 +1,15 @@
-//! PDF text extraction for chat uploads.
+//! Text extraction for chat uploads: PDF, Word, Excel and PowerPoint.
 //!
-//! Role: pi's `read` tool cannot open a PDF, so when the user attaches one, `files_upload` calls
-//! [`pdf_to_markdown`] to write a Markdown sidecar (`<name>.pdf.md`) next to it. The agent is then
-//! pointed at the sidecar instead of the binary file.
+//! Role: pi's `read` tool cannot open these files, so when the user attaches one, `files_upload`
+//! calls [`to_markdown`] to write a Markdown sidecar (`<name>.pdf.md`) next to it. The agent is
+//! then pointed at the sidecar instead of the binary file.
 //!
-//! The conversion is done by `python/aion_extract/extract_pdf.py` (pymupdf4llm; AGPL, a deliberate
-//! project decision, see that folder's README). The script is embedded in the binary and written
-//! to `<app data>/extract/` on first use, so nothing has to be bundled as a resource. It runs
+//! The conversion is done by a script of `python/aion_extract/`, one per [`Extractor`]:
+//! `extract_pdf.py` (pymupdf4llm; AGPL, a deliberate project decision, see that folder's README)
+//! and `extract_office.py` (permissive licences). The scripts are embedded in the binary and written
+//! to `<app data>/extract/` on first use, so nothing has to be bundled as a resource. They run
 //! through `uv` (`uv run --with pymupdf4llm==… --with pymupdf==…`, which keeps the packages in uv's
-//! cache) and falls back to a `python3` that already has the packages. The uv used is, in order:
+//! cache) and fall back to a `python3` that already has the packages. The uv used is, in order:
 //! the one bundled with the app (`<resources>/uv/`), `AION_UV_BIN`, any `uv` found in the usual
 //! install folders ([`crate::python::uv_candidates`]). uv's cache and its managed Python live in
 //! `<app data>/python/`, shared with the agent's environments, so they are downloaded once.
@@ -17,7 +18,7 @@
 //! When nothing works the upload still succeeds and the caller just gets no sidecar: extraction
 //! is an enhancement of the upload, never a reason to lose the file.
 //!
-//! Used by: [`crate::files::files_upload`].
+//! Used by: [`crate::files::files_upload`] and, for the PDFs, `projects::extraction`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -26,10 +27,7 @@ use std::time::{Duration, Instant};
 use crate::exec_path;
 use crate::python;
 
-/// The extractor, compiled in so it needs no resource bundling.
-const SCRIPT: &str = include_str!("../../python/aion_extract/extract_pdf.py");
-
-/// The extractor's Python packages, pinned to exact versions on purpose:
+/// The PDF extractor's Python packages, pinned to exact versions on purpose:
 /// - `pymupdf4llm` 0.3.4 is the last release that does not require `pymupdf_layout`, whose licence
 ///   forbids commercial use (CLAUDE.md). Newer releases pull it in, so an unpinned `uv run --with`
 ///   would silently break the licence constraint.
@@ -41,6 +39,54 @@ const SCRIPT: &str = include_str!("../../python/aion_extract/extract_pdf.py");
 const PYMUPDF4LLM_SPEC: &str = "pymupdf4llm==0.3.4";
 const PYMUPDF_SPEC: &str = "pymupdf==1.28.2";
 
+/// The Office extractor's packages (BSD / MIT), pinned like the others so that every user gets the
+/// versions it was tried with. `extract_office.py` repeats them, under the same CI check.
+const OFFICE_SPECS: &[&str] =
+  &["mammoth==1.13.1", "markdownify==1.2.4", "openpyxl==3.1.5", "python-pptx==1.0.2"];
+
+/// One of the scripts that turn a document into Markdown, with what it needs to run.
+/// They all take `<input> <output.md>` and share the exit codes read by [`to_markdown`].
+pub struct Extractor {
+  /// File name of the script in the work folder.
+  script_name: &'static str,
+  /// The script, compiled in so it needs no resource bundling.
+  source: &'static str,
+  /// Packages `uv` provides to it.
+  specs: &'static [&'static str],
+  /// File written in the work folder after its first successful uv run: from then on uv's cache is
+  /// warm and the short [`TIMEOUT`] applies. One per script: each has its own packages.
+  pub ready_marker: &'static str,
+}
+
+/// PDF documents.
+pub const PDF: Extractor = Extractor {
+  script_name: "extract_pdf.py",
+  source: include_str!("../../python/aion_extract/extract_pdf.py"),
+  specs: &[PYMUPDF4LLM_SPEC, PYMUPDF_SPEC],
+  ready_marker: ".pdf-deps-ready",
+};
+
+/// Word, Excel and PowerPoint documents in the current (zip) formats.
+pub const OFFICE: Extractor = Extractor {
+  script_name: "extract_office.py",
+  source: include_str!("../../python/aion_extract/extract_office.py"),
+  specs: OFFICE_SPECS,
+  ready_marker: ".office-deps-ready",
+};
+
+/// The extractor for a document, by mime (PDF only: the browser reports it reliably) or extension;
+/// `None` for every other file. The extensions are the ones `extract_office.py` converts, and the
+/// ones the composer accepts (`isAttachableOffice` in `composer-settings.ts`).
+pub fn extractor_for(name: &str, mime: &str) -> Option<&'static Extractor> {
+  let extension = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+  match extension.as_str() {
+    "docx" | "docm" | "xlsx" | "xlsm" | "pptx" | "pptm" => Some(&OFFICE),
+    "pdf" => Some(&PDF),
+    _ if mime.eq_ignore_ascii_case("application/pdf") => Some(&PDF),
+    _ => None,
+  }
+}
+
 /// Longest a conversion may take once uv has its packages. A huge PDF should not hold the upload
 /// (and the chip's progress ring) forever; the file is kept either way.
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -49,18 +95,14 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 /// wheels (about 30 MB), which can be slow on a poor connection.
 const FIRST_USE_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// File written in the work folder after the first successful uv run: from then on uv's cache
-/// is warm and the short [`TIMEOUT`] applies.
-pub const READY_MARKER: &str = ".pdf-deps-ready";
-
 /// Why no text came out, in words the UI can show.
 #[derive(Debug, PartialEq)]
 pub enum ExtractError {
   /// No way to run Python packages on this machine (no usable `uv`, no `python3` with the pinned packages).
   NoRuntime,
-  /// Password protected or damaged PDF.
+  /// Password protected or damaged document.
   Unreadable,
-  /// The PDF has pages but no text layer (a scan).
+  /// The document has no text: a scanned PDF, or an empty file.
   NoText,
   /// Took longer than [`TIMEOUT`].
   TimedOut,
@@ -82,12 +124,12 @@ impl ExtractError {
 }
 
 /// Writes the extractor script to `dir` (idempotent) and returns its path.
-fn script_path(dir: &Path) -> std::io::Result<PathBuf> {
+fn script_path(dir: &Path, extractor: &Extractor) -> std::io::Result<PathBuf> {
   std::fs::create_dir_all(dir)?;
-  let path = dir.join("extract_pdf.py");
+  let path = dir.join(extractor.script_name);
   // Rewrite only when it differs, so an app update that changes the script takes effect.
-  if std::fs::read_to_string(&path).ok().as_deref() != Some(SCRIPT) {
-    std::fs::write(&path, SCRIPT)?;
+  if std::fs::read_to_string(&path).ok().as_deref() != Some(extractor.source) {
+    std::fs::write(&path, extractor.source)?;
   }
   Ok(path)
 }
@@ -106,13 +148,22 @@ struct Attempt {
 /// Builds the `uv run` command for one uv executable. uv's cache and managed Python are the app's
 /// own, shared with the agent's environments (`<data>/python/`, see [`python::apply_uv_state`]):
 /// `work` is `<data>/extract`, so its parent is the app data folder.
-fn uv_command(uv: &Path, work: &Path, script: &Path, src: &Path, dst: &Path) -> Command {
+fn uv_command(
+  uv: &Path,
+  work: &Path,
+  specs: &[&str],
+  script: &Path,
+  src: &Path,
+  dst: &Path,
+) -> Command {
   let mut cmd = Command::new(uv);
   exec_path::prepare_child(&mut cmd);
   // --no-project: never pick up a pyproject.toml; --native-tls: corporate proxies (architecture doc).
   cmd.args(["run", "--quiet", "--no-project", "--native-tls"]);
-  cmd.args(["--with", PYMUPDF4LLM_SPEC, "--with", PYMUPDF_SPEC, "python"]);
-  cmd.arg(script).arg(src).arg(dst);
+  for spec in specs {
+    cmd.args(["--with", spec]);
+  }
+  cmd.arg("python").arg(script).arg(src).arg(dst);
   python::apply_uv_state(&mut cmd, work.parent().unwrap_or(work));
   cmd.current_dir(work);
   cmd
@@ -120,10 +171,17 @@ fn uv_command(uv: &Path, work: &Path, script: &Path, src: &Path, dst: &Path) -> 
 
 /// The commands to try, in order: every available `uv` (it fetches the packages by itself), then
 /// a `python3` that already has them.
-fn candidates(uvs: &[PathBuf], work: &Path, script: &Path, src: &Path, dst: &Path) -> Vec<Attempt> {
+fn candidates(
+  uvs: &[PathBuf],
+  work: &Path,
+  specs: &[&str],
+  script: &Path,
+  src: &Path,
+  dst: &Path,
+) -> Vec<Attempt> {
   let mut attempts: Vec<Attempt> = uvs
     .iter()
-    .map(|uv| Attempt { cmd: uv_command(uv, work, script, src, dst), via_uv: true })
+    .map(|uv| Attempt { cmd: uv_command(uv, work, specs, script, src, dst), via_uv: true })
     .collect();
   let mut py = Command::new(if cfg!(windows) { "python" } else { "python3" });
   exec_path::prepare_child(&mut py);
@@ -156,25 +214,26 @@ fn run(mut cmd: Command, timeout: Duration) -> Result<i32, ExtractError> {
   }
 }
 
-/// Converts `src` (a PDF) to Markdown in `dst`. `work_dir` holds the extractor script and uv's
-/// cache; `bundled_uv` is the uv shipped with the app, see [`bundled_uv`].
+/// Converts `src` to Markdown in `dst` with the given extractor (see [`extractor_for`]). `work_dir`
+/// holds the scripts and their markers; `bundled_uv` is the uv shipped with the app, see [`bundled_uv`].
 /// Blocking: call it from a blocking thread.
-pub fn pdf_to_markdown(
+pub fn to_markdown(
+  extractor: &Extractor,
   work_dir: &Path,
   bundled_uv: Option<PathBuf>,
   src: &Path,
   dst: &Path,
 ) -> Result<(), ExtractError> {
-  let script = script_path(work_dir).map_err(|e| ExtractError::Other(e.to_string()))?;
+  let script = script_path(work_dir, extractor).map_err(|e| ExtractError::Other(e.to_string()))?;
   let uvs = python::uv_candidates(bundled_uv, &exec_path::search_dirs());
-  let deps_ready = work_dir.join(READY_MARKER).is_file();
+  let deps_ready = work_dir.join(extractor.ready_marker).is_file();
   let mut last = ExtractError::NoRuntime;
-  for attempt in candidates(&uvs, work_dir, &script, src, dst) {
+  for attempt in candidates(&uvs, work_dir, extractor.specs, &script, src, dst) {
     match run(attempt.cmd, timeout_for(attempt.via_uv, deps_ready)) {
       Ok(0) => {
         // From now on uv's cache is warm: the next run needs no long first-use allowance.
         if attempt.via_uv {
-          let _ = std::fs::write(work_dir.join(READY_MARKER), "");
+          let _ = std::fs::write(work_dir.join(extractor.ready_marker), "");
         }
         return Ok(());
       }
@@ -198,12 +257,28 @@ mod tests {
   fn script_is_written_and_refreshed() {
     let dir = std::env::temp_dir().join(format!("aion-extract-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let path = script_path(&dir).unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), SCRIPT);
-    std::fs::write(&path, "stale").unwrap();
-    script_path(&dir).unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), SCRIPT);
+    for extractor in [&PDF, &OFFICE] {
+      let path = script_path(&dir, extractor).unwrap();
+      assert_eq!(std::fs::read_to_string(&path).unwrap(), extractor.source);
+      std::fs::write(&path, "stale").unwrap();
+      script_path(&dir, extractor).unwrap();
+      assert_eq!(std::fs::read_to_string(&path).unwrap(), extractor.source);
+    }
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  /// Scenario: each document goes to its extractor; old Office formats and other files to none.
+  #[test]
+  fn picks_the_extractor_of_a_document() {
+    let script = |name: &str, mime: &str| extractor_for(name, mime).map(|e| e.script_name);
+    for name in ["a.docx", "B.XLSX", "c.d.pptx", "m.xlsm"] {
+      assert_eq!(script(name, ""), Some("extract_office.py"), "{name}");
+    }
+    assert_eq!(script("a.PDF", ""), Some("extract_pdf.py"));
+    assert_eq!(script("scan", "application/pdf"), Some("extract_pdf.py"));
+    for name in ["a.doc", "a.xls", "a.txt", "docx", ""] {
+      assert_eq!(script(name, ""), None, "{name}");
+    }
   }
 
   /// Scenario: the uv command line pins both packages to exact versions, never mentions
@@ -215,6 +290,7 @@ mod tests {
     let list = candidates(
       &uvs,
       work,
+      PDF.specs,
       Path::new("/data/extract/x.py"),
       Path::new("a.pdf"),
       Path::new("a.md"),
@@ -252,16 +328,63 @@ mod tests {
     let pdf = dir.join("t.pdf");
     std::fs::write(&pdf, MINI_PDF).unwrap();
     let out = dir.join("t.pdf.md");
-    pdf_to_markdown(&dir.join("x"), None, &pdf, &out).unwrap();
+    to_markdown(&PDF, &dir.join("x"), None, &pdf, &out).unwrap();
     assert!(std::fs::read_to_string(&out).unwrap().contains("Hello AION PDF"));
     // A file that is not a PDF is reported as unreadable, not as a crash.
     let bad = dir.join("bad.pdf");
     std::fs::write(&bad, "not a pdf").unwrap();
     assert_eq!(
-      pdf_to_markdown(&dir.join("x"), None, &bad, &dir.join("bad.md")),
+      to_markdown(&PDF, &dir.join("x"), None, &bad, &dir.join("bad.md")),
       Err(ExtractError::Unreadable)
     );
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  /// Scenario: a real Word file becomes Markdown with its text, through uv, in a folder with spaces
+  /// and accents; one that is not an Office file (or has a password) is unreadable.
+  #[test]
+  #[ignore = "needs uv, and the network the first time"]
+  fn extracts_text_from_a_real_word_file() {
+    let dir = std::env::temp_dir().join(format!("aion extract è {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let docx = dir.join("Offerta è.docx");
+    write_word(&docx, "Ciao AION");
+    let out = dir.join("Offerta è.docx.md");
+    to_markdown(&OFFICE, &dir.join("x"), None, &docx, &out).unwrap();
+    assert!(std::fs::read_to_string(&out).unwrap().contains("Ciao AION"));
+    let bad = dir.join("bad.docx");
+    std::fs::write(&bad, "not a zip").unwrap();
+    assert_eq!(
+      to_markdown(&OFFICE, &dir.join("x"), None, &bad, &dir.join("bad.md")),
+      Err(ExtractError::Unreadable)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  /// The smallest Word file the libraries accept: one paragraph, no styles.
+  fn write_word(path: &Path, text: &str) {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let body = format!(
+      r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"#
+    );
+    let parts = [
+      (
+        "[Content_Types].xml",
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#,
+      ),
+      (
+        "_rels/.rels",
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+      ),
+      ("word/document.xml", body.as_str()),
+    ];
+    for (name, content) in parts {
+      zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+      zip.write_all(content.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
   }
 
   /// A one-page PDF with the text "Hello AION PDF" (hand-written, xref offsets computed by pymupdf's

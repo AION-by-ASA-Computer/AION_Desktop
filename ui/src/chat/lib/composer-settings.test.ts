@@ -8,7 +8,9 @@ import {
   MAX_IMAGE_BYTES,
   STORAGE_KEYS,
   MAX_TEXT_BYTES,
+  MAX_OFFICE_BYTES,
   MAX_PDF_BYTES,
+  isAttachableOffice,
   isAttachablePdf,
   isAttachableImage,
   isAttachableText,
@@ -88,14 +90,21 @@ describe('isAttachableText', () => {
     expect(isAttachableText(f('big.txt', 'text/plain', MAX_TEXT_BYTES + 1))).toBe(false)
   })
 
-  /** Scenario: Office files are flagged for their dedicated message; PDFs are attachable (converted on upload). */
-  it('flags Office documents as unreadable and accepts PDFs', () => {
+  /** Scenario: PDF and current Office files are attachable (converted on upload); old formats get their message. */
+  it('accepts PDF and Office documents and flags the old formats', () => {
     expect(isUnreadableDocument(f('a.pdf', 'application/pdf'))).toBe(false)
     expect(isAttachablePdf(f('a.pdf', 'application/pdf'))).toBe(true)
     expect(isAttachablePdf(f('a.PDF', ''))).toBe(true)
     expect(isAttachablePdf(f('a.pdf', 'application/pdf', MAX_PDF_BYTES + 1))).toBe(false)
-    expect(isUnreadableDocument(f('a.docx', ''))).toBe(true)
-    expect(isUnreadableDocument(f('a', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'))).toBe(true)
+    for (const name of ['a.docx', 'b.XLSX', 'c.pptx', 'm.xlsm']) {
+      expect(isAttachableOffice(f(name, ''))).toBe(true)
+      // Not "old format" when too large either: the message with the size limits is the right one.
+      expect(isAttachableOffice(f(name, '', MAX_OFFICE_BYTES + 1)) || isUnreadableDocument(f(name, ''))).toBe(false)
+      expect(isAttachableText(f(name, 'text/plain'))).toBe(false)
+    }
+    expect(isAttachableOffice(f('a.doc', 'application/msword'))).toBe(false)
+    expect(isUnreadableDocument(f('a.doc', ''))).toBe(true)
+    expect(isUnreadableDocument(f('a', 'application/vnd.ms-excel'))).toBe(true)
     expect(isUnreadableDocument(f('a.md', 'text/markdown'))).toBe(false)
     expect(isAttachableText(f('a.pdf', 'text/plain'))).toBe(false)
   })

@@ -71,6 +71,12 @@ export interface FilesPort {
    */
   saveCopy: ((conversationId: string, relativePath: string) => Promise<string | null>) | null
   /**
+   * Save a PDF made by the app (exported chat) where the user picks, through the same native dialog as
+   * `saveCopy`. Resolves to the chosen path, or null when the user closed the dialog.
+   * Null when the adapter has no native dialog: the UI then uses a plain `<a download>` link.
+   */
+  savePdf: ((name: string, bytes: Uint8Array) => Promise<string | null>) | null
+  /**
    * What the agent read/wrote during the chat, oldest first. Derived from the persisted timeline
    * tool segments (no server table on the desktop). The memory adapter also builds
    * `listFiles('workspace/')` from it; the dock panel consumes it (docs/piano-fase-5-dock.md T2).

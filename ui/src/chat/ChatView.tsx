@@ -16,7 +16,7 @@
  * refused: nothing changes in the transcript, and a notice says why and offers to try again.
  *
  * A chat opened from a project page sends its first message on its own (`chat/pending-first-message.ts`).
- * Desktop limits worth knowing: attachments are images only (pi `prompt.images`); editing a message
+ * Desktop limits worth knowing: attachments are images, text files, PDFs and Office files; editing a message
  * re-sends only the new text, without attachments; resend / regenerate delete the last exchange
  * from the stored transcript and ask again (pi is rewound by `data/adapters/pi/session-sync.ts`).
  * Used by: `App` (route `/c/:id`, mounted with `key={id}` so each chat starts from clean state).

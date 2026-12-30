@@ -474,7 +474,7 @@ fn prune_derived(root: &Path, live: &HashSet<PathBuf>) {
 
 /// Extracts the text of the PDF `rel` into its derived folder and records the outcome, so the next
 /// scan reports `ready` or `failed` until the file changes. `extract` does the conversion
-/// (`crate::extract::pdf_to_markdown` in the app, a stub in tests) and returns the error code.
+/// (`crate::extract::to_markdown` in the app, a stub in tests) and returns the error code.
 pub fn extract_pdf(
   root: &Path,
   rel: &str,

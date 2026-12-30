@@ -212,6 +212,7 @@ export function createMemoryFiles(deps: MemoryFilesDeps): MemoryFilesAdapter {
 
     // No native dialog in the browser: the UI uses a plain `<a download>` on the object URL instead.
     saveCopy: null,
+    savePdf: null,
 
     async toolLedger(conversationId) {
       return buildToolLedger(await deps.conversations.history(conversationId))

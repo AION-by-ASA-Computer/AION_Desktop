@@ -57,10 +57,10 @@ describe('createMemoryProjects', () => {
   /** Scenario: a chat belongs to one project only; creating it again in the same one is idempotent. */
   it('joins a chat to one project only', async () => {
     const port = setup()
-    const a = await port.create({ name: 'A' })
+    const a = await port.create({ name: 'A', color: 'plum' })
     const b = await port.create({ name: 'B' })
     const row = await port.createConversation(a.slug, 'chat-1')
-    expect(row).toMatchObject({ id: 'chat-1', project_slug: a.slug, project_name: 'A' })
+    expect(row).toMatchObject({ id: 'chat-1', project_slug: a.slug, project_name: 'A', project_color: 'plum' })
     await expect(port.createConversation(a.slug, 'chat-1')).resolves.toMatchObject({ project_slug: a.slug })
     await expect(port.createConversation(b.slug, 'chat-1')).rejects.toMatchObject({ code: 'conversation_not_in_project' })
   })

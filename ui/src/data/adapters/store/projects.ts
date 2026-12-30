@@ -106,6 +106,7 @@ export function createMemoryProjects(deps: { conversations: ConversationsPort; n
         folder_id: p.placement.get(c.id) ?? null,
         project_slug: p.project.slug,
         project_name: p.project.name,
+        project_color: p.project.color,
         project_root: p.project.root_path,
       }))
       .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''))
@@ -281,7 +282,7 @@ export function createMemoryProjects(deps: { conversations: ConversationsPort; n
       p.chats.add(id)
       if (profile && (existing?.message_count ?? 0) === 0) await deps.conversations.setProfile(id, profile)
       const row = (await deps.conversations.get(id)) ?? { id, profile_slug: profile ?? '', message_count: 0 }
-      return { ...row, project_slug: p.project.slug, project_name: p.project.name, project_root: p.project.root_path }
+      return { ...row, project_slug: p.project.slug, project_name: p.project.name, project_color: p.project.color, project_root: p.project.root_path }
     },
     async folders(slug) {
       return foldersOf(require(slug))

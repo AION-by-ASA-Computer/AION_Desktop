@@ -3,9 +3,9 @@
  *
  * Role: the base look (poster, buttons, dashed tile, menu, toast, editor frame) is `screens/agents/agents.css`,
  * loaded before this file by `styles.ts`, so the three pages stay one family; this file adds the row-filling grid, the entrance (Agents page included), the clock and the calendar of an
- * automation, the paper stack of a project and the dialog frame. Every class is prefixed `po-`.
+ * automation, the paper stack of a project (also in small: sidebar and chat header) and the dialog frame. Every class is prefixed `po-`.
  * `--f` is the hue of the element (HSL channels), set inline with `colorStyle`; white on it reaches 4.5:1.
- * Used by: `components/poster/*`, `screens/schedules/*`, `screens/projects/*`, `screens/agents/AgentsPage`.
+ * Used by: `shell/ChatHeader`, `shell/Sidebar/ProjectTree`, `components/poster/*`, `screens/schedules/*`, `screens/projects/*`, `screens/agents/AgentsPage`.
  */
 /* ---------- grid ---------- */
 /* The posters arrive one after the other when the page opens; a later change of the list does not replay it. */
@@ -86,6 +86,29 @@
 :is(.ag-ps, .po-ex):hover > .po-sheets i:nth-child(3) { transform: rotate(0deg) translateY(7px); }
 .w > .po-sheets { width: 150px; height: 188px; right: 26px; }
 .w > .po-sheets i:nth-child(3) { font-size: 60px; }
+
+/* ---------- a project in small ---------- */
+/* Same values as AION_Agents (`components/poster/poster.css`), so a project looks alike in the two apps. */
+/* The poster in the header of the project's chats: stamp with the initials and name, one link to the project. */
+.po-tag {
+  display: inline-flex; align-items: center; gap: 11px; min-width: 0; height: 28px; padding: 0 10px 0 8px; overflow: hidden;
+  border-radius: 9px; background: hsl(var(--f)); color: #fff; font-size: 12px; font-weight: 620;
+}
+.po-tag .n { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.po-tag:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+/* The sheets stick out of the lower edge, as they do from the upper one on the big poster. */
+.po-tag .po-sheets { position: relative; inset: auto; z-index: auto; flex: none; align-self: flex-start; width: 21px; height: 28px; margin-top: 5px; }
+:is(.po-tag, .po-mark) .po-sheets i { border-radius: 4px; box-shadow: 0 1px 3px -1px #0008; }
+.po-tag .po-sheets i:nth-child(3) { align-items: flex-start; justify-content: center; padding: 6px 0 0; font-size: 10.5px; letter-spacing: -0.02em; }
+.po-tag:hover .po-sheets i:nth-child(1) { transform: rotate(24deg); }
+.po-tag:hover .po-sheets i:nth-child(3) { transform: rotate(0deg); }
+/* The stamp alone, on the project rows of the sidebar. */
+.po-mark {
+  position: relative; display: inline-flex; align-items: flex-start; justify-content: center; flex: none; width: 26px; height: 26px;
+  overflow: hidden; border-radius: 7px; background: hsl(var(--f)); color: #fff;
+}
+.po-mark .po-sheets { position: relative; inset: auto; z-index: auto; flex: none; width: 18px; height: 23px; margin-top: 5px; }
+.po-mark .po-sheets i:nth-child(3) { align-items: flex-start; justify-content: center; padding: 5px 0 0; font-size: 9.5px; letter-spacing: -0.02em; }
 
 /* ---------- first run: the dashed tile beside four examples ---------- */
 .po-first { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 14px; }

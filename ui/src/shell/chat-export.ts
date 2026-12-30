@@ -2,10 +2,9 @@
  * Contract of the "export chat as PDF" feature, kept separate from its dialog.
  *
  * Role: the web chat built the PDF on the AION server (`GET /conversations/{id}/export.pdf`). The
- * desktop has no server and PDF engines such as pymupdf are off-limits (AGPL, see CLAUDE.md), so
- * the exporter is injected: `ExportChatDialog` calls whatever `ChatExporter` the shell provides and
- * the export entry points (chat header button, row menu) are hidden while none is provided.
- * Used by `ExportChatDialog`, `ChatHeader` and `Sidebar`.
+ * desktop has no server, so the document is built in the UI (`chat-export/exporter.ts`) and injected
+ * here: the dialog knows nothing about PDFs, and an entry point without an exporter stays hidden.
+ * Used by `ExportChatDialog`, `ChatHeader`, `Sidebar` and `chat-export/exporter.ts`.
  */
 
 /** What the user chose in the dialog, plus locale info the document needs. */

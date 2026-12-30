@@ -280,8 +280,8 @@ function ReviewEditor({ state, busy, onSave, onExecute, onAnswer, onDiscard, onC
       ;[next[i], next[j]] = [next[j]!, next[i]!]
       return next
     })
-  // Drag-to-reorder with POINTER events on the grip (not HTML5 drag-and-drop: the Tauri webview captures
-  // native drag events for file drops, so `draggable` rows would silently never fire). `dragFrom` is the
+  // Drag-to-reorder with POINTER events on the grip (not HTML5 drag-and-drop, which needs the shell to leave
+  // drag events to the page and gives no control over the dragged image). `dragFrom` is the
   // row being moved, `dragOver` the row under the pointer (drop indicator); both index into `draft`.
   const listRef = useRef<HTMLOListElement>(null)
   const [dragFrom, setDragFrom] = useState<number | null>(null)

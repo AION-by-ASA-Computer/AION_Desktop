@@ -234,7 +234,7 @@ fn clip_tail(text: &str, limit: usize) -> String {
 }
 
 /// Files attached to the parent chat, as absolute paths under its folder, oldest first. The text
-/// extracted from a PDF replaces the PDF, as in the parent's own prompts.
+/// extracted from a PDF or Office file replaces it, as in the parent's own prompts.
 fn parent_files(conn: &Connection, data: &Path, parent_id: &str) -> Result<Vec<String>> {
   let dir: String =
     conn.query_row("SELECT session_dir FROM conversations WHERE id = ?1", [parent_id], |r| {

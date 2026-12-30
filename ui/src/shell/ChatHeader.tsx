@@ -7,16 +7,18 @@
  * (see `shell/chat-export.ts`). Differs from the web: the left-panel toggle is only an "open" button
  * for narrow windows, because on wide ones the sidebar already carries its own toggle. Desktop
  * addition: the "Browser" pill (`BrowserDockButton`) that opens the agent screen in the dock. The
- * project badge (a link back to `/projects/<slug>`) shows before the title for a chat of a project.
+ * project badge (its poster in small, a link back to `/projects/<slug>`) shows before the title for a chat of a project.
  * Also differs in layout: the header sizes itself on its own width (container queries), not the
  * window's, because the sidebar and the dock can leave it very narrow on a wide window.
  *
  * Used by the chat screen (Phase 4) through the shell's header slot; in Phase 3 `MainShell` renders
  * it for every route, so the frame matches the web layout.
  */
-import { FileDown, FolderKanban, PanelLeft, PanelRight } from "lucide-react";
+import { FileDown, PanelLeft, PanelRight } from "lucide-react";
 import { Link } from "@/router";
 import { useCallback, useState, useRef, useEffect } from "react";
+import { colorOf, colorStyle } from "@/screens/agents/agent-look";
+import { ProjectSheets } from "@/screens/projects/ProjectSheets";
 import { ExportChatDialog } from "@/shell/ExportChatDialog";
 import { BrowserDockButton } from "@/shell/BrowserDockButton";
 import type { ChatExporter } from "@/shell/chat-export";
@@ -49,7 +51,7 @@ export function ChatHeader({
   /** Builds the export document; the export button is hidden without it. */
   exporter?: ChatExporter;
   /** Project of the open chat: shows the badge linking to the project page. */
-  project?: { slug: string; name: string } | null;
+  project?: { slug: string; name: string; color?: string | null } | null;
   /**
    * Section pages (projects, profiles, models, settings) already show their own page title, so the
    * title pill is dropped there; only the drawer button remains on narrow windows.
@@ -127,11 +129,12 @@ export function ChatHeader({
           {hideTitle ? null : project ? (
             <Link
               href={`/projects/${encodeURIComponent(project.slug)}`}
-              className="focus-ring inline-flex min-w-0 shrink items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/15"
+              className="po-tag"
+              style={colorStyle(colorOf(project.color, project.slug))}
               title={t("projects_ws.open_project")}
             >
-              <FolderKanban size={12} className="shrink-0" aria-hidden />
-              <span className="truncate max-w-[8rem] sm:max-w-[12rem]">{project.name}</span>
+              <ProjectSheets name={project.name} />
+              <span className="n">{project.name}</span>
             </Link>
           ) : null}
 

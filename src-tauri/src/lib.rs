@@ -370,6 +370,7 @@ pub fn run() {
       files::local_paths_resolve,
       files::local_path_reveal,
       files::files_save_copy,
+      files::files_save_pdf,
       files::app_paths,
       projects::commands::project_list,
       projects::commands::project_get,

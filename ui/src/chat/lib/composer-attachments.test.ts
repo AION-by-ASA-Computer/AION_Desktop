@@ -30,9 +30,10 @@ describe('composer attachments', () => {
       { name: 'a.zip', type: 'application/zip', size: 1 },
       { name: 'a.pdf', type: 'application/pdf', size: 1 },
       { name: 'a.xlsx', type: '', size: 1 },
+      { name: 'a.xls', type: 'application/vnd.ms-excel', size: 1 },
     ])
-    // PDFs are accepted (converted to text on upload); Office files are counted apart.
-    expect(r.accepted.map((f) => f.name)).toEqual(['a.png', 'a.txt', 'a.pdf'])
+    // PDF and Office files are accepted (converted to text on upload); old Office formats are counted apart.
+    expect(r.accepted.map((f) => f.name)).toEqual(['a.png', 'a.txt', 'a.pdf', 'a.xlsx'])
     expect(r.rejected).toEqual({ unsupported: 1, notReadable: 1 })
   })
 

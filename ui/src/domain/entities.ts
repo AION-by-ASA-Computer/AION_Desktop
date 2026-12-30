@@ -18,9 +18,9 @@ export interface AttachmentRef {
   relative_path: string
   original_name?: string | null
   mime?: string | null
-  /** PDF uploads: relative path of the Markdown text extracted by the shell (what the agent reads). */
+  /** PDF and Office uploads: relative path of the Markdown text extracted by the shell (what the agent reads). */
   text_path?: string | null
-  /** PDF uploads without `text_path`: why (`unreadable`, `no_text`, `no_runtime`, `timeout`, `failed`). */
+  /** Such uploads without `text_path`: why (`unreadable`, `no_text`, `no_runtime`, `timeout`, `failed`). */
   text_error?: string | null
 }
 
@@ -51,6 +51,8 @@ export interface ConversationSummary {
   /** Project of the chat (`data/projects.ts`); null/absent for a classic chat. Set by the shell. */
   project_slug?: string | null
   project_name?: string | null
+  /** Colour the user picked for that project; null = derived from the slug (`colorOf`). */
+  project_color?: string | null
   /** Folder of that project: the chat's `workspace/...` files live there. */
   project_root?: string | null
 }

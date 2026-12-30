@@ -175,6 +175,8 @@ def check_forbidden_dependencies(files: list[str]) -> None:
 # Exact versions of the PDF extractor packages (see src-tauri/src/extract.rs for why):
 # pymupdf4llm 0.3.4 is the last release without the mandatory, non-commercial pymupdf_layout.
 PDF_PINS = {"pymupdf4llm": "0.3.4", "pymupdf": "1.28.2"}
+# Exact versions of the Office extractor packages (extract.rs and extract_office.py must agree).
+OFFICE_PINS = {"mammoth": "1.13.1", "markdownify": "1.2.4", "openpyxl": "3.1.5", "python-pptx": "1.0.2"}
 # The six platforms the installer supports, as keys of pi/version.json and build/uv-version.json.
 PLATFORMS = ("darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64")
 
@@ -193,6 +195,12 @@ def check_pdf_extractor_pins(files: list[str]) -> None:
             fail(f"src-tauri/src/extract.rs: {name} must be pinned to =={version}")
         if f'"{name}": "{version}"' not in script:
             fail(f"python/aion_extract/extract_pdf.py: PINNED must list {name} {version}")
+    office = (REPO / "python/aion_extract/extract_office.py").read_text(encoding="utf-8")
+    for name, version in OFFICE_PINS.items():
+        if f'"{name}=={version}"' not in rust:
+            fail(f"src-tauri/src/extract.rs: {name} must be pinned to =={version}")
+        if f'"{name}": "{version}"' not in office:
+            fail(f"python/aion_extract/extract_office.py: PINNED must list {name} {version}")
     # An unpinned `--with pymupdf4llm` (no ==) would pull the forbidden pymupdf_layout.
     if re.search(r"""["']pymupdf(4llm)?["']""", rust):
         fail("src-tauri/src/extract.rs: pymupdf/pymupdf4llm must always carry an exact ==version")

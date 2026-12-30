@@ -52,11 +52,11 @@ pub struct AttachmentRef {
   pub relative_path: String,
   pub original_name: String,
   pub mime: String,
-  /// Markdown text extracted from a PDF upload (`uploads/<uuid>/<name>.md`): what the agent reads
-  /// instead of the binary. Absent for every other file, and for a PDF that could not be read.
+  /// Markdown text extracted from a PDF or Office upload (`uploads/<uuid>/<name>.md`): what the
+  /// agent reads instead of the binary. Absent for every other file, and when it could not be read.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub text_path: Option<String>,
-  /// Why a PDF has no `text_path` (`unreadable`, `no_text`, `no_runtime`, `timeout`), for the UI.
+  /// Why such a document has no `text_path` (`unreadable`, `no_text`, `no_runtime`, `timeout`), for the UI.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub text_error: Option<String>,
 }
@@ -197,14 +197,10 @@ fn store_upload(
   })
 }
 
-/// Whether an upload is a PDF (by mime or extension; the browser sometimes reports no mime).
-fn is_pdf(name: &str, mime: &str) -> bool {
-  mime.eq_ignore_ascii_case("application/pdf") || name.to_ascii_lowercase().ends_with(".pdf")
-}
-
-/// Adds the extracted-text sidecar to the reference of a stored PDF. Never fails the upload: a
-/// PDF that cannot be converted is kept and the reason travels in `text_error`.
-fn attach_pdf_text(
+/// Adds the extracted-text sidecar to the reference of a stored document. Never fails the upload: a
+/// document that cannot be converted is kept and the reason travels in `text_error`.
+fn attach_text(
+  extractor: &crate::extract::Extractor,
   app: &AppHandle,
   data: &Path,
   session_dir: &str,
@@ -217,11 +213,12 @@ fn attach_pdf_text(
   let Ok(work) = work else { return r };
   // The uv shipped inside the app (release builds); debug builds fall back to the system uv.
   let bundled_uv = app.path().resource_dir().ok().and_then(|d| crate::extract::bundled_uv(&d));
-  match crate::extract::pdf_to_markdown(&work, bundled_uv, &src, &root.join(&rel_md)) {
+  let dst = root.join(&rel_md);
+  match crate::extract::to_markdown(extractor, &work, bundled_uv, &src, &dst) {
     Ok(()) => r.text_path = Some(rel_md),
     Err(e) => {
       // No file name: it is user content (and may identify a person or a case); the error kind is enough.
-      log::warn!("PDF text extraction failed: {e:?}");
+      log::warn!("document text extraction failed: {e:?}");
       r.text_error = Some(e.code().into());
     }
   }
@@ -681,14 +678,15 @@ pub async fn files_upload(
   let mime = if mime.is_empty() { guess_mime(&name) } else { mime };
   let data = data_dir(&app)?;
   let stored = store_upload(&data, &session_dir, &upload_id, &name, &mime, bytes)?;
-  if !is_pdf(&name, &mime) {
+  // By the stored name: it is the one the script sees, and it reads the format from the extension.
+  let Some(extractor) = crate::extract::extractor_for(&stored.relative_path, &mime) else {
     return Ok(stored);
-  }
+  };
   // Extraction spawns a process and can take seconds: keep it off the async executor.
   let fallback = stored.clone();
   Ok(
     tauri::async_runtime::spawn_blocking(move || {
-      attach_pdf_text(&app, &data, &session_dir, stored)
+      attach_text(extractor, &app, &data, &session_dir, stored)
     })
     .await
     .unwrap_or(fallback),
@@ -771,6 +769,17 @@ pub async fn files_save_copy(
     .file_name()
     .map(|n| n.to_string_lossy().into_owned())
     .unwrap_or_default();
+  let Some(target) = pick_save_path(&app, name).await? else { return Ok(None) };
+  // Saving over the source itself: nothing to copy (fs::copy would truncate it first).
+  if fs::canonicalize(&target).ok().as_deref() != Some(source.as_path()) {
+    fs::copy(&source, &target).map_err(|e| StoreError::new("save_failed", e.to_string()))?;
+  }
+  Ok(Some(target.display().to_string()))
+}
+
+/// Asks where to save a file called `name`, starting from the Downloads folder.
+/// `None` when the user closed the dialog. Shared by the "save" commands of this module.
+async fn pick_save_path(app: &AppHandle, name: String) -> Result<Option<PathBuf>> {
   let handle = app.clone();
   // The dialog blocks its thread until the user answers: run it off the async runtime, modal over AION.
   let picked = tauri::async_runtime::spawn_blocking(move || {
@@ -785,12 +794,37 @@ pub async fn files_save_copy(
   })
   .await
   .map_err(|e| StoreError::new("internal", e.to_string()))?;
-  let Some(picked) = picked else { return Ok(None) };
-  let target = picked.into_path().map_err(|e| StoreError::new("invalid_input", e.to_string()))?;
-  // Saving over the source itself: nothing to copy (fs::copy would truncate it first).
-  if fs::canonicalize(&target).ok().as_deref() != Some(source.as_path()) {
-    fs::copy(&source, &target).map_err(|e| StoreError::new("save_failed", e.to_string()))?;
+  picked
+    .map(|p| p.into_path().map_err(|e| StoreError::new("invalid_input", e.to_string())))
+    .transpose()
+}
+
+/// Name offered for a PDF made by the UI: made safe for every file system, and always `.pdf`.
+fn pdf_save_name(name: &str) -> String {
+  let safe = sanitize_file_name(name);
+  if safe.to_ascii_lowercase().ends_with(".pdf") { safe } else { format!("{safe}.pdf") }
+}
+
+/// Saves a PDF made by the UI (a chat exported from the sidebar menu) where the user picks.
+///
+/// Body = raw bytes; header `x-file-name` (percent-encoded) = suggested name. The document is built in
+/// the WebView (`ui/src/chat-export/`), which cannot save it by itself (see [`files_save_copy`]).
+/// Security: the bytes come from the WebView, so only a PDF is accepted, and only the path the user
+/// chose in the native dialog is written.
+///
+/// Returns the path chosen, or `None` when the user closed the dialog. Errors: `invalid_input` (not a
+/// PDF), `save_failed` (e.g. no permission, or the file is open in another program).
+#[tauri::command]
+pub async fn files_save_pdf(app: AppHandle, request: Request<'_>) -> Result<Option<String>> {
+  let InvokeBody::Raw(bytes) = request.body() else {
+    return Err(invalid("document body must be raw bytes"));
+  };
+  if !bytes.starts_with(b"%PDF-") {
+    return Err(invalid("not a PDF"));
   }
+  let name = pdf_save_name(&percent_decode(&header(&request, "x-file-name")));
+  let Some(target) = pick_save_path(&app, name).await? else { return Ok(None) };
+  fs::write(&target, bytes).map_err(|e| StoreError::new("save_failed", e.to_string()))?;
   Ok(Some(target.display().to_string()))
 }
 
@@ -804,6 +838,17 @@ pub async fn app_paths(app: AppHandle) -> Result<AppPaths> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// The name offered for an exported chat holds no path and always ends in `.pdf`, whatever the title.
+  #[test]
+  fn exported_pdf_names_are_safe() {
+    assert_eq!(pdf_save_name("Report-2026-12-30.pdf"), "Report-2026-12-30.pdf");
+    assert_eq!(pdf_save_name("run.exe"), "run.exe.pdf");
+    for name in ["../../evil.pdf", r"C:\Windows\x", "a/b", ""] {
+      let safe = pdf_save_name(name);
+      assert!(safe.ends_with(".pdf") && !safe.contains(['/', '\\']), "{name} -> {safe}");
+    }
+  }
 
   /// Paths inside a sentence: spaces in names, trailing punctuation and `:line` suffixes, `~`;
   /// a missing file is not replaced by its parent, and relative, UNC and root texts are refused.

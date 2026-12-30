@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * Test of the side threads nested in a sidebar row (`ConversationRow` + `SideThreadRows`), over the
- * in-memory store. Rendered with react-dom + `act` (no testing-library in the project).
+ * Test of a sidebar row (`ConversationRow`): the side threads nested in it (`SideThreadRows`) and its menu,
+ * opened by the "..." button or by a right-click (`RowMenu`), over the in-memory store. Rendered with react-dom + `act` (no testing-library in the project).
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAppData, type AppData } from '@/data'
 import { DataProvider } from '@/data/DataProvider'
 import { markConversationStreaming, resetStreamActivity } from '@/lib/stream-activity'
+import type { ChatExporter } from '@/shell/chat-export'
 import { ConversationRow } from './ConversationRow'
 
 // React expects this flag when `act` is used outside a test renderer.
@@ -29,7 +30,7 @@ const addThread = (quote: string) =>
   data.sideThreads.create({ conversationId: 'c1', parentMessageId: 'a1', anchor: { quote, prefix: '', suffix: '' } })
 
 /** Render the row of `c1` as the list currently describes it. */
-async function render(props: { currentId?: string; autoExpand?: boolean; branchCount?: number } = {}) {
+async function render(props: { currentId?: string; autoExpand?: boolean; branchCount?: number; exporter?: ChatExporter } = {}) {
   const conv = (await data.conversations.list()).find((c) => c.id === 'c1')!
   await act(async () =>
     root.render(
@@ -113,5 +114,58 @@ describe('side threads in a sidebar row', () => {
     await addThread('two')
     await render({ autoExpand: true })
     expect(threadLinks()).toHaveLength(2)
+  })
+})
+
+describe('menu of a sidebar row', () => {
+  const exporter: ChatExporter = async () => new Blob()
+  /** Label of every entry of the open menu, wherever it is drawn; empty when closed. */
+  const entries = () => [...document.querySelectorAll('.bg-popover button')].map((b) => b.textContent)
+  const row = () => host.querySelector<HTMLElement>('a[href="/c/c1"]')!
+  /** Right-click on `el` at a window position; returns the event, to see whether it was handled. */
+  const rightClick = async (el: Element, clientX: number, clientY: number) => {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY })
+    await act(async () => void el.dispatchEvent(event))
+    return event
+  }
+
+  /** Scenario: the two ways to open the menu offer exactly the same entries, export included. */
+  it('opens the same menu with a right-click and with the button', async () => {
+    await render({ exporter })
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label]')!.click())
+    const fromButton = entries()
+    expect(fromButton).toHaveLength(4)
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    expect(entries()).toEqual([])
+
+    const event = await rightClick(row(), 40, 50)
+    expect(event.defaultPrevented).toBe(true)
+    expect(entries()).toEqual(fromButton)
+  })
+
+  /** Scenario: the menu opens at the pointer, moved back inside the window near its edges. */
+  it('stays inside the window', async () => {
+    await render()
+    await rightClick(row(), 40, 50)
+    const panel = () => document.querySelector<HTMLElement>('.bg-popover')!
+    expect([panel().style.left, panel().style.top]).toEqual(['40px', '50px'])
+    await rightClick(row(), window.innerWidth, window.innerHeight)
+    expect(parseInt(panel().style.left)).toBeLessThan(window.innerWidth)
+    expect(parseInt(panel().style.top)).toBeLessThan(window.innerHeight)
+  })
+
+  /** Scenario: the entry opens the export dialog; without an exporter there is no entry. */
+  it('offers the export only when there is an exporter', async () => {
+    await render()
+    await rightClick(row(), 40, 50)
+    expect(entries()).toHaveLength(3)
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+
+    await render({ exporter })
+    await rightClick(row(), 40, 50)
+    const entry = [...document.querySelectorAll<HTMLButtonElement>('.bg-popover button')][2]!
+    await act(async () => entry.click())
+    expect(entries()).toEqual([])
+    expect(document.querySelectorAll('[role="switch"]')).toHaveLength(2)
   })
 })

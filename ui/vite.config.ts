@@ -28,7 +28,16 @@ export default defineConfig({
   resolve: {
     // One React copy only.
     dedupe: ['react', 'react-dom'],
-    alias: [{ find: /^@\//, replacement: path.join(uiDir, 'src') + '/' }],
+    alias: [
+      { find: /^@\//, replacement: path.join(uiDir, 'src') + '/' },
+      // The Markdown parser decodes `&eacute;` and the like with this package, whose browser version needs a
+      // page. The export of a chat parses Markdown in a worker, which has none (`chat-export/pdf.worker.ts`):
+      // use everywhere the version made of a plain table.
+      {
+        find: /^decode-named-character-reference$/,
+        replacement: path.join(uiDir, 'node_modules/decode-named-character-reference/index.js'),
+      },
+    ],
   },
   build: {
     // In kB. Three files stay above the default 500, and all load only when needed: the C++ grammar of the code
