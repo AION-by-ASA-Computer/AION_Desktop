@@ -6,6 +6,7 @@
  * records (shaped as in pi/bin/pi/docs/json.md), exactly as the real process would stream them.
  */
 import { describe, expect, it, vi } from 'vitest'
+import { storedContext } from '@/chat/lib/context-usage'
 import type { ChatChunk } from '@/domain/sse/types'
 import { createMemoryStore } from '../store/memory'
 import { createPiChat, uploadAbsolutePath, withImageHint } from './chat'
@@ -90,6 +91,7 @@ describe('turn persistence ordering', () => {
     let releaseWrite: () => void = () => {}
     let assistantStored = false
     const conversations = {
+      updateMetadata: store.conversations.updateMetadata,
       upsertMessage: async (id: string, m: Parameters<typeof store.conversations.upsertMessage>[1]) => {
         if (m.role === 'assistant') {
           await new Promise<void>((r) => (releaseWrite = r))
@@ -123,6 +125,25 @@ describe('turn persistence ordering', () => {
       }),
     )
     expect(chunks.at(-1)?.type).toBe('final')
+  })
+})
+
+describe('context reading', () => {
+  /** What the `aion-context` extension publishes. */
+  const widget: PiRecord = {
+    type: 'extension_ui_request',
+    id: 'w1',
+    method: 'setWidget',
+    widgetKey: 'aion-context',
+    widgetLines: [JSON.stringify({ v: 1, total: 500, window: 1000, reserve: 200, messages: 1, parts: [{ key: 'prompt', tokens: 500, items: [] }] })],
+  }
+
+  /** Scenario: the last reading is stored with the chat before the stream ends, so the meter survives a reopening. */
+  it('is kept in the metadata of the chat', async () => {
+    const { store, chat } = setup({ script: [widget, ...helloTurn] })
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'hi' }))
+    const row = await store.conversations.get('c1')
+    expect(storedContext(row?.metadata)).toMatchObject({ total: 500, maxPrompt: 1000, trigger: 800 })
   })
 })
 

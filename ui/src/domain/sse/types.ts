@@ -47,13 +47,11 @@ export type ChatChunk =
   }
   | {
     type: "context_budget";
-    phase?: string;
     total?: number;
     max_prompt?: number;
     trigger?: number;
     message_count?: number;
-    pct?: number;
-    parts?: Array<{ key: string; tokens: number; pct: number }>;
+    parts?: ContextBudgetPart[];
   }
   | { type: "token"; content?: string | null }
   | { type: "reasoning"; reasoning?: unknown }
@@ -331,19 +329,20 @@ export type TurnSegment =
   | ChartSegment
   | ElicitationSegment;
 
+/** One group of what fills the context (`prompt`, `plugins`, `tools`, `messages`, `summary`). */
 export type ContextBudgetPart = {
   key: string;
   tokens: number;
-  pct: number;
+  /** What the group is made of, largest first; keys as in `pi/extensions/aion-context-utils.ts`. */
+  items: Array<{ key: string; tokens: number }>;
 };
 
+/** Last reading of the model's context; `trigger` is where older messages get summarized (0 = unknown). */
 export type ContextBudgetState = {
-  phase?: string;
   total: number;
   maxPrompt: number;
   trigger: number;
   messageCount: number;
-  pct: number;
   parts: ContextBudgetPart[];
 };
 

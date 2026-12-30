@@ -249,7 +249,10 @@ export interface RemoteConnection {
   model_id: string
   /** Custom address; null = the kind's default. */
   base_url: string | null
+  /** Context pi works with; never above `model_context`. */
   context_window: number | null
+  /** Context the server declared for the model at the last test; null when it does not say. */
+  model_context: number | null
   max_output_tokens: number | null
   reasoning: boolean
   vision: boolean
@@ -281,6 +284,7 @@ export interface RemoteSaveInput {
   base_url: string | null
   api_key: string | null
   context_window: number | null
+  model_context: number | null
   max_output_tokens: number | null
   reasoning: boolean
   vision: boolean

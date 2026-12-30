@@ -51,6 +51,11 @@ Stato: esistono `aion-permissions`, `aion-prompt`, `aion-plugins` e `aion-mcp`.
   `ui/src/pi-extensions/`. In modalità Piano le domande passano ad `aion-plan` (evento `aion-ask:questions`), che le
   pubblica con il piano; con `AION_UNATTENDED=1` (automazioni) il tool non viene registrato.
 
+- `aion-context` pubblica quanto è pieno il contesto del modello e cosa lo riempie (widget `aion-context`), per
+  l'indicatore accanto al pulsante di invio. Osserva soltanto: non cambia ciò che pi manda. Il totale è quello di pi, la
+  suddivisione è stimata dalla lunghezza dei testi (`aion-context-utils.ts`, testato in `ui/src/pi-extensions/`).
+  `COMPACTION_RESERVE` ripete il valore predefinito di pi: va aggiornato se l'app imposta `compaction.reserveTokens`.
+
 Le altre sono previste.
 
 pi non si modifica: tutto ciò che serve si fa qui o con la configurazione.

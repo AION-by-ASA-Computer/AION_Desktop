@@ -10,7 +10,8 @@
  * - pi's own tools (`read`, `bash`, ...) unchanged: they are already short.
  * The raw name stays available as a tooltip for technical users.
  *
- * Used by the tool cards (`WebResearchViews.tsx`) and the permission card (`ElicitationCard.tsx`).
+ * Used by the tool cards (`WebResearchViews.tsx`) and the permission card (`ElicitationCard.tsx`)
+ * and the context meter (`ContextMeter.tsx`).
  */
 
 /** Tools of the built-in browser server that have a translated label (`browser.tools.<name>`). */
@@ -49,6 +50,18 @@ function words(identifier: string): string {
   return identifier.replace(/[_-]+/g, ' ').trim()
 }
 
+/** `plugin_<plugin>_<server>` → "<plugin> <server>". */
+const pluginWords = (server: string) => words(server.replace(/^plugin_/, ''))
+
+/**
+ * Name of an MCP server for people: `plugin_<plugin>_<server>` → "<plugin> <server>".
+ *
+ * @param t the translation function of `useT`
+ */
+export function serverDisplayName(server: string, t: (key: string) => string): string {
+  return BROWSER_SERVERS.has(server) ? t('browser.button') : pluginWords(server)
+}
+
 /**
  * Name of the tool `name` for people.
  *
@@ -63,6 +76,5 @@ export function toolDisplayName(name: string, t: (key: string) => string): strin
     return `${t('browser.button')} · ${t(`browser.tools.${mcp.tool}`)}`
   }
   // Installed plugins: `plugin_<plugin>_<server>` → "<plugin> <server>".
-  const server = words(mcp.server.replace(/^plugin_/, ''))
-  return `${server} · ${words(mcp.tool)}`
+  return `${pluginWords(mcp.server)} · ${words(mcp.tool)}`
 }

@@ -14,6 +14,7 @@ interface PiModel {
   id: string
   provider: string
   name?: string
+  contextWindow?: number
 }
 
 /** Label of the connection types the shell registers as `aion-remote-<tag>-<id>` providers (`models/remote.rs`). */
@@ -55,6 +56,7 @@ export function createPiModels(client: Pick<PiTransport, 'request'>): ModelsPort
             description: providerLabel(m.provider),
             is_default: slugOf(m) === current,
             enabled: true,
+            ...(m.contextWindow ? { context_window: m.contextWindow } : {}),
           }),
         )
       } catch {

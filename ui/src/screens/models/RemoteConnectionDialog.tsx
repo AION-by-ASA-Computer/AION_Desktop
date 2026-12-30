@@ -7,7 +7,8 @@
  * network call and keeps the key in the OS keychain: the key lives here only while the dialog is
  * open and is dropped as soon as the save succeeds; when editing, an empty key field keeps the
  * stored one. Changing the type, address or key invalidates the last test, so the model list never
- * belongs to different settings than the ones saved. Used by: RemoteTab.
+ * belongs to different settings than the ones saved. The context window is the one the server declares
+ * for the model; the user can lower it but not go above it. Used by: RemoteTab.
  */
 import { useEffect, useState } from 'react'
 import { CheckCircle2, ChevronDown, Cloud, Loader2 } from 'lucide-react'
@@ -16,7 +17,8 @@ import { Checkbox } from '@/components/ui/Checkbox'
 import { Switch } from '@/components/ui/Switch'
 import { Btn, Dialog, FIELD, Field, Notice, Pick, type T } from './ui'
 import {
-  DEFAULT_URL, KIND_LABEL, REMOTE_KINDS, canSave, canTest, formatTokens, needsBaseUrl, parseTokens, remoteErrorText, resolveParams, suggestName,
+  DEFAULT_URL, FALLBACK_CONTEXT, FALLBACK_OUTPUT, KIND_LABEL, REMOTE_KINDS, canSave, canTest, formatTokens, isChosenContext, isChosenOutput, limitContext, needsBaseUrl, parseTokens,
+  remoteErrorText, resolveParams, suggestName,
 } from './remote'
 
 const CONTROL = `${FIELD} w-full`
@@ -44,6 +46,9 @@ export function RemoteConnectionDialog({ editing, presetKind, keyStored, onClose
   const [nameTouched, setNameTouched] = useState(Boolean(editing))
   // Once the user edits an advanced value by hand, picking another model no longer overwrites it.
   const [advancedTouched, setAdvancedTouched] = useState(Boolean(editing))
+  // Kept apart from the other values: each limit follows the model until the user types one.
+  const [contextTouched, setContextTouched] = useState(editing ? isChosenContext(editing) : false)
+  const [outputTouched, setOutputTouched] = useState(editing ? isChosenOutput(editing) : false)
   const [context, setContext] = useState(editing?.context_window ? String(editing.context_window) : '')
   const [maxOutput, setMaxOutput] = useState(editing?.max_output_tokens ? String(editing.max_output_tokens) : '')
   const [reasoning, setReasoning] = useState(editing?.reasoning ?? false)
@@ -65,15 +70,21 @@ export function RemoteConnectionDialog({ editing, presetKind, keyStored, onClose
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  // What the server declares for the model in the form: from the last test, else the value saved with
+  // the connection as long as it still points to the same model.
+  const sameModel = editing !== null && modelId === editing.model_id && baseUrl === (editing.base_url ?? '')
+  const declared = test ? test.models.find((m) => m.id === modelId)?.context_window ?? null : sameModel ? editing.model_context : null
+
   /** Any change to what the test depended on makes its model list stale. */
   const invalidate = () => setTest(null)
 
   /** Fills the advanced fields for a model (provider data first, then a guess from its id) unless edited by hand. */
   const applyParams = (id: string, found: RemoteTest['models'][number] | undefined) => {
-    if (advancedTouched) return
     const p = resolveParams(kind, id, found)
-    setContext(p.context_window ? String(p.context_window) : '')
-    setMaxOutput(p.max_output_tokens ? String(p.max_output_tokens) : '')
+    const tokens = contextTouched ? limitContext(parseTokens(context), found?.context_window ?? null) : p.context_window
+    setContext(tokens ? String(tokens) : '')
+    if (!outputTouched) setMaxOutput(p.max_output_tokens ? String(p.max_output_tokens) : '')
+    if (advancedTouched) return
     setReasoning(p.reasoning)
     setVision(p.vision)
   }
@@ -111,23 +122,45 @@ export function RemoteConnectionDialog({ editing, presetKind, keyStored, onClose
       .finally(() => setBusy(null))
   }
 
+  /**
+   * The address and limits to save. A server saved without a test is asked now, so its model does not
+   * end up with an unknown context. An unreachable one is saved as typed: it may just be switched off.
+   */
+  const settingsToSave = async () => {
+    const typed = parseTokens(context)
+    const asTyped = { base_url: baseUrl.trim() || null, context_window: limitContext(typed, declared), model_context: declared, max_output_tokens: parseTokens(maxOutput) }
+    if (test || declared || !needsBaseUrl(kind)) return asTyped
+    try {
+      const r = await modelsApi.remoteTest(kind, asTyped.base_url, apiKey.trim() || null, editing?.id ?? null)
+      const model = r.models.find((m) => m.id === modelId.trim())
+      const found = model?.context_window ?? null
+      return {
+        base_url: r.base_url,
+        context_window: limitContext(contextTouched || !found ? typed : null, found),
+        model_context: found,
+        max_output_tokens: outputTouched ? asTyped.max_output_tokens : model?.max_output_tokens ?? asTyped.max_output_tokens,
+      }
+    } catch {
+      return asTyped
+    }
+  }
+
   const save = () => {
     setBusy('save')
     setErr(null)
-    modelsApi
+    settingsToSave()
+      .then((settings) => modelsApi
       .remoteSave({
         id: editing?.id ?? null,
         kind,
         display_name: displayName.trim(),
         model_id: modelId.trim(),
-        base_url: baseUrl.trim() || null,
+        ...settings,
         api_key: apiKey.trim() || null,
-        context_window: parseTokens(context),
-        max_output_tokens: parseTokens(maxOutput),
         reasoning,
         vision,
         enabled,
-      })
+      }))
       .then(() => {
         // The key is now in the keychain: do not keep it in the WebView's memory.
         setApiKey('')
@@ -136,6 +169,15 @@ export function RemoteConnectionDialog({ editing, presetKind, keyStored, onClose
       .catch((e) => setErr(remoteErrorText(e, t)))
       .finally(() => setBusy(null))
   }
+
+  // Where the context comes from: the user must be able to tell a value read from the model from one to check.
+  const contextHint = declared
+    ? t('desktop.models.remote.dialog.contextMax', { n: declared.toLocaleString() })
+    : test
+      ? t('desktop.models.remote.dialog.contextUnknown', { n: formatTokens(FALLBACK_CONTEXT) })
+      : needsBaseUrl(kind)
+        ? t('desktop.models.remote.dialog.contextNeedsTest')
+        : undefined
 
   const title = t(editing ? 'desktop.models.remote.dialog.editTitle' : 'desktop.models.remote.dialog.addTitle')
   return (
@@ -242,11 +284,23 @@ export function RemoteConnectionDialog({ editing, presetKind, keyStored, onClose
             <span className="font-normal text-muted-foreground">{t('desktop.models.remote.dialog.advancedAuto')}</span>
           </summary>
           <div className="mt-4 grid gap-x-4 gap-y-5 sm:grid-cols-2">
-          <Field label={t('desktop.models.remote.dialog.context')} hint={context && parseTokens(context) ? formatTokens(parseTokens(context) ?? 0) : undefined}>
-            <input inputMode="numeric" value={context} onChange={(e) => edited(setContext)(e.target.value)} className={CONTROL} />
+          <Field label={t('desktop.models.remote.dialog.context')} hint={contextHint}>
+            <input
+              inputMode="numeric"
+              value={context}
+              onChange={(e) => { setContextTouched(e.target.value.trim() !== ''); setContext(e.target.value) }}
+              // Checked on leaving the field, not while typing. Emptying it goes back to the model's own.
+              onBlur={() => { const n = limitContext(parseTokens(context), declared); setContext(n ? String(n) : '') }}
+              className={CONTROL}
+            />
           </Field>
-          <Field label={t('desktop.models.remote.dialog.maxOutput')}>
-            <input inputMode="numeric" value={maxOutput} onChange={(e) => edited(setMaxOutput)(e.target.value)} className={CONTROL} />
+          <Field label={t('desktop.models.remote.dialog.maxOutput')} hint={test && !maxOutput ? t('desktop.models.remote.dialog.maxOutputUnknown', { n: formatTokens(FALLBACK_OUTPUT) }) : undefined}>
+            <input
+              inputMode="numeric"
+              value={maxOutput}
+              onChange={(e) => { setOutputTouched(e.target.value.trim() !== ''); setMaxOutput(e.target.value) }}
+              className={CONTROL}
+            />
           </Field>
           <Checkbox checked={reasoning} onChange={edited(setReasoning)} label={t('desktop.models.remote.dialog.reasoning')} />
           <Checkbox checked={vision} onChange={edited(setVision)} label={t('desktop.models.remote.dialog.vision')} />

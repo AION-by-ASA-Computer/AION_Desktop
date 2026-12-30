@@ -363,31 +363,15 @@ export function reduceChunk(prev: TurnState, chunk: ChatChunk): TurnState {
   }
 
   if (cType === "context_budget") {
-    const raw = chunk as {
-      phase?: string;
-      total?: number;
-      max_prompt?: number;
-      trigger?: number;
-      message_count?: number;
-      pct?: number;
-      parts?: Array<{ key?: string; tokens?: number; pct?: number }>;
-    };
-    const maxPrompt = Number(raw.max_prompt) || 1;
-    const total = Number(raw.total) || 0;
+    const raw = chunk as Extract<ChatChunk, { type: "context_budget" }>;
+    // Without a window there is nothing to measure against: keep the previous reading.
+    if (!raw.max_prompt) return next;
     next.contextBudget = {
-      phase: raw.phase,
-      total,
-      maxPrompt,
+      total: Number(raw.total) || 0,
+      maxPrompt: raw.max_prompt,
       trigger: Number(raw.trigger) || 0,
       messageCount: Number(raw.message_count) || 0,
-      pct: Number(raw.pct) || Math.round((total * 100) / maxPrompt),
-      parts: (raw.parts || [])
-        .map((p) => ({
-          key: String(p.key || "other"),
-          tokens: Number(p.tokens) || 0,
-          pct: Number(p.pct) || 0,
-        }))
-        .filter((p) => p.tokens > 0),
+      parts: raw.parts ?? [],
     };
     return next;
   }
