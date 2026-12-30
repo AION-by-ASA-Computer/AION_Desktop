@@ -7,7 +7,8 @@
  * comes from an injected `ChatExporter` (`shell/chat-export.ts`), and there are no user id / token.
  *
  * Questions, answers and the uploaded / generated files are always exported; the user may add the
- * model reasoning and the tool calls (both off by default). The result is saved through an object URL.
+ * model reasoning and the tool calls (both off by default). The result is saved with the native dialog of the
+ * shell (`FilesPort.savePdf`); only in a plain browser, which has none, through an object URL.
  * Rendered in a portal: the header uses `backdrop-filter`, which would trap a `position: fixed`
  * overlay inside it.
  */
@@ -17,6 +18,7 @@ import { FileDown, Loader2 } from "lucide-react";
 
 import { ModalShell, primaryBtn, secondaryBtn } from "@/components/ui/ModalShell";
 import { Switch } from "@/components/ui/Switch";
+import { useData } from "@/data/data-context";
 import { getLocale } from "@/i18n/i18n-store";
 import { useT } from "@/i18n/use-t";
 import { ChatExportEmptyError, type ChatExporter } from "@/shell/chat-export";
@@ -61,6 +63,7 @@ export function ExportChatDialog({
   onClose: () => void;
 }) {
   const t = useT();
+  const { files } = useData();
   const [includeReasoning, setIncludeReasoning] = useState(false);
   const [includeTools, setIncludeTools] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -96,7 +99,14 @@ export function ExportChatDialog({
         },
         ac.signal,
       );
-      saveBlob(blob, pdfFileName(title));
+      if (ac.signal.aborted) return;
+      if (files.savePdf) {
+        const saved = await files.savePdf(pdfFileName(title), new Uint8Array(await blob.arrayBuffer()));
+        // Save dialog closed without choosing: stay here, the user may want other options.
+        if (saved === null) return;
+      } else {
+        saveBlob(blob, pdfFileName(title));
+      }
       onClose();
     } catch (e) {
       if (ac.signal.aborted) return;

@@ -5,9 +5,10 @@
  * Ported from AION_Agents chat-ui (`components/layout/ThreadSidebar.tsx`, commit c860fcd, Apache-2.0);
  * see docs/ui-port-manifest.md. Changes: extracted into its own file; the nested side threads are in
  * `SideThreadRows`; WhatsApp / Telegram badges removed (no channels in the desktop); the streaming state comes from the local `stream-activity` store;
- * "Export" appears only when the shell provides a `ChatExporter`.
+ * "Export" appears only when the shell provides a `ChatExporter`; a right-click anywhere on the row opens the
+ * same menu at the pointer (`RowMenu`), besides the "..." button.
  */
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import {
   CalendarClock,
   Check,
@@ -31,6 +32,7 @@ import { useConversationStreaming } from "@/lib/stream-activity";
 import type { ChatExporter } from "@/shell/chat-export";
 import { ExportChatDialog } from "@/shell/ExportChatDialog";
 import { FolderSubmenu } from "./FolderSubmenu";
+import { RowMenu, type MenuPoint } from "./RowMenu";
 import { SideThreadRows } from "./SideThreadRows";
 import type { RowFolderCtx } from "./helpers";
 
@@ -169,6 +171,8 @@ function ConversationRowInner({
   const [editTitle, setEditTitle] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  /** Pointer position of the right-click that opened the menu; null when the "..." button did. */
+  const [menuPoint, setMenuPoint] = useState<MenuPoint | null>(null);
   /** "Export as PDF" dialog opened from the row menu. */
   const [exportOpen, setExportOpen] = useState(false);
   /**
@@ -180,6 +184,16 @@ function ConversationRowInner({
   const closeMenu = () => {
     setMenuOpen(false);
     setMoveAnchor(null);
+  };
+  /** Right-click on the row: the menu of the "..." button, at the pointer, instead of the WebView's own. */
+  const openContextMenu = (e: MouseEvent) => {
+    // The folder submenu and the export dialog are drawn elsewhere on the page, but as React children of
+    // the row their events arrive here too: leave them alone (e.g. "paste" in the new folder's name).
+    if (!e.currentTarget.contains(e.target as Node)) return;
+    e.preventDefault();
+    setMoveAnchor(null);
+    setMenuPoint({ x: e.clientX, y: e.clientY });
+    setMenuOpen(true);
   };
   /** Hovering any other menu item closes the folder submenu. */
   const closeMoveSub = () => setMoveAnchor(null);
@@ -283,6 +297,7 @@ function ConversationRowInner({
         folderCtx.onDragStart(conv.id);
       }}
       onDragEnd={() => folderCtx?.onDragEnd()}
+      onContextMenu={openContextMenu}
       data-processing={processing ? "" : undefined}
       className={cn(
         "group relative flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs sm:text-[13px] transition-colors duration-200 ease-out",
@@ -359,7 +374,10 @@ function ConversationRowInner({
           onClick={(e) => {
             e.stopPropagation();
             if (menuOpen) closeMenu();
-            else setMenuOpen(true);
+            else {
+              setMenuPoint(null);
+              setMenuOpen(true);
+            }
           }}
           className={cn(
             "rounded-lg p-1 transition-colors",
@@ -374,15 +392,7 @@ function ConversationRowInner({
 
       {menuOpen ? (
         <>
-          <div
-            className="fixed inset-0 z-40"
-            aria-hidden
-            onClick={(e) => {
-              e.stopPropagation();
-              closeMenu();
-            }}
-          />
-          <div className="absolute right-0 top-full z-50 mt-1 w-52 rounded-2xl border border-border bg-popover p-1.5 text-popover-foreground shadow-2xl animate-in fade-in-0 zoom-in-95 duration-150">
+          <RowMenu point={menuPoint} onClose={closeMenu}>
             {/* Pin / unpin ("Fissate" section; stored as `metadata.favorite`).
                 Project chats have no pinned list, so no entry there. */}
             {folderCtx?.hideFavorite || nestedBranch ? null : (
@@ -470,7 +480,7 @@ function ConversationRowInner({
               <Trash2 size={13} className="shrink-0" />
               <span>{t("sidebar.delete")}</span>
             </button>
-          </div>
+          </RowMenu>
           {folderCtx && moveAnchor ? (
             <FolderSubmenu
               anchor={moveAnchor}

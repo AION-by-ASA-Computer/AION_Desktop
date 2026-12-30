@@ -4,7 +4,7 @@
  * Role: React side of `lib/composer-attachments` (rules live there). Images are read with
  * `FileReader` (real progress numbers for large ones); text files and, in the shell, images too
  * are uploaded to the chat folder through the `files` port. Refused files are counted by reason
- * (`rejected`) so the composer can explain why (unsupported type vs PDF/Office).
+ * (`rejected`) so the composer can explain why (unsupported type vs old Office format).
  * Used by: `ChatView` (which passes the result to `Composer`).
  */
 import { useCallback, useRef, useState } from 'react'

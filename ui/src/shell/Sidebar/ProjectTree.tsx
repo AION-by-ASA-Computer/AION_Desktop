@@ -6,12 +6,13 @@
  * which is empty while the `projects` feature flag is off).
  */
 import { useEffect, useState } from "react";
-import { ChevronRight, FolderKanban, FolderPlus, Plus } from "lucide-react";
+import { ChevronRight, FolderPlus, Plus } from "lucide-react";
 
 import type { ConversationSummary } from "@/domain/entities";
 import { cn } from "@/lib/cn";
 import { useT } from "@/i18n/use-t";
 import { buildBranchTree } from "@/lib/sidebar/branch-tree";
+import { ProjectMark } from "@/screens/projects/ProjectMark";
 import type {
   SidebarProject,
   SidebarProjectContent,
@@ -30,8 +31,8 @@ import {
 } from "./helpers";
 
 /**
- * One project in the "Progetti" section: a collapsible row (neutral project
- * icon, name, actions "Nuova cartella" and "Apri progetto") that expands into
+ * One project in the "Progetti" section: a collapsible row (project
+ * stamp, name, actions "Nuova cartella" and "Apri progetto") that expands into
  * the user's folders of the project (one level, same rows as the classic
  * folders) and then the chats without folder. The project header and the
  * expanded body are the drop zones that take a chat out of its project folder
@@ -119,7 +120,7 @@ export function SidebarProjectRow({
             className={cn("h-3 w-3 shrink-0 text-muted-foreground/70 transition-transform duration-200", open && "rotate-90")}
             aria-hidden
           />
-          <FolderKanban className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          <ProjectMark name={project.name} slug={slug} color={project.color} />
           <span className="truncate font-medium">{project.name}</span>
         </button>
         <div className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">

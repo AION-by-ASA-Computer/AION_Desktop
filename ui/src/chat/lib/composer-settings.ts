@@ -144,8 +144,11 @@ const TEXT_EXTENSIONS = new Set([
   'patch', 'gitignore', 'dockerfile', 'makefile',
 ])
 
-/** Office extensions: binary formats `read` cannot open and nothing converts yet (PDFs are converted on upload). */
-const UNREADABLE_EXTENSIONS = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf'])
+/** Office formats the shell converts to Markdown on upload (the ones of `python/aion_extract/extract_office.py`). */
+const OFFICE_EXTENSIONS = new Set(['docx', 'docm', 'xlsx', 'xlsm', 'pptx', 'pptm'])
+
+/** Old Office formats and OpenDocument: `read` cannot open them and nothing converts them. */
+const UNREADABLE_EXTENSIONS = new Set(['doc', 'xls', 'ppt', 'odt', 'ods', 'odp', 'rtf'])
 
 /** Lowercase extension of a file name (`''` when none; `Makefile` style names count as the extension). */
 function extensionOf(name: string): string {
@@ -155,12 +158,14 @@ function extensionOf(name: string): string {
 }
 
 /**
- * Whether a file is an Office document. It gets its own "not readable yet" message because the
- * user expects it to work; it will be accepted once something converts it (PDFs already are).
+ * Whether a file is a document nothing can convert. It gets its own message, which says to save it in a
+ * current format, because the user expects it to work.
  */
 export function isUnreadableDocument(file: { name: string; type: string }): boolean {
+  const extension = extensionOf(file.name)
+  if (OFFICE_EXTENSIONS.has(extension)) return false
   return (
-    UNREADABLE_EXTENSIONS.has(extensionOf(file.name)) ||
+    UNREADABLE_EXTENSIONS.has(extension) ||
     /^application\/(msword|rtf|vnd\.(ms-|openxmlformats-|oasis\.opendocument))/i.test(file.type)
   )
 }
@@ -173,13 +178,22 @@ export function isAttachablePdf(file: { name: string; type: string; size: number
   return (/^application\/pdf$/i.test(file.type) || extensionOf(file.name) === 'pdf') && file.size <= MAX_PDF_BYTES
 }
 
+/** Largest Office document the composer accepts: converted on upload like a PDF, so the same limit. */
+export const MAX_OFFICE_BYTES = MAX_PDF_BYTES
+
+/** Whether a Word, Excel or PowerPoint file can be attached. By extension: it is what the converter goes by. */
+export function isAttachableOffice(file: { name: string; size: number }): boolean {
+  return OFFICE_EXTENSIONS.has(extensionOf(file.name)) && file.size <= MAX_OFFICE_BYTES
+}
+
 /** Whether a file can be attached as text for the agent's `read` tool (mime or extension, size capped). */
 export function isAttachableText(file: { name: string; type: string; size: number }): boolean {
-  // A PDF is never plain text, whatever mime the browser reports: it has its own rule and size cap.
-  if (file.size > MAX_TEXT_BYTES || isUnreadableDocument(file) || extensionOf(file.name) === 'pdf') return false
+  // A PDF or Office file is never plain text, whatever mime the browser reports: it has its own rule and size cap.
+  const extension = extensionOf(file.name)
+  if (file.size > MAX_TEXT_BYTES || isUnreadableDocument(file) || extension === 'pdf' || OFFICE_EXTENSIONS.has(extension)) return false
   return (
     /^text\//i.test(file.type) ||
     /^application\/(json|[\w.+-]*\+json|xml|[\w.+-]*\+xml|x-yaml|yaml|toml|sql|x-sh)$/i.test(file.type) ||
-    TEXT_EXTENSIONS.has(extensionOf(file.name))
+    TEXT_EXTENSIONS.has(extension)
   )
 }

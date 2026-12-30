@@ -395,6 +395,9 @@ mod tests {
     let got = of_conversation(&conn, "c1").unwrap().unwrap();
     assert_eq!((got.name.as_str(), got.color.as_deref()), ("Renamed", Some("teal")));
     assert_eq!(list(&conn).unwrap()[0].0.color.as_deref(), Some("teal"));
+    // The badge in the chat header takes the colour from the chat summary.
+    let chat = conversations::get(&conn, "c1").unwrap().unwrap();
+    assert_eq!(chat["project_color"], "teal");
   }
 
   /// Scenario: the same, an inner or an outer folder of an existing project overlaps it; a sibling does not.

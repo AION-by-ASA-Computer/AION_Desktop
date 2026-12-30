@@ -2,7 +2,7 @@
 //!
 //! Role: a scan ([`super::disk::scan`]) finds PDFs whose text is missing or stale; they are queued
 //! here and converted ONE AT A TIME on a worker thread (each conversion starts a Python process
-//! through `crate::extract::pdf_to_markdown`, which is heavy: running several at once would slow
+//! through `crate::extract::to_markdown`, which is heavy: running several at once would slow
 //! the machine and the chat). The scan asks [`ExtractQueue::is_busy`] so a PDF in the queue is
 //! reported as `processing` and never queued twice. Nothing waits on the queue: the next scan (the
 //! project page polls it, every turn runs one) shows the result.
@@ -96,8 +96,14 @@ impl ExtractQueue {
       };
       let env = job.env.clone();
       let convert = |src: &Path, dst: &Path| {
-        crate::extract::pdf_to_markdown(&env.work_dir, env.bundled_uv.clone(), src, dst)
-          .map_err(|e| e.code().to_string())
+        crate::extract::to_markdown(
+          &crate::extract::PDF,
+          &env.work_dir,
+          env.bundled_uv.clone(),
+          src,
+          dst,
+        )
+        .map_err(|e| e.code().to_string())
       };
       // A folder removed or a file deleted meanwhile is not an error worth more than a log line.
       if let Err(e) = disk::extract_pdf(&job.root, &job.rel, &convert) {

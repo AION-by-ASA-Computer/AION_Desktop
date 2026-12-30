@@ -1042,7 +1042,7 @@
       "full": "Full",
       "plus_tooltip": "Add file or change tools view",
       "drag_drop_title": "Drop files here",
-      "drag_drop_desc": "Drag & drop documents to attach them to this conversation"
+      "drag_drop_desc": "Drag & drop photos and documents to attach them to this conversation"
     },
     "profile": {
       "label": "Agent",
@@ -1196,7 +1196,8 @@
       "done": "Upload complete",
       "failed": "Upload failed",
       "retry": "Retry",
-      "send_blocked": "Wait for file uploads to finish"
+      "send_blocked": "Wait for file uploads to finish",
+      "pasted_image": "Pasted image"
     },
     "voice": {
       "start": "Dictate a message",
@@ -1269,8 +1270,8 @@
       "error_generic": "Your answer could not be sent. Try again."
     },
     "attach": {
-      "unsupported": "Unsupported file type. You can attach images (PNG, JPEG, GIF or WebP, up to 8 MB), PDFs (up to 50 MB) and text or code files (up to 1 MB).",
-      "not_readable": "Office documents cannot be read by the agent yet: attach a PDF or a text file, or export the content as text.",
+      "unsupported": "Unsupported file type. You can attach images (PNG, JPEG, GIF or WebP, up to 8 MB), PDF, Word, Excel and PowerPoint files (up to 50 MB) and text or code files (up to 1 MB).",
+      "not_readable": "The agent cannot read this format: save the document as .docx, .xlsx, .pptx or PDF and attach it again.",
       "upload_failed": "The file could not be saved to the chat folder. Try again."
     }
   },

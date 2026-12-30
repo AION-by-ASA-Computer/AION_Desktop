@@ -70,10 +70,23 @@ export const ALLOWED = new Set([
   "Unlicense",
   "MIT-0",
   "OFL-1.1",
+  // DejaVu fonts, embedded in the PDFs of exported chats: free to bundle and embed, not to sell on their own.
+  "Bitstream-Vera",
+  // Permissive, like MIT (OSI approved, only asks to pass the license on): `sax`, inside pdfmake.
+  "BlueOak-1.0.0",
 ]);
 
 /** Allowed licenses that deserve a human look (file-level copyleft / font license). */
 export const ATTENTION = new Set(["MPL-2.0", "OFL-1.1"]);
+
+/**
+ * SPDX id of the npm packages whose `package.json` only points at a license file. Each was read by hand; the
+ * version is part of the key, so that an update is read again.
+ */
+const READ_LICENSES = {
+  // LICENSE: Bitstream Vera and Arev terms (both permissive), DejaVu changes in the public domain.
+  "dejavu-fonts-ttf@2.37.3": "Bitstream-Vera",
+};
 
 // ---------------------------------------------------------------------------------------------
 // SPDX expressions
@@ -239,7 +252,7 @@ function collectNpm() {
         packages.push({
           name: entry.name,
           version,
-          license,
+          license: READ_LICENSES[`${entry.name}@${version}`] ?? license,
           dir: entry.paths[i],
           by: entry.author ?? "",
           url: entry.homepage ?? `https://www.npmjs.com/package/${entry.name}`,

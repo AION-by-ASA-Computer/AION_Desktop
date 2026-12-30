@@ -1,6 +1,8 @@
 /**
  * Ported from AION_Agents chat-ui (`components/chat/ChatDragDrop.tsx`, commit c860fcd, Apache-2.0); see docs/ui-port-manifest.md.
  * Copied with import paths rewritten to the desktop layout (ports/domain instead of the HTTP client).
+ * Desktop change: only drags of files are handled, so text can still be dragged into the message box.
+ * It works in the shell because the window leaves file drops to the page (`dragDropEnabled: false`).
  */
 import React, { useState, useRef, useEffect } from "react";
 import { UploadCloud } from "lucide-react";
@@ -11,23 +13,27 @@ interface ChatDragDropProps {
   children: React.ReactNode;
 }
 
+/** Whether files are being dragged, not text or a chat of the sidebar. */
+const isFileDrag = (e: React.DragEvent) => e.dataTransfer?.types?.includes("Files") ?? false;
+
+/** Area where files can be dropped to attach them, with an overlay while they are over it. */
 export function ChatDragDrop({ onFilesDropped, children }: ChatDragDropProps) {
   const [isDragging, setIsDragging] = useState(false);
   const dragCounter = useRef(0);
   const t = useT();
 
   const handleDragEnter = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.dataTransfer?.types && e.dataTransfer.types.includes("Files")) {
-      dragCounter.current++;
-      if (dragCounter.current === 1) {
-        setIsDragging(true);
-      }
+    dragCounter.current++;
+    if (dragCounter.current === 1) {
+      setIsDragging(true);
     }
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     dragCounter.current--;
@@ -38,6 +44,7 @@ export function ChatDragDrop({ onFilesDropped, children }: ChatDragDropProps) {
   };
 
   const handleDragOver = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.dataTransfer) {
@@ -46,6 +53,7 @@ export function ChatDragDrop({ onFilesDropped, children }: ChatDragDropProps) {
   };
 
   const handleDrop = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     dragCounter.current = 0;
@@ -54,7 +62,6 @@ export function ChatDragDrop({ onFilesDropped, children }: ChatDragDropProps) {
     if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
       const files = Array.from(e.dataTransfer.files);
       onFilesDropped(files);
-      e.dataTransfer.clearData();
     }
   };
 

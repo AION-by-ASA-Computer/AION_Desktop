@@ -4,7 +4,8 @@
  *
  * Role: desktop counterpart of the vendor `renderComposer` (same container classes, single-line
  * pill that grows into a multi-line box, Enter sends / Shift+Enter newline). Differences, all
- * because of what pi offers: attachments are images only (base64 in the prompt), the model is
+ * because of what pi offers: attachments are images, text files, PDFs and Office files (picked, dropped on the chat or pasted
+ * in the text, see `lib/composer-attachments`), the model is
  * picked with the ported `ModelSelectChip` (the web "+" menu submenu is replaced by the chip because
  * on the desktop the model is the main per-turn choice). The "+" menu's mode entry offers Normale / Piano (Plan
  * Mode, run by the `aion-plan` pi extension; the choice is `settings.agentMode`); there is no web-restrict /
@@ -23,6 +24,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { CircularUploadProgress } from '@/chat/components/CircularUploadProgress'
 import { ContextMeter } from '@/chat/components/ContextMeter'
 import { groupByWhere } from '@/chat/lib/model-groups'
+import { pastedFiles } from '@/chat/lib/pasted-files'
 import { visibleText } from '@/chat/lib/visible-text'
 import { PERMISSION_MODE_ICON, PermissionModeChoices } from '@/chat/components/PermissionModeMenu'
 import { ProfileSelectorDropdown } from '@/chat/components/ProfileSelectorDropdown'
@@ -184,11 +186,12 @@ function folderName(path: string): string {
 }
 
 /**
- * File picker filter: images pi takes inline plus the text/code types the agent reads from the
- * chat folder. The authoritative check is `partitionAttachable` (pickers and drops differ).
+ * File picker filter: images pi takes inline, the documents converted on upload and the text/code types
+ * the agent reads from the chat folder. The authoritative check is `partitionAttachable` (pickers and drops differ).
  */
 const ACCEPT_ATTR = [
   'image/png,image/jpeg,image/gif,image/webp',
+  '.pdf,.docx,.docm,.xlsx,.xlsm,.pptx,.pptm',
   'text/*,application/json',
   '.md,.markdown,.csv,.tsv,.log,.yaml,.yml,.toml,.xml,.sql,.sh,.js,.jsx,.ts,.tsx,.py,.rs,.go,.java,.c,.h,.cpp,.cs,.rb,.php',
 ].join(',')
@@ -746,6 +749,13 @@ export function Composer({
               value={input}
               disabled={streaming}
               onChange={(e) => setInput(e.target.value)}
+              onPaste={(e) => {
+                // A screenshot or copied files become attachments; anything else is pasted as text.
+                const files = pastedFiles(e.clipboardData, t('chat.upload.pasted_image'))
+                if (files.length === 0) return
+                e.preventDefault()
+                attachments.add(files)
+              }}
               onKeyDown={(e) => {
                 // Enter sends, Shift+Enter inserts a newline (IME composition must not send).
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

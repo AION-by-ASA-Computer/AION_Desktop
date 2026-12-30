@@ -1029,29 +1029,64 @@ fn slice_chars(text: &str, offset: usize, max: usize) -> Piece {
 
 /// Page text as light Markdown, run in the page by `read`: headings (`#`), list items (`- `),
 /// links as `[text](absolute url)` so the model can open them (search results), paragraphs on
-/// their own lines. Hidden elements, scripts, styles and forms' internals are skipped. Iframes are
+/// their own lines. The current item of a menu is marked `(current)`, search boxes show the words typed
+/// in them, and links lose their tracking parameters. Hidden elements, scripts, styles and forms' internals are skipped. Iframes are
 /// not entered (cross-origin frames are not reachable from the page anyway).
 const READ_PAGE_JS: &str = r#"(() => {
   const SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','SVG','CANVAS','IFRAME','OBJECT','SELECT','OPTION','HEAD']);
   const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|TABLE|TR|UL|BR)$/;
   const out = [];
   const push = (s) => out.push(s);
-  const visible = (el) => !el.checkVisibility || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  // `display: contents` elements have no box of their own, so checkVisibility() calls them hidden while
+  // their children are on screen (Google wraps all its results in one). They are walked, and each child
+  // is judged by itself; opacity has no effect on them.
+  const boxless = (el) => getComputedStyle(el).display === 'contents';
+  const visible = (el) => !el.checkVisibility
+    || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || boxless(el);
+  // Tracking parameters say nothing to the model and were over half of a Google results page, pushing
+  // the results out of the piece it reads. The query is filtered as text, not rebuilt with URL, so the
+  // parameters that stay keep their exact encoding. Google's own names are dropped only on its search
+  // pages: elsewhere `source` or `ei` may mean something.
+  const TRACKING = /^(utm_\w+|gclid|fbclid|msclkid)$/;
+  const GOOGLE = /^(sca_esv|sca_upv|sxsrf|fbs|ved|ei|sa|source|sclient|gs_lp|iflsig|aep|ntc|cs|atvm|biw|bih|dpr)$/;
+  const address = (a) => {
+    const [, base, query, hash] = /^([^?#]*)(?:\?([^#]*))?(#.*)?$/.exec(a.href) || [];
+    if (!query) return a.href;
+    const google = /^(www\.)?google\.[a-z.]+$/.test(a.hostname) && a.pathname === '/search';
+    const kept = query.split('&').filter((p) => {
+      const name = p.split('=')[0];
+      return !TRACKING.test(name) && !(google && GOOGLE.test(name));
+    });
+    return base + (kept.length ? '?' + kept.join('&') : '') + (hash || '');
+  };
+  // The page or tab one is on is often plain text among links (Google's "Tutti"): without a mark it
+  // reads like a heading with nothing under it.
+  const isCurrent = (el) => !['', 'false'].includes(el.getAttribute('aria-current') || '');
   const walk = (node) => {
-    if (node.nodeType === Node.TEXT_NODE) { push(node.nodeValue.replace(/\s+/g, ' ')); return; }
+    if (node.nodeType === Node.TEXT_NODE) {
+      // Text directly inside a boxless element: nothing above has checked `visibility` for it.
+      const parent = node.parentElement;
+      if (parent && boxless(parent) && getComputedStyle(parent).visibility !== 'visible') return;
+      push(node.nodeValue.replace(/\s+/g, ' '));
+      return;
+    }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const el = node;
     if (SKIP.has(el.tagName) || !visible(el)) return;
     const tag = el.tagName;
     if (tag === 'A' && el.href && !el.href.startsWith('javascript:')) {
       const text = el.innerText.replace(/\s+/g, ' ').trim();
-      if (text) push(`[${text}](${el.href})`);
+      if (text) push(`[${text}](${address(el)})${isCurrent(el) ? ' (current)' : ''}`);
       return;
     }
     if (tag === 'IMG') { const alt = (el.alt || '').trim(); if (alt) push(`[image: ${alt}]`); return; }
     if (tag === 'INPUT' || tag === 'TEXTAREA') {
       const label = el.getAttribute('aria-label') || el.placeholder || el.name || '';
-      if (el.type !== 'hidden') push(` [field: ${label}] `);
+      // Only search boxes show their content: other fields may hold personal data or secrets.
+      const search = el.type === 'search' || (el.closest('search, [role=search]')
+        && (tag === 'TEXTAREA' || el.type === 'text'));
+      const typed = search ? el.value.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+      if (el.type !== 'hidden') push(` [field: ${label}${typed ? ` = "${typed}"` : ''}] `);
       return;
     }
     const block = BLOCK.test(tag);
@@ -1060,6 +1095,7 @@ const READ_PAGE_JS: &str = r#"(() => {
     if (h) push('#'.repeat(Number(h[1])) + ' ');
     if (tag === 'LI') push('- ');
     for (const child of el.childNodes) walk(child);
+    if (isCurrent(el)) push(' (current)');
     if (tag === 'TD' || tag === 'TH') push(' | ');
     if (block) push('\n');
   };
@@ -1099,7 +1135,8 @@ mod tests {
 
   /// Real browser (ignored by default: opens an off-screen browser): the methods the agent uses
   /// on a local test site. `navigate` opens a page; `read` gives Markdown with absolute link URLs,
-  /// skips hidden text and scripts, and pages long text with `nextOffset`; `snapshot`
+  /// skips hidden text and scripts but not `display: contents` wrappers, and pages long text with
+  /// `nextOffset`; `snapshot`
   /// describes the same tab. Run with
   /// `cargo test --lib browser::bridge::tests::real_ -- --ignored --nocapture`.
   #[test]
@@ -1119,8 +1156,17 @@ mod tests {
         } else {
           "<!doctype html><title>Risultati</title><h1>Risultati</h1>\
            <ul><li><a href=/primo>Primo risultato</a></li><li><a href=/long>Pagina lunga</a></li></ul>\
+           <div style=display:contents><h2>Senza riquadro</h2><p style=display:none>nascosto</p>\
+           <p style=opacity:0>nascosto</p></div>\
+           <div style='display:contents;visibility:hidden'>nascosto</div>\
+           <div style=display:none><div style=display:contents>nascosto</div></div>\
            <p style=display:none>nascosto</p><script>var x = 'non testo'</script>\
-           <form><input aria-label=Cerca><button>Vai</button></form>"
+           <a href='/filtri?utm_source=x&q=a%20b&ved=1#fine'>Filtri</a>\
+           <a href='https://www.google.com/search?sca_esv=1&q=a+b&udm=2&ved=3'>Immagini</a>\
+           <div aria-current=page>Tutti</div>\
+           <form role=search><textarea aria-label=Domanda>parole cercate</textarea>\
+           <input type=password aria-label=Chiave value=segreto></form>\
+           <form><input aria-label=Cerca value=riservato><button>Vai</button></form>"
             .to_string()
         };
         let _ = write!(
@@ -1152,11 +1198,20 @@ mod tests {
       text.contains(&format!("- [Primo risultato]({base}/primo)")),
       "links with absolute URL"
     );
+    // How Google wraps its results: the wrapper has no box, its content is on screen.
+    assert!(text.contains("## Senza riquadro"), "content of display:contents wrappers is read");
     assert!(
       !text.contains("nascosto") && !text.contains("non testo"),
       "hidden text and scripts skipped"
     );
-    assert!(text.contains("[field: Cerca]"));
+    // Search boxes show what was typed; the content of any other field stays out.
+    assert!(text.contains("[field: Domanda = \"parole cercate\"]"));
+    assert!(text.contains("[field: Cerca]") && text.contains("[field: Chiave]"));
+    assert!(!text.contains("riservato") && !text.contains("segreto"));
+    assert!(text.contains("Tutti (current)"), "the current menu item is marked");
+    // `ved` is Google's tracking on its search pages, an ordinary parameter on any other site.
+    assert!(text.contains(&format!("[Filtri]({base}/filtri?q=a%20b&ved=1#fine)")));
+    assert!(text.contains("[Immagini](https://www.google.com/search?q=a+b&udm=2)"));
     assert_eq!(read["nextOffset"], Value::Null);
 
     let snapshot = call("snapshot", json!({}));

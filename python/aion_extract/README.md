@@ -28,6 +28,23 @@ I due pacchetti non stanno in nessun manifest e **non sono inclusi nell'installe
 La licenza (AGPL-3.0, repository pubblico senza `LICENSE`) è una decisione aperta, con pypdfium2/pdfminer.six come
 alternativa: vedi [docs/architettura.md](../../docs/architettura.md#decisione-aperta-licenza-del-progetto-e-pymupdf).
 
+## Estrazione dei file Office caricati in chat
+
+`extract_office.py` converte Word, Excel e PowerPoint (`.docx`, `.xlsx`, `.pptx` e le varianti con macro)
+in Markdown, con lo stesso meccanismo dei PDF: la shell lo esegue all'upload e scrive `<nome>.docx.md`
+accanto al file. I formati vecchi (`.doc`, `.xls`, `.ppt`) non sono supportati.
+
+| Pacchetto | Versione | Licenza | Uso |
+| --- | --- | --- | --- |
+| `mammoth` | `1.13.1` | BSD-2-Clause | Word in HTML |
+| `markdownify` | `1.2.4` | MIT | HTML in Markdown |
+| `openpyxl` | `3.1.5` | MIT | Excel |
+| `python-pptx` | `1.0.2` | MIT | PowerPoint |
+
+Sono le librerie che usa MarkItDown, prese direttamente: MarkItDown installa anche onnxruntime, che pesa
+decine di MB e qui non serve. Le versioni stanno in `extract.rs` e in `extract_office.py` (`PINNED`), con lo
+stesso controllo in CI. Di ogni foglio Excel si scrivono al massimo 5000 righe; le immagini sono escluse.
+
 ### Quale uv viene usato
 
 In ordine: l'uv incluso nell'app (`<risorse>/uv/`, scaricato da `build/fetch-sidecars.mjs`),

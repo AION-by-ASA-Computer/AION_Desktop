@@ -150,12 +150,14 @@ export function uploadAbsolutePath(sessionRoot: string, relativePath: string): s
 export function promptWithAttachments(prompt: string, attachments: RunTurnInput['attachments'], sessionRoot?: string): string {
   const files = (attachments ?? []).filter((a) => !a.mime?.toLowerCase().startsWith('image/'))
   if (files.length === 0) return prompt
-  // A PDF is cited through its extracted text: `read` cannot open the binary.
-  const cite = (a: (typeof files)[number]) => {
-    const rel = a.text_path ?? a.relative_path
-    return sessionRoot ? uploadAbsolutePath(sessionRoot, rel) : rel
+  const cite = (rel: string) => `"${sessionRoot ? uploadAbsolutePath(sessionRoot, rel) : rel}"`
+  // PDF and Office files are cited through their extracted text, since `read` cannot open the binary. The
+  // original is named too: it is what the agent has to work on when asked to change the document.
+  const line = (a: (typeof files)[number]) => {
+    if (a.text_path) return `- ${cite(a.text_path)} (text extracted from ${cite(a.relative_path)})`
+    return `- ${cite(a.relative_path)}${a.text_error ? ' (binary file, its text could not be extracted)' : ''}`
   }
-  const list = files.map((a) => `- "${cite(a)}"${a.text_path ? ' (text extracted from the PDF)' : ''}`).join('\n')
+  const list = files.map(line).join('\n')
   return `${prompt}\n\nAttached files (read them with the read tool):\n${list}`
 }
 

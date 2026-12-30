@@ -560,6 +560,24 @@ describe('pi session per conversation (Phase 6)', () => {
     expect(prompt.message).not.toContain('- "uploads/')
   })
 
+  /**
+   * Scenario: a converted document is cited through its text, with the original next to it for when it must
+   * be changed; of one that could not be converted the agent knows that `read` is of no use.
+   */
+  it('cites the extracted text and the original of a document', async () => {
+    const { pi, chat } = withSession()
+    const attachments = [
+      { relative_path: 'uploads/u1/a.docx', text_path: 'uploads/u1/a.docx.md' },
+      { relative_path: 'uploads/u2/b.xlsx', text_error: 'unreadable' },
+    ]
+    await drain(chat.runTurn({ conversationId: 'c1', prompt: 'summarize', attachments }))
+    const { message } = pi.sent.find((c) => c.type === 'prompt') as unknown as { message: string }
+    expect(message).toContain(
+      '- "/data/sessions/root/uploads/u1/a.docx.md" (text extracted from "/data/sessions/root/uploads/u1/a.docx")\n' +
+        '- "/data/sessions/root/uploads/u2/b.xlsx" (binary file, its text could not be extracted)',
+    )
+  })
+
   /** Scenario: with a session sync the adapter never sends new_session; the sync runs before the prompt and sees the stored user message, and the entry is recorded when the turn settles. */
   it('delegates the session to the sync instead of new_session', async () => {
     const { pi, chat, log } = withSession()

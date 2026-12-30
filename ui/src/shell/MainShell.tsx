@@ -21,6 +21,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useData } from '@/data/data-context'
 import { PROJECTS_CHANGED_EVENT } from '@/data/projects'
 import type { ConversationSummary } from '@/domain/entities'
+import { useChatExporter } from '@/chat-export/use-chat-exporter'
 import { ChatHeader } from '@/shell/ChatHeader'
 import { GitBashNotice } from '@/shell/GitBashNotice'
 import { UpdateNotice } from '@/shell/UpdateNotice'
@@ -87,6 +88,7 @@ function MainShellInner({ children }: { children: ReactNode }) {
   const sidebarOpen = useSidebarOpen()
   const isLgUp = useIsLgUp()
   const t = useT()
+  const exporter = useChatExporter()
   // System notifications of every chat, whatever page is open.
   useAgentNotifications()
   // The shell must know about running turns before it lets a closed window end the app.
@@ -100,7 +102,7 @@ function MainShellInner({ children }: { children: ReactNode }) {
   const chatTitle = currentChat?.title ?? null
   const chatProject =
     currentChat?.project_slug && currentChat.project_name
-      ? { slug: currentChat.project_slug, name: currentChat.project_name }
+      ? { slug: currentChat.project_slug, name: currentChat.project_name, color: currentChat.project_color }
       : null
   const sectionKey = SECTION_TITLE_KEY[actions.activeSection]
 
@@ -142,6 +144,7 @@ function MainShellInner({ children }: { children: ReactNode }) {
           activeSection={actions.activeSection}
           isCollapsed={sidebarCollapsed}
           onToggleCollapse={actions.toggleSidebar}
+          exporter={exporter}
         />
       }
       header={chrome.header ?? defaultHeader}

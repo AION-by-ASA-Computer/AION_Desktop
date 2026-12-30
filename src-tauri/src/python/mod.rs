@@ -230,7 +230,7 @@ impl PythonEnvs {
 /// Before the `python/` folder, the PDF extractor kept uv's cache and CPython in `<data>/extract/`.
 /// They are now shared under `<data>/python/`: the old copies are only wasted space (hundreds of
 /// MB), and the "cache is warm" marker must go with them so the next extraction gets the long
-/// first-use timeout again (`extract::READY_MARKER`).
+/// first-use timeout again (`Extractor::ready_marker`).
 fn remove_legacy_uv_state(data: &Path) {
   let old = data.join("extract");
   for dir in ["uv-cache", "uv-python"] {
@@ -241,7 +241,7 @@ fn remove_legacy_uv_state(data: &Path) {
       if let Err(e) = std::fs::remove_dir_all(&path) {
         log::warn!("cannot remove the old uv folder {}: {e}", path.display());
       }
-      let _ = std::fs::remove_file(old.join(crate::extract::READY_MARKER));
+      let _ = std::fs::remove_file(old.join(crate::extract::PDF.ready_marker));
     }
   }
 }

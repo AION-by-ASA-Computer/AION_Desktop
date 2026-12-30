@@ -108,6 +108,7 @@ export function createShellFiles(deps: ShellFilesDeps): FilesPort {
 
     // Native save dialog: the WebView ignores `<a download>` (same path checks as `files_read`).
     saveCopy: (conversationId, relativePath) => ipc.filesSaveCopy(conversationId, relativePath),
+    savePdf: (name, bytes) => ipc.filesSavePdf(name, bytes),
 
     async toolLedger(conversationId) {
       return buildToolLedger(await deps.conversations.history(conversationId))

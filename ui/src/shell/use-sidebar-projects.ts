@@ -34,7 +34,7 @@ const EXPANDED_FOLDERS_KEY = "aion-sidebar-project-folders-expanded";
 /** Folders left open on the project page: kept apart from the sidebar's, which opens and closes on its own. */
 const PAGE_EXPANDED_FOLDERS_KEY = "aion-project-page-folders-expanded";
 
-/** One project row of the sidebar (the full project: `ProjectTree` reads only slug and name). */
+/** One project row of the sidebar (the full project: `ProjectTree` reads only slug, name and colour). */
 export type SidebarProject = Pick<Project, "slug" | "name"> & Partial<Project>;
 
 /** Loaded content of a project: its chats and its folders. */

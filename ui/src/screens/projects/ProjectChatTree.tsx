@@ -3,7 +3,7 @@
  * chat folders, drawn with the very same tree as the sidebar's "Progetti" section
  * (`ProjectTreeBody` + `ConversationRow`), so everything done in the sidebar can be done here too:
  * create / rename / delete folders, drag chats between folders or file them from the "⋯" menu,
- * rename and delete chats.
+ * rename, export and delete chats.
  *
  * Ported from AION_Agents chat-ui (`components/projects/ProjectChatTree.tsx`, commit c860fcd,
  * Apache-2.0); see docs/ui-port-manifest.md. Pruned: the user id / token (local data) and the
@@ -16,6 +16,7 @@
 import { useCallback, useState } from 'react'
 import { FolderPlus, MessageSquarePlus, Search } from 'lucide-react'
 
+import { useChatExporter } from '@/chat-export/use-chat-exporter'
 import type { ConversationSummary } from '@/domain/entities'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
@@ -36,6 +37,7 @@ const SEARCH_FROM = 6
 export function ProjectChatTree({ slug, tree, onNewChat }: { slug: string; tree: ProjectChatTreeApi; onNewChat: () => void }) {
   const t = useT()
   const actions = useShellActions()
+  const exporter = useChatExporter()
 
   const [query, setQuery] = useState('')
   const [creating, setCreating] = useState(false)
@@ -64,6 +66,7 @@ export function ProjectChatTree({ slug, tree, onNewChat }: { slug: string; tree:
           tree.refresh()
           void actions.refreshThreads()
         }}
+        exporter={exporter}
         folderCtx={ctx}
         nestedBranch={branchTree?.isNested(c) ?? false}
         // Open the dropdown on its own when the open chat is one of its branches.

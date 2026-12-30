@@ -2,7 +2,8 @@
  * The mark of a project: a small stack of paper sheets with its initials on the front one, coming out of its poster.
  *
  * Role: a project is recognised by its initials and its colour; the sheets fan out on hover (poster.css). Decorative: the
- * name is written beside it. Used by: `ProjectsPage`, `ProjectWorkspace`, `NewProjectDialog`, `ProjectSettingsDialog`.
+ * name is written beside it. Used by: `ProjectsPage`, `ProjectWorkspace`, `NewProjectDialog`, `ProjectSettingsDialog`,
+ * `ProjectMark` (sidebar), `shell/ChatHeader`.
  */
 import '@/components/poster/styles'
 import { initials } from './project-ui'

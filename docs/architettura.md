@@ -590,6 +590,8 @@ L'estrazione si fa con pacchetti open source con licenze permissive, senza dipen
 | pypdfium2 | Apache-2.0 / BSD-3-Clause | Pagine PDF renderizzate come immagini, per anteprime e per i modelli con visione; testo veloce come alternativa |
 | [Docling](https://github.com/docling-project/docling) | MIT | Facoltativo: impaginazione e tabelle complesse. Pesa di più (modelli e PyTorch), si installa solo su richiesta |
 
+I file Office **allegati in chat** sono già convertiti all'upload da `python/aion_extract/extract_office.py`, con lo stesso meccanismo dei PDF e pacchetti BSD/MIT (mammoth, markdownify, openpyxl, python-pptx; dettagli nel README della cartella). Quelli nella cartella di un progetto sono ancora solo elencati.
+
 Da escludere: pymupdf-layout (non commerciale) e poppler (GPL). pymupdf e pymupdf4llm (AGPL-3.0) sono esclusi da tutto tranne che dall'**estrattore dei PDF caricati in chat** (`python/aion_extract/extract_pdf.py`, avviato dalla shell in `src-tauri/src/extract.rs`), dove sono ammessi per decisione esplicita di progetto, perché il repository è pubblico. Regole:
 
 - versioni fissate: `pymupdf4llm==0.3.4` e `pymupdf==1.28.2` (la 0.3.4 è l'ultima senza `pymupdf_layout` obbligatorio; la 1.28.2 ha pacchetti per tutte e sei le piattaforme);
