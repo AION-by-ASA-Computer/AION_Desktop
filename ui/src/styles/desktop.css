@@ -52,9 +52,30 @@ body {
 }
 
 html[data-theme="light"] {
+  --browser-agent-text: 0 72% 40%;
+  --browser-user-text: 28 92% 28%;
   --preview-canvas: 240 6% 93%;
   --preview-sheet-shadow: 0 1px 2px rgb(24 24 27 / 0.1), 0 6px 20px -6px rgb(24 24 27 / 0.18);
   --preview-float-shadow: 0 0 0 1px rgb(24 24 27 / 0.07), 0 8px 24px -6px rgb(24 24 27 / 0.22);
+}
+
+/* Text of the browser bar while the agent (red) or the user (amber) drives, on a tint of the same colour
+   (`dock/browser/BrowserBar.tsx`). `--primary` and `--warning` alone stay under 4.5:1 on that tint.
+   `--browser-agent-text` is also the text of the errors under the page; `--browser-user-text` a button fill, with the background colour as its text. */
+:root {
+  --browser-agent-text: 0 90% 74%;
+  --browser-user-text: 34 90% 68%;
+}
+
+/* Light of the frame around the browser while the agent drives it (`dock/browser/DriveFrame.tsx`): as slow as a
+   calm breath, and never off, so it does not read as an alarm. */
+@keyframes browser-breath {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+.browser-breath { animation: browser-breath 2.8s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) {
+  .browser-breath { animation: none; }
 }
 
 .preview-canvas {

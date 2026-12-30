@@ -8,6 +8,7 @@ const d = (id: string, over: Partial<BrowserDownload> = {}): BrowserDownload => 
   id,
   name: `${id}.pdf`,
   path: '',
+  session: null,
   state: 'progress',
   received: 0,
   total: 0,

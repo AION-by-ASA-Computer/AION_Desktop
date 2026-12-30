@@ -5,6 +5,8 @@
  * `useDockState.availableTabs` offers (capability registry, `dock/capabilities.ts`), drawn by the
  * `SidePanel` frame shared with the project page; the close button drives `closeDock` (which blocks the auto-open until the next turn). Contains NO data logic:
  * panels receive everything through props.
+ * The browser has a bar of its own, with the switch between the panels and the close button in it, so the page
+ * gets the height of one more row: it is shown without the `SidePanel` frame.
  *
  * Panels: `artifacts` → `ArtifactsPanel` (session files + artifact rows); `project` → `ProjectFilesPanel`
  * (project folder, project chats only); `file` → `FilePreview`,
@@ -24,6 +26,7 @@ import { ProjectFilesPanel } from '@/dock/ProjectFilesPanel'
 import { PlanDockPanel, type PlanPanelActions } from '@/dock/PlanDockPanel'
 import type { PlanExecutionState } from '@/domain/sse/types'
 import { dockTabLabelKey } from '@/dock/capabilities'
+import type { DockNav } from '@/dock/browser/BrowserBar'
 import type { DockStateApi } from '@/dock/useDockState'
 import { useT } from '@/i18n/use-t'
 import type { SessionFileRow } from '@/domain/entities'
@@ -67,6 +70,25 @@ export function DockShell({ state, artifacts, chatFiles, projectSlug, conversati
   const t = useT()
   const { dockTab, availableTabs } = state
 
+  /** What the browser bar needs of the dock, in place of the tab bar. */
+  const nav: DockNav = {
+    panels: availableTabs.map((tab) => ({ id: tab, label: t(dockTabLabelKey(tab)), icon: TAB_ICONS[tab] })),
+    current: dockTab,
+    onOpen: (id) => state.openTab(id as Parameters<typeof state.openTab>[0]),
+    onClose: state.closeDock,
+  }
+
+  // No `SidePanel` around the browser: its bar already has the panels and the close button (`nav`).
+  if (dockTab === 'browser') {
+    return (
+      <div className="h-full min-h-0 w-full overflow-hidden bg-card/40" data-testid="dock-shell">
+        <Suspense fallback={null}>
+          <BrowserPanel key={conversationId} conversationId={conversationId} dock={nav} />
+        </Suspense>
+      </div>
+    )
+  }
+
   return (
     <div className="h-full min-h-0 w-full bg-card/40" data-testid="dock-shell">
       <SidePanel
@@ -76,8 +98,8 @@ export function DockShell({ state, artifacts, chatFiles, projectSlug, conversati
         onSelect={state.openTab}
         onClose={state.closeDock}
         closeLabel={t('dock.close')}
-        // The browser and the thread scroll (or fit) on their own.
-        scroll={dockTab !== 'browser' && dockTab !== 'thread'}
+        // The thread scrolls on its own.
+        scroll={dockTab !== 'thread'}
       >
         {dockTab === 'artifacts' ? (
           <ArtifactsPanel
@@ -106,11 +128,6 @@ export function DockShell({ state, artifacts, chatFiles, projectSlug, conversati
               relativePath={state.filePreview.relativePath}
               name={state.filePreview.name}
             />
-          </Suspense>
-        ) : null}
-        {dockTab === 'browser' ? (
-          <Suspense fallback={null}>
-            <BrowserPanel />
           </Suspense>
         ) : null}
         {dockTab === 'plan' && plan?.state ? (

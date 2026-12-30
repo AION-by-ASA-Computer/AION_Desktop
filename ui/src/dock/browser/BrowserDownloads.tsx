@@ -4,7 +4,7 @@
  * The agent browser runs headless, so Chrome has no download bar of its own: the shell
  * (`src-tauri/src/browser/files.rs`) saves files into the user's Downloads folder and reports each
  * change as a `browser://download` event. This strip, at the bottom of the panel, shows the
- * downloads of this session of the app: progress, then "Mostra nella cartella" once saved.
+ * downloads of the open chat since the app started: progress, then "Mostra nella cartella" once saved.
  * Downloads started by the agent and by the user in the panel look the same.
  */
 import { useEffect, useState } from 'react'
@@ -45,25 +45,25 @@ function useBrowserDownloads(): BrowserDownload[] {
 }
 
 /** The strip; renders nothing until there is a download the user has not dismissed. */
-export function BrowserDownloads() {
+export function BrowserDownloads({ session }: { session: string }) {
   const t = useT()
   const downloads = useBrowserDownloads()
   // Dismissed ids are only hidden here: the files stay in Downloads.
   const [hidden, setHidden] = useState<Set<string>>(() => new Set())
-  const shown = downloads.filter((d) => !hidden.has(d.id)).slice(0, MAX_SHOWN)
+  const shown = downloads.filter((d) => !hidden.has(d.id) && (d.session === null || d.session === session)).slice(0, MAX_SHOWN)
   if (shown.length === 0) return null
 
   return (
-    <ul className="shrink-0 divide-y divide-border/60 border-t border-border/60 text-[11px]" aria-label={t('browser.downloads')}>
+    <ul className="shrink-0 px-1.5 py-1 text-[0.86rem]" aria-label={t('browser.downloads')}>
       {shown.map((d) => {
         const percent = downloadPercent(d)
         return (
-          <li key={d.id} className="flex items-center gap-2 px-2 py-1">
-            <DownloadIcon size={12} className="shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate" title={d.path || d.name}>
+          <li key={d.id} className="flex h-9 items-center gap-2.5 pl-2.5 pr-1">
+            <DownloadIcon size={15} className="shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1 truncate font-medium" title={d.path || d.name}>
               {d.name}
             </span>
-            <span className="shrink-0 text-muted-foreground">
+            <span className="shrink-0 tabular-nums text-muted-foreground">
               {d.state === 'completed'
                 ? t('browser.download_done')
                 : d.state === 'canceled'
@@ -76,20 +76,20 @@ export function BrowserDownloads() {
               <button
                 type="button"
                 onClick={() => void invoke('browser_download_reveal', { id: d.id }).catch(() => {})}
-                className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-primary hover:bg-primary/10"
+                className="focus-ring flex h-7 shrink-0 items-center gap-1.5 rounded-[9px] px-2 font-semibold text-foreground transition-colors hover:bg-foreground/[0.08]"
               >
-                <FolderOpen size={12} />
+                <FolderOpen size={14} aria-hidden />
                 {t('browser.download_reveal')}
               </button>
             ) : null}
             <button
               type="button"
               onClick={() => setHidden((s) => new Set(s).add(d.id))}
-              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted/60"
+              className="focus-ring flex size-7 shrink-0 items-center justify-center rounded-[9px] text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
               title={t('browser.download_hide')}
               aria-label={t('browser.download_hide')}
             >
-              <X size={12} />
+              <X size={14} aria-hidden />
             </button>
           </li>
         )

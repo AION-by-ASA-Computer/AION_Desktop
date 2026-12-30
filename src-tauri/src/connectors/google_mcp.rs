@@ -78,7 +78,9 @@ pub fn start(app: &AppHandle) -> std::io::Result<()> {
       let (app, token) = (app.clone(), token.clone());
       // One thread per connection: a call may wait minutes for the user.
       let _ = std::thread::Builder::new().name("gmail-mcp-conn".into()).spawn(move || {
-        serve(conn, &Auth { token: &token, port, max_body: MAX_BODY }, &|c, m| handle(&app, c, m));
+        serve(conn, &Auth { token: &token, port, max_body: MAX_BODY }, &|o, m| {
+          handle(&app, o.caller, m)
+        });
       });
     }
   })?;

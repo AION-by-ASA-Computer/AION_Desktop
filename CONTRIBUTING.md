@@ -31,6 +31,15 @@ pnpm tauri dev          # shell Tauri + UI
 pnpm --filter ui dev    # solo UI nel browser (porta 5173)
 ```
 
+**macOS, progetto sulla Scrivania:** macOS protegge questa cartella e rifiuta le notifiche di un'app compilata lì dentro,
+senza errori visibili. Per riceverle in sviluppo compila fuori (il primo avvio ricompila tutto):
+
+```bash
+CARGO_TARGET_DIR="$HOME/.cache/aion-target" pnpm tauri dev
+```
+
+Le notifiche appaiono a nome del Terminale: se macOS chiede il permesso, va concesso.
+
 ## Branch e pull request
 
 1. **Parti dal branch predefinito** (`master`) aggiornato. Nome descrittivo con prefisso: `feat/profili-editor`, `fix/pi-restart`, `docs/ci`.

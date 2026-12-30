@@ -23,6 +23,7 @@ import type { ChatPort, RunTurnInput } from '@/data/chat'
 import type { ConversationsPort } from '@/data/conversations'
 import type { ChatChunk } from '@/domain/sse/types'
 import { t as defaultTranslate } from '@/i18n/i18n-store'
+import { markLaneStreaming } from '@/lib/stream-activity'
 import { createChannel } from './channel'
 import { SIDE_LANES, type SideLane } from './client'
 
@@ -42,11 +43,15 @@ export interface LaneChatDeps {
 
 /** A lane in service: `main` from the start, a side lane from its first use. */
 interface LaneSlot {
+  /** Name of the lane, as the shell knows it (`Lane::id` in lane.rs). */
+  lane: 'main' | SideLane
   chat: ChatPort
   /** Conversation whose session this pi holds (see the invariant in the module header); null = none yet. */
   conversationId: string | null
   /** Turns and plan commands in progress; a slot in use is never given to another conversation. */
   inUse: number
+  /** Turns only: while there is one the lane is marked as streaming (`lib/stream-activity.ts`). */
+  turns: number
   /** Order of last use, to give away the lane that has been idle the longest. */
   lastUsed: number
 }
@@ -60,7 +65,7 @@ export function createLaneChat(deps: LaneChatDeps): ChatPort {
   const lanes = deps.lanes ?? SIDE_LANES
   const translate = deps.translate ?? defaultTranslate
 
-  const main: LaneSlot = { chat: deps.main, conversationId: null, inUse: 0, lastUsed: 0 }
+  const main: LaneSlot = { lane: 'main', chat: deps.main, conversationId: null, inUse: 0, turns: 0, lastUsed: 0 }
   const sides = new Map<SideLane, LaneSlot>()
   /** Turns whose lane is still being looked up, so that a stop in that short window is not lost. */
   const starting = new Map<string, AbortController>()
@@ -95,7 +100,7 @@ export function createLaneChat(deps: LaneChatDeps): ChatPort {
       if (!isThread && main.inUse === 0) {
         slot = main
       } else if (unused) {
-        slot = { chat: createSide(unused), conversationId, inUse: 0, lastUsed: 0 }
+        slot = { lane: unused, chat: createSide(unused), conversationId, inUse: 0, turns: 0, lastUsed: 0 }
         sides.set(unused, slot)
       } else {
         slot = idleSide()
@@ -118,18 +123,28 @@ export function createLaneChat(deps: LaneChatDeps): ChatPort {
   }
 
   /**
-   * Run `task` on the adapter that serves the conversation, keeping its lane reserved meanwhile.
+   * Run `task` on the lane that serves the conversation, keeping it reserved meanwhile.
    *
    * @throws `lanes_busy` when no lane is free
    */
-  async function withLane<T>(conversationId: string, task: (chat: ChatPort) => Promise<T>): Promise<T> {
+  async function withLane<T>(conversationId: string, task: (slot: LaneSlot) => Promise<T>): Promise<T> {
     const slot = claimSlot(conversationId, await isSideThread(conversationId))
     if (!slot) throw new Error(LANES_BUSY)
     try {
-      return await task(slot.chat)
+      return await task(slot)
     } finally {
       slot.inUse -= 1
     }
+  }
+
+  /**
+   * Count a turn that starts (`1`) or ends (`-1`) on a lane and publish whether the lane is working.
+   * Counted, because a second turn of the same chat is refused by the adapter and must not clear the
+   * mark of the first one.
+   */
+  function countTurn(slot: LaneSlot, change: 1 | -1) {
+    slot.turns += change
+    markLaneStreaming(slot.lane, slot.turns > 0)
   }
 
   const isLanesBusy = (err: unknown) => err instanceof Error && err.message === LANES_BUSY
@@ -153,14 +168,20 @@ export function createLaneChat(deps: LaneChatDeps): ChatPort {
 
       void (async () => {
         try {
-          await withLane(conversationId, async (chat) => {
-            const stream = chat.runTurn(input, abort.signal)
-            if (starting.get(conversationId) === abort) starting.delete(conversationId)
-            // Already stopped during the lookup: the adapter only listens for a later abort.
-            if (abort.signal.aborted) void chat.stop(conversationId)
-            // Read to the end even if the consumer left, so the lane is released only when pi has
-            // settled and the partial answer is stored.
-            for await (const chunk of stream) channel.push(chunk)
+          await withLane(conversationId, async (slot) => {
+            const { chat } = slot
+            countTurn(slot, 1)
+            try {
+              const stream = chat.runTurn(input, abort.signal)
+              if (starting.get(conversationId) === abort) starting.delete(conversationId)
+              // Already stopped during the lookup: the adapter only listens for a later abort.
+              if (abort.signal.aborted) void chat.stop(conversationId)
+              // Read to the end even if the consumer left, so the lane is released only when pi has
+              // settled and the partial answer is stored.
+              for await (const chunk of stream) channel.push(chunk)
+            } finally {
+              countTurn(slot, -1)
+            }
           })
         } catch (err) {
           channel.push({
@@ -191,7 +212,7 @@ export function createLaneChat(deps: LaneChatDeps): ChatPort {
 
     async planCommand(conversationId, cmd) {
       try {
-        return await withLane(conversationId, (chat) => chat.planCommand(conversationId, cmd))
+        return await withLane(conversationId, ({ chat }) => chat.planCommand(conversationId, cmd))
       } catch (err) {
         // Same code as a pi that is answering: to the plan panel both mean "wait, then try again".
         throw isLanesBusy(err) ? new Error('plan_busy') : err

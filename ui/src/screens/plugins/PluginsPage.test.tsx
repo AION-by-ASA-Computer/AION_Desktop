@@ -10,9 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { createAppData, type AppData } from '@/data'
 import { DataProvider } from '@/data/DataProvider'
-import { BUILTIN_PLUGIN_ID } from '@/data/plugins'
-import type { MarketView, McpServerInfo } from '@/domain/entities'
-import { FRAME_EFFECT_KEY, readFrameEffect } from '@/dock/browser/frame-effect'
+import type { MarketView } from '@/domain/entities'
 import { t } from '@/i18n/i18n-store'
 import { formOf } from '../agents/agent-form'
 import PluginsPage from './PluginsPage'
@@ -272,30 +270,5 @@ describe('many agents', () => {
     const row = visible('.pl-row').find((r) => r.textContent?.includes('ClickUp'))
     expect(row?.querySelectorAll('.pl-marks svg')).toHaveLength(3)
     expect(row?.querySelector('.pl-marks .more')?.textContent).toBe('+9')
-  })
-})
-
-describe('browser animation', () => {
-  afterEach(() => localStorage.removeItem(FRAME_EFFECT_KEY))
-
-  /** Scenario: the AION plugin, which has the browser, offers the light animation; the choice is saved at once. */
-  it('switches to the light version on the AION page', async () => {
-    const list = data.plugins.list
-    const browser: McpServerInfo = { name: 'browser', transport: 'stdio', target: 'aion browser' }
-    data.plugins.list = async () => (await list()).map((p) => (p.id === BUILTIN_PLUGIN_ID ? { ...p, mcpServers: [browser] } : p))
-    await open()
-    await act(async () => visible('.pl-row').find((r) => r.textContent?.startsWith('AION'))!.click())
-    const radio = (value: string) => visible<HTMLInputElement>(`input[name="browser-effect"][value="${value}"]`)[0]
-    expect(radio('full').checked).toBe(true)
-    await act(async () => radio('light').click())
-    expect(radio('light').checked).toBe(true)
-    expect(readFrameEffect()).toBe('light')
-    expect(localStorage.getItem(FRAME_EFFECT_KEY)).toBe('light')
-  })
-
-  /** Scenario: the stored value is not one the app knows (edited, or from another version): the default is used. */
-  it('ignores an unknown stored value', () => {
-    localStorage.setItem(FRAME_EFFECT_KEY, 'turbo')
-    expect(readFrameEffect()).toBe('full')
   })
 })
