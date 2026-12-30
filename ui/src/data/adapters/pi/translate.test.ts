@@ -476,3 +476,38 @@ describe('render_chart tool (inline charts)', () => {
     expect(state.segments.some((s) => s.kind === 'chart')).toBe(false)
   })
 })
+
+describe('context widget', () => {
+  const widget = (body: unknown) => ({
+    type: 'extension_ui_request',
+    id: 'w1',
+    method: 'setWidget',
+    widgetKey: 'aion-context',
+    widgetLines: [typeof body === 'string' ? body : JSON.stringify(body)],
+  })
+  const payload = {
+    v: 1,
+    total: 40,
+    window: 100,
+    reserve: 16,
+    messages: 2,
+    parts: [{ key: 'tools', tokens: 40, items: [{ key: 'bash', tokens: 40 }] }, { key: 'broken' }],
+  }
+
+  /** Scenario: a reading reaches the turn state, without its malformed parts. */
+  it('becomes the context reading of the turn', () => {
+    expect(run([widget(payload)]).state.contextBudget).toEqual({
+      total: 40,
+      maxPrompt: 100,
+      trigger: 84,
+      messageCount: 2,
+      parts: [{ key: 'tools', tokens: 40, items: [{ key: 'bash', tokens: 40 }] }],
+    })
+  })
+
+  /** Scenario: a damaged record, or one of another version, must not wipe the reading already shown. */
+  it('keeps the previous reading when the record cannot be read', () => {
+    const { state } = run([widget(payload), widget('{'), widget({ ...payload, v: 2, total: 1 }), widget({ ...payload, window: 0 })])
+    expect(state.contextBudget?.total).toBe(40)
+  })
+})

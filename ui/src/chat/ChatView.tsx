@@ -33,6 +33,7 @@ import { keepFirstQuestion, settleTurn, type RefusedTurn } from '@/chat/lib/refu
 import { thinkingLevelFor } from '@/chat/lib/composer-settings'
 import { resendAttachments } from '@/chat/lib/resend-attachments'
 import { useChatTurn } from '@/chat/useChatTurn'
+import { storedContext } from '@/chat/lib/context-usage'
 import { useComposerAttachments, type ComposerAttachments } from '@/chat/useComposerAttachments'
 import { useChatAgent } from '@/chat/useChatAgent'
 import { useChatModels } from '@/chat/useChatModels'
@@ -544,7 +545,7 @@ export function ChatView({ conversationId }: { conversationId: string }) {
       onChooseModel={chatModels.choose}
       agent={agent}
       permissions={permissions}
-      contextBudget={turn?.state.contextBudget ?? null}
+      contextBudget={turn?.state.contextBudget ?? storedContext(convo.conversation?.metadata)}
       attachments={attachments}
       onSend={(text) => handleSend(text)}
       onStop={() => void stop()}

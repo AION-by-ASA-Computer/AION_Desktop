@@ -21,7 +21,7 @@ import { Brain, Check, ChevronRight, Folder, ListChecks, MessageSquare, Papercli
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { CircularUploadProgress } from '@/chat/components/CircularUploadProgress'
-import { ContextBudgetBar, ContextBudgetGauge } from '@/chat/components/ContextBudgetBar'
+import { ContextMeter } from '@/chat/components/ContextMeter'
 import { groupByWhere } from '@/chat/lib/model-groups'
 import { visibleText } from '@/chat/lib/visible-text'
 import { PERMISSION_MODE_ICON, PermissionModeChoices } from '@/chat/components/PermissionModeMenu'
@@ -215,7 +215,7 @@ const NARROW_COMPOSER_PX = 540
  */
 const ICON_ONLY_AGENT_PX = 260
 const PLAN_CHIP_PX = 90
-const CONTEXT_GAUGE_PX = 45
+const CONTEXT_GAUGE_PX = 66
 
 /** Composer bar. */
 export function Composer({
@@ -247,7 +247,6 @@ export function Composer({
   const isMultiLine = autoMultiLine || isNarrow || minLines > 1
   const [plusOpen, setPlusOpen] = useState(false)
   const [subMenu, setSubMenu] = useState<'tools' | 'thinking' | 'model' | 'permissions' | 'mode' | null>(null)
-  const [budgetOpen, setBudgetOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const plusRef = useRef<HTMLDivElement>(null)
@@ -577,16 +576,7 @@ export function Composer({
 
   const sendButton = (
     <div className="flex shrink-0 items-center gap-1.5">
-      {contextBudget ? (
-        <ContextBudgetGauge
-          pct={contextBudget.pct}
-          triggerPct={
-            contextBudget.maxPrompt > 0 ? Math.min(100, (contextBudget.trigger / contextBudget.maxPrompt) * 100) : 92
-          }
-          active={budgetOpen}
-          onClick={() => setBudgetOpen((o) => !o)}
-        />
-      ) : null}
+      {contextBudget ? <ContextMeter budget={contextBudget} modelWindow={models.find((m) => m.slug === settings.model)?.context_window} /> : null}
       {streaming ? (
         <button
           type="button"
@@ -630,15 +620,6 @@ export function Composer({
 
   return (
     <div ref={rootRef} className="w-full">
-      {budgetOpen ? (
-        contextBudget ? (
-          <ContextBudgetBar budget={contextBudget} className="mb-3" />
-        ) : (
-          <div className="mb-3 rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5 text-[0.786em] text-muted-foreground">
-            {t('chat.context_budget.unavailable')}
-          </div>
-        )
-      ) : null}
       {agent.error ? (
         <p role="alert" className="mb-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-xs text-destructive">
           {agent.error}

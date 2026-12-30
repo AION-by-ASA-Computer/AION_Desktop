@@ -6,7 +6,7 @@
  * The rules mirror `src-tauri/src/models/remote.rs`, which re-validates everything: this module
  * only decides what the form shows and when its buttons are enabled.
  */
-import { errorCode, type RemoteKind, type RemoteModel } from '../../backend/models/api'
+import { errorCode, type RemoteConnection, type RemoteKind, type RemoteModel } from '../../backend/models/api'
 import type { useT } from '@/i18n/use-t'
 
 /** The four connection types, in the order the form lists them. */
@@ -73,9 +73,9 @@ export function inferParams(kind: RemoteKind, id: string): ModelParams {
   const m = id.toLowerCase()
   const none: ModelParams = { context_window: null, max_output_tokens: null, reasoning: false, vision: false }
   if (kind === 'openai' || kind === 'openai_compatible') {
-    // A compatible server names models freely and often does not report limits: use a safe
-    // default (128K context, 16K output) so the fields are never left empty; the user can edit them.
-    if (kind === 'openai_compatible') return { context_window: 128_000, max_output_tokens: 16_384, reasoning: false, vision: false }
+    // A compatible server names models freely, so the id says nothing about its limits: they stay
+    // empty and the form says so, instead of showing made-up numbers as if the model had declared them.
+    if (kind === 'openai_compatible') return none
     if (/^gpt-5/.test(m)) return { context_window: 400_000, max_output_tokens: 32_768, reasoning: true, vision: true }
     if (/^gpt-4\.1/.test(m)) return { context_window: 1_000_000, max_output_tokens: 32_768, reasoning: false, vision: true }
     if (/^o\d/.test(m)) return { context_window: 200_000, max_output_tokens: 32_768, reasoning: true, vision: !/^o1-(mini|preview)/.test(m) }
@@ -101,6 +101,31 @@ export function resolveParams(kind: RemoteKind, id: string, found?: RemoteModel 
     reasoning: found.reasoning || guess.reasoning,
     vision: found.vision || guess.vision,
   }
+}
+
+/** Context pi assumes for a model without one; older versions of the form also stored it as a default. */
+export const FALLBACK_CONTEXT = 128_000
+
+/** Longest answer pi assumes for a model without a limit; older versions of the form also stored it as a default. */
+export const FALLBACK_OUTPUT = 16_384
+
+/** The context to use: the one typed, never above what the model declares; the model's own when none is typed. */
+export function limitContext(typed: number | null, declared: number | null): number | null {
+  return typed && declared ? Math.min(typed, declared) : typed ?? declared
+}
+
+/**
+ * Whether the user chose the context of a saved connection, so a new test must not replace it. False
+ * when it is the model's own, and for the 128K that older versions filled in without knowing the model.
+ */
+export function isChosenContext(c: Pick<RemoteConnection, 'context_window' | 'model_context'>): boolean {
+  if (!c.context_window) return false
+  return c.context_window !== (c.model_context ?? FALLBACK_CONTEXT)
+}
+
+/** The same for the longest answer: false for none, and for the 16K older versions filled in without knowing the model. */
+export function isChosenOutput(c: Pick<RemoteConnection, 'max_output_tokens' | 'model_context'>): boolean {
+  return c.max_output_tokens !== null && !(c.model_context === null && c.max_output_tokens === FALLBACK_OUTPUT)
 }
 
 /** What the form must hold before it can be saved or tested. */

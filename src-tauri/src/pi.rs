@@ -130,6 +130,13 @@ const AION_ASK_EXTENSION: &str = include_str!("../../pi/extensions/aion-ask.ts")
 /// to the extensions under exactly that name; not an extension, so no `--extension` flag.
 const AION_ASK_UTILS: &str = include_str!("../../pi/extensions/aion-ask-utils.ts");
 
+/// Source of the `aion-context` extension (what fills the model's context, for the meter in the
+/// composer). Embedded like the other extensions.
+const AION_CONTEXT_EXTENSION: &str = include_str!("../../pi/extensions/aion-context.ts");
+
+/// Helper module of `aion-context.ts` (its relative import): written beside it, no `--extension` flag.
+const AION_CONTEXT_UTILS: &str = include_str!("../../pi/extensions/aion-context-utils.ts");
+
 /// Tells `aion-ask` whether somebody can answer: `1` for an automation run, where the agent gets no
 /// `ask_user` tool and is told to decide by itself. Always set, so a value inherited from the
 /// environment of the app never counts.
@@ -743,13 +750,13 @@ fn locate_binary(
   }
 }
 
-/// Writes the seven AION extensions (plus the helper modules `aion-plan-utils.ts`,
-/// `aion-charts-utils.ts`, `aion-ask-utils.ts` and `aion-mcp-lock.ts`) and, if missing, the files they read.
+/// Writes the eight AION extensions (plus the helper modules `aion-plan-utils.ts`,
+/// `aion-charts-utils.ts`, `aion-ask-utils.ts`, `aion-context-utils.ts` and `aion-mcp-lock.ts`) and, if missing, the files they read.
 ///
 /// Returns the extension paths for `--extension`. The files are created here because
 /// `aion-prompt` treats a missing instructions file as an error; existing ones are kept, since pi can
 /// be restarted between the activation of an agent and its prompt (a provider key was saved).
-fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[PathBuf; 7]> {
+fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[PathBuf; 8]> {
   let dir = layout::pi_aion_dir(data_dir);
   std::fs::create_dir_all(&dir)?;
   let prompt = dir.join("aion-prompt.ts");
@@ -773,6 +780,10 @@ fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[Path
   std::fs::write(&ask, AION_ASK_EXTENSION)?;
   // Helper module imported by `aion-ask.ts` and by the two `aion-plan` files; not passed to pi.
   std::fs::write(dir.join("aion-ask-utils.ts"), AION_ASK_UTILS)?;
+  let context = dir.join("aion-context.ts");
+  std::fs::write(&context, AION_CONTEXT_EXTENSION)?;
+  // Helper module imported by `aion-context.ts`; not passed to pi.
+  std::fs::write(dir.join("aion-context-utils.ts"), AION_CONTEXT_UTILS)?;
   // The extensions are identical for every pi and stay in the shared folder; only the files
   // they read live in `aion_dir`, which is private for a side lane and for an automation run.
   std::fs::create_dir_all(aion_dir)?;
@@ -797,7 +808,7 @@ fn install_extensions(data_dir: &Path, aion_dir: &Path) -> std::io::Result<[Path
   if !skills.exists() {
     std::fs::write(&skills, NO_ACTIVE_SKILLS)?;
   }
-  Ok([prompt, plugins, mcp, plan, charts, ask, permissions])
+  Ok([prompt, plugins, mcp, plan, charts, ask, context, permissions])
 }
 
 /// Applies to `cmd` what every pi process of the app needs, whatever its mode: folders (created here),
@@ -875,6 +886,7 @@ pub(crate) fn rpc_command_in(
     plan_extension,
     charts_extension,
     ask_extension,
+    context_extension,
     permissions_extension,
   ] = install_extensions(data_dir, aion_dir)?;
 
@@ -923,6 +935,9 @@ pub(crate) fn rpc_command_in(
     // Questions to the user: the `ask_user` tool. Like the charts, the gate lets it through.
     .arg("--extension")
     .arg(ask_extension)
+    // Context meter: only observes the requests, so its position does not matter.
+    .arg("--extension")
+    .arg(context_extension)
     // Permissions: loaded last, so its check sees the arguments as they will really run. Its
     // nonce is added by `PiProcess::start`; without one it blocks every tool.
     .arg("--extension")
@@ -1248,7 +1263,7 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&data_dir);
   }
 
-  /// Scenario: pi is started with the seven AION extensions (`aion-plan` before `aion-permissions`, its utils file beside it), `--no-mcp`, `--no-skills`, and the
+  /// Scenario: pi is started with the eight AION extensions (`aion-plan` before `aion-permissions`, its utils file beside it), `--no-mcp`, `--no-skills`, and the
   /// files they read, all on disk; a restart refreshes the extensions but keeps what was already activated.
   #[test]
   fn pi_starts_with_the_aion_extensions() {
@@ -1271,12 +1286,15 @@ pub(crate) mod tests {
     assert!(PI_TOOLS.split(',').any(|t| t == "render_chart"), "render_chart must be in PI_TOOLS");
     // Same for the tool that asks the user questions.
     assert!(PI_TOOLS.split(',').any(|t| t == "ask_user"), "ask_user must be in PI_TOOLS");
-    let [prompt, plugins, mcp, plan, charts, ask, permissions] = extensions[..] else {
-      panic!("seven --extension flags expected")
+    let [prompt, plugins, mcp, plan, charts, ask, context, permissions] = extensions[..] else {
+      panic!("eight --extension flags expected")
     };
     assert_eq!(std::fs::read_to_string(ask).unwrap(), AION_ASK_EXTENSION);
     let ask_utils = ask.with_file_name("aion-ask-utils.ts");
     assert_eq!(std::fs::read_to_string(ask_utils).unwrap(), AION_ASK_UTILS);
+    assert_eq!(std::fs::read_to_string(context).unwrap(), AION_CONTEXT_EXTENSION);
+    let context_utils = context.with_file_name("aion-context-utils.ts");
+    assert_eq!(std::fs::read_to_string(context_utils).unwrap(), AION_CONTEXT_UTILS);
     assert_eq!(std::fs::read_to_string(charts).unwrap(), AION_CHARTS_EXTENSION);
     let charts_utils = charts.with_file_name("aion-charts-utils.ts");
     assert_eq!(std::fs::read_to_string(&charts_utils).unwrap(), AION_CHARTS_UTILS);
@@ -1629,13 +1647,22 @@ pub(crate) mod tests {
 
     writeln!(stdin, r#"{{"id":"m","type":"set_model","provider":"fake","modelId":"m"}}"#).unwrap();
     wait_for("set_model response", &|r| r["id"] == "m" && r["success"] == true);
+    // Last record of the `aion-context` extension: what the composer's meter shows.
+    let context = std::cell::RefCell::new(Value::Null);
     let mut ask = |instructions: &str| {
       std::fs::write(layout::active_instructions_file(&data_dir), instructions).unwrap();
       writeln!(stdin, r#"{{"id":"p","type":"prompt","message":"hi"}}"#).unwrap();
-      wait_for("agent_settled", &|r| r["type"] == "agent_settled");
+      wait_for("agent_settled", &|r| {
+        if r["widgetKey"] == "aion-context" {
+          *context.borrow_mut() =
+            serde_json::from_str(r["widgetLines"][0].as_str().unwrap()).unwrap();
+        }
+        r["type"] == "agent_settled"
+      });
       seen.recv_timeout(Duration::from_secs(1)).expect("the model was called")
     };
     let first = ask("RHYME-ALWAYS");
+    let reading = context.borrow().clone();
     let second = ask("NEVER-RHYME");
     let third = ask("");
     // Attached folders travel the same way: listed while attached, gone once the chat has none.
@@ -1665,6 +1692,14 @@ pub(crate) mod tests {
     let _ = std::fs::remove_dir_all(&data_dir);
 
     assert!(first.contains("RHYME-ALWAYS"));
+    // The context meter sees the same request: a window, and the agent's instructions as their own entry.
+    assert!(
+      reading["window"].as_u64() > Some(0) && reading["total"].as_u64() > Some(0),
+      "{reading}"
+    );
+    let prompt =
+      reading["parts"].as_array().unwrap().iter().find(|p| p["key"] == "prompt").unwrap();
+    assert!(prompt["items"].as_array().unwrap().iter().any(|i| i["key"] == "agent"), "{reading}");
     assert!(second.contains("NEVER-RHYME") && !second.contains("RHYME-ALWAYS"));
     assert!(!third.contains("RHYME") && !third.contains("agent_instructions"));
     assert!(!third.contains("attached_folders"));

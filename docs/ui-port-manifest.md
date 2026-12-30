@@ -42,7 +42,7 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `components/chat/CodeGenerationLoader.tsx` | 63 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
 | `components/chat/CompactTurnActivity.tsx` | 964 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
 | `components/chat/ComposerOptionRow.tsx` | 137 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
-| `components/chat/ContextBudgetBar.tsx` | 393 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ChatWorkspace.tsx` |
+| `components/chat/ContextBudgetBar.tsx` | 393 | drop | replaced by the desktop `ui/src/chat/components/ContextMeter.tsx` (data from the `aion-context` pi extension) | `components/chat/ChatWorkspace.tsx` |
 | `components/chat/ElicitationCard.tsx` | 226 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
 | `components/chat/ExportChatDialog.tsx` | 163 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/ThreadSidebar.tsx` |
 | `components/chat/GeneratedFileCard.tsx` | 237 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/TurnTimeline.tsx` |
@@ -69,7 +69,7 @@ Sono le sole funzioni che i porti `@/data/*` devono offrire. Ciò che non compar
 | `components/dock/StreamingContentPreview.tsx` | 56 | prune | artifact tab preview pane: pruned copy → ui/src/dock/StreamingContentPreview.tsx (imports unchanged: local api-shim/reducer/types) | `components/dock/ArtifactsPanel.tsx` |
 | `components/dock/SubagentPanel.tsx` | 287 | drop | plan/sub-agent tabs out of v1: no server orchestrator, pi has no sub-agents | `components/chat/ChatWorkspace.tsx` |
 | `components/layout/AppShell.tsx` | 209 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/MainShell.tsx` |
-| `components/layout/CapabilitiesChip.tsx` | 95 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/chat/ContextBudgetBar.tsx` |
+| `components/layout/CapabilitiesChip.tsx` | 95 | drop | only its types were used, by the replaced `ContextBudgetBar` | `components/chat/ContextBudgetBar.tsx` |
 | `components/layout/ChatHeader.tsx` | 206 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `(entry)` |
 | `components/layout/ExtensionNavLinks.tsx` | 87 | prune | copy, replace next/* and @/lib/api imports, drop dead branches | `components/layout/ThreadSidebar.tsx` |
 | `components/layout/MainShell.tsx` | 115 | rewrite | merged with our DesktopMainShell into shell/ | `(entry)` |

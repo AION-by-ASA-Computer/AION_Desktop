@@ -452,6 +452,8 @@ export interface ModelOption {
   description: string
   /** True for the model the runtime currently uses. */
   is_default: boolean
+  /** Tokens the model accepts, as declared to the runtime; absent for a local model that is stopped. */
+  context_window?: number
   /** Whether the model can be picked now (a key is configured). */
   enabled: boolean
   /** Where it runs: on this computer (`local`) or through a remote provider API (`cloud`). Absent = cloud. */

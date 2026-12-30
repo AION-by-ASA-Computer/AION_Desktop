@@ -44,6 +44,14 @@ const LEGACY_ONPREM_PROVIDER: &str = "aion-onprem";
 /// address should fail quickly instead of freezing the button.
 const TEST_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// Longest wait for the optional limits of a gateway (see [`fill_missing_limits`]): the model list
+/// already arrived, so a server that does not have them must not hold the test back.
+const LIMITS_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Models asked one by one for their context (see [`context_from_tokenize`]). A company gateway lists
+/// a handful; a public one with hundreds must not receive a burst of requests for a connection test.
+const MAX_TOKENIZE_PROBES: usize = 16;
+
 /// Output budget given to pi when the server announces a larger one: servers often report the
 /// whole context as "max output", and pi would then reserve all of it for every answer.
 const MAX_OUTPUT_TOKENS: u64 = 32_768;
@@ -148,7 +156,12 @@ pub struct Connection {
   pub model_id: String,
   /// Address of the API; `None` uses the kind's default.
   pub base_url: Option<String>,
+  /// Context pi works with: the model's own, or a smaller one chosen by the user.
   pub context_window: Option<u64>,
+  /// Context the server declared for the model at the last test: the ceiling of `context_window`.
+  /// `None` when the server does not say, and in connections saved before this field existed.
+  #[serde(default)]
+  pub model_context: Option<u64>,
   pub max_output_tokens: Option<u64>,
   pub reasoning: bool,
   pub vision: bool,
@@ -203,6 +216,9 @@ pub struct SaveInput {
   /// Empty keeps the stored key (editing) or reuses the legacy one (creating).
   pub api_key: Option<String>,
   pub context_window: Option<u64>,
+  /// Context the server declared for this model, when a test found it (see [`Connection`]).
+  #[serde(default)]
+  pub model_context: Option<u64>,
   pub max_output_tokens: Option<u64>,
   pub reasoning: bool,
   pub vision: bool,
@@ -331,6 +347,90 @@ pub fn parse_openai_models(v: &Value, strict: bool) -> Option<Vec<RemoteModel>> 
       })
       .collect(),
   )
+}
+
+/// Completes `models` with the limits of a LiteLLM `/model/info` answer, matched by name. Only what
+/// the model list left out is filled: what the server says about itself comes first. A gateway can
+/// serve one name from several deployments, and the request may land on any: the smallest limit wins.
+fn merge_model_info(models: &mut [RemoteModel], info: &Value) {
+  let Some(entries) = info["data"].as_array() else { return };
+  for model in models {
+    let of_model = || entries.iter().filter(|e| e["model_name"] == model.id.as_str());
+    let smallest = |field: &str| of_model().filter_map(|e| e["model_info"][field].as_u64()).min();
+    let supports = |field: &str| of_model().any(|e| e["model_info"][field] == true);
+    let (context, output) = (smallest("max_input_tokens"), smallest("max_output_tokens"));
+    let (reasoning, vision) = (supports("supports_reasoning"), supports("supports_vision"));
+    model.context_window = model.context_window.or(context);
+    model.max_output_tokens = model.max_output_tokens.or(output.map(|n| n.min(MAX_OUTPUT_TOKENS)));
+    model.reasoning |= reasoning;
+    model.vision |= vision;
+  }
+}
+
+/// Context of one model from the answer of vLLM's `/tokenize`, which carries `max_model_len`.
+/// Routers that forward requests to the model server (AION Router) list bare ids but pass this call
+/// through, so the figure is the real one of the server behind them. It generates nothing. The text
+/// goes as a chat message, not as `prompt`: AION Router adds an empty `messages` to every request
+/// without one, and vLLM refuses it.
+async fn context_from_tokenize(
+  client: reqwest::Client,
+  base: String,
+  key: String,
+  id: String,
+) -> Option<u64> {
+  let mut request = client
+    .post(format!("{base}/tokenize"))
+    .timeout(LIMITS_TIMEOUT)
+    .json(&json!({"model": id, "messages": [{"role": "user", "content": "hi"}]}));
+  if !key.is_empty() {
+    request = request.bearer_auth(key);
+  }
+  let resp = request.send().await.ok().filter(|r| r.status().is_success())?;
+  resp.json::<Value>().await.ok()?["max_model_len"].as_u64().filter(|n| *n > 0)
+}
+
+/// Asks a gateway for the limits its model list does not carry: first LiteLLM's `/model/info` (one
+/// request for all the models), then `/tokenize` for each model still unknown. Best effort: any
+/// other server answers with an error and the models stay as they are, for the user to complete.
+async fn fill_missing_limits(
+  client: &reqwest::Client,
+  base: &str,
+  key: &str,
+  models: &mut [RemoteModel],
+) {
+  if models.iter().all(|m| m.context_window.is_some()) {
+    return;
+  }
+  let mut request = client.get(format!("{base}/model/info")).timeout(LIMITS_TIMEOUT);
+  if !key.is_empty() {
+    request = request.bearer_auth(key);
+  }
+  if let Ok(resp) = request.send().await
+    && resp.status().is_success()
+    && let Ok(info) = resp.json::<Value>().await
+  {
+    merge_model_info(models, &info);
+  }
+  // All at once: the test waits for the slowest answer, not for their sum.
+  let asked: Vec<_> = models
+    .iter()
+    .enumerate()
+    .filter(|(_, m)| m.context_window.is_none())
+    .take(MAX_TOKENIZE_PROBES)
+    .map(|(i, m)| {
+      let ask =
+        context_from_tokenize(client.clone(), base.to_string(), key.to_string(), m.id.clone());
+      (i, tauri::async_runtime::spawn(ask))
+    })
+    .collect();
+  for (i, answer) in asked {
+    if let Ok(Some(context)) = answer.await {
+      models[i].context_window = Some(context);
+      // vLLM has no output limit of its own: an answer can be as long as the context allows.
+      models[i].max_output_tokens =
+        models[i].max_output_tokens.or(Some(context.min(MAX_OUTPUT_TOKENS)));
+    }
+  }
 }
 
 /// Models of Anthropic's `GET /v1/models`: `display_name`, `max_input_tokens`, `max_tokens` and (on
@@ -464,7 +564,12 @@ pub async fn probe(
       Ok(resp) => {
         let latency_ms = started.elapsed().as_millis() as u64;
         match resp.json::<Value>().await.ok().as_ref().and_then(|v| parse_models(kind, v)) {
-          Some(models) => return Ok(ProbeResult { base_url: candidate, latency_ms, models }),
+          Some(mut models) => {
+            if kind == Kind::OpenAiCompatible {
+              fill_missing_limits(&client, &candidate, key, &mut models).await;
+            }
+            return Ok(ProbeResult { base_url: candidate, latency_ms, models });
+          }
           None => last_error = format!("bad_response: {candidate} did not return a model list"),
         }
       }
@@ -635,13 +740,21 @@ fn apply_save(
     }
     None => None,
   };
+  // The model's own context unless the user chose one, and never more than the model has: pi would
+  // otherwise fill the chat past the real limit and the server would refuse the request.
+  let model_context = input.model_context.filter(|n| *n > 0);
+  let context_window = match (input.context_window.filter(|n| *n > 0), model_context) {
+    (Some(chosen), Some(max)) => Some(chosen.min(max)),
+    (chosen, max) => chosen.or(max),
+  };
   let connection = Connection {
     id: existing.clone().unwrap_or_else(make_id),
     kind: input.kind,
     display_name: display_name.to_string(),
     model_id: model_id.to_string(),
     base_url,
-    context_window: input.context_window.filter(|n| *n > 0),
+    context_window,
+    model_context,
     max_output_tokens: input.max_output_tokens.filter(|n| *n > 0).map(|n| n.min(MAX_OUTPUT_TOKENS)),
     reasoning: input.reasoning,
     vision: input.vision,
@@ -703,6 +816,7 @@ pub fn migrate_at(data: &Path, keys: &dyn KeyStore) -> Result<bool, String> {
           model_id: m.id.clone(),
           base_url: Some(old.base_url.clone()),
           context_window: m.context_window,
+          model_context: m.context_window,
           max_output_tokens: m.max_output_tokens,
           reasoning: m.reasoning,
           vision: m.vision,
@@ -891,6 +1005,7 @@ mod tests {
       base_url: None,
       api_key: None,
       context_window: Some(1000),
+      model_context: None,
       max_output_tokens: None,
       reasoning: true,
       vision: false,
@@ -932,6 +1047,122 @@ mod tests {
     let plain = parse_openai_models(&json!({"data":[{"id":"m"}]}), false).unwrap();
     assert_eq!(plain[0].context_window, None);
     assert!(parse_openai_models(&json!({"error":"x"}), false).is_none());
+  }
+
+  /// Serves one canned JSON body per path on a loopback port (404 elsewhere), for `requests`
+  /// connections, and returns the server's root address.
+  fn serve(routes: Vec<(&'static str, Value)>, requests: usize) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+      for stream in listener.incoming().take(requests) {
+        let mut stream = stream.unwrap();
+        // The whole request, body included: closing with unread bytes would reset the connection.
+        let (mut head, mut buf) = (String::new(), [0u8; 4096]);
+        loop {
+          let n = stream.read(&mut buf).unwrap();
+          head.push_str(&String::from_utf8_lossy(&buf[..n]));
+          let Some((headers, body)) = head.split_once("\r\n\r\n") else { continue };
+          let expected = headers
+            .to_ascii_lowercase()
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse().ok()))
+            .unwrap_or(0usize);
+          if n == 0 || body.len() >= expected {
+            break;
+          }
+        }
+        let path = head.split_whitespace().nth(1).unwrap_or_default();
+        let (status, body) = match routes.iter().find(|(p, _)| *p == path) {
+          Some((_, v)) => ("200 OK", v.to_string()),
+          None => ("404 Not Found", "{}".to_string()),
+        };
+        let _ = write!(
+          stream,
+          "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+          body.len()
+        );
+      }
+    });
+    root
+  }
+
+  /// A LiteLLM gateway lists bare ids: the limits come from `/model/info`, the smallest one when
+  /// several deployments share the name, and a model it does not describe stays without limits.
+  #[tokio::test]
+  async fn reads_the_limits_of_a_gateway() {
+    let root = serve(
+      vec![
+        ("/v1/models", json!({"data":[{"id":"vllm103/qwen"},{"id":"other"}]})),
+        (
+          "/v1/model/info",
+          json!({"data":[
+            {"model_name":"vllm103/qwen","model_info":{"max_input_tokens":262144,"max_output_tokens":262143,"supports_reasoning":true}},
+            {"model_name":"vllm103/qwen","model_info":{"max_input_tokens":200000,"max_output_tokens":null}}]}),
+        ),
+      ],
+      3,
+    );
+    let r = probe(Kind::OpenAiCompatible, Some(&format!("{root}/v1")), "k").await.unwrap();
+    assert_eq!(r.models[0].context_window, Some(200_000));
+    assert_eq!(r.models[0].max_output_tokens, Some(MAX_OUTPUT_TOKENS));
+    assert!(r.models[0].reasoning && !r.models[0].vision);
+    assert_eq!(r.models[1].context_window, None);
+  }
+
+  /// AION Router: the list holds bare ids and there is no `/model/info`, but `/tokenize` reaches the
+  /// vLLM server behind it, which declares the real context.
+  #[tokio::test]
+  async fn reads_the_context_through_a_router() {
+    let root = serve(
+      vec![
+        (
+          "/api/v1/models",
+          json!({"object":"list","data":[{"id":"vllm103/qwen","owned_by":"vllm103"}]}),
+        ),
+        ("/api/v1/tokenize", json!({"count":1,"max_model_len":262144,"tokens":[5834]})),
+      ],
+      3,
+    );
+    let r = probe(Kind::OpenAiCompatible, Some(&format!("{root}/api/v1")), "k").await.unwrap();
+    assert_eq!(r.models[0].context_window, Some(262_144));
+    assert_eq!(r.models[0].max_output_tokens, Some(MAX_OUTPUT_TOKENS));
+  }
+
+  /// A server with neither limits nor `/model/info` still passes the test, with unknown limits.
+  #[tokio::test]
+  async fn unknown_limits_do_not_fail_the_test() {
+    let root = serve(vec![("/v1/models", json!({"data":[{"id":"m"}]}))], 3);
+    let r = probe(Kind::OpenAiCompatible, Some(&format!("{root}/v1")), "").await.unwrap();
+    assert_eq!(r.models[0].context_window, None);
+  }
+
+  /// The context given to pi: the model's own when none is chosen, a smaller choice as it is, a
+  /// larger one brought back to the model's; without a declared maximum the choice stands.
+  #[test]
+  fn context_never_exceeds_the_model() {
+    let saved = |chosen: Option<u64>, max: Option<u64>| {
+      let mut i = input(Kind::OpenAi);
+      (i.context_window, i.model_context) = (chosen, max);
+      let c = apply_save(&mut Store::default(), &i, || "a1b2c3d4".into()).unwrap();
+      provider_entry(&c)["models"][0]["contextWindow"].as_u64()
+    };
+    assert_eq!(saved(None, Some(262_144)), Some(262_144));
+    assert_eq!(saved(Some(100_000), Some(262_144)), Some(100_000));
+    assert_eq!(saved(Some(1_000_000), Some(262_144)), Some(262_144));
+    assert_eq!(saved(Some(64_000), None), Some(64_000));
+    assert_eq!(saved(None, None), None);
+  }
+
+  /// A connection saved before `model_context` existed still loads.
+  #[test]
+  fn loads_connections_without_model_context() {
+    let c: Connection = serde_json::from_value(json!({"id":"a1b2c3d4","kind":"openai_compatible",
+      "display_name":"Q","model_id":"q","base_url":"http://h/v1","context_window":128000,
+      "max_output_tokens":null,"reasoning":false,"vision":false,"enabled":true}))
+    .unwrap();
+    assert_eq!((c.context_window, c.model_context), (Some(128_000), None));
   }
 
   /// The official OpenAI list mixes chat models with speech, image and embedding ones: only the
@@ -1180,15 +1411,32 @@ mod tests {
     assert_eq!(key_for_test(None, Some("../x"), Kind::Gemini, &keys), "");
   }
 
-  /// Real server from the request (ignored: needs the company LAN).
+  /// The real vLLM server's `/tokenize` declares its context (ignored: needs the company LAN).
+  #[tokio::test]
+  #[ignore]
+  async fn real_tokenize_declares_the_context() {
+    let base = "http://192.168.193.103:8000/qwen3/v1";
+    let ask = context_from_tokenize(
+      client_for(base).unwrap(),
+      base.into(),
+      String::new(),
+      "AION-Qwen4-35B-A3B-TF".into(),
+    );
+    assert_eq!(ask.await, Some(262_144));
+  }
+
+  /// Real server from the request (ignored: needs the company LAN). `AION_TEST_BASE_URL` points it
+  /// elsewhere, such as a local AION Router.
   /// `cargo test --lib models::remote::tests::real_ -- --ignored --nocapture`
   #[tokio::test]
   #[ignore]
   async fn real_endpoint_lists_models() {
-    let r = probe(Kind::OpenAiCompatible, Some("http://192.168.193.105:8000/qwen3/v1"), "any")
-      .await
-      .unwrap();
+    let base = std::env::var("AION_TEST_BASE_URL")
+      .unwrap_or_else(|_| "http://192.168.193.103:8000/qwen3/v1".into());
+    let r = probe(Kind::OpenAiCompatible, Some(&base), "any").await.unwrap();
     println!("{r:?}");
     assert!(!r.models.is_empty());
+    // A router also lists `auto`, which is not a model and has no context of its own.
+    assert!(r.models.iter().all(|m| m.id == "auto" || m.context_window.is_some()));
   }
 }

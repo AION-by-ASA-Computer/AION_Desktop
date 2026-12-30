@@ -13,6 +13,7 @@
  *
  * Used by: `lanes.ts`, which creates one adapter per pi process and routes each conversation.
  */
+import { CONTEXT_METADATA_KEY } from '@/chat/lib/context-usage'
 import { newTurn, reduceChunk, segmentsForPersist } from '@/domain/sse/reducer'
 import type { ChatChunk, TurnSegment, TurnState } from '@/domain/sse/types'
 import type { ChatPort, ElicitationAnswer, PlanCommand, RunTurnInput } from '@/data/chat'
@@ -34,8 +35,8 @@ export const DEFAULT_MODEL_SLUG = '__default__'
 export interface PiChatDeps {
   /** The pi client (the real singleton, or a simulated pi in tests). */
   client: PiTransport
-  /** Where user and assistant messages are written. */
-  conversations: Pick<ConversationsPort, 'upsertMessage'>
+  /** Where user and assistant messages, and the last context reading of the chat, are written. */
+  conversations: Pick<ConversationsPort, 'upsertMessage' | 'updateMetadata'>
   /** Applies the model/reasoning level chosen for a turn. */
   models: Pick<ModelsPort, 'select' | 'setThinkingLevel'>
   /** Translates `desktop.chat.*` messages; defaults to the app's i18n store. */
@@ -307,6 +308,11 @@ export function createPiChat(deps: PiChatDeps): ChatPort {
               timeline: segments,
             })
             .catch(() => {})
+          // Kept with the chat so the context meter is there when the chat is reopened. Same condition as
+          // the message above, and before the stream closes, for the same reason.
+          if (state.contextBudget) {
+            await conversations.updateMetadata(conversationId, { [CONTEXT_METADATA_KEY]: state.contextBudget }).catch(() => {})
+          }
         }
         await recording
         channel.close()

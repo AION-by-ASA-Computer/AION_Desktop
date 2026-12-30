@@ -361,6 +361,9 @@ export function createTranslator(): Translator {
 /** Widget key under which the `aion-plan` pi extension publishes the Plan Mode snapshot. */
 export const PLAN_WIDGET_KEY = 'aion-plan'
 
+/** Widget key under which the `aion-context` pi extension publishes what fills the model's context. */
+export const CONTEXT_WIDGET_KEY = 'aion-context'
+
 /** Stable plan id used for the `orchestration_plan_pending` chunk (pi holds one plan per session). */
 export const PI_PLAN_ID = 'pi-plan'
 
@@ -422,6 +425,46 @@ export function translatePlanWidget(record: PiRecord): ChatChunk[] {
   return chunks
 }
 
+/** A finite, non-negative number, or null. */
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
+
+/** Reads `[{key, tokens}]`, dropping what is malformed. */
+function parseTokenList(raw: unknown): { key: string; tokens: number; items?: unknown }[] {
+  if (!Array.isArray(raw)) return []
+  return (raw as Record<string, unknown>[]).filter((p) => typeof p?.key === 'string' && count(p.tokens) !== null) as never
+}
+
+/**
+ * Translate the `aion-context` widget (`ContextPayload` in `pi/extensions/aion-context-utils.ts`) into a
+ * `context_budget` chunk. An unreadable or unknown payload yields nothing: the meter keeps its last reading.
+ */
+export function translateContextWidget(record: PiRecord): ChatChunk[] {
+  let payload: Record<string, unknown>
+  try {
+    payload = JSON.parse(String((record.widgetLines as unknown[] | undefined)?.[0])) as Record<string, unknown>
+  } catch {
+    return []
+  }
+  const total = count(payload?.total)
+  const window = count(payload?.window)
+  if (payload?.v !== 1 || total === null || !window) return []
+  return [
+    {
+      type: 'context_budget',
+      total,
+      max_prompt: window,
+      // A window smaller than the reserve has no usable threshold: 0 means "unknown".
+      trigger: Math.max(0, window - (count(payload.reserve) ?? 0)),
+      message_count: count(payload.messages) ?? 0,
+      parts: parseTokenList(payload.parts).map((p) => ({
+        key: p.key,
+        tokens: p.tokens,
+        items: parseTokenList(p.items).map((i) => ({ key: i.key, tokens: i.tokens })),
+      })),
+    },
+  ]
+}
+
 /** When a dialog closes, in Unix seconds like the AION server sends; pi resolves it by itself at that time. */
 function expiresAt(record: PiRecord): number | undefined {
   return typeof record.timeout === 'number' && record.timeout > 0 ? Math.floor((Date.now() + record.timeout) / 1000) : undefined
@@ -431,7 +474,8 @@ function expiresAt(record: PiRecord): number | undefined {
  * Map an `extension_ui_request` to an approval card (confirm/select), a status line (notify) or
  * an automatic cancel (input/editor, which the UI cannot show). The exception is an `input` titled
  * `aion-question:` (the `ask_user` tool): a question card. `setWidget` with the `aion-plan` key becomes
- * Plan Mode chunks ({@link translatePlanWidget}). Other methods (setStatus, other widgets, ...)
+ * Plan Mode chunks ({@link translatePlanWidget}), with `aion-context` the context reading
+ * ({@link translateContextWidget}). Other methods (setStatus, other widgets, ...)
  * are fire-and-forget and ignored.
  */
 function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: Set<string>): void {
@@ -519,6 +563,7 @@ function translateUiRequest(record: PiRecord, out: TranslateResult, openCards: S
     })
   } else if (method === 'setWidget') {
     if (record.widgetKey === PLAN_WIDGET_KEY) out.chunks.push(...translatePlanWidget(record))
+    else if (record.widgetKey === CONTEXT_WIDGET_KEY) out.chunks.push(...translateContextWidget(record))
   } else if (method === 'notify') {
     if (typeof record.message === 'string') out.chunks.push({ type: 'turn_status', message: record.message })
   } else if (method === 'input' || method === 'editor') {
