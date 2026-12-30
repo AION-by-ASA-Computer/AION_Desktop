@@ -19,7 +19,6 @@ import type { PluginRule } from '@/domain/permissions'
 import { useT } from '@/i18n/use-t'
 import { cn } from '@/lib/cn'
 import { AgentPicker } from './AgentSwitches'
-import { BrowserEffect } from './BrowserEffect'
 import { compatibilityOf } from './compatibility'
 import { ConnectorSetup } from './ConnectorSetup'
 import { AION_MARKETPLACE_ID, DEFAULT_MARKETPLACE_REPO, marketLabel, shortCommit } from './market-catalog'
@@ -177,7 +176,6 @@ function PluginView({
                 <>
                   <McpServerList plugin={plugin} onChanged={onLaunchChanged} />
                   {rule}
-                  {plugin.id === BUILTIN_PLUGIN_ID && plugin.mcpServers.some((s) => s.name === 'browser') ? <BrowserEffect /> : null}
                   {settingsFirst ? null : settings}
                 </>
               )}

@@ -55,6 +55,27 @@ Memoria di Chrome su un Mac, con siti veri (somma degli RSS, che conta più volt
 eccesso): circa 1 GB con 1 scheda, 1,6 GB con 5, 3,3 GB con 20 (4 chat al limite), 1,4 GB dopo la sospensione delle
 schede di 3 chat su 4.
 
+### Barra unica del pannello (23 dic 2026)
+
+Prima c'erano tre righe uguali (schede del dock, schede del browser, indirizzo), più una quarta quando lavorava l'agente.
+Ora ce n'è una sola di 50 px (`BrowserBar.tsx`), che nel tab Browser sostituisce anche la barra del dock:
+
+- **La scheda mostrata è il campo dell'indirizzo** (`AddressField.tsx`): prima il sito, poi il resto; l'indirizzo completo
+  appare quando si scrive. `https://` è nascosto, `http://` resta visibile perché la pagina non è protetta.
+- **Chi guida si legge nel campo**, con "Prendo io" e "Restituisci". L'altezza non cambia: una riga che compare e scompare
+  ridimensionava la pagina a ogni turno dell'agente. Solo una richiesta all'utente (`handoff`) aggiunge una riga.
+- **Le altre schede** (`BrowserTabs.tsx`) sono icone accanto al campo da 640 px in su; il contatore apre sempre l'elenco
+  completo, da cui si cambiano, chiudono e aprono. Gli altri pannelli del dock stanno nel menu a sinistra.
+- **Bordo dello schermo** (`DriveFrame.tsx`): linea sottile e luce morbida, rossa per l'agente e ambra per l'utente.
+  Quella dell'agente cresce e cala lentamente, per distinguere "lavora" da "bloccato". Luci e scintille lungo il bordo
+  disturbavano: tolte, con la preferenza "Animazione mentre lavora" del plugin AION.
+- **Icone dei siti:** iniziale su un colore fisso per sito. Le icone vere andrebbero lette dal browser dell'agente.
+- **Fasce bianche attorno alla pagina, risolte.** Quando si chiude la scheda davanti, Chrome ridà a quella sotto la misura
+  della finestra nascosta (1280x713) e manda immagini con la pagina in un angolo. Lo stream se ne accorge dalla misura
+  delle immagini e reimposta quella del pannello (`SizeGuard` in `screen.rs`, `real_frame_size_probe`).
+
+La proposta scelta, con le due scartate, è in `ui/design-proposals/browser.html`.
+
 Fase 1 chiusa, salvo il profilo usa e getta (1.3), escluso per scelta del prodotto: si usa solo il profilo
 persistente. Prossimi passi: casi che lo streaming non mostra ancora (2.7: menu `<select>` aperti dall'utente, IME, permessi
 e certificati), login Google nella finestra vera (2.8), misure sui tre sistemi (2.9).

@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 /**
- * Tests of the tab strip (BrowserTabs.tsx) and of the hook that feeds it (session.ts): what the user sees
+ * Tests of the tabs in the browser bar (BrowserTabs.tsx) and of the hook that feeds it (session.ts): what the user sees
  * and can do with the tabs of a chat, and that events of other chats or out of order change nothing.
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BrowserTabs } from './BrowserTabs'
+import { TabChips, TabsMenu } from './BrowserTabs'
 import { newerTabs, tabLabel, useBrowserTabs, type BrowserTab, type BrowserTabs as TabsView } from './session'
 
 /** The shell: answer of `browser_tabs_get` and the listener of `browser://tabs`. */
@@ -48,56 +48,88 @@ afterEach(async () => {
   host.remove()
 })
 
+/** The buttons and the menus of the bar, found by their accessible name. */
+const named = (name: string) => host.querySelector<HTMLElement>(`[aria-label="${name}"]`)
+const press = (el: Element, key: string) => act(async () => void el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+const click = (el: Element | null) => act(async () => (el as HTMLElement).click())
+
 describe('BrowserTabs', () => {
-  const on = { select: vi.fn(), close: vi.fn(), open: vi.fn() }
-  const render = (tabs: BrowserTab[], agentDrives = false) =>
+  const on = { onSelect: vi.fn(), onClose: vi.fn(), onOpen: vi.fn(), onWindow: vi.fn() }
+  const render = (tabs: BrowserTab[], { agentDrives = false, windowBusy = null as string | null } = {}) =>
     act(async () =>
-      root.render(<BrowserTabs view={view(tabs)} agentDrives={agentDrives} panelId="p" onSelect={on.select} onClose={on.close} onOpen={on.open} />),
+      root.render(
+        <>
+          <TabChips view={view(tabs)} agentDrives={agentDrives} {...on} />
+          <TabsMenu view={view(tabs)} agentDrives={agentDrives} windowBusy={windowBusy} {...on} />
+        </>,
+      ),
     )
-  const tabs = () => [...host.querySelectorAll<HTMLElement>('[role="tab"]')]
-  const add = () => host.querySelector<HTMLElement>('button[aria-disabled]')!
-  const press = (el: HTMLElement, key: string) => act(async () => el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+  const counter = () => host.querySelector<HTMLElement>('[aria-haspopup="menu"]')!
+  const entries = () => [...host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+  const entry = (label: string) => [...host.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((e) => e.textContent === label)!
 
   beforeEach(() => vi.clearAllMocks())
 
-  /** Scenario: pick, close and add a tab with the mouse; only the shown one is a tab stop. */
-  it('selects, closes and opens', async () => {
+  /** Scenario: the other tabs have a mark each, the shown one does not: it is the address field. */
+  it('shows the other tabs next to the field', async () => {
     await render([tab('t1', { shown: true }), tab('t2')])
-    expect(tabs().map((t) => [t.getAttribute('aria-selected'), t.tabIndex])).toEqual([['true', 0], ['false', -1]])
-    await act(async () => tabs()[1]!.click())
-    expect(on.select).toHaveBeenCalledWith('t2')
-    await act(async () => host.querySelector<HTMLElement>('[aria-label="browser.tab_close Page t2"]')!.click())
-    expect(on.close).toHaveBeenCalledWith('t2')
-    await act(async () => add().click())
-    expect(on.open).toHaveBeenCalledTimes(1)
+    expect(named('Page t1')).toBeNull()
+    await click(named('Page t2'))
+    expect(on.onSelect).toHaveBeenCalledWith('t2')
+    await press(named('Page t2')!, 'Delete')
+    expect(on.onClose).toHaveBeenCalledWith('t2')
   })
 
-  /** Scenario: at the limit "+" does nothing and says why. */
-  it('explains the limit', async () => {
-    await render(['t1', 't2', 't3', 't4', 't5'].map((id) => tab(id)))
-    await act(async () => add().click())
-    expect(on.open).not.toHaveBeenCalled()
-    expect(add().title).toBe('browser.tab_limit 5')
+  /** Scenario: the list has every tab; choosing one closes it, closing a tab does not. */
+  it('changes, closes and opens tabs from the list', async () => {
+    const tabs = [tab('t1', { shown: true }), tab('t2')]
+    await render(tabs)
+    await click(counter())
+    expect(entries().map((e) => e.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+    await click(named('browser.tab_close Page t2'))
+    expect(on.onClose).toHaveBeenCalledWith('t2')
+    expect(entries()).toHaveLength(2)
+    await click(entries()[1]!)
+    expect(on.onSelect).toHaveBeenCalledWith('t2')
+    expect(entries()).toHaveLength(0)
+    await click(counter())
+    await click(entry('browser.tab_new'))
+    expect(on.onOpen).toHaveBeenCalledTimes(1)
   })
 
-  /** Scenario: arrows go round the strip, Home and End jump, Delete closes. */
+  /** Scenario: at the limit "new tab" does nothing and says why; so does the window another chat needs. */
+  it('explains what cannot be done', async () => {
+    await render(['t1', 't2', 't3', 't4', 't5'].map((id) => tab(id)), { windowBusy: 'busy' })
+    await click(counter())
+    await click(entry('browser.tab_limit 5'))
+    await click(entry('busy'))
+    expect(on.onOpen).not.toHaveBeenCalled()
+    expect(on.onWindow).not.toHaveBeenCalled()
+  })
+
+  /** Scenario: the list from the keyboard: it opens on the shown tab, Delete closes one and the focus stays in it. */
   it('works from the keyboard', async () => {
-    await render([tab('t1', { shown: true }), tab('t2'), tab('t3')])
-    for (const [key, id] of [['ArrowRight', 't2'], ['ArrowLeft', 't3'], ['End', 't3'], ['Home', 't1']] as const) {
-      await press(tabs()[0]!, key)
-      expect(on.select).toHaveBeenLastCalledWith(id)
-    }
-    await press(tabs()[1]!, 'Delete')
-    expect(on.close).toHaveBeenCalledWith('t2')
+    await render([tab('t1'), tab('t2', { shown: true }), tab('t3')])
+    counter().focus()
+    await press(counter(), 'ArrowDown')
+    expect(document.activeElement).toBe(entries()[1])
+    await press(document.activeElement!, 'ArrowDown')
+    await press(document.activeElement!, 'Delete')
+    expect(on.onClose).toHaveBeenCalledWith('t3')
+    await render([tab('t1'), tab('t2', { shown: true })])
+    expect(document.activeElement).toBe(entries()[1])
+    await press(document.activeElement!, 'Escape')
+    expect(entries()).toHaveLength(0)
+    expect(document.activeElement).toBe(counter())
   })
 
   /** Scenario: the agent's tab is marked while it works, not when its turn is over. */
   it('marks the tab of a working agent', async () => {
-    const mark = () => host.querySelectorAll('[role="img"][aria-label="browser.tab_agent"]').length
-    await render([tab('t1', { shown: true }), tab('t2', { agent: true })], true)
-    expect(mark()).toBe(1)
-    await render([tab('t1', { shown: true }), tab('t2', { agent: true })], false)
-    expect(mark()).toBe(0)
+    const tabs = [tab('t1', { shown: true }), tab('t2', { agent: true })]
+    await render(tabs, { agentDrives: true })
+    expect(named('Page t2 · browser.tab_agent')).not.toBeNull()
+    await render(tabs)
+    expect(named('Page t2 · browser.tab_agent')).toBeNull()
   })
 
   /** A tab without a title is called by its site, a blank one "new tab". */

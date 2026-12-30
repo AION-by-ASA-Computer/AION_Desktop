@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="it" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AION · Browser: tre proposte</title>
+<!--
+  Design proposals for the agent browser panel of the right dock.
+  Role: throw-away interactive mockup (not shipped, not imported by the app) used to review three directions
+  before touching `dock/DockShell.tsx` and `dock/browser/*`. Tokens mirror `styles/theme-tokens.css` and
+  `styles/desktop.css`; the dock has the real width range (320-800 px) and the real limit of 5 tabs.
+  The sites, prices and tasks shown inside the page are illustrative data.
+-->
+<style>
+/* The app's own font when the repo is installed, else what the system has. */
+@font-face { font-family: 'Inter Variable'; src: url('../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; }
+/* Angle of the light that runs along the frame while AION works. Registered, or it could not be animated. */
+@property --ang { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+
+:root { --font: 'Inter Variable', system-ui, 'Segoe UI', Roboto, sans-serif; --ease: cubic-bezier(.16, 1, .3, 1); }
+html[data-theme='light'] {
+  color-scheme: light;
+  --background: 0 0% 100%; --foreground: 0 0% 9%; --card: 0 0% 99%; --popover: 0 0% 100%; --muted: 0 0% 94%; --muted-foreground: 0 0% 38%;
+  --border: 0 0% 88%; --primary: 0 72% 46%; --ptext: 0 72% 42%; --warning: 30 90% 36%; --wtext: 28 92% 28%; --success: 160 75% 27%;
+  --desk: 240 6% 93%; --desk-aion: 0 60% 93%; --desk-you: 36 80% 89%;
+  --sheet: 0 1px 2px rgb(24 24 27 / .1), 0 6px 20px -6px rgb(24 24 27 / .18);
+  --float: 0 0 0 1px rgb(24 24 27 / .07), 0 8px 24px -6px rgb(24 24 27 / .22);
+}
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --background: 240 6% 9%; --foreground: 0 0% 98%; --card: 240 5% 12.5%; --popover: 240 5% 15%; --muted: 240 4% 18%; --muted-foreground: 240 5% 65%;
+  --border: 240 4% 20%; --primary: 0 72% 50%; --ptext: 0 90% 74%; --warning: 30 80% 55%; --wtext: 34 90% 68%; --success: 160 60% 45%;
+  --desk: 240 8% 6.5%; --desk-aion: 0 42% 14%; --desk-you: 32 48% 13%;
+  --sheet: 0 1px 2px rgb(0 0 0 / .6), 0 8px 24px -6px rgb(0 0 0 / .55);
+  --float: 0 0 0 1px rgb(255 255 255 / .09), 0 8px 24px -4px rgb(0 0 0 / .6);
+}
+* { box-sizing: border-box; margin: 0; }
+body { font: 14px/1.45 var(--font); background: hsl(var(--background)); color: hsl(var(--foreground)); -webkit-font-smoothing: antialiased; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+ul { list-style: none; padding: 0; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; display: block; }
+:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 1px; }
+::selection { background: hsl(var(--primary) / .22); }
+
+/* ---------- review page (not part of the proposals) ---------- */
+.rv { padding: 24px 28px 56px; max-width: 1400px; margin: 0 auto; }
+.rv h1 { font-size: 24px; font-weight: 680; letter-spacing: -.024em; text-wrap: balance; }
+.rv > header { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+.ctl { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; margin: 18px 0 22px; }
+.ctl .g { display: flex; align-items: center; gap: 10px; }
+.ctl .l { font-size: 13px; color: hsl(var(--muted-foreground)); }
+.sg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 11px; background: hsl(var(--muted)); }
+.sg button { height: 30px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 550; color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.sg button:hover { color: hsl(var(--foreground)); }
+.sg button[aria-pressed='true'] { background: hsl(var(--background)); color: hsl(var(--foreground)); box-shadow: 0 1px 2px rgb(0 0 0 / .14); }
+input[type='range'] { width: 150px; accent-color: hsl(var(--primary)); }
+output { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 48px; }
+.cmp { display: flex; gap: 28px; overflow-x: auto; padding: 4px 4px 34px; }
+.cmp section { flex: none; width: 420px; }
+.cmp h2, .one h2 { font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
+.cmp h2 + p { font-size: 13.5px; color: hsl(var(--muted-foreground)); margin: 3px 0 14px; min-height: 3.9em; text-wrap: pretty; }
+.one { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.why { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 28px; font-size: 13.5px; }
+.why p, .why li { color: hsl(var(--muted-foreground)); margin-top: 4px; text-wrap: pretty; }
+.why h3 { font-size: 13.5px; font-weight: 620; }
+@media (max-width: 860px) { .why { grid-template-columns: 1fr; gap: 14px; } }
+/* A piece of the app around the dock, to judge the panel next to the chat. */
+.app { display: flex; height: 780px; border: 1px solid hsl(var(--border)); border-radius: 14px; overflow: hidden; background: hsl(var(--background)); }
+.chat { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 16px 20px; gap: 14px; font-size: 14px; overflow: hidden; }
+.chat .u { align-self: flex-end; max-width: 85%; background: hsl(var(--muted)); border-radius: 16px; padding: 9px 14px; }
+.chat .a { max-width: 60ch; }
+.chat .cp { margin-top: auto; border: 1px solid hsl(var(--border)); border-radius: 20px; padding: 13px 16px 42px; color: hsl(var(--muted-foreground)); }
+.app .dock { margin: 12px 12px 12px 0; height: auto; }
+@media (max-width: 760px) { .chat { display: none; } .app .dock { margin: 8px; } }
+
+/* ---------- parts shared by the proposals ---------- */
+.dock { position: relative; flex: none; height: 720px; max-width: 100%; border-radius: 24px; border: 1px solid hsl(var(--foreground) / .1); background: hsl(var(--card)); overflow: hidden; display: flex; flex-direction: column; font-size: 12.5px; container: dock / inline-size; }
+.ib { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 9px; color: hsl(var(--muted-foreground)); transition: background .15s, color .15s; position: relative; }
+.ib:hover { background: hsl(var(--foreground) / .07); color: hsl(var(--foreground)); }
+.ib:active { background: hsl(var(--foreground) / .12); }
+.ib[aria-disabled='true'] { opacity: .4; cursor: not-allowed; }
+.ib[aria-expanded='true'] { background: hsl(var(--foreground) / .1); color: hsl(var(--foreground)); }
+/* Site mark: the initial on the site's colour, until (or instead of) the real favicon. */
+.fv { width: 16px; height: 16px; border-radius: 5px; flex: none; display: grid; place-items: center; font-size: 10px; font-weight: 700; line-height: 1; color: #fff; background: var(--c); }
+.fv.new { background: hsl(var(--foreground) / .12); color: hsl(var(--muted-foreground)); }
+.fv.new svg { width: 11px; height: 11px; }
+.live { width: 7px; height: 7px; border-radius: 9px; background: hsl(var(--primary)); flex: none; animation: pulse 1.6s infinite var(--ease); }
+@keyframes pulse { from { box-shadow: 0 0 0 0 hsl(var(--primary) / .5); } to { box-shadow: 0 0 0 7px hsl(var(--primary) / 0); } }
+.btn { height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; flex: none; display: inline-flex; align-items: center; justify-content: center; transition: background .15s; }
+.btn.red { background: hsl(var(--primary)); color: #fff; } .btn.red:hover { background: hsl(var(--primary) / .88); }
+.btn.amb { background: hsl(var(--wtext)); color: hsl(var(--background)); } .btn.amb:hover { background: hsl(var(--wtext) / .88); }
+.btn.gh { color: hsl(var(--foreground)); } .btn.gh:hover { background: hsl(var(--foreground) / .08); }
+.tr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mu { color: hsl(var(--muted-foreground)); }
+.menu { position: absolute; z-index: 20; background: hsl(var(--popover)); border-radius: 14px; box-shadow: var(--float); padding: 5px; animation: drop .18s var(--ease); }
+@keyframes drop { from { opacity: 0; transform: translateY(-5px); } }
+.menu .row { display: flex; align-items: center; border-radius: 10px; }
+.menu .row:hover, .menu .row.on { background: hsl(var(--foreground) / .06); }
+.menu .row > button:first-child { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: center; padding: 7px 9px; border-radius: 10px; }
+.menu .row b { display: block; font-weight: 560; } .menu .row small { display: block; font-size: 11.5px; color: hsl(var(--muted-foreground)); }
+.menu hr { border: 0; border-top: 1px solid hsl(var(--border)); margin: 5px 4px; }
+.ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; }
+.ask p { font-weight: 600; text-wrap: pretty; } .ask small { font-size: 12px; color: hsl(var(--wtext)); font-weight: 400; display: block; }
+.ask .bs { display: flex; gap: 4px; }
+
+/* The longer half of a status line, only where it fits. */
+.more { display: none; } @container dock (min-width: 660px) { .more { display: inline; } }
+/* Address: reads as a place (site first), turns into the full URL when it is edited. */
+.ad { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; position: relative; }
+.ad .go { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; cursor: text; border-radius: inherit; }
+.ad .tx b { font-weight: 560; } .ad .tx span { color: hsl(var(--muted-foreground)); }
+.ad input { flex: 1; width: 100%; min-width: 0; height: 100%; border: 0; background: none; outline: none; }
+
+/* The page area, and the frame around it that says who drives. */
+.pw { flex: 1; min-height: 0; min-width: 0; position: relative; overflow: hidden; background: #fff; }
+.pw .scroll { position: absolute; inset: 0; overflow: auto; }
+.fr { position: absolute; inset: 0; pointer-events: none; border: 2px solid hsl(var(--primary)); border-radius: inherit; }
+.fr.you { border-color: hsl(var(--warning)); }
+.fr.run::after { content: ''; position: absolute; inset: -2px; border-radius: inherit; padding: 2px; background: conic-gradient(from var(--ang), transparent 0 78%, #ffe9e4 96%, transparent); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: run 3.6s linear infinite; }
+@keyframes run { to { --ang: 360deg; } }
+.tip { position: absolute; bottom: calc(100% + 5px); left: -2px; background: hsl(0 72% 46%); color: #fff; font: 600 11px/1 var(--font); padding: 5px 7px; border-radius: 6px; white-space: nowrap; }
+.hit { position: relative; outline: 2px solid hsl(0 72% 46%); outline-offset: 3px; border-radius: 4px; }
+
+/* ---------- today, as a term of comparison ---------- */
+.T .r { display: flex; align-items: center; gap: 4px; padding: 5px 7px; border-bottom: 1px solid hsl(var(--border) / .6); font-size: 10.5px; flex: none; }
+.T .r .ib { width: 24px; height: 24px; border-radius: 6px; } .T .r .ib svg { width: 14px; height: 14px; }
+.T .dt { display: flex; gap: 5px; align-items: center; padding: 4px 7px; border-radius: 6px; font-weight: 500; color: hsl(var(--muted-foreground)); } .T .dt svg { width: 13px; height: 13px; }
+.T .dt.on { background: hsl(var(--primary) / .1); color: hsl(var(--ptext)); }
+.T .tb { flex: 1; max-width: 154px; min-width: 56px; display: flex; align-items: center; gap: 5px; padding: 4px 6px; font-size: 11px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; color: hsl(var(--muted-foreground)); }
+.T .tb > button:first-child { display: flex; gap: 5px; align-items: center; flex: 1; min-width: 0; } .T .tb svg { width: 11px; height: 11px; }
+.T .tb.on { background: hsl(var(--background)); border-color: hsl(var(--border)); color: hsl(var(--foreground)); }
+.T .r.tabs { padding: 5px 7px 0; }
+.T .ad { height: 24px; border: 1px solid hsl(var(--border)); border-radius: 6px; padding: 0 7px; }
+.T .ban { font-size: 10.5px; background: hsl(var(--primary) / .1); color: hsl(var(--ptext)); }
+.T .ban.w { background: hsl(var(--warning) / .1); color: hsl(var(--foreground)); }
+.T .btn { font-size: 11px; height: 21px; border-radius: 6px; }
+
+/* ---------- A · one bar ---------- */
+.A .bar { display: flex; align-items: center; gap: 4px; height: 50px; padding: 0 10px; flex: none; }
+.A .sw { height: 32px; padding: 0 7px 0 9px; border-radius: 10px; display: flex; align-items: center; gap: 4px; flex: none; color: hsl(var(--foreground)); }
+.A .sw:hover, .A .sw[aria-expanded='true'] { background: hsl(var(--foreground) / .07); } .A .sw svg + svg { width: 12px; height: 12px; opacity: .6; }
+.A .ad { height: 34px; border-radius: 12px; padding: 0 3px 0 10px; background: hsl(var(--foreground) / .055); transition: background .25s, box-shadow .2s; }
+.A .ad:hover { background: hsl(var(--foreground) / .08); }
+.A .ad:focus-within { background: hsl(var(--background)); box-shadow: 0 0 0 2px hsl(var(--primary)); } .A .ad :focus-visible { outline: 0; }
+.A .ad .btn:focus-visible, .A .ad .ib:focus-visible { outline: 2px solid hsl(var(--primary)); }
+.A .ad.aion { background: hsl(var(--primary) / .11); } .A .ad.aion .st { color: hsl(var(--ptext)); font-weight: 560; }
+.A .ad.you { background: hsl(var(--warning) / .16); } .A .ad.you .st { color: hsl(var(--wtext)); font-weight: 560; }
+.A .ch { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; flex: none; position: relative; opacity: .8; transition: background .15s, opacity .15s; }
+.A .ch:hover { background: hsl(var(--foreground) / .07); opacity: 1; }
+.A .ch .live, .C .tl .live { position: absolute; right: 2px; top: 2px; outline: 2px solid hsl(var(--card)); }
+.A .cnt { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; flex: none; }
+.A .cnt i { font-style: normal; font-size: 11px; font-weight: 650; line-height: 1; width: 18px; height: 18px; border: 1.7px solid currentColor; border-radius: 6px; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.A .cnt:hover, .A .cnt[aria-expanded='true'] { background: hsl(var(--foreground) / .07); }
+.A .askr { padding: 9px 12px 11px 16px; background: hsl(var(--warning) / .14); flex: none; }
+/* The frame follows the rounded bottom of the dock. */
+.A .pw { border-radius: 0 0 23px 23px; }
+.A .wide { display: none; }
+@container dock (min-width: 560px) { .A .wide { display: grid; } .A .nar { display: none; } }
+
+/* Narrowest panel: who drives matters more than the back button and the site mark. */
+@container dock (max-width: 379px) { .A .bar:has(.ad.aion, .ad.you) > .ib:not(:last-child) { display: none; } .A .ad:is(.aion, .you) .fv { display: none; } }
+
+/* ---------- B · sheet on the desk ---------- */
+.B { background: hsl(var(--desk)); transition: background .45s var(--ease); }
+.B.aion { background: hsl(var(--desk-aion)); } .B.you { background: hsl(var(--desk-you)); }
+.B .top { display: flex; align-items: center; gap: 2px; height: 42px; padding: 0 10px 0 12px; flex: none; }
+.B .top .dt { height: 28px; padding: 0 10px; border-radius: 9px; font-weight: 560; color: hsl(var(--foreground) / .68); } .B .top .dt:hover { color: hsl(var(--foreground)); }
+.B .top .dt.on { color: hsl(var(--foreground)); background: hsl(var(--foreground) / .08); }
+.B .sheet { flex: 1; min-height: 0; margin: 0 8px; border-radius: 14px; background: hsl(var(--background)); box-shadow: var(--sheet); display: flex; flex-direction: column; overflow: hidden; }
+.B .hd { height: 40px; display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; align-items: center; gap: 6px; padding: 0 5px; flex: none; }
+.B .hd > div:not(.ad) { display: flex; } .B .hd > div:last-child { justify-content: flex-end; }
+.B .ad { height: 30px; border-radius: 9px; padding: 0 8px; } .B .ad .go { justify-content: center; } .B .ad:hover { background: hsl(var(--foreground) / .05); }
+.B .ad:focus-within { box-shadow: 0 0 0 2px hsl(var(--primary)); } .B .ad :focus-visible { outline: 0; } .B .ad input { text-align: center; }
+.B .bot { display: flex; align-items: center; gap: 4px; min-height: 46px; padding: 0 12px; flex: none; }
+.B .pl { height: 30px; border-radius: 10px; display: flex; align-items: center; min-width: 0; flex: 0 1 150px; color: hsl(var(--foreground) / .74); transition: background .15s; }
+.B .pl > button:first-child { display: flex; gap: 7px; align-items: center; min-width: 0; flex: 1; height: 100%; padding: 0 8px; border-radius: 10px; }
+.B .pl:hover { background: hsl(var(--foreground) / .06); }
+.B .pl.on { background: hsl(var(--background)); color: hsl(var(--foreground)); box-shadow: 0 1px 2px rgb(0 0 0 / .14); font-weight: 560; }
+.B .pl .cl { width: 20px; height: 20px; border-radius: 6px; margin-right: 5px; } .B .pl .cl svg { width: 12px; height: 12px; } .B .pl:not(.on) .cl { display: none; }
+.B .say { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 560; padding-left: 6px; }
+.B.aion .say { color: hsl(var(--ptext)); } .B.you .say { color: hsl(var(--wtext)); }
+/* Narrow panel: only the open tab has room for a readable title. */
+@container dock (max-width: 559px) { .B .bot:not(.busy) .pl { flex: 0 1 auto; } .B .bot .pl:not(.on) .tr { display: none; } .B .bot .pl.on .tr { max-width: 170px; } }
+/* While somebody is named in the row the tabs give up their titles, never the words. */
+.B .bot.busy .pl { flex: none; } .B .bot.busy .pl .tr, .B .bot.busy .pl .cl { display: none; }
+@container dock (min-width: 660px) { .B .bot.busy .pl.on { flex: 0 1 150px; } .B .bot.busy .pl.on .tr { display: block; } }
+@container dock (max-width: 379px) { .B .bot.busy { gap: 0; padding: 0 8px; } .B .bot.busy > .ib { display: none; } }
+.B .askr { padding: 10px 14px 2px 16px; }
+
+/* ---------- C · control room ---------- */
+.C .bar { display: flex; align-items: center; gap: 2px; height: 46px; padding: 0 10px; flex: none; }
+.C .sw { height: 30px; padding: 0 8px 0 9px; border-radius: 9px; display: flex; align-items: center; gap: 6px; font-weight: 600; flex: none; }
+.C .sw:hover, .C .sw[aria-expanded='true'] { background: hsl(var(--foreground) / .07); } .C .sw svg:last-child { width: 12px; height: 12px; opacity: .6; }
+.C .ad { height: 30px; border-radius: 9px; padding: 0 9px; background: hsl(var(--foreground) / .055); margin: 0 4px; }
+.C .ad:focus-within { background: hsl(var(--background)); box-shadow: 0 0 0 2px hsl(var(--primary)); } .C .ad :focus-visible { outline: 0; }
+.C .mid { flex: 1; min-height: 0; display: flex; }
+.C .rail { width: 46px; flex: none; display: flex; flex-direction: column; gap: 4px; align-items: center; padding: 4px 0; }
+.C .tl { width: 34px; height: 34px; border-radius: 10px; position: relative; display: flex; align-items: center; justify-content: center; }
+.C .tl > button:first-child { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%; border-radius: 10px; min-width: 0; }
+.C .tl:hover { background: hsl(var(--foreground) / .06); } .C .tl.on { background: hsl(var(--foreground) / .1); }
+.C .tl .fv { width: 18px; height: 18px; font-size: 11px; } .C .tl .tr, .C .tl .cl { display: none; }
+.C .pw { border-radius: 12px 0 0 0; box-shadow: 0 0 0 1px hsl(var(--border)); }
+@container dock (min-width: 600px) {
+  .C .rail { width: 172px; padding: 4px 8px; align-items: stretch; } .C .tl { width: auto; justify-content: flex-start; }
+  .C .tl > button:first-child { justify-content: flex-start; padding: 0 8px; } .C .tl .tr { display: block; }
+  .C .tl.on .cl, .C .tl:hover .cl { display: grid; width: 22px; height: 22px; margin-right: 6px; border-radius: 7px; } .C .cl svg { width: 12px; height: 12px; }
+  .C .tl .live { position: static; margin-left: auto; outline: 0; }
+}
+.C .drv { position: relative; flex: none; border-top: 1px solid hsl(var(--border)); min-height: 56px; padding: 9px 12px; display: flex; align-items: center; gap: 12px; transition: background .3s; }
+.C .drv.aion { background: hsl(var(--primary) / .08); } .C .drv.you { background: hsl(var(--warning) / .14); }
+.C .who { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 12px; background: hsl(var(--foreground) / .09); position: relative; flex: none; }
+.C .who button { height: 30px; padding: 0 13px; border-radius: 9px; font-weight: 620; text-align: center; color: hsl(var(--muted-foreground)); position: relative; z-index: 1; transition: color .2s; }
+.C .who::before { content: ''; position: absolute; inset: 3px 50% 3px 3px; border-radius: 9px; background: hsl(var(--background)); box-shadow: 0 1px 2px rgb(0 0 0 / .18); transition: transform .28s var(--ease), background .28s; }
+.C .who.tu::before { transform: translateX(100%); background: hsl(var(--wtext)); } .C .who.go::before { background: hsl(var(--primary)); }
+.C .who button[aria-checked='true'] { color: hsl(var(--foreground)); } .C .who.go button[aria-checked='true'] { color: #fff; } .C .who.tu button[aria-checked='true'] { color: hsl(var(--background)); }
+.C .now { flex: 1; min-width: 0; } .C .now p { font-weight: 600; text-wrap: pretty; } .C .now small { font-size: 12px; color: hsl(var(--muted-foreground)); display: block; }
+/* A request has one more button than fits next to the words: it goes below them. */
+.C .drv .bs { display: flex; gap: 4px; }
+@container dock (max-width: 499px) { .C .drv:has(.bs) { flex-wrap: wrap; row-gap: 8px; } .C .drv .now { flex-basis: 180px; } .C .drv .bs { flex-basis: 100%; justify-content: flex-end; } }
+.C .log { left: 8px; right: 8px; bottom: calc(100% + 8px); padding: 12px 14px; }
+.C .log h3 { font-size: 12.5px; font-weight: 620; margin-bottom: 6px; }
+.C .log li { display: flex; gap: 10px; padding: 4px 0; align-items: center; } .C .log time { font-variant-numeric: tabular-nums; color: hsl(var(--muted-foreground)); width: 36px; }
+
+/* ---------- illustrative web pages ---------- */
+.w { font: 14px/1.5 Georgia, serif; color: #1d231f; background: #fff; min-height: 100%; }
+.w header { padding: 14px 18px; color: #fff; display: flex; justify-content: space-between; font: 600 14px var(--font); }
+.w main { padding: 22px 18px; max-width: 640px; } .w h4 { font-size: 25px; line-height: 1.15; font-weight: 600; letter-spacing: -.01em; margin-bottom: 8px; text-wrap: balance; }
+.w .fl { display: flex; flex-wrap: wrap; gap: 12px; margin: 30px 0 6px; font: 500 13px var(--font); } .w .fl span { border: 1px solid #b9c3bc; border-radius: 4px; padding: 6px 11px; }
+.w table { width: 100%; border-collapse: collapse; font: 13px/1.4 var(--font); margin-top: 14px; } .w td, .w th { text-align: left; padding: 11px 0; border-bottom: 1px solid #dfe4e0; vertical-align: top; } .w td:last-child, .w th:last-child { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; } .w td small { display: block; color: #5a645d; font-size: 12px; }
+.w p { margin-bottom: 12px; max-width: 62ch; }
+.w form { display: grid; gap: 14px; font: 13px var(--font); max-width: 300px; margin-top: 18px; } .w form i { display: block; height: 38px; border: 1px solid #8d97a5; border-radius: 6px; margin-top: 5px; } .w form b { background: #27405f; color: #fff; padding: 10px; border-radius: 6px; text-align: center; }
+.w.nt { display: grid; place-items: center; font: 14px var(--font); color: #5c5c63; padding: 24px; text-align: center; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .fr.run::after { display: none; } }
+</style>
+</head>
+<body>
+<div class="rv" id="root"></div>
+<script>
+/* ------------------------------------------------------------------ icons (lucide paths, 24px grid) */
+const P = {
+  back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>', fwd: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  rel: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  win: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  dn: '<path d="m6 9 6 6 6-6"/>', up: '<path d="m18 15-6-6-6 6"/>', check: '<path d="M20 6 9 17l-5-5"/>',
+}
+const ic = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`
+
+/* ------------------------------------------------------------------ illustrative data */
+const MAX_TABS = 5 // same limit as src-tauri/src/browser/session.rs
+const SITES = {
+  nordika: { title: 'Sedie operative, Nordika', host: 'nordika.example', path: '/ufficio/sedie', c: '#1f5b43' },
+  rivista: { title: 'Come scegliere una sedia', host: 'lavorobene.example', path: '/guide/sedie', c: '#9a4a12' },
+  piu: { title: 'Listino ufficio 2026', host: 'ufficiopiu.example', path: '/listino', c: '#2b4fa8' },
+  portale: { title: 'Accedi, Portale fornitori', host: 'portale.example', path: '/accedi', c: '#27405f' },
+  nuova: { title: 'Nuova scheda', host: '', path: '', c: '' },
+}
+const STATES = { libero: 'Nessuno al lavoro', aion: 'AION lavora', chiede: 'AION ti chiede', tu: 'Guidi tu' }
+const NAMES = { A: 'Barra unica', B: 'Foglio', C: 'Regia', T: 'Oggi' }
+const LEAD = {
+  A: 'Una riga sola. La scheda aperta è la barra dell’indirizzo, e lì dentro leggi anche cosa sta facendo AION.',
+  B: 'La pagina è un foglio appoggiato sul piano, come nell’anteprima dei file. Il piano cambia colore secondo chi guida.',
+  C: 'Schede in verticale e, in basso, un comando sempre presente: chi guida, AION o tu, e cosa succede adesso.',
+}
+const WHY = {
+  A: { good: ['50 px di comandi in tutto, contro i 102 di oggi', 'Quando AION parte o si ferma la pagina non si sposta', 'Regge bene anche a 320 px'], cost: ['Nel pannello stretto le altre schede stanno dietro un contatore', 'Artifacts, File e Piano passano in un menu'] },
+  B: { good: ['Usa lo stesso linguaggio dell’anteprima dei file', 'Schede del pannello in alto, pagine in basso: non si confondono più', 'Si capisce chi guida anche con la coda dell’occhio'], cost: ['È quella che lascia meno spazio alla pagina', 'Le schede in basso sono meno abituali in un browser'] },
+  C: { good: ['Prendere e restituire il controllo è un solo interruttore', 'I passaggi di AION si possono rileggere', 'Nel pannello largo ogni scheda mostra anche il titolo'], cost: ['Toglie larghezza alla pagina: 46 px, 172 nel pannello largo', 'Richiede più lavoro: l’elenco dei passaggi oggi non esiste'] },
+  T: { good: ['Tutto è visibile'], cost: ['Tre righe uguali una sull’altra, più una quarta quando AION lavora', 'Due file di schede vicine che fanno cose diverse', 'Testi da 10,5 px e indirizzo completo di https://'] },
+}
+
+/* ------------------------------------------------------------------ state */
+const q = new URLSearchParams(location.search) // ?v=A&s=aion&w=420&t=dark opens a given view (used for screenshots)
+let view = q.get('v') || 'tutte', st = q.get('s') || 'libero', w = +(q.get('w') || 600), menu = null, edit = null
+let n = 0
+const mk = (site) => ({ id: 't' + ++n, site })
+let tabs = ['nordika', 'rivista', 'piu', 'portale'].map(mk)
+let shown = tabs[0].id
+if (q.get('t')) document.documentElement.dataset.theme = q.get('t')
+
+const cur = () => tabs.find((t) => t.id === shown)
+/** Tab AION works on: its first one; during a handoff the sign-in page. */
+const agentTab = () => tabs.find((t) => t.site === (st === 'chiede' ? 'portale' : 'nordika'))
+const working = (t) => (st === 'aion' || st === 'chiede') && t === agentTab()
+const tone = () => (st === 'aion' ? 'aion' : st === 'libero' ? '' : 'you')
+
+/* ------------------------------------------------------------------ parts shared by the proposals */
+const fv = (t) => { const s = SITES[t.site]; return s.host ? `<span class="fv" style="--c:${s.c}" aria-hidden="true">${s.host[0].toUpperCase()}</span>` : `<span class="fv new">${ic('globe')}</span>` }
+/** Icon button; `act` is handled by the click listener, `k` also keeps the focus across renders. */
+const ib = (icon, label, act, cls = '', extra = '') => `<button type="button" class="ib ${cls}" data-act="${act}" title="${label}" aria-label="${label}" ${extra}>${ic(icon)}</button>`
+const live = (t) => (working(t) && st === 'aion' ? '<span class="live" role="img" aria-label="AION sta usando questa scheda"></span>' : '')
+const plus = (cls = '') => { const full = tabs.length >= MAX_TABS; return ib('plus', full ? `Hai già ${MAX_TABS} schede, il massimo` : 'Nuova scheda', 'new', cls, `aria-disabled="${full}"`) }
+const closeTab = (t) => ib('x', `Chiudi ${SITES[t.site].title}`, 'close:' + t.id, 'cl', 'tabindex="-1"')
+const place = (raw) => { const s = SITES[cur().site]; return raw ? `https://${s.host}${s.path}` : s.host ? `<b>${s.host}</b><span>${s.path}</span>` : '<span>Cerca o scrivi un indirizzo</span>' }
+/** Address field of variant `v`; `status` replaces the address while somebody is named in it (A). */
+const addr = (v, { status = '', end = '', mark = true, raw = false } = {}) => {
+  const s = SITES[cur().site]
+  if (edit === v) return `<div class="ad"><input data-edit value="${s.host ? `https://${s.host}${s.path}` : ''}" aria-label="Indirizzo" placeholder="Cerca o scrivi un indirizzo" spellcheck="false"></div>`
+  return `<div class="ad ${status ? tone() : ''}"><button type="button" class="go" data-act="edit" title="${s.title}" aria-label="Indirizzo: ${s.host || 'vuoto'}. Premi per cambiarlo">${mark ? fv(cur()) : ''}${status ? `<span class="tr st" role="status">${status}</span>` : `<span class="tr tx">${place(raw)}</span>`}</button>${end}</div>`
+}
+const take = '<button type="button" class="btn red" data-act="st:tu">Prendo io</button>'
+const give = '<button type="button" class="btn amb" data-act="st:libero">Restituisci</button>'
+const ask = '<div class="ask" role="status"><p>Accedi al portale fornitori<small>AION riprende da solo appena hai finito</small></p><div class="bs"><button type="button" class="btn gh" data-act="st:libero">Annulla</button><button type="button" class="btn amb" data-act="st:aion">Ho finito</button></div></div>'
+const page = () => {
+  const s = cur().site
+  const hit = st === 'aion' && s === 'nordika'
+  const body = {
+    nordika: `<header style="background:#1f5b43"><span>Nordika</span><span>Carrello (0)</span></header><main><h4>Sedie operative per chi sta seduto otto ore</h4><p>Schienale regolabile, tessuto sfoderabile, dieci anni di garanzia sulla meccanica.</p><div class="fl"><span class="${hit ? 'hit' : ''}">${hit ? '<em class="tip" style="font-style:normal">Clic su «Fino a 300 €»</em>' : ''}Fino a 300 €</span><span>Con braccioli</span><span>Disponibili subito</span></div><table><tr><th>Modello</th><th>Prezzo</th></tr><tr><td>Fjord 2<small>Rete traspirante, supporto lombare</small></td><td>249 €</td></tr><tr><td>Fjord 4<small>Poggiatesta, braccioli 3D</small></td><td>329 €</td></tr><tr><td>Lund<small>Tessuto riciclato, base in alluminio</small></td><td>289 €</td></tr><tr><td>Lund Alta<small>Per scrivanie regolabili</small></td><td>310 €</td></tr><tr><td>Birk<small>Seduta in faggio, senza ruote</small></td><td>179 €</td></tr><tr><td>Birk Plus<small>Cuscino in lana, ruote morbide</small></td><td>214 €</td></tr></table></main>`,
+    rivista: '<header style="background:#9a4a12"><span>Lavoro bene</span><span>Guide</span></header><main><h4>Come scegliere una sedia senza farsi incantare</h4><p>La prima cosa da guardare è la regolazione in altezza: i piedi devono poggiare a terra e le ginocchia restare ad angolo retto.</p><p>Poi viene il supporto lombare. Se non si sposta in verticale, su metà delle persone finisce nel punto sbagliato.</p><p>Il prezzo conta meno di quanto si pensi: sotto i 300 euro ci sono modelli solidi, a patto di rinunciare al poggiatesta.</p></main>',
+    piu: '<header style="background:#2b4fa8"><span>Ufficio Più</span><span>Listino</span></header><main><h4>Listino sedute</h4><table><tr><th>Codice</th><th>Da 10 pezzi</th></tr><tr><td>UP-110<small>Operativa base</small></td><td>138 €</td></tr><tr><td>UP-140<small>Operativa con braccioli</small></td><td>172 €</td></tr><tr><td>UP-210<small>Semidirezionale</small></td><td>236 €</td></tr></table></main>',
+    portale: '<header style="background:#27405f"><span>Portale fornitori</span><span>Aiuto</span></header><main><h4>Accedi</h4><p>Usa le credenziali della tua azienda.</p><form><label>Email<i></i></label><label>Password<i></i></label><b>Entra</b></form></main>',
+    nuova: '',
+  }[s]
+  return `<div class="scroll">${s === 'nuova' ? '<div class="w nt">Scrivi un indirizzo, oppure chiedi ad AION di cercare per te.</div>' : `<div class="w">${body}</div>`}</div>`
+}
+const frame = () => (st === 'aion' && working(cur()) ? '<div class="fr run"></div>' : st === 'chiede' || st === 'tu' ? '<div class="fr you"></div>' : '')
+const tabRows = () => tabs.map((t) => `<div class="row ${t.id === shown ? 'on' : ''}"><button type="button" data-act="tab:${t.id}">${fv(t)}<span style="min-width:0;flex:1"><b class="tr">${SITES[t.site].title}</b><small class="tr">${SITES[t.site].host || 'Vuota'}</small></span>${live(t)}</button>${closeTab(t)}</div>`).join('')
+const isOpen = (v, m) => menu === `${v}:${m}`
+const dockMenu = (v) => isOpen(v, 'dock') ? `<div class="menu" style="left:10px;top:46px;width:190px"><div class="row"><button type="button" data-act="nop">${ic('clip')}<b>Artifacts</b></button></div><div class="row on"><button type="button" data-act="nop">${ic('globe')}<b>Browser</b></button></div></div>` : ''
+
+/* ------------------------------------------------------------------ the variants */
+const V = {
+  T() {
+    return `<div class="r"><span class="dt">${ic('clip')}Artifacts</span><span class="dt on">${ic('globe')}Browser</span>${ib('x', 'Chiudi pannello', 'nop', '', 'style="margin-left:auto"')}</div>
+      <div class="r tabs">${tabs.map((t) => `<div class="tb ${t.id === shown ? 'on' : ''}"><button type="button" data-act="tab:${t.id}">${live(t) || ic('globe')}<span class="tr">${SITES[t.site].title}</span></button>${t.id === shown ? `<button type="button" data-act="close:${t.id}" aria-label="Chiudi">${ic('x')}</button>` : ''}</div>`).join('')}<span style="margin-left:auto">${plus()}</span></div>
+      <div class="r">${ib('back', 'Indietro', 'nop')}${ib('fwd', 'Avanti', 'nop')}${ib('rel', 'Ricarica', 'nop')}${addr('T', { mark: false, raw: true })}${ib('win', 'Apri in una finestra', 'nop')}</div>
+      ${st === 'aion' ? '<div class="r ban"><span class="tr" style="flex:1">AION sta cliccando nella pagina</span><button type="button" class="btn" data-act="st:tu">Prendo io il controllo</button></div>' : ''}
+      ${st === 'tu' ? '<div class="r ban w"><span class="tr" style="flex:1">Sei al comando: AION aspetta che tu gli restituisca il browser</span><button type="button" class="btn amb" data-act="st:libero">Restituisci ad AION</button></div>' : ''}
+      ${st === 'chiede' ? '<div class="r ban w"><span class="tr" style="flex:1"><b>AION ti chiede: accedi al portale fornitori</b><br>Fallo qui sotto: AION se ne accorge e riprende da solo</span><button type="button" class="btn gh" data-act="st:libero">Annulla</button><button type="button" class="btn amb" data-act="st:aion">Ho finito</button></div>' : ''}
+      <div class="pw">${page()}${frame()}</div>`
+  },
+  A() {
+    // The handoff needs a sentence and two buttons: it is the only state that earns a second row.
+    const f = st === 'aion' ? { status: 'AION clicca<span class="more"> nella pagina</span>', end: take } : st === 'tu' ? { status: 'Guidi tu<span class="more">, AION aspetta</span>', end: give } : { end: ib('rel', 'Ricarica', 'nop') }
+    return `<div class="bar"><button type="button" class="sw" data-act="menu:dock" aria-expanded="${isOpen('A', 'dock')}" title="Cambia pannello" aria-label="Pannello Browser. Cambia pannello">${ic('globe')}${ic('dn')}</button>
+      ${ib('back', 'Indietro', 'nop')}${ib('fwd', 'Avanti', 'nop', 'wide')}${addr('A', f)}
+      ${tabs.filter((t) => t.id !== shown).map((t) => `<button type="button" class="ch wide" data-act="tab:${t.id}" title="${SITES[t.site].title}" aria-label="${SITES[t.site].title}">${fv(t)}${live(t)}</button>`).join('')}
+      ${plus('wide')}${ib('win', 'Apri in una finestra', 'nop', 'wide')}
+      <button type="button" class="cnt nar" data-act="menu:tabs" aria-expanded="${isOpen('A', 'tabs')}" title="Schede aperte" aria-label="${tabs.length} schede aperte"><i>${tabs.length}</i></button>
+      ${ib('x', 'Chiudi pannello', 'nop')}</div>
+      ${st === 'chiede' ? `<div class="askr">${ask}</div>` : ''}${dockMenu('A')}
+      ${isOpen('A', 'tabs') ? `<div class="menu" style="right:10px;top:46px;width:min(320px,calc(100% - 20px))">${tabRows()}<hr><div class="row"><button type="button" data-act="new" aria-disabled="${tabs.length >= MAX_TABS}">${ic('plus')}<b>${tabs.length >= MAX_TABS ? `Hai già ${MAX_TABS} schede, il massimo` : 'Nuova scheda'}</b></button></div><div class="row"><button type="button" data-act="nop">${ic('win')}<b>Apri in una finestra</b></button></div></div>` : ''}
+      <div class="pw">${page()}${frame()}</div>`
+  },
+  B() {
+    const say = st === 'aion' ? `<span class="tr" role="status">AION clicca<span class="more"> nella pagina</span></span>${take}` : st === 'tu' ? `<span class="tr" role="status">Guidi tu<span class="more">, AION aspetta</span></span>${give}` : ''
+    return `<div class="top"><button type="button" class="dt" data-act="nop">Artifacts</button><button type="button" class="dt on" data-act="nop" aria-pressed="true">Browser</button><span style="flex:1"></span>${ib('win', 'Apri in una finestra', 'nop')}${ib('x', 'Chiudi pannello', 'nop')}</div>
+      <div class="sheet"><div class="hd"><div>${ib('back', 'Indietro', 'nop')}${ib('fwd', 'Avanti', 'nop')}</div>${addr('B', { mark: false })}<div>${ib('rel', 'Ricarica', 'nop')}</div></div><div class="pw">${page()}</div></div>
+      ${st === 'chiede' ? `<div class="askr">${ask}</div>` : ''}
+      <div class="bot ${say ? 'busy' : ''}">${tabs.map((t) => `<div class="pl ${t.id === shown ? 'on' : ''}"><button type="button" data-act="tab:${t.id}" title="${SITES[t.site].title}" aria-label="${SITES[t.site].title}" aria-pressed="${t.id === shown}">${fv(t)}<span class="tr">${SITES[t.site].title}</span></button>${closeTab(t)}</div>`).join('')}${plus()}${say ? `<div class="say">${say}</div>` : ''}</div>`
+  },
+  C() {
+    const now = { libero: ['AION può usare il browser', 'Ora è fermo, puoi navigare anche tu'], aion: ['Clicca su «Fino a 300 €»', 'Passaggio 4, su nordika.example'], tu: ['Guidi tu', 'AION aspetta che gli ridai il browser'], chiede: ['Accedi al portale fornitori', 'AION riprende appena hai finito'] }[st]
+    const you = st === 'tu' || st === 'chiede'
+    return `<div class="bar"><button type="button" class="sw" data-act="menu:dock" aria-expanded="${isOpen('C', 'dock')}" title="Cambia pannello">Browser${ic('dn')}</button>${ib('back', 'Indietro', 'nop')}${addr('C', { mark: false })}${ib('rel', 'Ricarica', 'nop')}${ib('win', 'Apri in una finestra', 'nop')}${ib('x', 'Chiudi pannello', 'nop')}</div>${dockMenu('C')}
+      <div class="mid"><div class="rail">${tabs.map((t) => `<div class="tl ${t.id === shown ? 'on' : ''}"><button type="button" data-act="tab:${t.id}" title="${SITES[t.site].title}" aria-label="${SITES[t.site].title}" aria-pressed="${t.id === shown}">${fv(t)}<span class="tr">${SITES[t.site].title}</span>${live(t)}</button>${closeTab(t)}</div>`).join('')}${plus()}</div><div class="pw">${page()}${frame()}</div></div>
+      <div class="drv ${tone()}"><div class="who ${you ? 'tu' : st === 'aion' ? 'go' : ''}" role="radiogroup" aria-label="Chi guida il browser"><button type="button" role="radio" aria-checked="${!you}" data-act="st:${st === 'aion' || st === 'chiede' ? 'aion' : 'libero'}">AION</button><button type="button" role="radio" aria-checked="${you}" data-act="st:${st === 'chiede' ? 'chiede' : 'tu'}">Tu</button></div>
+      <div class="now" role="status"><p>${now[0]}</p><small>${now[1]}</small></div>
+      ${st === 'chiede' ? '<div class="bs"><button type="button" class="btn gh" data-act="st:libero">Annulla</button><button type="button" class="btn amb" data-act="st:aion">Ho finito</button></div>' : ib('up', 'Passaggi di AION', 'menu:log', '', `aria-expanded="${isOpen('C', 'log')}"`)}
+      ${isOpen('C', 'log') ? '<div class="menu log"><h3>Passaggi di AION</h3><ul><li><time>10:42</time>Apre nordika.example</li><li><time>10:42</time>Legge la pagina</li><li><time>10:43</time>Scorre fino ai prezzi</li><li><time>10:43</time>Clicca su «Fino a 300 €»</li></ul></div>' : ''}</div>`
+  },
+}
+const dock = (v, width) => `<div class="dock ${v} ${v === 'B' ? tone() : ''}" data-v="${v}" style="width:${width}px">${V[v]()}</div>`
+
+/* ------------------------------------------------------------------ review page */
+const seg = (label, act, items, now) => `<div class="sg" role="group" aria-label="${label}">${Object.entries(items).map(([k, l]) => `<button type="button" data-act="${act}:${k}" aria-pressed="${k === now}">${l}</button>`).join('')}</div>`
+const list = (items) => `<ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>`
+function render() {
+  // Rendering replaces the nodes: put the focus back on the same control, for the keyboard.
+  const a = document.activeElement, from = a?.closest?.('[data-v]')?.dataset.v, act = a?.dataset?.act
+  document.getElementById('root').innerHTML = `
+    <header><h1>Browser di AION, tre proposte</h1><div class="sg"><button type="button" data-act="theme">${document.documentElement.dataset.theme === 'dark' ? 'Tema chiaro' : 'Tema scuro'}</button></div></header>
+    <div class="ctl">${seg('Proposta', 'view', { tutte: 'Confronto', A: 'A · Barra unica', B: 'B · Foglio', C: 'C · Regia', T: 'Oggi' }, view)}
+      ${seg('Stato', 'st', STATES, st)}
+      ${view === 'tutte' ? '' : `<label class="g"><span class="l">Larghezza</span><input type="range" min="320" max="800" step="10" value="${w}" data-w><output>${w} px</output></label>`}</div>
+    ${view === 'tutte'
+      ? `<div class="cmp">${['A', 'B', 'C'].map((v) => `<section><h2>${v} · ${NAMES[v]}</h2><p>${LEAD[v]}</p>${dock(v, 420)}</section>`).join('')}</div>`
+      : `<div class="one"><div class="why"><div><h2>${view === 'T' ? '' : view + ' · '}${NAMES[view]}</h2><p>${LEAD[view] || 'Il pannello com’è adesso, ricostruito per il confronto.'}</p></div><div><h3>Cosa funziona</h3>${list(WHY[view].good)}</div><div><h3>Cosa costa</h3>${list(WHY[view].cost)}</div></div>
+         <div class="app"><div class="chat"><div class="u">Trovami una sedia da ufficio sotto i 300 euro, disponibile subito.</div><div class="a">Parto dal catalogo di Nordika e lo confronto con il listino di Ufficio Più. Ti mostro qui a fianco le pagine che apro.</div><div class="cp">Scrivi un messaggio</div></div>${dock(view, w)}</div></div>`}`
+  const input = document.querySelector('[data-edit]')
+  if (input) { input.focus(); input.select() }
+  else if (act) (document.querySelector(from ? `[data-v="${from}"] [data-act="${act}"]` : `.ctl [data-act="${act}"], .rv > header [data-act="${act}"]`))?.focus({ preventScroll: true })
+}
+
+const ACT = {
+  view: (v) => { view = v; menu = null },
+  // Changing state shows the tab it is about, as the app does when AION moves the panel.
+  st: (s) => { st = s; menu = null; if (s === 'aion' || s === 'chiede') { if (!agentTab()) tabs.splice(0, tabs.length >= MAX_TABS ? 1 : 0, mk(s === 'chiede' ? 'portale' : 'nordika')); shown = agentTab().id } },
+  theme: () => { const d = document.documentElement; d.dataset.theme = d.dataset.theme === 'dark' ? 'light' : 'dark' },
+  tab: (id) => { shown = id; menu = null },
+  new: () => { if (tabs.length < MAX_TABS) { tabs.push(mk('nuova')); shown = tabs[tabs.length - 1].id; menu = null } },
+  close: (id) => { const i = tabs.findIndex((t) => t.id === id); tabs.splice(i, 1); if (!tabs.length) tabs.push(mk('nuova')); if (shown === id) shown = tabs[Math.min(i, tabs.length - 1)].id },
+  menu: (m, v) => { const key = `${v}:${m}`; menu = menu === key ? null : key },
+  edit: (_, v) => { edit = v; menu = null },
+  nop: () => { menu = null },
+}
+addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]')
+  if (!b) { if (menu && !e.target.closest('.menu')) { menu = null; render() } return }
+  const [name, arg] = b.dataset.act.split(':')
+  ACT[name](arg, b.closest('[data-v]')?.dataset.v)
+  render()
+})
+addEventListener('input', (e) => { if (e.target.matches('[data-w]')) { w = +e.target.value; document.querySelector('.app .dock').style.width = w + 'px'; e.target.nextElementSibling.textContent = w + ' px' } })
+addEventListener('focusout', (e) => { if (e.target.matches('[data-edit]') && edit) { edit = null; setTimeout(render) } })
+addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && e.target.matches('[data-edit]'))) { edit = null; menu = null; render() } })
+if (st === 'chiede') ACT.st(st)
+render()
+</script>
+</body>
+</html>

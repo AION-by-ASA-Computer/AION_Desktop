@@ -37,6 +37,10 @@
 //! - **One stream, the shown tab.** Only the tab on screen is streamed, whatever the number of tabs and
 //!   chats. Which one it is, its address, dialogs and crashes come from `session.rs`, which follows
 //!   every tab also when no panel is open; the stream thread notices a change and moves.
+//! - **Frames of the wrong size are repaired.** When the tab in front of ours closes, Chrome shows ours
+//!   again at the size of its hidden window: the page keeps the panel's layout, but every frame is a
+//!   1280x713 picture with the page in a corner. Only sending the same viewport again helps, and only
+//!   after the switch, which Chrome does not announce: so the frames themselves are watched ([`SizeGuard`]).
 //!
 //! File choosers and downloads are handled for the whole browser by `files.rs`. Not covered yet
 //! (plan 2.6-2.8): IME composition, native `<select>` popups opened by the user, the cursor shape.
@@ -45,7 +49,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -66,6 +70,12 @@ const INPUT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How often the stream looks at which tab is shown and at its state while the page paints nothing.
 const STATE_POLL: Duration = Duration::from_millis(50);
+
+/// Shortest time between two repairs of the frame size: frames already on their way still have the old one.
+const REPAIR_PAUSE: Duration = Duration::from_millis(300);
+
+/// Repairs in a row that did not help before giving up: a letterboxed page is better than an endless loop.
+const MAX_REPAIRS: u32 = 5;
 
 /// Size of the streamed viewport, in CSS pixels, plus the device scale factor of the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -250,17 +260,30 @@ pub fn normalize_address(input: &str) -> String {
   format!("https://www.google.com/search?q={query}")
 }
 
+/// Parameters of `Emulation.setDeviceMetricsOverride` for `viewport`.
+fn viewport_params(viewport: Viewport) -> Value {
+  json!({
+    "width": viewport.width,
+    "height": viewport.height,
+    "deviceScaleFactor": viewport.scale,
+    "mobile": false,
+  })
+}
+
+/// Parameters of `Page.startScreencast`: frames at the device-pixel size of `viewport`.
+fn screencast_params(viewport: Viewport) -> Value {
+  json!({
+    "format": "jpeg",
+    "quality": JPEG_QUALITY,
+    "maxWidth": (f64::from(viewport.width) * viewport.scale).round(),
+    "maxHeight": (f64::from(viewport.height) * viewport.scale).round(),
+    "everyNthFrame": 1,
+  })
+}
+
 /// Sets the tab viewport to `viewport` (the page counts as focused already, see `Tab::attach`).
 pub fn apply_viewport(tab: &Tab, viewport: Viewport) -> Result<(), BrowserError> {
-  tab.call(
-    "Emulation.setDeviceMetricsOverride",
-    json!({
-      "width": viewport.width,
-      "height": viewport.height,
-      "deviceScaleFactor": viewport.scale,
-      "mobile": false,
-    }),
-  )?;
+  tab.call("Emulation.setDeviceMetricsOverride", viewport_params(viewport))?;
   Ok(())
 }
 
@@ -268,19 +291,50 @@ pub fn apply_viewport(tab: &Tab, viewport: Viewport) -> Result<(), BrowserError>
 pub fn start_screencast(tab: &Tab, viewport: Viewport) -> Result<(), BrowserError> {
   // Restarting with new limits needs a stop first; an error just means it was not running.
   let _ = tab.call("Page.stopScreencast", json!({}));
-  let max_w = (f64::from(viewport.width) * viewport.scale).round();
-  let max_h = (f64::from(viewport.height) * viewport.scale).round();
-  tab.call(
-    "Page.startScreencast",
-    json!({
-      "format": "jpeg",
-      "quality": JPEG_QUALITY,
-      "maxWidth": max_w,
-      "maxHeight": max_h,
-      "everyNthFrame": 1,
-    }),
-  )?;
+  tab.call("Page.startScreencast", screencast_params(viewport))?;
   Ok(())
+}
+
+/// Decides when the size of the streamed frames must be repaired (see the module docs).
+#[derive(Default)]
+struct SizeGuard {
+  /// Repairs since the last frame of the right size.
+  tries: u32,
+  last: Option<Instant>,
+}
+
+impl SizeGuard {
+  /// True when a frame showing `width` x `height` CSS pixels calls for a repair, `wanted` being the size
+  /// of the panel. A frame that does not say its size (0) is taken as good.
+  fn needs_repair(&mut self, wanted: Viewport, width: u32, height: u32, now: Instant) -> bool {
+    // One pixel of tolerance: Chrome reports the size as a rounded fraction on some scale factors.
+    let good = width == 0
+      || height == 0
+      || (width.abs_diff(wanted.width) <= 1 && height.abs_diff(wanted.height) <= 1);
+    if good {
+      *self = SizeGuard::default();
+      return false;
+    }
+    if self.tries >= MAX_REPAIRS || self.last.is_some_and(|t| now.duration_since(t) < REPAIR_PAUSE)
+    {
+      return false;
+    }
+    self.tries += 1;
+    self.last = Some(now);
+    true
+  }
+}
+
+/// Gives the streamed tab the size of the panel again. Not awaited: this runs in the frame thread, and a
+/// page blocked by a dialog would hold it. The commands of one tab keep their order.
+fn repair_size(tab: &Tab, viewport: Viewport, stop: &AtomicBool) {
+  let _ = tab.notify("Page.stopScreencast", json!({}));
+  let _ = tab.notify("Emulation.setDeviceMetricsOverride", viewport_params(viewport));
+  let _ = tab.notify("Page.startScreencast", screencast_params(viewport));
+  // Stopped meanwhile: as in `switch_to`, the start may have come after the stop.
+  if stop.load(Ordering::Relaxed) {
+    let _ = tab.notify("Page.stopScreencast", json!({}));
+  }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -483,6 +537,7 @@ fn switch_to(source: &Source, to: &Arc<Tab>, stop: &AtomicBool) {
 fn frame_loop(events: &Receiver<CdpEvent>, source: &Source, stop: &AtomicBool, sinks: &Sinks) {
   let base64 = base64::engine::general_purpose::STANDARD;
   let mut reported: Option<ScreenState> = None;
+  let mut guard = SizeGuard::default();
   while !stop.load(Ordering::Relaxed) {
     let Some((tab, state)) = source.tabs.shown(&source.session) else {
       (sinks.on_event)(ScreenEvent::Closed);
@@ -491,6 +546,7 @@ fn frame_loop(events: &Receiver<CdpEvent>, source: &Source, stop: &AtomicBool, s
     let same_tab = lock(&source.streaming).as_ref().is_some_and(|t| Arc::ptr_eq(t, &tab));
     if !same_tab {
       switch_to(source, &tab, stop);
+      guard = SizeGuard::default();
     }
     let mut ui_alive = true;
     if reported.as_ref() != Some(&state) {
@@ -505,6 +561,16 @@ fn frame_loop(events: &Receiver<CdpEvent>, source: &Source, stop: &AtomicBool, s
         let params = &event.params;
         let width = params["metadata"]["deviceWidth"].as_f64().unwrap_or(0.0).round() as u32;
         let height = params["metadata"]["deviceHeight"].as_f64().unwrap_or(0.0).round() as u32;
+        let wanted = source.tabs.with(&source.session, |g| g.viewport());
+        let repair = wanted.filter(|v| guard.needs_repair(*v, width, height, Instant::now()));
+        if let Some(viewport) = repair {
+          // The frame is dropped: the right one follows at once, and showing this one would flash.
+          log::debug!(
+            "agent screen: frame of {width}x{height} instead of the panel's size, repaired"
+          );
+          repair_size(&tab, viewport, stop);
+          continue;
+        }
         match base64.decode(params["data"].as_str().unwrap_or_default()) {
           Ok(jpeg) => ui_alive &= (sinks.on_frame)(frame_message(width, height, &jpeg)),
           Err(e) => log::warn!("screencast: bad frame data: {e}"),
@@ -588,6 +654,76 @@ mod tests {
     assert_eq!(method, "Input.dispatchKeyEvent");
     assert_eq!(params["commands"], json!(["copy"]));
     assert_eq!(params["windowsVirtualKeyCode"], 67);
+  }
+
+  /// The guard repairs a wrong size once per pause, gives up after a few useless tries, and starts over
+  /// after a good frame.
+  #[test]
+  fn size_guard_repairs_and_gives_up() {
+    let panel = Viewport { width: 718, height: 643, scale: 2.0 };
+    let start = Instant::now();
+    let mut guard = SizeGuard::default();
+    assert!(!guard.needs_repair(panel, 718, 643, start));
+    assert!(!guard.needs_repair(panel, 719, 642, start), "rounding is not an error");
+    assert!(!guard.needs_repair(panel, 0, 0, start), "unknown size");
+    assert!(guard.needs_repair(panel, 1280, 713, start));
+    assert!(!guard.needs_repair(panel, 1280, 713, start + REPAIR_PAUSE / 2), "too soon");
+    let later = |n: u32| start + REPAIR_PAUSE * n;
+    let repairs = (1..20).filter(|n| guard.needs_repair(panel, 1280, 713, later(*n))).count();
+    assert_eq!(repairs, MAX_REPAIRS as usize - 1);
+    assert!(!guard.needs_repair(panel, 718, 643, later(20)));
+    assert!(guard.needs_repair(panel, 1280, 713, later(21)), "a good frame starts over");
+  }
+
+  /// Real probe of the frame size (ignored by default: launches the installed browser, headless): a tab
+  /// opened in front of the streamed one closes, and the frames keep the size of the panel instead of
+  /// taking the one of the hidden window. Run with:
+  /// `cargo test browser::screen::tests::real_frame_size_probe -- --ignored --nocapture`
+  #[test]
+  #[ignore = "launches the real installed browser"]
+  fn real_frame_size_probe() {
+    use crate::browser::{Browser, launcher};
+
+    let install = launcher::find_browser().expect("no supported browser installed");
+    let profile = std::env::temp_dir().join(format!("aion-browser-probe-{}", uuid::Uuid::new_v4()));
+    let browser =
+      Browser::launch(&install, profile.clone(), launcher::WindowMode::Headless).unwrap();
+    // Animated, so that frames keep coming.
+    let url = "data:text/html,<style>@keyframes s{to{margin-left:90px}}i{display:block;width:9px;\
+      height:9px;background:red;animation:s 1s infinite}</style><i></i>";
+    let tab = Arc::new(browser.open_tab(url).unwrap());
+    let front = browser.open_tab("about:blank").unwrap();
+    let (tabs, chat) = (Arc::new(Tabs::default()), Session::new("a"));
+    tabs.own(tab.target_id(), &chat);
+    tabs.with(&chat, |g| {
+      g.set_viewport(Viewport { width: 600, height: 700, scale: 1.0 });
+      g.add(tab.clone(), url, None)
+    });
+    let sizes = Arc::new(Mutex::new(Vec::<(u32, u32)>::new()));
+    let sink = sizes.clone();
+    let cast = Screencast::start(
+      browser.client(),
+      tabs,
+      chat,
+      move |message| {
+        let side = |at: usize| u32::from_le_bytes(message[at..at + 4].try_into().unwrap());
+        sink.lock().unwrap().push((side(0), side(4)));
+        true
+      },
+      |_| true,
+    );
+    thread::sleep(Duration::from_secs(1));
+    front.close();
+    thread::sleep(Duration::from_secs(1));
+    sizes.lock().unwrap().clear();
+    thread::sleep(Duration::from_secs(1));
+    let sizes = sizes.lock().unwrap().clone();
+    println!("{} frames, last {:?}", sizes.len(), sizes.last());
+    cast.stop();
+    browser.close();
+    let _ = std::fs::remove_dir_all(&profile);
+    assert!(!sizes.is_empty(), "no frames after the switch");
+    assert!(sizes.iter().all(|s| *s == (600, 700)), "wrong size: {:?}", sizes.last());
   }
 
   /// Real streaming probe (ignored by default: launches the installed browser off screen). Covers

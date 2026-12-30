@@ -100,7 +100,7 @@ export function agentReducer(state: AgentState, update: AgentUpdate): AgentState
   }
 }
 
-/** i18n key describing an action in the panel banner. */
+/** i18n key describing an action in the address field of the panel. */
 export function activityLabelKey(action: string): string {
   switch (action) {
     case 'navigate':
@@ -120,6 +120,9 @@ export function activityLabelKey(action: string): string {
       return 'browser.agent_looking'
   }
 }
+
+/** The same in two or three words, for a narrow panel. */
+export const activityShortKey = (action: string): string => activityLabelKey(action).replace('.agent_', '.agent_short_')
 
 /**
  * Follows the agent's use of the browser in one chat.
